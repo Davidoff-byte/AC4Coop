@@ -36,6 +36,7 @@ std::atomic<uint64_t> g_ticks{0};
 std::atomic<int>      g_inWorld{0};
 std::atomic<uint64_t> g_lastResolveUs{0};
 std::atomic<int>      g_fallback{0};
+void*                 g_lastValidated = nullptr;   // RunTick only (under g_inTick)
 
 // Fallback frame clock. At the helm the player's update stops reaching the hook (v1 b52ce83, ctx 25). Wall time alone
 // cannot tell that from a hitch: after a 150 ms stall the first update of any Human looks like "player silent 150 ms"
@@ -66,16 +67,20 @@ void RunTick(void* human, bool fallback) {
     int expected = 0;
     if (!g_inTick.compare_exchange_strong(expected, 1)) return;   // one tick at a time
     const uint64_t t0 = clock::NowUs();
-    // Validate the cached player every 500 ms (respawn / reload replaces the Human).
+    // Validate the cached player every 500 ms (respawn / reload replaces the Human). "In world" = the same player Human
+    // at two validations in a row (>= 0.5 s): at the title a player Human exists for a moment, and one module tick ran
+    // there (S-link 2026-11-28 18:01, both copies at ~4.5 s, before "[Tick] in world" at 97 / 110 s).
     if (t0 - g_lastResolveUs.load() > 500000) {
         g_lastResolveUs.store(t0);
         void* ph = engine::LocalPlayerHuman();
         g_player.store(ph);
-        const int now = ph ? 1 : 0;
+        const int now = (ph && ph == human && ph == g_lastValidated) ? 1 : 0;
+        g_lastValidated = ph;
         if (now != g_inWorld.load()) LOGI("[Tick] %s world (player human %p)\n", now ? "in" : "left", ph);
         g_inWorld.store(now);
         if (!ph || ph != human) { g_inTick.store(0); return; }
     }
+    if (!g_inWorld.load()) { g_inTick.store(0); return; }   // modules run in the world only
     if (fallback != (g_fallback.load() != 0)) {
         g_fallback.store(fallback ? 1 : 0);
         if (fallback) ++g_statEpisodes;
@@ -111,9 +116,7 @@ void __cdecl OnHumanUpdate(void* human) {
         if (now - last < 250000) return;
         uint64_t exp = last;
         if (!g_lastResolveUs.compare_exchange_strong(exp, now)) return;
-        void* ph = engine::LocalPlayerHuman();
-        g_player.store(ph);
-        if (ph && ph == human) RunTick(human, false);
+        g_player.store(engine::LocalPlayerHuman());   // its own next update runs the tick (and validates it)
         return;
     }
     // Fallback (see g_witness): once the player missed kFallbackFrames witness frames, every witness update runs a tick,

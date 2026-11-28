@@ -7,7 +7,8 @@
 #   L4 the joiner's "[Stats] net peer=0 ... offset=<us> ... sync=1" lines: |offset| p95 <= 2000 us. On one PC both copies
 #      read the same QPC, so the true host-guest offset is 0 and |offset| is the clock error.
 #   L5 reliable beats: each copy's final "[Stats] presence" has beatGaps=0 and beatsIn >= the other copy's beatsOut - 6
-#   L6 every "[Stats] presence" line from the first one with live=1 on has recs > 0 (the STATE stream never stalls 5 s)
+#   L6 every "[Stats] presence" line from the first one with recs > 0 on has recs > 0: once the other copy's STATE stream
+#      arrives, it never stalls for a 5 s window
 #   tools\scenarios\S-link.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini [-Minutes 10]
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -60,8 +61,8 @@ if ($l1) {
   $l6 = $true; $stall = @()
   foreach ($id in $ids) {
     $on = $false
-    foreach ($ln in ($log[$id] | Select-String '\[Stats\] presence recs=(\d+) .* live=(\d+)')) {
-      if ([int]$ln.Matches[0].Groups[2].Value -ge 1) { $on = $true }
+    foreach ($ln in ($log[$id] | Select-String '\[Stats\] presence recs=(\d+) ')) {
+      if ([int]$ln.Matches[0].Groups[1].Value -gt 0) { $on = $true }
       if ($on -and [int]$ln.Matches[0].Groups[1].Value -eq 0) { $l6 = $false; $stall += "$id@$($ln.Line.Trim().Split(' ')[0])" }
     }
   }

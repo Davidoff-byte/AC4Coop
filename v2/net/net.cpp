@@ -29,7 +29,11 @@ Spsc<OutState, 64>   g_outState;     // tick -> net
 Spsc<OutEvent, 1024> g_outEvents;
 Spsc<InRecord, 4096> g_inRecords;    // net -> tick
 Spsc<InEvent, 1024>  g_inEvents;
-std::atomic<uint32_t> g_outDropped{0}, g_inDropped{0}, g_unhandled{0};
+std::atomic<uint32_t> g_outDropped{0}, g_inDropped{0}, g_unhandled{0}, g_idleDropped{0};
+// STATE records are dropped while the tick does not drain (title, loading): newest-wins data, and a copy that entered
+// the world later took in 261 stale records at once (S-link 2026-11-28 18:01). Events always queue (reliable).
+std::atomic<uint64_t> g_lastDrainUs{0};
+constexpr uint64_t    kIdleUs = 1000000;
 
 RecordFn g_recordFn[256] = {};
 EventFn  g_eventFn[64] = {};
@@ -88,6 +92,8 @@ struct Sink : SessionSink {
         if (sendto(g_sock, (const char*)p, (int)n, 0, (const sockaddr*)&sa, sizeof(sa)) == SOCKET_ERROR) ++sendErr; else ++sent;
     }
     void OnRecord(uint8_t peer, uint64_t stampUs, const Record& r) override {
+        const uint64_t drained = g_lastDrainUs.load(std::memory_order_relaxed);
+        if (!drained || clock::NowUs() - drained > kIdleUs) { g_idleDropped.fetch_add(1); return; }
         InRecord* s = g_inRecords.Reserve();
         if (!s) { g_inDropped.fetch_add(1); return; }
         s->peer = peer; s->stampUs = stampUs; s->rec = r; g_inRecords.Commit(); ++records;
@@ -124,11 +130,11 @@ void LogStats(uint64_t now, uint64_t& last) {
         PeerStats st;
         if (!g_session->Stats(id, st)) continue;
         LOGI("[Stats] net peer=%u live=%d rx=%llu tx=%llu lost=%llu late=%llu stale=%llu downs=%llu rtt=%u offset=%lld sync=%d "
-             "evPending=%u evResent=%llu outDrop=%u inDrop=%u sendErr=%llu\n",
+             "evPending=%u evResent=%llu outDrop=%u inDrop=%u idleDrop=%u sendErr=%llu\n",
              id, st.live ? 1 : 0, (unsigned long long)st.rxDatagrams, (unsigned long long)st.txDatagrams,
              (unsigned long long)st.lost, (unsigned long long)st.late, (unsigned long long)st.stale, (unsigned long long)st.linkDowns, st.rttUs,
              (long long)st.offsetUs, st.clockSynced ? 1 : 0, st.pendingEvents, (unsigned long long)st.resentEvents,
-             g_outDropped.load(), g_inDropped.load(), (unsigned long long)g_sink.sendErr);
+             g_outDropped.load(), g_inDropped.load(), g_idleDropped.load(), (unsigned long long)g_sink.sendErr);
     }
 }
 
@@ -260,6 +266,7 @@ void OnRecordKind(uint8_t kind, RecordFn fn) { g_recordFn[kind] = fn; }
 void OnEventType(uint16_t type, EventFn fn) { if (type < 64) g_eventFn[type] = fn; }
 
 void TickDrain() {
+    g_lastDrainUs.store(clock::NowUs(), std::memory_order_relaxed);
     while (InEvent* e = g_inEvents.Front()) {
         const EventFn fn = e->ev.type < 64 ? g_eventFn[e->ev.type] : nullptr;
         if (fn) fn(*e); else g_unhandled.fetch_add(1);
