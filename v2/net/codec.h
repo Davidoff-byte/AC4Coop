@@ -10,7 +10,8 @@ constexpr uint16_t kProto       = 1;
 constexpr size_t   kHeaderBytes = 16;
 constexpr size_t   kMaxDatagram = 1200;          // under every common path MTU: no IP fragmentation
 constexpr uint8_t  kNoPeer      = 0xFF;          // sender id before WELCOME assigned one
-constexpr size_t   kMaxPayload  = 64;            // per state record / per event
+constexpr size_t   kMaxRecordPayload = 240;      // per STATE record (len is a u8; 241-255 are invalid)
+constexpr size_t   kMaxEventPayload  = 64;       // per event (the reliable window keeps 256 per peer)
 constexpr int      kMaxPeers    = 8;             // N-ready: peer ids 0 (host) .. 7
 constexpr uint8_t  kAllPeers    = 0xFE;          // PostEvent target: every joined peer
 
@@ -47,14 +48,15 @@ void WriteClock(Writer& w, const Clock& b);
 bool ReadClock(Reader& r, Clock& b);
 
 // STATE (unreliable, newest wins per object): stamp u64 (host-time us) | count u8 | records.
-// A record is self-delimiting, so a receiver skips kinds it does not know: netId u32 | kind u8 | mask u16 | len u8 | data.
-struct Record { uint32_t netId = 0; uint8_t kind = 0; uint16_t mask = 0; uint8_t len = 0; uint8_t data[kMaxPayload] = {}; };
+// A record is self-delimiting, so a receiver skips kinds it does not know: netId u32 | kind u8 | mask u16 | len u8 | data
+// (<= 240 B: the avatar animation record is up to ~214 B, docs/v2/design/phase2-foot.md).
+struct Record { uint32_t netId = 0; uint8_t kind = 0; uint16_t mask = 0; uint8_t len = 0; uint8_t data[kMaxRecordPayload] = {}; };
 constexpr size_t kStateHead      = 9;
 constexpr size_t kRecordOverhead = 8;
 
 // EVENTS (reliable, ordered): firstSeq u32 | count u8 | events, the contiguous run firstSeq .. firstSeq+count-1.
 // An event: type u16 | netId u32 | len u8 | data. count 0 = a pure ack (the header's evAck).
-struct Event { uint16_t type = 0; uint32_t netId = 0; uint8_t len = 0; uint8_t data[kMaxPayload] = {}; };
+struct Event { uint16_t type = 0; uint32_t netId = 0; uint8_t len = 0; uint8_t data[kMaxEventPayload] = {}; };
 constexpr size_t kEventsHead    = 5;
 constexpr size_t kEventOverhead = 7;
 
@@ -68,7 +70,7 @@ inline void EndCount(Writer& w, size_t countOff, uint8_t count) { w.Patch8(count
 
 bool ReadStateHead(Reader& r, uint64_t& stampUs, uint8_t& count);
 bool ReadEventsHead(Reader& r, uint32_t& firstSeq, uint8_t& count);
-bool ReadRecord(Reader& r, Record& rec);   // false: short or len > kMaxPayload
-bool ReadEvent(Reader& r, Event& ev);      // false: short or len > kMaxPayload
+bool ReadRecord(Reader& r, Record& rec);   // false: short or len > kMaxRecordPayload
+bool ReadEvent(Reader& r, Event& ev);      // false: short or len > kMaxEventPayload
 
 }  // namespace v2::net

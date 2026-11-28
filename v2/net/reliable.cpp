@@ -3,7 +3,7 @@
 namespace v2::net {
 
 bool ReliableTx::Push(const Event& e) {
-    if (Pending() >= kWindow || e.len > kMaxPayload) return false;
+    if (Pending() >= kWindow || e.len > kMaxEventPayload) return false;
     Slot& s = ring_[next_ % kWindow];
     s.e = e; s.sentUs = 0;
     ++next_;

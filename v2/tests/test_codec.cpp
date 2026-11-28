@@ -69,24 +69,24 @@ TEST(codec_state_fill_and_read) {
     uint8_t buf[kMaxDatagram];
     Writer w(buf, sizeof(buf));
     const size_t off = BeginState(w, 0x1122334455667788ull);
-    Record rec; rec.kind = 2; rec.mask = 0x8001; rec.len = kMaxPayload;
+    Record rec; rec.kind = 2; rec.mask = 0x8001; rec.len = kMaxRecordPayload;
     uint8_t n = 0;
     while (true) {
         rec.netId = 1000 + n;
-        for (int i = 0; i < kMaxPayload; ++i) rec.data[i] = (uint8_t)(n + i);
+        for (int i = 0; i < (int)kMaxRecordPayload; ++i) rec.data[i] = (uint8_t)(n + i);
         if (!AddRecord(w, rec)) break;
         ++n;
     }
     EndCount(w, off, n);
     CHECK(w.ok() && w.size() <= kMaxDatagram);
-    CHECK(n == (kMaxDatagram - kStateHead) / (kRecordOverhead + kMaxPayload));   // 16 full records
+    CHECK(n == (kMaxDatagram - kStateHead) / (kRecordOverhead + kMaxRecordPayload));   // 4 full records
     Reader r(buf, w.size());
     uint64_t stamp = 0; uint8_t count = 0;
     CHECK(ReadStateHead(r, stamp, count) && stamp == 0x1122334455667788ull && count == n);
     bool all = true;
     for (uint8_t i = 0; i < count; ++i) {
         Record g;
-        if (!ReadRecord(r, g) || g.netId != 1000u + i || g.kind != 2 || g.mask != 0x8001 || g.len != kMaxPayload ||
+        if (!ReadRecord(r, g) || g.netId != 1000u + i || g.kind != 2 || g.mask != 0x8001 || g.len != kMaxRecordPayload ||
             g.data[5] != (uint8_t)(i + 5)) all = false;
     }
     CHECK(all && r.left() == 0);
@@ -95,13 +95,13 @@ TEST(codec_state_fill_and_read) {
 TEST(codec_record_bad_len) {
     uint8_t buf[64];
     Writer w(buf, sizeof(buf));
-    w.U32(1); w.U8(1); w.U16(0); w.U8(kMaxPayload + 1);   // len 65
+    w.U32(1); w.U8(1); w.U16(0); w.U8(kMaxRecordPayload + 1);   // len 241
     Reader r(buf, w.size()); Record g;
     CHECK(!ReadRecord(r, g));
-    Record big; big.len = kMaxPayload + 1;
+    Record big; big.len = kMaxRecordPayload + 1;
     Writer w2(buf, sizeof(buf));
     CHECK(!AddRecord(w2, big) && w2.size() == 0);
-    Event ev; ev.len = kMaxPayload + 1;
+    Event ev; ev.len = kMaxEventPayload + 1;
     CHECK(!AddEvent(w2, ev) && w2.size() == 0);
 }
 

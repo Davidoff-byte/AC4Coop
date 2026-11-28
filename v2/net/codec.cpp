@@ -38,13 +38,13 @@ size_t BeginState(Writer& w, uint64_t stampUs) { w.U64(stampUs); const size_t of
 size_t BeginEvents(Writer& w, uint32_t firstSeq) { w.U32(firstSeq); const size_t off = w.size(); w.U8(0); return off; }
 
 bool AddRecord(Writer& w, const Record& rec) {
-    if (rec.len > kMaxPayload || w.room() < kRecordOverhead + rec.len) return false;
+    if (rec.len > kMaxRecordPayload || w.room() < kRecordOverhead + rec.len) return false;
     w.U32(rec.netId); w.U8(rec.kind); w.U16(rec.mask); w.U8(rec.len); w.Bytes(rec.data, rec.len);
     return w.ok();
 }
 
 bool AddEvent(Writer& w, const Event& ev) {
-    if (ev.len > kMaxPayload || w.room() < kEventOverhead + ev.len) return false;
+    if (ev.len > kMaxEventPayload || w.room() < kEventOverhead + ev.len) return false;
     w.U16(ev.type); w.U32(ev.netId); w.U8(ev.len); w.Bytes(ev.data, ev.len);
     return w.ok();
 }
@@ -54,14 +54,14 @@ bool ReadEventsHead(Reader& r, uint32_t& firstSeq, uint8_t& count) { firstSeq = 
 
 bool ReadRecord(Reader& r, Record& rec) {
     rec.netId = r.U32(); rec.kind = r.U8(); rec.mask = r.U16(); rec.len = r.U8();
-    if (!r.ok() || rec.len > kMaxPayload) return false;
+    if (!r.ok() || rec.len > kMaxRecordPayload) return false;
     r.Bytes(rec.data, rec.len);
     return r.ok();
 }
 
 bool ReadEvent(Reader& r, Event& ev) {
     ev.type = r.U16(); ev.netId = r.U32(); ev.len = r.U8();
-    if (!r.ok() || ev.len > kMaxPayload) return false;
+    if (!r.ok() || ev.len > kMaxEventPayload) return false;
     r.Bytes(ev.data, ev.len);
     return r.ok();
 }

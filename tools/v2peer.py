@@ -77,7 +77,7 @@ def parse_state(b):
     for _ in range(count):
         net_id, kind, mask, ln = struct.unpack_from('<IBHB', b, off)
         off += 8
-        if ln > 64 or off + ln > len(b):
+        if ln > 240 or off + ln > len(b):
             break
         recs.append((net_id, kind, mask, b[off:off + ln]))
         off += ln

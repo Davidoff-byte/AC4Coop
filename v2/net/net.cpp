@@ -27,7 +27,7 @@ struct OutState { uint16_t n; uint8_t body[kMaxDatagram - kHeaderBytes]; };
 struct OutEvent { uint8_t peer; Event ev; };
 Spsc<OutState, 64>   g_outState;     // tick -> net
 Spsc<OutEvent, 1024> g_outEvents;
-Spsc<InRecord, 4096> g_inRecords;    // net -> tick
+Spsc<InRecord, 2048> g_inRecords;    // net -> tick
 Spsc<InEvent, 1024>  g_inEvents;
 std::atomic<uint32_t> g_outDropped{0}, g_inDropped{0}, g_unhandled{0}, g_idleDropped{0};
 // STATE records are dropped while the tick does not drain (title, loading): newest-wins data, and a copy that entered

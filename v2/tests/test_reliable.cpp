@@ -10,7 +10,7 @@ using namespace v2::net;
 namespace {
 
 Event MakeEvent(uint32_t i) {
-    Event e; e.type = (uint16_t)(i & 0xFFFF); e.netId = i * 7; e.len = (uint8_t)(i % (kMaxPayload + 1));
+    Event e; e.type = (uint16_t)(i & 0xFFFF); e.netId = i * 7; e.len = (uint8_t)(i % (kMaxEventPayload + 1));
     for (int k = 0; k < e.len; ++k) e.data[k] = (uint8_t)(i + k);
     return e;
 }
