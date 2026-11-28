@@ -31,6 +31,7 @@ struct Plan {                                // tick -> the puppet's own update 
     std::atomic<uint32_t> seq{0};
     HookMath::Transform   m;
     engine::avatar::Anim  anim;
+    int32_t               ctx = 0;
     uint8_t               valid = 0;
 };
 
@@ -38,6 +39,8 @@ struct Remote {
     // tick thread
     bool                 have = false;
     uint64_t             worldId = 0, firstRxUs = 0, lastRxUs = 0, retryAtUs = 0;
+    int32_t              ctx = 0;             // the peer's context in its newest pose
+    float                target[3] = {};      // the last sampled (interpolated) position
     interp::Buffer       poses;
     AnimSnap             anims[16] = {};
     int                  animHead = 0, animN = 0;
@@ -53,7 +56,7 @@ struct Remote {
 };
 Remote   g_remote[net::kMaxPeers];
 uint32_t g_tx = 0, g_txFail = 0, g_noCapture = 0, g_decodeFail = 0;
-uint64_t g_lastStatsUs = 0, g_localWorld = 0;
+uint64_t g_lastStatsUs = 0, g_localWorld = 0, g_lastPoseLogUs = 0;
 
 void OnPose(const net::InRecord& r) {
     if (r.peer >= net::kMaxPeers) return;
@@ -67,7 +70,7 @@ void OnPose(const net::InRecord& r) {
         v.firstRxUs = now;
     }
     if (v.worldId != p.worldId) { v.poses.Clear(); v.firstRxUs = now; }   // the peer changed world: a new track
-    v.have = true; v.worldId = p.worldId; v.lastRxUs = now; ++v.poseN;
+    v.have = true; v.worldId = p.worldId; v.lastRxUs = now; v.ctx = p.contextId; ++v.poseN;
     interp::Pose ip;
     memcpy(ip.pos, p.pos, sizeof(ip.pos)); memcpy(ip.quat, p.quat, sizeof(ip.quat));
     v.poses.Push((int64_t)r.stampUs, ip);
@@ -97,11 +100,11 @@ const engine::avatar::Anim* AnimAt(const Remote& v, int64_t T) {
     return &oldest->anim;
 }
 
-void Publish(Remote& v, const HookMath::Transform& m, const engine::avatar::Anim& a) {
+void Publish(Remote& v, const HookMath::Transform& m, const engine::avatar::Anim& a, int32_t ctx) {
     const uint32_t s = v.plan.seq.load(std::memory_order_relaxed);
     v.plan.seq.store(s + 1, std::memory_order_release);       // odd: being written
     std::atomic_thread_fence(std::memory_order_release);
-    v.plan.m = m; v.plan.anim = a; v.plan.valid = 1;
+    v.plan.m = m; v.plan.anim = a; v.plan.ctx = ctx; v.plan.valid = 1;
     v.plan.seq.store(s + 2, std::memory_order_release);
 }
 
@@ -148,7 +151,8 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     HookMath::ToMatrix(&q, &m);
     m.M41 = p.pos[0]; m.M42 = p.pos[1]; m.M43 = p.pos[2]; m.M44 = 1.0f;
     static const engine::avatar::Anim kNone{};
-    Publish(v, m, a ? *a : kNone);
+    v.target[0] = p.pos[0]; v.target[1] = p.pos[1]; v.target[2] = p.pos[2];
+    Publish(v, m, a ? *a : kNone, v.ctx);
 }
 
 // The puppet's own Human update: apply the newest plan (seqlock read; a torn read is skipped this frame).
@@ -160,10 +164,11 @@ void OwnUpdate(void* human) {
         if (s1 & 1) return;
         HookMath::Transform m = v.plan.m;
         engine::avatar::Anim a = v.plan.anim;
+        const int32_t ctx = v.plan.ctx;
         const uint8_t valid = v.plan.valid;
         std::atomic_thread_fence(std::memory_order_acquire);
         if (v.plan.seq.load(std::memory_order_relaxed) != s1 || !valid) return;
-        engine::puppet::Drive(v.ent, human, m, a, v.drive);
+        engine::puppet::Drive(v.ent, human, m, a, ctx, v.drive);
         return;
     }
 }
@@ -190,6 +195,18 @@ void Tick(void*, uint64_t nowUs) {
     }
     const uint64_t hostNow = net::HostNowUs();
     if (Cfg().avatar >= 2) for (uint8_t id = 0; id < net::kMaxPeers; ++id) TickRemote(id, g_remote[id], hostNow);
+    // S-foot inputs (tools/foot_metrics.py), 10 Hz, host time: our own position, and each puppet's target and actual.
+    if (net::LivePeers() > 0 && nowUs - g_lastPoseLogUs >= 100000) {
+        g_lastPoseLogUs = nowUs;
+        if (captured) LOGI("[Pose] self t=%llu pos=%.3f,%.3f,%.3f ctx=%d alias=%08X\n", (unsigned long long)hostNow, p.pos[0], p.pos[1],
+                           p.pos[2], p.contextId, a.alias);
+        for (uint8_t id = 0; id < net::kMaxPeers; ++id) {
+            const Remote& v = g_remote[id];
+            if (!v.ent) continue;
+            LOGI("[Pose] pup peer=%u t=%llu target=%.3f,%.3f,%.3f actual=%.3f,%.3f,%.3f ctx=%d\n", id, (unsigned long long)hostNow,
+                 v.target[0], v.target[1], v.target[2], v.drive.actual[0], v.drive.actual[1], v.drive.actual[2], v.ctx);
+        }
+    }
     if (nowUs - g_lastStatsUs < 5000000) return;
     g_lastStatsUs = nowUs;
     bool any = false;
@@ -205,6 +222,14 @@ void Tick(void*, uint64_t nowUs) {
              v.how[4], v.how[5], g_tx, g_txFail, g_noCapture, g_decodeFail);
         v.poseN = v.animRx = v.aliasChanges = 0;
         memset(v.how, 0, sizeof(v.how));
+        for (int c = 0; c < 32; ++c) {
+            engine::puppet::DriveState::Match q = v.drive.match[c];
+            if (!q.frames) continue;
+            v.drive.match[c] = {};
+            const uint32_t scored = q.frames - q.rxZero;
+            LOGI("[ActMatch] mode=actions ctx=%d frames=%u match=%u/%u (%.1f%%) rxZero=%u peer=%u\n", c, q.frames, q.match, scored,
+                 scored ? 100.0 * q.match / scored : 0.0, q.rxZero, id);
+        }
     }
     if (!any) LOGI("[Stats] avatar peers=0 tx=%u txFail=%u noCapture=%u decodeFail=%u\n", g_tx, g_txFail, g_noCapture, g_decodeFail);
     g_tx = g_txFail = g_noCapture = 0;

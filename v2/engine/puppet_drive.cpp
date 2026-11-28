@@ -23,12 +23,13 @@ uint32_t AliasOf(uint32_t act) { uint32_t a = 0; return act && mem::Read(act + 8
 
 void* HumanOf(void* ent) { return ent ? (void*)AIEntityHelper::GetHuman((Entity*)ent) : nullptr; }
 
-void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim& a, DriveState& st) {
+void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim& a, int ctx, DriveState& st) {
     Entity* ent = (Entity*)entv;
     Human* h = (Human*)humanv;
     if (!ent || !h) return;
     ++st.applies;
     ent->SetGlobalMatrixInternal(&m, true);
+    { HookMath::Transform now; if (mem::Read(&ent->m_GlobalMatrix, &now, sizeof(now))) { st.actual[0] = now.M41; st.actual[1] = now.M42; st.actual[2] = now.M43; } }
     // We own the position: the character controller must not drive the entity (v1 3583-3607, every apply), and the
     // capsule leaves collision once (layer Disabled; with updatePhysics on the boots stay on the ground, brain-s0:872).
     CharacterController* cc = (CharacterController*)h->GetCharacterComponent();
@@ -126,6 +127,14 @@ void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim&
             ac->SetTimeScalePersistence(kPersistAlways, 0, kLayerPrimary);
             ac->SetTimeScale(a.timeScale, 0, kLayerPrimary, false);
         }
+    }
+    // Alias match, after our writes (v1 ActMatchNote: layer 0 only, the puppet's current action vs the given alias).
+    DriveState::Match& mb = st.match[ctx >= 0 && ctx < 32 ? ctx : 31];
+    ++mb.frames;
+    if (!a.alias) ++mb.rxZero;
+    else {
+        unsigned char mir = 0;
+        if (AliasOf((uint32_t)(uintptr_t)ac->GetCurrentAction(&mir, 0, kLayerPrimary)) == a.alias) ++mb.match;
     }
 }
 
