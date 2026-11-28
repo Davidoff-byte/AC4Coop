@@ -85,7 +85,14 @@ against it.
     (`reliable_*` tests): every event once, in order, intact at 0/2/10/40 % loss with duplicates and reordering; resend
     overhead at 2 % loss, 30 ± 2 ms: 143 % at 1000 events/s (each loss resends the in-flight run), 10.7 % at 50 events/s.
 - **Link state**: a peer is live while any datagram arrived in the last 500 ms; `[Net] link down/up` only on that edge, with
-  the gap in ms. (Fixes W-P3-1.)
+  the gap in ms. (Fixes W-P3-1.) CLOCK pings at 10 Hz are the keepalive, sent by the net thread whatever the game does.
+  A joiner whose host is silent 2 s says HELLO again; a host frees a peer silent 10 s; a new nonce / session id is a
+  restart and resets that peer's channels.
+- **Roles** (`[Net] Mode`): `host` listens on LocalPort; `join` binds an ephemeral port and says HELLO to PeerIP:PeerPort;
+  `manual` is the same-PC rig: the first copy (named mutex `AC4Coop2_InstanceSlot`, v1's slot scheme) hosts, later copies
+  join. The network role is the authority role: no separate EntityHost key. No SO_REUSEADDR: a second host on one port
+  fails to bind and says so. Lobby codes, UPnP/STUN and the relay (v1, `docs/design/lobby-code.md`, `relay.md`) come back
+  in phase 6.
 - **NetId**: u32 = owner peer id (8 bits) << 24 | owner counter. Events `Spawned{NetId, kind, binding}` and
   `Removed{NetId}` frame every object's life; a receiver never guesses removal.
 - Rates: avatar state every frame (≤ 60 Hz); guards and AI ships 20 Hz (time-based, not frame-based); events as they

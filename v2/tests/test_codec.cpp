@@ -123,3 +123,27 @@ TEST(codec_truncated_events_never_overrun) {
         CHECK(got < 5);
     }
 }
+
+TEST(codec_golden_vectors) {
+    // The same bytes tools/v2peer.py --selftest pins (GOLDEN_STATE / GOLDEN_EVENTS): C++ and Python agree on the wire.
+    auto hex = [](const uint8_t* p, size_t n) { static char s[256]; for (size_t i = 0; i < n; ++i) sprintf(s + 2 * i, "%02x", p[i]); s[2 * n] = 0; return s; };
+    uint8_t buf[128];
+    {
+        Writer w(buf, sizeof(buf));
+        Header h; h.sender = 1; h.type = Type::State; h.seq = 0x01020304; h.evAck = 0x0A0B0C0D;
+        WriteHeader(w, h);
+        const size_t off = BeginState(w, 0x1122334455667788ull);
+        Record r; r.netId = 0x01000002; r.kind = 1; r.mask = 3; r.len = 2; r.data[0] = 0xAA; r.data[1] = 0xBB;
+        AddRecord(w, r); EndCount(w, off, 1);
+        CHECK(strcmp(hex(buf, w.size()), "4143343201000105040302010d0c0b0a8877665544332211010200000101030002aabb") == 0);
+    }
+    {
+        Writer w(buf, sizeof(buf));
+        Header h; h.sender = 0; h.type = Type::Events; h.seq = 0x11; h.evAck = 7;
+        WriteHeader(w, h);
+        const size_t off = BeginEvents(w, 7);
+        Event e; e.type = 1; e.netId = 0; e.len = 4; e.data[0] = 1;
+        AddEvent(w, e); EndCount(w, off, 1);
+        CHECK(strcmp(hex(buf, w.size()), "4143343201000006110000000700000007000000010100000000000401000000") == 0);
+    }
+}

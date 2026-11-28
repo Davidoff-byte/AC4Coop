@@ -1,6 +1,7 @@
 # S-boot (docs/v2/ARCHITECTURE.md s9): two copies on this PC boot into the world with an ASI and stay alive.
 #   tools\scenarios\S-boot.ps1 -Asi bin\v2\DevTools\AC4Coop.asi [-Ini v2\AC4Coop.ini] [-Minutes 10] [-SaveFrom <dir with *.save>]
-# -Ini installs that ini for the run (restored after) with [Pilot] Enabled=1, so the pilot can drive the boot.
+# -Ini installs that ini for the run (restored after) with [Pilot] Enabled=1, so the pilot can drive the boot;
+# -Set 'Net.Mode=join','Net.PeerPort=47801' overrides keys in it. -Copies 1 starts one copy (solo tests with tools\v2peer.py).
 # PASS iff, on both copies:
 #   B1 the log names the build ("[Build] asi=<sha256 of -Asi>")
 #   B2 "[Init] done: N hook site(s), 0 refused" and the manifest has every expected site (-Sites)
@@ -14,6 +15,8 @@ param(
   [int]$Minutes = 10,
   [string]$SaveFrom = '',
   [string]$Ini = '',   # PowerShell names ignore case: never name another variable $ini (2026-11-28: it overwrote this one)
+  [string[]]$Set = @(),
+  [ValidateRange(1, 2)][int]$Copies = 2,
   [string[]]$Sites = @('tick/HumanUpdate', 'boot/CreateMutexW', 'boot/WindowStyle', 'boot/NoPause', 'boot/BinkOpen', 'boot/TitleStartUpdate', 'boot/TitleSlotHover'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
@@ -37,17 +40,22 @@ try {
   Copy-Item $Asi $gameAsi -Force
   if ($Ini) {
     # [Pilot] Enabled=1 in the installed copy; no BOM (GetPrivateProfileStringA would not see the first section).
+    $over = @{}; foreach ($kv in (@('Pilot.Enabled=1') + $Set)) { $k, $v = $kv -split '=', 2; $over[$k.ToLower()] = $v }
     $sec = ''; $lines = foreach ($l in (Get-Content $Ini)) {
       if ($l -match '^\s*\[(.+)\]') { $sec = $Matches[1] }
-      if ($sec -eq 'Pilot' -and $l -match '^\s*Enabled\s*=') { 'Enabled=1' } else { $l }
+      $name = if ($l -match '^\s*([^;=\s]+)\s*=') { $Matches[1] } else { '' }
+      $key = "$sec.$name".ToLower()
+      if ($name -and $over.ContainsKey($key)) { "$name=$($over[$key])"; $over.Remove($key) } else { $l }
     }
+    if ($over.Count) { throw "S-boot -Set keys not in the ini: $($over.Keys -join ', ')" }
     [IO.File]::WriteAllLines($gameIni, [string[]]$lines, (New-Object Text.UTF8Encoding $false))
-    "ini $Ini -> game ([Pilot] Enabled=1)"
+    "ini $Ini -> game ([Pilot] Enabled=1$(if ($Set) { '; ' + ($Set -join ', ') }))"
   }
   "asi $($asiHash.Substring(0,16)) -> game; backup $bk"
-  $a = Start-Process -FilePath $exe -WorkingDirectory $GameDir -PassThru; Start-Sleep 6
-  $b = Start-Process -FilePath $exe -WorkingDirectory $GameDir -PassThru
-  $ids = @($a.Id, $b.Id); "copies: $($ids -join ', ')"
+  $a = Start-Process -FilePath $exe -WorkingDirectory $GameDir -PassThru
+  $ids = @($a.Id)
+  if ($Copies -eq 2) { Start-Sleep 6; $b = Start-Process -FilePath $exe -WorkingDirectory $GameDir -PassThru; $ids += $b.Id }
+  "copies: $($ids -join ', ')"
   $t0 = Get-Date
   foreach ($id in $ids) {
     $ok = $false
@@ -59,12 +67,12 @@ try {
       "boot $id try $t : $last"; $ok = $last -match '^in world'
     }
   }
-  & (Join-Path $tools 'arrange_windows.ps1') $a.Id $b.Id -Resize | Out-Null
+  if ($Copies -eq 2) { & (Join-Path $tools 'arrange_windows.ps1') $a.Id $b.Id -Resize | Out-Null }
   $deadline = $t0.AddMinutes($Minutes)
   while ((Get-Date) -lt $deadline) {
     Start-Sleep 20
     $alive = @($ids | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
-    if ($alive.Count -lt 2) { "copy exited at $([int]((Get-Date) - $t0).TotalSeconds) s"; break }
+    if ($alive.Count -lt $Copies) { "copy exited at $([int]((Get-Date) - $t0).TotalSeconds) s"; break }
   }
   foreach ($id in $ids) {
     $log = Join-Path $GameDir "phase1_log_$id.txt"
@@ -93,5 +101,5 @@ try {
 }
 $pass = $true
 foreach ($k in $results.Keys) { "$k : $($results[$k])"; if ($results[$k] -match '=False') { $pass = $false } }
-if ($results.Count -lt 2) { $pass = $false }
+if ($results.Count -lt $Copies) { $pass = $false }
 "S-boot " + $(if ($pass) { 'PASS' } else { 'FAIL' })

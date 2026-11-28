@@ -73,8 +73,10 @@ void Start(const char* path, Level minLevel) {
     if (!g_cells) return;
     for (uint32_t i = 0; i < kCells; ++i) g_cells[i].seq.store(i, std::memory_order_relaxed);
     InitializeCriticalSection(&g_flushLock);
-    g_file = CreateFileA(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                         OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    // A new file per process: the name carries the pid, and a reused pid's old log (seen 2026-11-28: a v1 log of an
+    // earlier pid 25688 with this run's lines appended) would otherwise mix two runs. The old process is gone.
+    g_file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                         CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);   // one writer (the log thread / Flush)
     g_wake = CreateEventA(nullptr, FALSE, FALSE, nullptr);
     InterlockedExchange(&g_running, 1);
     _beginthreadex(nullptr, 0, WriterThread, nullptr, 0, nullptr);

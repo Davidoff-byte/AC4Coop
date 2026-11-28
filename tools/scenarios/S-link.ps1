@@ -2,7 +2,8 @@
 # hooks, in world, tick rate, alive and no crash), then judges its logs. PASS iff all of B1-B5 and:
 #   L1 exactly one copy logs "[Net] host:" and the other "[Net] join:"
 #   L2 the host logs "[Net] peer 1 joined", the joiner "[Net] peer 0 joined"
-#   L3 0 "[Net] link down" lines on either copy (v1 baseline: ~2300 flaps per 10 min, W-P3-1)
+#   L3 0 recovered link drops on either copy: a "[Net] link down" followed later by "[Net] link up" for that peer
+#      (v1 baseline: ~2300 flaps per 10 min, W-P3-1). The drop when the other copy closes at the end never recovers.
 #   L4 the joiner's "[Stats] net peer=0 ... offset=<us> ... sync=1" lines: |offset| p95 <= 2000 us. On one PC both copies
 #      read the same QPC, so the true host-guest offset is 0 and |offset| is the clock error.
 #   L5 reliable beats: each copy's final "[Stats] presence" has beatGaps=0 and beatsIn >= the other copy's beatsOut - 6
@@ -27,13 +28,22 @@ $ids = @($m.Matches[0].Groups[1].Value, $m.Matches[0].Groups[2].Value)
 $bootPass = [bool]($boot | Select-String '^S-boot PASS')
 $log = @{}; foreach ($id in $ids) { $p = Join-Path $GameDir "phase1_log_$id.txt"; $log[$id] = if (Test-Path $p) { @(Get-Content $p) } else { @() } }
 function Has($id, $pat) { [bool]($log[$id] | Select-String -Pattern $pat) }
+# Link drops that came back up (a false drop); the peer closing at the end is a drop that never does.
+function Recovered($lines) {
+  $pending = @{}; $n = 0
+  foreach ($m in ($lines | Select-String '\[Net\] link (down|up) peer (\d+)')) {
+    $peer = $m.Matches[0].Groups[2].Value
+    if ($m.Matches[0].Groups[1].Value -eq 'down') { $pending[$peer] = $true } elseif ($pending[$peer]) { $n++; $pending[$peer] = $false }
+  }
+  $n
+}
 $hostId = @($ids | Where-Object { Has $_ '\[Net\] host:' }); $joinId = @($ids | Where-Object { Has $_ '\[Net\] join:' })
 $l1 = $hostId.Count -eq 1 -and $joinId.Count -eq 1
 $r = [ordered]@{ L1 = $l1 }
 if ($l1) {
   $h = $hostId[0]; $j = $joinId[0]
   $r.L2 = (Has $h '\[Net\] peer 1 joined') -and (Has $j '\[Net\] peer 0 joined')
-  $downs = @($ids | ForEach-Object { @($log[$_] | Select-String '\[Net\] link down').Count })
+  $downs = @($ids | ForEach-Object { Recovered $log[$_] })
   $r.L3 = ($downs | Measure-Object -Sum).Sum -eq 0
   $off = @($log[$j] | Select-String '\[Stats\] net peer=0 .* offset=(-?\d+) sync=1' | ForEach-Object { [math]::Abs([double]$_.Matches[0].Groups[1].Value) } | Sort-Object)
   $p95 = if ($off.Count) { $off[[math]::Min($off.Count - 1, [int][math]::Floor($off.Count * 0.95))] } else { [double]::PositiveInfinity }
