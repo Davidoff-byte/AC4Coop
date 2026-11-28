@@ -47,7 +47,8 @@ WSAEVENT g_sockEvent = WSA_INVALID_EVENT;
 HANDLE   g_wake = nullptr;
 HANDLE   g_thread = nullptr;
 std::atomic<int> g_stop{0};
-Session  g_session;
+// Heap, not a static: its non-zero member initializers would put ~170 KB of image into the ASI's .data.
+Session* g_session = nullptr;
 HANDLE   g_slotMutex = nullptr;
 
 // The instance slot on this PC (v1 net.cpp:160-205 DetectInstanceSlot): the creator of the named mutex is slot 1, a
@@ -104,16 +105,16 @@ struct Sink : SessionSink {
     }
     void OnPeer(uint8_t peer, bool joined, uint32_t session) override {
         if (joined) g_liveMask.fetch_or(1u << peer); else g_liveMask.fetch_and(~(1u << peer));
-        LOGI("[Net] peer %u %s (session %08X, self %u)\n", peer, joined ? "joined" : "left", session, g_session.SelfId());
-        g_self.store(g_session.SelfId());
+        LOGI("[Net] peer %u %s (session %08X, self %u)\n", peer, joined ? "joined" : "left", session, g_session->SelfId());
+        g_self.store(g_session->SelfId());
     }
 };
 Sink g_sink;
 
 void Publish() {
-    g_self.store(g_session.SelfId());
-    g_synced.store(g_session.HostClockSynced() ? 1 : 0);
-    g_offsetUs.store(g_session.HostOffsetUs());
+    g_self.store(g_session->SelfId());
+    g_synced.store(g_session->HostClockSynced() ? 1 : 0);
+    g_offsetUs.store(g_session->HostOffsetUs());
 }
 
 void LogStats(uint64_t now, uint64_t& last) {
@@ -121,7 +122,7 @@ void LogStats(uint64_t now, uint64_t& last) {
     last = now;
     for (uint8_t id = 0; id < kMaxPeers; ++id) {
         PeerStats st;
-        if (!g_session.Stats(id, st)) continue;
+        if (!g_session->Stats(id, st)) continue;
         LOGI("[Stats] net peer=%u live=%d rx=%llu tx=%llu lost=%llu late=%llu stale=%llu downs=%llu rtt=%u offset=%lld sync=%d "
              "evPending=%u evResent=%llu outDrop=%u inDrop=%u sendErr=%llu\n",
              id, st.live ? 1 : 0, (unsigned long long)st.rxDatagrams, (unsigned long long)st.txDatagrams,
@@ -144,19 +145,19 @@ unsigned __stdcall NetThread(void*) {
             if (n == SOCKET_ERROR) break;   // WSAEWOULDBLOCK: drained (WSAECONNRESET is off, see Start)
             if (n < (int)kHeaderBytes) continue;
             Addr a; a.ip = ntohl(from.sin_addr.S_un.S_addr); a.port = ntohs(from.sin_port);
-            g_session.OnDatagram(clock::NowUs(), a, buf, (size_t)n);
+            g_session->OnDatagram(clock::NowUs(), a, buf, (size_t)n);
         }
         const uint64_t now = clock::NowUs();
         while (OutEvent* e = g_outEvents.Front()) {
-            if (!g_session.PostEvent(e->peer, e->ev)) { /* a full window: keep it queued */ break; }
+            if (!g_session->PostEvent(e->peer, e->ev)) { /* a full window: keep it queued */ break; }
             g_outEvents.Pop();
         }
-        while (OutState* s = g_outState.Front()) { g_session.SendState(now, s->body, s->n); g_outState.Pop(); }
-        g_session.Poll(now);
+        while (OutState* s = g_outState.Front()) { g_session->SendState(now, s->body, s->n); g_outState.Pop(); }
+        g_session->Poll(now);
         Publish();
         LogStats(now, lastStats);
     }
-    g_session.Stop(clock::NowUs());
+    g_session->Stop(clock::NowUs());
     return 0;
 }
 
@@ -198,6 +199,7 @@ bool Start() {
     WSAEventSelect(g_sock, g_sockEvent, FD_READ);   // also makes the socket non-blocking
     g_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 
+    g_session = new Session();
     SessionConfig sc;
     sc.host = host;
     sc.hostAddr.ip = peerIp; sc.hostAddr.port = (uint16_t)c.peerPort;
@@ -205,7 +207,7 @@ bool Start() {
     LARGE_INTEGER q; QueryPerformanceCounter(&q);
     sc.nonce = (uint32_t)q.QuadPart ^ (GetCurrentProcessId() << 16) ^ GetTickCount();
     if (!sc.nonce) sc.nonce = 1;
-    g_session.Start(sc, &g_sink, clock::NowUs());
+    g_session->Start(sc, &g_sink, clock::NowUs());
     g_isHost.store(host ? 1 : 0);
     Publish();
     char ipb[20];
