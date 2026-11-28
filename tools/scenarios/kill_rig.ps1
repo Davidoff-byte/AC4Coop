@@ -1,5 +1,5 @@
 # S-kills choreography (beside S-link, Coop.Guards=1): both players off the helm and onto the Dry Tortuga fort dock 4 m
-# apart (as foot_rig.ps1), then 4 host kills and 3 guest kills on pirates (role 17) within 55 m, via pilot lifehit
+# apart (as foot_rig.ps1), then 4 host kills and 3 guest kills on fighters (the guard lane's roles) within 55 m, via pilot lifehit
 # (DevTools: SetLife(life - 9999) as combat calls it). Prints every target and result line for the scenario.
 param([Parameter(Mandatory)][string]$Repo, [int]$HostKills = 4, [int]$GuestKills = 3)
 $pilot = Join-Path $Repo 'tools\pilot.py'
@@ -25,10 +25,12 @@ foreach ($id in @($hostId, $guestId)) { P $id tap B --sec 1.5 | Out-Null }; Star
 P $hostId teleport -4035.4 4087.2 3.0 | Select-Object -Last 1
 P $guestId teleport -4031.4 4087.2 3.0 --yaw 180 | Select-Object -Last 1
 Start-Sleep 25   # the guards around the dock get scanned, announced and bound
-function Pirates($id) {   # fighters (kind 2, role 17 pirate) within the 60 m sync radius, nearest first
+function Pirates($id) {   # fighters (v1 IsFighterRole) within 55 m, nearest first
   $rows = @(P $id scan --r 55)
-  [Console]::Out.WriteLine("scan $id : $($rows[0]) (pirates: $(@($rows | Select-String 'role=17').Count))")
-  @($rows | Select-String 'ent=([0-9A-F]{8}) kind=2 role=17' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+  $fighter = 'ent=([0-9A-F]{8}) kind=[23] role=(1|3|5|6|15|16|17|23|25|28)\('   # v1 IsFighterRole, the guard lane's filter
+  [Console]::Out.WriteLine("scan $id : $($rows[0]) (fighters: $(@($rows | Select-String $fighter).Count))")
+  foreach ($row in ($rows | Select-Object -Skip 1 -First 6)) { [Console]::Out.WriteLine("  $row") }
+  @($rows | Select-String $fighter | ForEach-Object { $_.Matches[0].Groups[1].Value })
 }
 $hostTargets = Pirates $hostId | Select-Object -First $HostKills
 "host targets: $($hostTargets -join ' ')"
