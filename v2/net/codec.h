@@ -11,6 +11,8 @@ constexpr size_t   kHeaderBytes = 16;
 constexpr size_t   kMaxDatagram = 1200;          // under every common path MTU: no IP fragmentation
 constexpr uint8_t  kNoPeer      = 0xFF;          // sender id before WELCOME assigned one
 constexpr size_t   kMaxPayload  = 64;            // per state record / per event
+constexpr int      kMaxPeers    = 8;             // N-ready: peer ids 0 (host) .. 7
+constexpr uint8_t  kAllPeers    = 0xFE;          // PostEvent target: every joined peer
 
 enum class Type : uint8_t { Hello = 1, Welcome = 2, Bye = 3, Clock = 4, State = 5, Events = 6 };
 

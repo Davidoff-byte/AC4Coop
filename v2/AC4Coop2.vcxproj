@@ -70,6 +70,13 @@
     <ClCompile Include="core\crash_ctx.cpp" />
     <ClCompile Include="boot\boot.cpp" />
     <ClCompile Include="modules.cpp" />
+    <ClCompile Include="net\codec.cpp" />
+    <ClCompile Include="net\reliable.cpp" />
+    <ClCompile Include="net\registry.cpp" />
+    <ClCompile Include="net\peerclock.cpp" />
+    <ClCompile Include="net\session.cpp" />
+    <ClCompile Include="net\net.cpp" />
+    <ClCompile Include="sync\presence.cpp" />
     <ClCompile Include="engine\world.cpp" />
     <ClCompile Include="engine\title.cpp" />
     <ClCompile Include="engine\Hook.cpp" />

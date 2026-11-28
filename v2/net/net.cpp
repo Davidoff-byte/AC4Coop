@@ -1,0 +1,273 @@
+#include <winsock2.h>   // before anything that pulls in windows.h (winsock.h would clash)
+#include <ws2tcpip.h>
+#include <mstcpip.h>
+#include <windows.h>
+#include <process.h>
+
+#ifndef SIO_UDP_CONNRESET
+#define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)   // mstcpip.h value; not declared for this SDK target
+#endif
+
+#include "net.h"
+#include "session.h"
+#include "../core/clock.h"
+#include "../core/config.h"
+#include "../core/log.h"
+#include "../core/spsc.h"
+
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+
+namespace v2::net {
+namespace {
+
+// ---- tick <-> net rings ---------------------------------------------------------------------------------------------
+struct OutState { uint16_t n; uint8_t body[kMaxDatagram - kHeaderBytes]; };
+struct OutEvent { uint8_t peer; Event ev; };
+Spsc<OutState, 64>   g_outState;     // tick -> net
+Spsc<OutEvent, 1024> g_outEvents;
+Spsc<InRecord, 4096> g_inRecords;    // net -> tick
+Spsc<InEvent, 1024>  g_inEvents;
+std::atomic<uint32_t> g_outDropped{0}, g_inDropped{0}, g_unhandled{0};
+
+RecordFn g_recordFn[256] = {};
+EventFn  g_eventFn[64] = {};
+
+// ---- published by the net thread -----------------------------------------------------------------------------------
+std::atomic<int>      g_isHost{0};
+std::atomic<int>      g_self{kNoPeer};
+std::atomic<uint32_t> g_liveMask{0};
+std::atomic<int>      g_synced{0};
+std::atomic<int64_t>  g_offsetUs{0};
+std::atomic<uint64_t> g_lastHostNow{0};
+
+SOCKET   g_sock = INVALID_SOCKET;
+WSAEVENT g_sockEvent = WSA_INVALID_EVENT;
+HANDLE   g_wake = nullptr;
+HANDLE   g_thread = nullptr;
+std::atomic<int> g_stop{0};
+Session  g_session;
+HANDLE   g_slotMutex = nullptr;
+
+// The instance slot on this PC (v1 net.cpp:160-205 DetectInstanceSlot): the creator of the named mutex is slot 1, a
+// later copy takes the first of _s2.._s4 it creates. The handles stay open for the process: they are the markers.
+int InstanceSlot() {
+    SetLastError(0);
+    g_slotMutex = CreateMutexW(nullptr, FALSE, L"AC4Coop2_InstanceSlot");
+    if (g_slotMutex && GetLastError() != ERROR_ALREADY_EXISTS) return 1;
+    for (int k = 2; k <= 4; ++k) {
+        wchar_t nm[48]; swprintf_s(nm, L"AC4Coop2_InstanceSlot_s%d", k);
+        SetLastError(0);
+        HANDLE h = CreateMutexW(nullptr, FALSE, nm);
+        if (!h) continue;
+        if (GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(h); continue; }
+        return k;
+    }
+    return 4;
+}
+
+bool ParseIp(const char* s, uint32_t& ip) {
+    IN_ADDR a{};
+    if (!s || !*s || inet_pton(AF_INET, s, &a) != 1) return false;
+    ip = ntohl(a.S_un.S_addr);
+    return true;
+}
+
+const char* IpText(uint32_t ip, char* buf, size_t cap) {
+    _snprintf_s(buf, cap, _TRUNCATE, "%u.%u.%u.%u", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
+    return buf;
+}
+
+// ---- the session's outputs, on the net thread ----------------------------------------------------------------------
+struct Sink : SessionSink {
+    uint64_t sent = 0, sendErr = 0, records = 0, events = 0;
+    void Send(const Addr& to, const uint8_t* p, size_t n) override {
+        sockaddr_in sa{}; sa.sin_family = AF_INET; sa.sin_port = htons(to.port); sa.sin_addr.S_un.S_addr = htonl(to.ip);
+        if (sendto(g_sock, (const char*)p, (int)n, 0, (const sockaddr*)&sa, sizeof(sa)) == SOCKET_ERROR) ++sendErr; else ++sent;
+    }
+    void OnRecord(uint8_t peer, uint64_t stampUs, const Record& r) override {
+        InRecord* s = g_inRecords.Reserve();
+        if (!s) { g_inDropped.fetch_add(1); return; }
+        s->peer = peer; s->stampUs = stampUs; s->rec = r; g_inRecords.Commit(); ++records;
+    }
+    void OnEvent(uint8_t peer, const Event& e) override {
+        // Reliable delivery ends here: a full ring would lose an event the sender considers delivered. 1024 deep, drained
+        // every tick; a drop is counted and logged.
+        InEvent* s = g_inEvents.Reserve();
+        if (!s) { g_inDropped.fetch_add(1); LOGE("[Net] event ring full: event type %u from peer %u lost\n", e.type, peer); return; }
+        s->peer = peer; s->ev = e; g_inEvents.Commit(); ++events;
+    }
+    void OnLink(uint8_t peer, bool up, uint32_t gapMs) override {
+        if (up) g_liveMask.fetch_or(1u << peer); else g_liveMask.fetch_and(~(1u << peer));
+        LOGI("[Net] link %s peer %u (%s %u ms)\n", up ? "up" : "down", peer, up ? "after" : "silent", gapMs);
+    }
+    void OnPeer(uint8_t peer, bool joined, uint32_t session) override {
+        if (joined) g_liveMask.fetch_or(1u << peer); else g_liveMask.fetch_and(~(1u << peer));
+        LOGI("[Net] peer %u %s (session %08X, self %u)\n", peer, joined ? "joined" : "left", session, g_session.SelfId());
+        g_self.store(g_session.SelfId());
+    }
+};
+Sink g_sink;
+
+void Publish() {
+    g_self.store(g_session.SelfId());
+    g_synced.store(g_session.HostClockSynced() ? 1 : 0);
+    g_offsetUs.store(g_session.HostOffsetUs());
+}
+
+void LogStats(uint64_t now, uint64_t& last) {
+    if (now - last < 5000000) return;
+    last = now;
+    for (uint8_t id = 0; id < kMaxPeers; ++id) {
+        PeerStats st;
+        if (!g_session.Stats(id, st)) continue;
+        LOGI("[Stats] net peer=%u live=%d rx=%llu tx=%llu lost=%llu late=%llu stale=%llu downs=%llu rtt=%u offset=%lld sync=%d "
+             "evPending=%u evResent=%llu outDrop=%u inDrop=%u sendErr=%llu\n",
+             id, st.live ? 1 : 0, (unsigned long long)st.rxDatagrams, (unsigned long long)st.txDatagrams,
+             (unsigned long long)st.lost, (unsigned long long)st.late, (unsigned long long)st.stale, (unsigned long long)st.linkDowns, st.rttUs,
+             (long long)st.offsetUs, st.clockSynced ? 1 : 0, st.pendingEvents, (unsigned long long)st.resentEvents,
+             g_outDropped.load(), g_inDropped.load(), (unsigned long long)g_sink.sendErr);
+    }
+}
+
+unsigned __stdcall NetThread(void*) {
+    HANDLE waits[2] = { g_sockEvent, g_wake };
+    uint8_t buf[2048];
+    uint64_t lastStats = clock::NowUs();
+    while (!g_stop.load()) {
+        WaitForMultipleObjects(2, waits, FALSE, 5);
+        WSAResetEvent(g_sockEvent);
+        for (;;) {
+            sockaddr_in from{}; int fl = sizeof(from);
+            const int n = recvfrom(g_sock, (char*)buf, sizeof(buf), 0, (sockaddr*)&from, &fl);
+            if (n == SOCKET_ERROR) break;   // WSAEWOULDBLOCK: drained (WSAECONNRESET is off, see Start)
+            if (n < (int)kHeaderBytes) continue;
+            Addr a; a.ip = ntohl(from.sin_addr.S_un.S_addr); a.port = ntohs(from.sin_port);
+            g_session.OnDatagram(clock::NowUs(), a, buf, (size_t)n);
+        }
+        const uint64_t now = clock::NowUs();
+        while (OutEvent* e = g_outEvents.Front()) {
+            if (!g_session.PostEvent(e->peer, e->ev)) { /* a full window: keep it queued */ break; }
+            g_outEvents.Pop();
+        }
+        while (OutState* s = g_outState.Front()) { g_session.SendState(now, s->body, s->n); g_outState.Pop(); }
+        g_session.Poll(now);
+        Publish();
+        LogStats(now, lastStats);
+    }
+    g_session.Stop(clock::NowUs());
+    return 0;
+}
+
+}  // namespace
+
+bool Start() {
+    const Config& c = Cfg();
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { LOGE("[Net] WSAStartup failed\n"); return false; }
+    const int slot = InstanceSlot();
+    bool host;
+    if (_stricmp(c.netMode, "host") == 0) host = true;
+    else if (_stricmp(c.netMode, "join") == 0) host = false;
+    else host = slot == 1;   // manual: the same-PC rig
+    uint32_t peerIp = 0;
+    if (!host && !ParseIp(c.peerIp, peerIp)) { LOGE("[Net] PeerIP '%s' is not a dotted IPv4 address - co-op off\n", c.peerIp); return false; }
+
+    g_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (g_sock == INVALID_SOCKET) { LOGE("[Net] socket() failed %d\n", WSAGetLastError()); return false; }
+    // No SO_REUSEADDR: two binds of one port must fail loudly (v1 shared it and the second copy heard nothing,
+    // DECISIONS.md:194-196). ICMP port-unreachable must not surface as WSAECONNRESET on the next recvfrom.
+    BOOL off = FALSE; DWORD ret = 0;
+    WSAIoctl(g_sock, SIO_UDP_CONNRESET, &off, sizeof(off), nullptr, 0, &ret, nullptr, nullptr);
+    sockaddr_in sa{}; sa.sin_family = AF_INET;
+    uint32_t bindIp = 0;
+    if (c.bindIp[0] && _stricmp(c.bindIp, "any") != 0 && _stricmp(c.bindIp, "auto") != 0 && !ParseIp(c.bindIp, bindIp))
+        LOGW("[Net] BindIP '%s' is not an IPv4 address - all adapters\n", c.bindIp);
+    sa.sin_addr.S_un.S_addr = htonl(bindIp);
+    sa.sin_port = htons(host ? (u_short)c.localPort : 0);
+    if (bind(g_sock, (sockaddr*)&sa, sizeof(sa)) == SOCKET_ERROR) {
+        LOGE("[Net] bind port %d failed %d (another copy hosts on it? set Mode=join) - co-op off\n",
+             host ? c.localPort : 0, WSAGetLastError());
+        closesocket(g_sock); g_sock = INVALID_SOCKET;
+        return false;
+    }
+    sockaddr_in got{}; int gl = sizeof(got);
+    getsockname(g_sock, (sockaddr*)&got, &gl);
+    g_sockEvent = WSACreateEvent();
+    WSAEventSelect(g_sock, g_sockEvent, FD_READ);   // also makes the socket non-blocking
+    g_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+
+    SessionConfig sc;
+    sc.host = host;
+    sc.hostAddr.ip = peerIp; sc.hostAddr.port = (uint16_t)c.peerPort;
+    sc.players = (uint8_t)(c.players < 2 ? 2 : c.players > kMaxPeers ? kMaxPeers : c.players);
+    LARGE_INTEGER q; QueryPerformanceCounter(&q);
+    sc.nonce = (uint32_t)q.QuadPart ^ (GetCurrentProcessId() << 16) ^ GetTickCount();
+    if (!sc.nonce) sc.nonce = 1;
+    g_session.Start(sc, &g_sink, clock::NowUs());
+    g_isHost.store(host ? 1 : 0);
+    Publish();
+    char ipb[20];
+    if (host) LOGI("[Net] host: mode=%s slot=%d bound port %u, up to %u players (protocol v2 proto %u)\n", c.netMode, slot,
+                   ntohs(got.sin_port), sc.players, kProto);
+    else LOGI("[Net] join: mode=%s slot=%d bound port %u -> host %s:%u (protocol v2 proto %u)\n", c.netMode, slot,
+              ntohs(got.sin_port), IpText(peerIp, ipb, sizeof(ipb)), sc.hostAddr.port, kProto);
+    g_thread = (HANDLE)_beginthreadex(nullptr, 0, NetThread, nullptr, 0, nullptr);
+    return g_thread != nullptr;
+}
+
+void Stop() {
+    if (!g_thread) return;
+    g_stop.store(1); SetEvent(g_wake);
+    WaitForSingleObject(g_thread, 500);
+}
+
+bool     IsHost() { return g_isHost.load() != 0; }
+uint8_t  SelfId() { return (uint8_t)g_self.load(); }
+bool     PeerLive(uint8_t peer) { return peer < 32 && (g_liveMask.load() >> peer & 1u); }
+int      LivePeers() { uint32_t m = g_liveMask.load(); int n = 0; while (m) { n += m & 1; m >>= 1; } return n; }
+bool     HostClockSynced() { return g_synced.load() != 0; }
+
+uint64_t HostNowUs() {
+    const uint64_t t = clock::NowUs() + (uint64_t)g_offsetUs.load();
+    // v1 PeerClock clamp (peer_clock.cpp:139-150): host time never runs backwards, even across an offset step.
+    uint64_t last = g_lastHostNow.load();
+    while (t > last && !g_lastHostNow.compare_exchange_weak(last, t)) {}
+    return t > last ? t : last;
+}
+
+bool PostEvent(uint8_t peer, const Event& e) {
+    OutEvent* s = g_outEvents.Reserve();
+    if (!s) { g_outDropped.fetch_add(1); return false; }
+    s->peer = peer; s->ev = e; g_outEvents.Commit();
+    SetEvent(g_wake);
+    return true;
+}
+
+bool SendState(const uint8_t* body, size_t n) {
+    if (n > sizeof(OutState::body)) return false;
+    OutState* s = g_outState.Reserve();
+    if (!s) { g_outDropped.fetch_add(1); return false; }
+    s->n = (uint16_t)n; memcpy(s->body, body, n); g_outState.Commit();
+    SetEvent(g_wake);
+    return true;
+}
+
+void OnRecordKind(uint8_t kind, RecordFn fn) { g_recordFn[kind] = fn; }
+void OnEventType(uint16_t type, EventFn fn) { if (type < 64) g_eventFn[type] = fn; }
+
+void TickDrain() {
+    while (InEvent* e = g_inEvents.Front()) {
+        const EventFn fn = e->ev.type < 64 ? g_eventFn[e->ev.type] : nullptr;
+        if (fn) fn(*e); else g_unhandled.fetch_add(1);
+        g_inEvents.Pop();
+    }
+    while (InRecord* r = g_inRecords.Front()) {
+        const RecordFn fn = g_recordFn[r->rec.kind];
+        if (fn) fn(*r); else g_unhandled.fetch_add(1);
+        g_inRecords.Pop();
+    }
+}
+
+}  // namespace v2::net

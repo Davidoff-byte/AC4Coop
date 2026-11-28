@@ -2,6 +2,8 @@
 #include "core/config.h"
 #include "core/log.h"
 #include "core/tick.h"
+#include "net/net.h"
+#include "sync/presence.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
 #include <windows.h>
@@ -18,7 +20,8 @@ unsigned __stdcall PilotPoll(void*) { for (;;) { Pilot::Poll(); Sleep(50); } }
 }  // namespace
 
 void Init() {
-    // Phase 0: no gameplay modules yet. Tick order bands: 100 net in, 200 sync apply, 300 capture, 900 dev.
+    // Tick order bands: 100 net in, 200 sync apply, 300 capture, 900 dev.
+    if (net::Start()) presence::Init();   // phase 1: net v2 + the presence/beat oracle
 #ifdef AC4COOP_DEVTOOLS
     if (Cfg().pilot) {
         Pilot::Init();
