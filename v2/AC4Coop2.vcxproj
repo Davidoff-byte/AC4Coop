@@ -80,6 +80,7 @@
     <ClCompile Include="sync\avatar.cpp" />
     <ClCompile Include="engine\avatar.cpp" />
     <ClCompile Include="engine\puppet.cpp" />
+    <ClCompile Include="engine\puppet_drive.cpp" />
     <ClCompile Include="engine\world.cpp" />
     <ClCompile Include="engine\title.cpp" />
     <ClCompile Include="engine\Hook.cpp" />

@@ -1,52 +1,179 @@
-// sync/avatar (docs/v2/design/phase2-foot.md, order step 2): every tick, capture the local avatar (engine/avatar) and
-// send it as two STATE records (kAvatarPose, kAvatarAnim) with NetId owner << 24 | 1; on receipt, keep the newest per
-// peer and report it. No puppet yet: this step proves the capture and the stream (rates, alias changes, contexts).
+// sync/avatar (docs/v2/ARCHITECTURE.md s2: local capture, remote puppet; docs/v2/design/phase2-foot.md).
+//  - Local: every tick, capture (engine/avatar) and send kAvatarPose + kAvatarAnim with NetId owner << 24 | 1.
+//  - Remote: per peer, an interpolation buffer of poses and a ring of anims stamped in host time. The tick samples
+//    both at render time T = host now - PuppetDelayMs and publishes a plan (seqlock); the puppet's own Human update
+//    applies it (engine/puppet Drive: the one writer of that body, R8). The tick spawns the body when the peer's
+//    stream is live and in our world, and removes it when the peer is gone or elsewhere (v1 despawn rules).
 #include "avatar.h"
 #include "avatar_wire.h"
 #include "kinds.h"
 #include "../core/config.h"
+#include "../core/interp.h"
 #include "../core/log.h"
 #include "../core/tick.h"
+#include "../engine/puppet.h"
 #include "../net/net.h"
+
+#include <atomic>
+#include <cstring>
 
 namespace v2::avatar {
 namespace {
 
-struct PeerView {
-    bool                  have = false;
-    engine::avatar::Pose  pose{};
-    engine::avatar::Anim  anim{};
-    uint64_t              stampUs = 0;
-    uint32_t              poses = 0, anims = 0, aliasChanges = 0, lastAlias = 0;
+constexpr int64_t  kExtrapUs = 100000;      // v1 InterpMaxExtrapMs 100 (phase1.cpp:19624-19626)
+constexpr uint64_t kStaleUs = 3000000;      // v1: peer absent > 180 frames (~3 s) -> despawn (18992-18996)
+constexpr uint64_t kSpawnRetryUs = 2000000; // v1: 120 frames between spawn tries (19010)
+constexpr uint64_t kStableUs = 1000000;     // v1: stable > 60 frames before the first spawn
+
+struct AnimSnap { int64_t stampUs; engine::avatar::Anim anim; };
+
+struct Plan {                                // tick -> the puppet's own update (seqlock)
+    std::atomic<uint32_t> seq{0};
+    HookMath::Transform   m;
+    engine::avatar::Anim  anim;
+    uint8_t               valid = 0;
 };
-PeerView g_peer[net::kMaxPeers];
+
+struct Remote {
+    // tick thread
+    bool                 have = false;
+    uint64_t             worldId = 0, firstRxUs = 0, lastRxUs = 0, retryAtUs = 0;
+    interp::Buffer       poses;
+    AnimSnap             anims[16] = {};
+    int                  animHead = 0, animN = 0;
+    void*                ent = nullptr;
+    uint32_t             poseN = 0, animRx = 0, aliasChanges = 0, lastAlias = 0, spawns = 0, spawnFails = 0, despawns = 0;
+    uint32_t             how[6] = {};
+    engine::puppet::Fail lastFail = engine::puppet::Fail::None;
+    // shared
+    std::atomic<void*>   human{nullptr};
+    Plan                 plan;
+    // the puppet's own update
+    engine::puppet::DriveState drive;
+};
+Remote   g_remote[net::kMaxPeers];
 uint32_t g_tx = 0, g_txFail = 0, g_noCapture = 0, g_decodeFail = 0;
-uint64_t g_lastStatsUs = 0;
+uint64_t g_lastStatsUs = 0, g_localWorld = 0;
 
 void OnPose(const net::InRecord& r) {
     if (r.peer >= net::kMaxPeers) return;
     engine::avatar::Pose p;
     if (!avatarwire::DecodePose(r.rec, p)) { ++g_decodeFail; return; }
-    PeerView& v = g_peer[r.peer];
-    if (!v.have)
+    Remote& v = g_remote[r.peer];
+    const uint64_t now = net::HostNowUs();
+    if (!v.have) {
         LOGI("[Avatar] first pose from peer %u: (%.1f, %.1f, %.1f) ctx %d world %016llX\n", r.peer, p.pos[0], p.pos[1],
              p.pos[2], p.contextId, (unsigned long long)p.worldId);
-    v.have = true; v.pose = p; v.stampUs = r.stampUs; ++v.poses;
+        v.firstRxUs = now;
+    }
+    if (v.worldId != p.worldId) { v.poses.Clear(); v.firstRxUs = now; }   // the peer changed world: a new track
+    v.have = true; v.worldId = p.worldId; v.lastRxUs = now; ++v.poseN;
+    interp::Pose ip;
+    memcpy(ip.pos, p.pos, sizeof(ip.pos)); memcpy(ip.quat, p.quat, sizeof(ip.quat));
+    v.poses.Push((int64_t)r.stampUs, ip);
 }
 
 void OnAnim(const net::InRecord& r) {
     if (r.peer >= net::kMaxPeers) return;
     engine::avatar::Anim a;
     if (!avatarwire::DecodeAnim(r.rec, a)) { ++g_decodeFail; return; }
-    PeerView& v = g_peer[r.peer];
+    Remote& v = g_remote[r.peer];
     if (a.alias != v.lastAlias) ++v.aliasChanges;
-    v.lastAlias = a.alias; v.anim = a; ++v.anims;
+    v.lastAlias = a.alias; ++v.animRx;
+    v.animHead = (v.animHead + 1) % 16;
+    v.anims[v.animHead] = { (int64_t)r.stampUs, a };
+    if (v.animN < 16) ++v.animN;
+}
+
+// The newest anim stamped at or before T (the one the delayed pose shows); the oldest when T is before all of them.
+const engine::avatar::Anim* AnimAt(const Remote& v, int64_t T) {
+    if (!v.animN) return nullptr;
+    const AnimSnap* oldest = nullptr;
+    for (int k = 0; k < v.animN; ++k) {
+        const AnimSnap& s = v.anims[(v.animHead - k + 16) % 16];
+        if (s.stampUs <= T) return &s.anim;
+        oldest = &s;
+    }
+    return &oldest->anim;
+}
+
+void Publish(Remote& v, const HookMath::Transform& m, const engine::avatar::Anim& a) {
+    const uint32_t s = v.plan.seq.load(std::memory_order_relaxed);
+    v.plan.seq.store(s + 1, std::memory_order_release);       // odd: being written
+    std::atomic_thread_fence(std::memory_order_release);
+    v.plan.m = m; v.plan.anim = a; v.plan.valid = 1;
+    v.plan.seq.store(s + 2, std::memory_order_release);
+}
+
+void Despawn(Remote& v, uint8_t id, const char* why) {
+    if (!v.ent) return;
+    v.human.store(nullptr, std::memory_order_release);       // the own update stops touching it first
+    engine::puppet::Remove(v.ent);                           // deferred by the engine to the next frame
+    LOGI("[Avatar] puppet of peer %u removed (%s)\n", id, why);
+    v.ent = nullptr; ++v.despawns;   // v.drive is reset at the next spawn (an own update may still be inside Drive now)
+}
+
+void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
+    if (!v.have) return;
+    const bool live = net::PeerLive(id) && hostNow - v.lastRxUs < kStaleUs;
+    if (!live || (g_localWorld && v.worldId != g_localWorld)) {
+        Despawn(v, id, !live ? "peer silent" : "other world");
+        if (!live) { v.have = false; v.poses.Clear(); v.animN = 0; }
+        return;
+    }
+    const int64_t T = (int64_t)hostNow - (int64_t)Cfg().puppetDelayMs * 1000;
+    interp::Pose p;
+    const interp::How how = v.poses.Sample(T, kExtrapUs, p);
+    if (how == interp::How::Empty) return;
+    ++v.how[(int)how];
+    const engine::avatar::Anim* a = AnimAt(v, T);
+    if (!v.ent) {
+        if (!g_localWorld || hostNow - v.firstRxUs < kStableUs || hostNow < v.retryAtUs) return;
+        engine::puppet::Fail why;
+        void* ent = engine::puppet::Build(why);
+        if (!ent) {
+            ++v.spawnFails; v.lastFail = why; v.retryAtUs = hostNow + kSpawnRetryUs;
+            LOGW("[Avatar] puppet of peer %u: %s\n", id, engine::puppet::FailName(why));
+            return;
+        }
+        engine::puppet::AddToWorld(ent, p.pos);
+        v.ent = ent; ++v.spawns;
+        v.drive = engine::puppet::DriveState{};
+        v.human.store(engine::puppet::HumanOf(ent), std::memory_order_release);
+        LOGI("[Avatar] puppet of peer %u spawned: entity %p human %p at (%.1f, %.1f, %.1f)\n", id, ent, v.human.load(),
+             p.pos[0], p.pos[1], p.pos[2]);
+    }
+    HookMath::Quaternion q; q.x = p.quat[0]; q.y = p.quat[1]; q.z = p.quat[2]; q.w = p.quat[3];
+    HookMath::Transform m;
+    HookMath::ToMatrix(&q, &m);
+    m.M41 = p.pos[0]; m.M42 = p.pos[1]; m.M43 = p.pos[2]; m.M44 = 1.0f;
+    static const engine::avatar::Anim kNone{};
+    Publish(v, m, a ? *a : kNone);
+}
+
+// The puppet's own Human update: apply the newest plan (seqlock read; a torn read is skipped this frame).
+void OwnUpdate(void* human) {
+    for (uint8_t id = 0; id < net::kMaxPeers; ++id) {
+        Remote& v = g_remote[id];
+        if (!human || v.human.load(std::memory_order_acquire) != human) continue;
+        const uint32_t s1 = v.plan.seq.load(std::memory_order_acquire);
+        if (s1 & 1) return;
+        HookMath::Transform m = v.plan.m;
+        engine::avatar::Anim a = v.plan.anim;
+        const uint8_t valid = v.plan.valid;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (v.plan.seq.load(std::memory_order_relaxed) != s1 || !valid) return;
+        engine::puppet::Drive(v.ent, human, m, a, v.drive);
+        return;
+    }
 }
 
 void Tick(void*, uint64_t nowUs) {
+    engine::avatar::Pose p; engine::avatar::Anim a;
+    const bool captured = engine::avatar::CaptureLocal(p, a);
+    g_localWorld = captured ? p.worldId : 0;
     if (net::LivePeers() > 0) {
-        engine::avatar::Pose p; engine::avatar::Anim a;
-        if (engine::avatar::CaptureLocal(p, a)) {
+        if (captured) {
             uint8_t body[net::kMaxDatagram - net::kHeaderBytes];
             net::Writer w(body, sizeof(body));
             const size_t off = net::BeginState(w, net::HostNowUs());
@@ -61,18 +188,23 @@ void Tick(void*, uint64_t nowUs) {
             ++g_noCapture;
         }
     }
+    const uint64_t hostNow = net::HostNowUs();
+    if (Cfg().avatar >= 2) for (uint8_t id = 0; id < net::kMaxPeers; ++id) TickRemote(id, g_remote[id], hostNow);
     if (nowUs - g_lastStatsUs < 5000000) return;
     g_lastStatsUs = nowUs;
     bool any = false;
     for (uint8_t id = 0; id < net::kMaxPeers; ++id) {
-        PeerView& v = g_peer[id];
-        if (!v.have) continue;
+        Remote& v = g_remote[id];
+        if (!v.have && !v.ent) continue;
         any = true;
-        LOGI("[Stats] avatar peer=%u poses=%u anims=%u aliasChanges=%u alias=%08X ctx=%d pos=(%.1f,%.1f,%.1f) blends=%u "
-             "ts=%.2f ageUs=%lld tx=%u txFail=%u noCapture=%u decodeFail=%u\n", id, v.poses, v.anims, v.aliasChanges,
-             v.lastAlias, v.pose.contextId, v.pose.pos[0], v.pose.pos[1], v.pose.pos[2], v.anim.blendCount,
-             v.anim.timeScale, (long long)(net::HostNowUs() - v.stampUs), g_tx, g_txFail, g_noCapture, g_decodeFail);
-        v.poses = v.anims = v.aliasChanges = 0;
+        LOGI("[Stats] avatar peer=%u poses=%u anims=%u aliasChanges=%u alias=%08X world=%d puppet=%p spawns=%u spawnFails=%u "
+             "despawns=%u applies=%u aliasSet=%u blendFixes=%u keyRejects=%u how hold/lin/spl/step/ext=%u/%u/%u/%u/%u "
+             "tx=%u txFail=%u noCapture=%u decodeFail=%u\n", id, v.poseN, v.animRx, v.aliasChanges, v.lastAlias,
+             g_localWorld && v.worldId == g_localWorld ? 1 : 0, v.ent, v.spawns, v.spawnFails, v.despawns,
+             v.drive.applies, v.drive.aliasSet, v.drive.blendFixes, v.drive.keyRejects, v.how[1], v.how[2], v.how[3],
+             v.how[4], v.how[5], g_tx, g_txFail, g_noCapture, g_decodeFail);
+        v.poseN = v.animRx = v.aliasChanges = 0;
+        memset(v.how, 0, sizeof(v.how));
     }
     if (!any) LOGI("[Stats] avatar peers=0 tx=%u txFail=%u noCapture=%u decodeFail=%u\n", g_tx, g_txFail, g_noCapture, g_decodeFail);
     g_tx = g_txFail = g_noCapture = 0;
@@ -81,10 +213,16 @@ void Tick(void*, uint64_t nowUs) {
 }  // namespace
 
 void Init() {
-    if (!Cfg().avatar) { LOGI("[Avatar] off ([Coop] Avatar=0)\n"); return; }
+    const int mode = Cfg().avatar;
+    if (!mode) { LOGI("[Avatar] off ([Coop] Avatar=0)\n"); return; }
     net::OnRecordKind(wire::kAvatarPose, &OnPose);
     net::OnRecordKind(wire::kAvatarAnim, &OnAnim);
     tick::Register("avatar", 300, &Tick);
+    if (mode >= 2) {
+        if (!engine::puppet::InstallPadGuard()) { LOGE("[Avatar] pad guard refused - no puppet (stream only)\n"); return; }
+        tick::RegisterOwnUpdate("avatar-puppet", &OwnUpdate);
+    }
+    LOGI("[Avatar] on: %s (PuppetDelayMs %d)\n", mode >= 2 ? "stream + puppet" : "stream only", Cfg().puppetDelayMs);
 }
 
 }  // namespace v2::avatar

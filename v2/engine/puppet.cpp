@@ -49,9 +49,12 @@ const char* FailName(Fail f) {
 }
 
 bool InstallPadGuard() {
+    static int s_done = -1;   // once: the spawn stress and sync/avatar both need it, and a second hook would be refused
+    if (s_done >= 0) return s_done == 1;
     static const uint8_t kPrologue[6] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 };   // push ebp; mov ebp,esp; sub esp,8
-    return hooks::FunctionHook("puppet", "GetUnusedPadID", 0x00744CF0, kPrologue, sizeof(kPrologue),
-                               (void*)&MyGetUnusedPadID, (void**)&g_origGetUnusedPad);
+    s_done = hooks::FunctionHook("puppet", "GetUnusedPadID", 0x00744CF0, kPrologue, sizeof(kPrologue),
+                                 (void*)&MyGetUnusedPadID, (void**)&g_origGetUnusedPad) ? 1 : 0;
+    return s_done == 1;
 }
 
 int DupDepth() {

@@ -46,7 +46,7 @@ Key g_keys[] = {
     S("Net",      "BindIP",           bindIp,           "",   "any"),
     S("Net",      "JoinCode",         joinCode,         "",   "lobby code (Mode=join)"),
     I("Coop",     "Players",          players,          2,    "owner 2026-11-28: two now, N-ready"),
-    I("Coop",     "Avatar",           avatar,           1,    "v1 PL puppet"),
+    I("Coop",     "Avatar",           avatar,           1,    "1 stream (live 2026-11-28), 2 + puppet (unverified)"),
     I("Coop",     "Guards",           guards,           1,    "v1 PL guard lane"),
     I("Coop",     "Combat",           combat,           1,    "v1 PL damage/kill lanes"),
     I("Coop",     "AiShips",          aiShips,          1,    "v1 PL ShipClassBind + ShipInterp"),

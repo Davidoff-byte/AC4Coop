@@ -7,6 +7,9 @@
 // Engine calls (decomp/units.json): LoadingManager::IsLoading 00A26F70, DuplicationManager::Begin 00A2D5A0 / End
 // 00A2F320, RowSelector::Duplicate 007A3BD0, EntityBuilder::BuildEntityWithSelector 005FAC00, World::AddEntity 0070E860,
 // World::RemoveEntity 0070E880, FightManager RemoveFighter 0161F420; hook PlayerPadManager::GetUnusedPadID 00744CF0.
+#include "avatar.h"
+#include "HookMath.h"
+
 #include <cstdint>
 
 namespace v2::engine::puppet {
@@ -18,8 +21,28 @@ bool  InstallPadGuard();                                      // init: hook GetU
 void* Build(Fail& why);                                       // a body from the player's cached builder + selector
 bool  AddToWorld(void* ent, const float pos[3]);              // pad-guard marker, World::AddEntity, place at pos
 void  Remove(void* ent);                                      // RemoveFighter when it is a fighter, World::RemoveEntity
+void* HumanOf(void* ent);                                     // AIEntityHelper::GetHuman 013905A0
 int   DupDepth();                                             // this thread's duplication depth (-1 none, -2 unreadable)
 int   LastGuardPad();                                         // the pad slot the guard last forced (-1 none)
 uint32_t GuardCalls();
+
+// The drive (v1 ApplyRemoteState at carry = 2, phase1.cpp:3368-3607, and PuppetActionBlock 3035-3232), all on the
+// puppet's own Human update (R8: one writer; v1 wrote the matrix from two threads). Engine calls:
+// Entity::SetGlobalMatrixInternal 00528200 (updatePhysics on: v1 PuppetUpdatePhysics=1, brain-s0:832-886 PASS),
+// Entity::GetBehaviorComponent 005220D0 + Component::SetEnabled 007130C0, Human::GetCharacterComponent 005FC130,
+// collision filter setter 00636480 (layer 0x28 Disabled), ActivateCharacterActionSet 00651840, SetTargetAction
+// 006625D0, SetCurrentActionRatio 00652640, SetBlendFactorPersistence 00652D60, SetBlendFactor 00652B10,
+// SetTimeScalePersistence 00652A40, SetTimeScale 006528B0, GetCurrentAction 00666C80, the controller 00666BB0.
+struct DriveState {
+    int      bhvState = -1;       // behaviour component: -1 unknown, 0 off (we own the body)
+    int      switchCd = 0;        // frames without action writes after the toggle (v1 g_switchCd = 4)
+    bool     casDone = false;     // the local player's CharacterActionSet given to the puppet once
+    bool     collisionDone = false;
+    uint32_t lastAlias = 0;       // the alias last targeted (v1 g_lastActionAlias)
+    int      blendFixWait = 0;    // frames left to apply the blend-in fix (v1 10)
+    avatar::Anim fix{};           // the blend-in descriptor to apply
+    uint32_t applies = 0, aliasSet = 0, blendFixes = 0, keyRejects = 0;
+};
+void Drive(void* ent, void* human, HookMath::Transform& m, const avatar::Anim& a, DriveState& st);
 
 }  // namespace v2::engine::puppet
