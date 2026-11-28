@@ -82,6 +82,7 @@
     <ClCompile Include="sync\combat.cpp" />
     <ClCompile Include="engine\stim.cpp" />
     <ClCompile Include="engine\fight.cpp" />
+    <ClCompile Include="engine\sense.cpp" />
     <ClCompile Include="engine\npc.cpp" />
     <ClCompile Include="engine\avatar.cpp" />
     <ClCompile Include="engine\puppet.cpp" />

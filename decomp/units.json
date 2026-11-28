@@ -1557,6 +1557,15 @@
    "size": 338,
    "status": "claimed"
   },
+  "0101CAA0": {
+   "addr": "0101CAA0",
+   "claimed_at": null,
+   "name": "SightCheckGate",
+   "owner": null,
+   "receipts": [],
+   "size": 295,
+   "status": "unknown"
+  },
   "0101CE90": {
    "addr": "0101CE90",
    "claimed_at": null,

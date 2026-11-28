@@ -27,6 +27,7 @@
 #include "../core/spsc.h"
 #include "../core/tick.h"
 #include "../engine/fight.h"
+#include "../engine/sense.h"
 #include "../engine/stim.h"
 #include "../engine/world.h"
 #include "../net/net.h"
@@ -251,12 +252,14 @@ void Tick(void*, uint64_t) {
     LOGI("[Stats] combat on=%d guestHits=%u engages=%u missed=%u engageMsLast=%u engageMsMax=%u fde=%u hits=%u "
          "attackers=%u playerFde=%u playerHits=%u | sight create/retarget/detect=%u/%u/%u puppetPicks=%u switches=%u "
          "detectKept=%u | alerts=%u receivers=%u direct=%u noPuppet=%u | fi rx=%u/%u/%u applied=%u/%u/%u failed=%u/%u/%u "
-         "unresolved=%u dropped=%u bhvTimeout=%u puppetFight=%d pfs=%u/%u\n", Cfg().combat, g_guestHits, g_engages, g_missed,
+         "unresolved=%u dropped=%u bhvTimeout=%u puppetFight=%d pfs=%u/%u | senseSkipped=%u lastBadOwner=%08X\n",
+         Cfg().combat, g_guestHits, g_engages, g_missed,
          g_engLastMs, g_engMaxMs, hc.fde, hc.hits, hc.attackers, pc.fde, pc.hits, g_calls[0].load(), g_calls[1].load(),
          g_calls[2].load(), g_picks.load(), g_switches.load(), g_kept.load(), g_alerts, g_receivers, g_direct, g_noPuppet,
          g_fiRx[kEnter], g_fiRx[kAttack], g_fiRx[kExit], g_fiApplied[kEnter].load(), g_fiApplied[kAttack].load(),
          g_fiApplied[kExit].load(), g_fiFailed[kEnter].load(), g_fiFailed[kAttack].load(), g_fiFailed[kExit].load(),
-         g_fiUnresolved, g_fiDropped, g_fiBhvTimeout.load(), g_pupFight.load(), g_pfsPosted.load(), g_pfsTries.load());
+         g_fiUnresolved, g_fiDropped, g_fiBhvTimeout.load(), g_pupFight.load(), g_pfsPosted.load(), g_pfsTries.load(),
+         engine::sense::Skipped(), engine::sense::LastBadOwner());
 }
 
 }  // namespace
@@ -286,6 +289,12 @@ bool DevInjectIntent(unsigned char op, void* body) {
 }
 
 void Init() {
+    // v1 SenseOwnerGuard (default on there since 2026-11-16): with a puppet or synced guards in the world the sight check
+    // met a null owner (v2 S-combat run 5 host crash at 0x0188F054). Pure-read gate, installed with either feature.
+    if (Cfg().guards || Cfg().avatar >= 2) {
+        if (engine::sense::InstallOwnerGuard()) LOGI("[Combat] sight-check owner guard installed (0x0101CAA0)\n");
+        else LOGE("[Combat] sight-check owner guard NOT installed (0x0101CAA0 differs)\n");
+    }
     if (!Cfg().guards) return;   // no guards on the guest, no guest hits
     if (!engine::fight::InstallHitWatch()) LOGE("[Combat] hit count not installed (0x0064A080 differs)\n");
     tick::Register("combat", 260, &Tick);
