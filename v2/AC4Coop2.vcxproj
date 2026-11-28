@@ -77,6 +77,8 @@
     <ClCompile Include="net\session.cpp" />
     <ClCompile Include="net\net.cpp" />
     <ClCompile Include="sync\presence.cpp" />
+    <ClCompile Include="sync\avatar.cpp" />
+    <ClCompile Include="engine\avatar.cpp" />
     <ClCompile Include="engine\world.cpp" />
     <ClCompile Include="engine\title.cpp" />
     <ClCompile Include="engine\Hook.cpp" />

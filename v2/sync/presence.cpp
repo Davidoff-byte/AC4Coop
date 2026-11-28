@@ -41,7 +41,6 @@ void OnBeat(const net::InEvent& e) {
 }
 
 void Tick(void*, uint64_t nowUs) {
-    net::TickDrain();
     if (nowUs - g_lastSendUs >= 50000 && net::LivePeers() > 0) {
         g_lastSendUs = nowUs;
         uint8_t body[64];
@@ -76,7 +75,7 @@ void Tick(void*, uint64_t nowUs) {
 void Init() {
     net::OnRecordKind(wire::kPresence, &OnPresence);
     net::OnEventType(wire::kBeat, &OnBeat);
-    tick::Register("presence", 100, &Tick);
+    tick::Register("presence", 300, &Tick);
 }
 
 }  // namespace v2::presence

@@ -33,6 +33,23 @@ and of `sub_A2D5A0`, and the thread they run on; (2) a game-thread command point
 one exists (the tick's command queue runs wherever the tick runs today); (3) only then port the build, with a live
 oracle: 20 spawns, 0 faults (v1: 4 of 7 first builds faulted).
 
+### Static findings (IDA, AC4BFSP.exe SP, 2026-11-28)
+- `sub_5FAC00` (BuildEntityWithSelector, only reference the vtable slot 0x01E577D4, no direct callers):
+  `sub_7A22F0(sel)` resizes the selector's per-row byte array (sel+44, count sel+50) to the global row count
+  `word_2AC37B2` (allocation through `sub_79E4C0`) and refills it from the row list; `sub_79DD50(sel)` ORs masks read
+  from the global registry `dword_2AC37A4`; then the scope `sub_A2D5A0(0,1)`, create vt+76, fill vt+64, `sub_A2F320`,
+  and `sub_7A2380(sel)` frees the selector's buffer through the allocator at `dword_2AC40F0` vt+20.
+- The cached player builder / selector at `0x04DEEF94` / `0x04DEEF90` that v1 builds from are written only by
+  `sub_12F9C90` (one caller, `sub_195E320`): it duplicates the selector under its own scope (`sub_A2D5A0(1,0)` ..
+  `sub_A2F320`) and starts an async load (`sub_A2A6C0`, callback `sub_12CBE70` → `sub_12B3AC0`, which only decrements a
+  pending counter at +1376 under a critical section). **The engine never builds an entity from that cache**: the only
+  other reference is its atexit release (`sub_1E39190`). v1's puppet is the only user of it.
+- The duplication scope is per thread (TLS), so builds on several threads are part of the design; the timing fault is
+  therefore not explained by "wrong thread" alone. Without the faulting address (v1's diagnostics were built, never
+  run) the cause stays open. In v2 a fault is not swallowed: `crash_ctx` records the address, registers and stack.
+  Next: a DevTools spawn stress (20 build / remove cycles on the tick, `[Puppet] build n ok/fail`) on two copies;
+  a crash there is the diagnosis the 2026-11-22 rig never produced.
+
 ## Order
 1. Protocol cap change + avatar codec + `HookMath` round-trip test (offline).
 2. `engine/avatar`: capture reads with units; `sync/avatar` sends pose + anim; a receive-side probe logs what arrives

@@ -7,6 +7,8 @@ namespace v2::wire {
 
 // STATE record kinds
 constexpr uint8_t kPresence = 1;     // sync/presence: tick count + host time, 20 Hz (link and latency oracle)
+constexpr uint8_t kAvatarPose = 2;   // sync/avatar: worldId, position, rotation, context (every tick)
+constexpr uint8_t kAvatarAnim = 3;   // sync/avatar: action alias, ratio, blend-in, time scale, blend factors (every tick)
 
 // EVENTS types (< 64)
 constexpr uint16_t kBeat = 1;        // sync/presence: a counter every second (reliable-channel oracle)

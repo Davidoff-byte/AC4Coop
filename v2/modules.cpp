@@ -4,6 +4,7 @@
 #include "core/tick.h"
 #include "net/net.h"
 #include "sync/presence.h"
+#include "sync/avatar.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
 #include <windows.h>
@@ -21,7 +22,11 @@ unsigned __stdcall PilotPoll(void*) { for (;;) { Pilot::Poll(); Sleep(50); } }
 
 void Init() {
     // Tick order bands: 100 net in, 200 sync apply, 300 capture, 900 dev.
-    if (net::Start()) presence::Init();   // phase 1: net v2 + the presence/beat oracle
+    if (net::Start()) {
+        tick::Register("net-in", 100, [](void*, uint64_t) { net::TickDrain(); });   // every received record and event
+        presence::Init();   // phase 1: the presence / beat oracle
+        avatar::Init();     // phase 2: the avatar stream
+    }
 #ifdef AC4COOP_DEVTOOLS
     if (Cfg().pilot) {
         Pilot::Init();
