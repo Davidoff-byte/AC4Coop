@@ -178,6 +178,12 @@ void PuppetOwnUpdate(void* human) {
                 (ok ? g_fiApplied : g_fiFailed)[kEnter].fetch_add(1, std::memory_order_relaxed);
                 LOGI("[FI] apply enter body=%p ok=%d puppet path before %u/%u/%u/%u/%u/%u\n", f->body, ok ? 1 : 0, p[0], p[1],
                      p[2], p[3], p[4], p[5]);
+                if (!ok) {
+                    uint32_t d[6];
+                    const int step = engine::fight::Diagnose(human, f->body, d);
+                    LOGW("[FI] enter failed at step %d: hg=%08X vt=%08X/%08X fsm=%08X path=%08X targetHandle=%08X (0 = CanEnterFight "
+                         "said no)\n", step, d[0], d[1], d[2], d[3], d[4], d[5]);
+                }
                 if (ok) { gp_pfsTarget = f->body; gp_enterUs = now; Pfs(pup, f->body, "enter"); }
                 g_fiq.Pop();
             } else if (now - f->rxUs > 2000000) {

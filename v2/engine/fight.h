@@ -36,5 +36,8 @@ void*    FocusTarget(void* human);               // the fight's focus body: [fsm
 bool     EnterFight(void* human, void* target);  // CanEnterFight then DoEnterFight with the target's own handle (+0xC8)
 uint32_t Combo(void* human, void* target);       // PerformCombo(target, 1, 0 = ComboEndCondition_Damage, 0)
 bool     ExitFight(void* human);                 // CanExitFight(Normal) then DoExitFight(Normal)
+// Which read fails (0 none; 1 no HumanGround at +0x720, 2 its vtables differ, 3 no FSM at +0xA0, 4 no path at fsm+0x118,
+// 5 the target's handle does not decode to it); out = HG, vt0, vt10, fsm, path, target handle.
+int      Diagnose(void* human, void* target, uint32_t out[6]);
 
 }  // namespace v2::engine::fight

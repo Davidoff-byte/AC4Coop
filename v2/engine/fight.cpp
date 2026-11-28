@@ -83,6 +83,20 @@ uint32_t OwnHandle(void* ent) {
 }
 }  // namespace
 
+int Diagnose(void* human, void* target, uint32_t out[6]) {
+    // S-combat run 4: every apply failed with the path unreadable; say which read it is.
+    for (int i = 0; i < 6; ++i) out[i] = 0;
+    if (!human || !mem::Read((uintptr_t)human + 0x720, &out[0]) || !out[0]) return 1;   // no HumanGround pointer
+    out[1] = mem::Vtable((void*)(uintptr_t)out[0]);
+    out[2] = mem::ReadOr<uint32_t>(out[0] + 0x10, 0);
+    if (out[1] != 0x026E8AE8u || out[2] != 0x026E7DC0u) return 2;                     // another type at +0x720
+    if (!mem::Read(out[0] + 0xA0, &out[3]) || !out[3]) return 3;                       // no FSM
+    if (!mem::Read(out[3] + 0x118, &out[4]) || !out[4]) return 4;                      // no path
+    out[5] = OwnHandle(target);
+    if (target && !out[5]) return 5;                                                   // the target's handle
+    return 0;
+}
+
 bool Path(void* human, uint16_t out[6]) {
     const uintptr_t hg = HumanGround(human);
     uint32_t fsm = 0, p = 0;
