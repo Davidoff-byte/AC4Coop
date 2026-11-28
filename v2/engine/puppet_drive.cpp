@@ -42,10 +42,10 @@ void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim&
     }
     // Behaviour off (carry = 2: we animate) or, in fight mode, on; each toggle is followed by 4 frames with no action
     // writes (v1 3466-3490).
-    // S-combat runs 3/4/6 (2026-11-29): ~15 s after the behaviour went on -> off the engine stopped updating the puppet and
-    // its Human / behaviour flag words read 0 (UNVERIFIED: destroyed or disabled by the engine). So fight mode keeps the
-    // behaviour off and only pauses the action copy; whether CanEnterFight works so is what the next run measures.
-    constexpr bool kFightBehaviourOn = false;
+    // Fight mode with the behaviour on (v1's passing setup: its ground puppet fought with the behaviour enabled). The
+    // stall once blamed on the toggle (runs 3/4/6) follows the host's own fight by ~30 s instead (runs 2/3/4/6/7, and none
+    // in run 8 without a host fight). S-combat run 8, behaviour off: the puppet fought natively 40 s, 0 FDEs on it.
+    constexpr bool kFightBehaviourOn = true;
     const int wantBhv = (st.fight && kFightBehaviourOn) ? 1 : 0;
     if (st.bhvState != wantBhv) {
         void* bhv = ent->GetBehaviorComponent();
