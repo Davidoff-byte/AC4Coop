@@ -48,7 +48,7 @@ Key g_keys[] = {
     I("Coop",     "Players",          players,          2,    "owner 2026-11-28: two now, N-ready"),
     I("Coop",     "Avatar",           avatar,           1,    "1 stream (live 2026-11-28), 2 + puppet (unverified)"),
     I("Coop",     "Guards",          guards,            0,    "phase 3a sync/guards: on after S-guards passes"),
-    I("Coop",     "Combat",          combat,            0,    "not built in v2 yet (phase 3b-d)"),
+    I("Coop",     "Combat",          combat,            0,    "phase 3c sync/combat (guard sight, alert); on after S-combat passes"),
     I("Coop",     "AiShips",         aiShips,           0,    "not built in v2 yet (phase 4)"),
     I("Coop",     "PeerShip",        peerShip,          0,    "not built in v2 yet (phase 4)"),
     I("Coop",     "Naval",           naval,             0,    "not built in v2 yet (phase 5)"),

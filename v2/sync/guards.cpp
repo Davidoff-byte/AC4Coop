@@ -8,6 +8,7 @@
 //    matrix and plays the host's action on a change (one writer, R8). Removed / link loss releases the body to its AI.
 #include "guards.h"
 #include "avatar.h"
+#include "combat.h"
 #include "kinds.h"
 #include "../core/config.h"
 #include "../core/interp.h"
@@ -62,7 +63,7 @@ HostGuard g_host[kMax];
 uint32_t  g_counter = 0;
 uint64_t  g_lastScanUs = 0;
 uint32_t  h_scanned = 0, h_sent = 0, h_spawned = 0, h_removed = 0, h_full = 0, h_killed = 0, h_dmgApplied = 0, h_dmgKills = 0,
-          h_dmgUnresolved = 0;
+          h_dmgUnresolved = 0, h_dmgDead = 0;
 engine::npc::Guard g_scan[kMax];
 
 HostGuard* HostFind(uint64_t objId) { for (HostGuard& h : g_host) if (h.used && h.objId == objId) return &h; return nullptr; }
@@ -145,7 +146,7 @@ void OnDamage(const net::InEvent& e) {
     h->dmgTotal = total;
     const uint32_t svc = engine::npc::HealthService(h->ent);
     const int cur = engine::npc::Life(svc), maxL = engine::npc::MaxLife(svc);
-    if (!svc || cur < 0 || maxL < 1) return;                            // already dead here
+    if (!svc || cur < 0 || maxL < 1) { ++h_dmgDead; return; }          // already dead here
     const int target = (int)((total * (uint32_t)maxL + 500) / 1000);
     const int dmg = target - h->dmgApplied;
     if (dmg <= 0) return;
@@ -153,10 +154,12 @@ void OnDamage(const net::InEvent& e) {
     if (cur - dmg <= 0) {
         engine::npc::Kill(h->ent, true);                                // the scan sees it dead and tells every guest
         ++h_dmgKills;
+        combat::GuestHit(h->ent, false);
         LOGI("[Guards] host kill id=%08X by guest damage (life %d, +%u permille)\n", h->netId, cur, total);
     } else {
         engine::npc::SetLifeOwned(svc, cur - dmg);
         ++h_dmgApplied;
+        combat::GuestHit(h->ent, true);
     }
 }
 
@@ -398,8 +401,8 @@ void LogStats(uint64_t nowUs) {
     if (net::IsHost()) {
         int live = 0; for (const HostGuard& h : g_host) live += h.used ? 1 : 0;
         LOGI("[Stats] guards host live=%d scanned=%u sent=%u spawned=%u removed=%u full=%u killed=%u dmgApplied=%u dmgKills=%u "
-             "dmgUnresolved=%u\n", live, h_scanned, h_sent, h_spawned, h_removed, h_full, h_killed, h_dmgApplied, h_dmgKills,
-             h_dmgUnresolved);
+             "dmgUnresolved=%u dmgDead=%u\n", live, h_scanned, h_sent, h_spawned, h_removed, h_full, h_killed, h_dmgApplied,
+             h_dmgKills, h_dmgUnresolved, h_dmgDead);
         h_scanned = h_sent = 0;
         return;
     }

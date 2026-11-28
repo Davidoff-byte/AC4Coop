@@ -6,6 +6,7 @@
 #include "sync/presence.h"
 #include "sync/avatar.h"
 #include "sync/guards.h"
+#include "sync/combat.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
 #include "dev/puppet_stress.h"
@@ -28,7 +29,8 @@ void Init() {
         tick::Register("net-in", 100, [](void*, uint64_t) { net::TickDrain(); });   // every received record and event
         presence::Init();   // phase 1: the presence / beat oracle
         avatar::Init();     // phase 2: the avatar stream
-        guards::Init();     // phase 3a: the host's guards on the guest
+        guards::Init();     // phase 3a-b: the host's guards on the guest, kills both ways
+        combat::Init();     // phase 3c: guard sight of the guest's body, alert on guest hits
     }
 #ifdef AC4COOP_DEVTOOLS
     if (Cfg().pilot) {

@@ -689,6 +689,15 @@
    "size": 41,
    "status": "unknown"
   },
+  "0064A080": {
+   "addr": "0064A080",
+   "claimed_at": null,
+   "name": "EventListenerFor",
+   "owner": null,
+   "receipts": [],
+   "size": 25,
+   "status": "unknown"
+  },
   "0064D8C0": {
    "addr": "0064D8C0",
    "claimed_at": null,
@@ -870,11 +879,11 @@
    "addr": "00671280",
    "claimed_at": null,
    "name": "Scimitar.ActionComponent::SetActionKit",
+   "note": "not a function start in the IDB (RULES-RE rule 2: scan for a prologue before trusting)",
    "owner": null,
    "receipts": [],
    "size": 0,
-   "status": "unknown",
-   "note": "not a function start in the IDB (RULES-RE rule 2: scan for a prologue before trusting)"
+   "status": "unknown"
   },
   "00679220": {
    "addr": "00679220",

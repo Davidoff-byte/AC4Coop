@@ -55,6 +55,7 @@ struct Remote {
     engine::puppet::DriveState drive;
 };
 Remote   g_remote[net::kMaxPeers];
+std::atomic<void*> g_puppetPub[net::kMaxPeers];   // for engine-thread readers (guard sight)
 uint32_t g_tx = 0, g_txFail = 0, g_noCapture = 0, g_decodeFail = 0;
 uint64_t g_lastStatsUs = 0, g_localWorld = 0, g_lastPoseLogUs = 0;
 float    g_localPos[3] = {};
@@ -113,6 +114,7 @@ void Publish(Remote& v, const HookMath::Transform& m, const engine::avatar::Anim
 void Despawn(Remote& v, uint8_t id, const char* why) {
     if (!v.ent) return;
     v.human.store(nullptr, std::memory_order_release);       // the own update stops touching it first
+    g_puppetPub[id].store(nullptr, std::memory_order_release);
     engine::puppet::Remove(v.ent);                           // deferred by the engine to the next frame
     LOGI("[Avatar] puppet of peer %u removed (%s)\n", id, why);
     v.ent = nullptr; ++v.despawns;   // v.drive is reset at the next spawn (an own update may still be inside Drive now)
@@ -145,6 +147,7 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
         v.ent = ent; ++v.spawns;
         v.drive = engine::puppet::DriveState{};
         v.human.store(engine::puppet::HumanOf(ent), std::memory_order_release);
+        g_puppetPub[id].store(ent, std::memory_order_release);
         LOGI("[Avatar] puppet of peer %u spawned: entity %p human %p at (%.1f, %.1f, %.1f)\n", id, ent, v.human.load(),
              p.pos[0], p.pos[1], p.pos[2]);
     }
@@ -241,6 +244,8 @@ void Tick(void*, uint64_t nowUs) {
 }
 
 }  // namespace
+
+void* PuppetEntity(unsigned char peer) { return peer < net::kMaxPeers ? g_puppetPub[peer].load(std::memory_order_acquire) : nullptr; }
 
 bool LocalPos(float out[3]) { if (!g_localHave) return false; memcpy(out, g_localPos, sizeof(g_localPos)); return true; }
 
