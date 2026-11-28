@@ -67,4 +67,64 @@ HitCounts Counts(int slot) {
 
 void ArmFirst(int slot) { if (slot >= 0 && slot < kSlots) g_slot[slot].firstUs.store(0, std::memory_order_relaxed); }
 
+// ---- fight state machine -------------------------------------------------------------------------------------------
+namespace {
+uintptr_t HumanGround(void* human) {
+    uint32_t hg = 0;
+    if (!human || !mem::Read((uintptr_t)human + 0x720, &hg) || !hg) return 0;
+    return mem::Vtable((void*)(uintptr_t)hg) == 0x026E8AE8u && mem::ReadOr<uint32_t>(hg + 0x10, 0) == 0x026E7DC0u ? hg : 0;
+}
+uint32_t Slot(int slot) { return mem::ReadOr<uint32_t>(0x026E7DC0u + 4u * (uint32_t)slot, 0); }
+// The target's own handle, only when it decodes back to the target (as engine/stim OwnHandle).
+uint32_t OwnHandle(void* ent) {
+    uint32_t h = 0;
+    if (!ent || !mem::Read((uintptr_t)ent + 0xC8, &h) || !h) return 0;
+    return mem::HandleObject((const void*)(uintptr_t)h) == ent ? h : 0;
+}
+}  // namespace
+
+bool Path(void* human, uint16_t out[6]) {
+    const uintptr_t hg = HumanGround(human);
+    uint32_t fsm = 0, p = 0;
+    return hg && mem::Read(hg + 0xA0, &fsm) && fsm && mem::Read(fsm + 0x118, &p) && p && mem::Read((const void*)(uintptr_t)p, out, 12);
+}
+
+void* FocusTarget(void* human) {
+    const uintptr_t hg = HumanGround(human);
+    uint32_t fsm = 0, fightObj = 0, h = 0;
+    if (!hg || !mem::Read(hg + 0xA0, &fsm) || !fsm || !mem::Read(fsm + 0x74, &fightObj) || !fightObj ||
+        !mem::Read(fightObj + 0x1C8, &h) || !h || h == 0x04DD5F8Cu)   // 0x04DD5F8C = the engine's empty handle container
+        return nullptr;
+    return mem::HandleObject((const void*)(uintptr_t)h);
+}
+
+bool EnterFight(void* human, void* target) {
+    const uintptr_t hg = HumanGround(human);
+    uint32_t h = OwnHandle(target);
+    if (!hg || !h) return false;
+    void* ig = (void*)(hg + 0x10);
+    const uint32_t can = Slot(75), dof = Slot(76);
+    if (can != 0x01D269F0u || dof != 0x01D79A50u) return false;   // the vtable we read in IDA, or nothing
+    if (!(((uint32_t(__thiscall*)(void*, const uint32_t*))can)(ig, &h) & 0xFF)) return false;
+    ((uint32_t(__thiscall*)(void*, const uint32_t*))dof)(ig, &h);
+    return true;
+}
+
+uint32_t Combo(void* human, void* target) {
+    const uintptr_t hg = HumanGround(human);
+    if (!hg || !target || Slot(160) != 0x01D505E0u) return 0;
+    return ((uint32_t(__thiscall*)(void*, void*, uint32_t, uint32_t, uint32_t))0x01D505E0u)((void*)(hg + 0x10), target, 1, 0, 0);
+}
+
+bool ExitFight(void* human) {
+    const uintptr_t hg = HumanGround(human);
+    if (!hg) return false;
+    const uint32_t can = Slot(112), dof = Slot(113);
+    if (can != 0x01D26B10u || dof != 0x01D79C30u) return false;
+    void* ig = (void*)(hg + 0x10);
+    if (!(((uint32_t(__thiscall*)(void*, uint32_t))can)(ig, 0) & 0xFF)) return false;   // ExitFightType_Normal
+    ((uint32_t(__thiscall*)(void*, uint32_t))dof)(ig, 0);
+    return true;
+}
+
 }  // namespace v2::engine::fight

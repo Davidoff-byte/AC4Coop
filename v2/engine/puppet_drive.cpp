@@ -40,16 +40,19 @@ void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim&
             st.collisionDone = true;
         }
     }
-    // Behaviour off once (carry = 2: we animate), then 4 frames with no action writes (v1 3466-3490).
-    if (st.bhvState != 0) {
+    // Behaviour off (carry = 2: we animate) or, in fight mode, on; each toggle is followed by 4 frames with no action
+    // writes (v1 3466-3490).
+    const int wantBhv = st.fight ? 1 : 0;
+    if (st.bhvState != wantBhv) {
         void* bhv = ent->GetBehaviorComponent();
         if (bhv && mem::Readable(bhv, 8)) {
-            ((Component*)bhv)->SetEnabled(false);
-            st.bhvState = 0; st.switchCd = 4; st.casDone = false;
+            ((Component*)bhv)->SetEnabled(wantBhv != 0);
+            st.bhvState = wantBhv; st.switchCd = 4; st.casDone = false; st.lastAlias = 0; ++st.bhvToggles;
         }
         return;
     }
     if (st.switchCd > 0) { --st.switchCd; return; }
+    if (st.fight) { ++st.fightFrames; return; }   // the puppet's own fight state machine animates it
     ActionComponent* ac = h->GetActionComponent();
     if (!ac || !mem::Readable(ac, 0x40)) return;
     // The local player's CharacterActionSet, once (v1 3042-3053): the puppet's actions resolve to Edward's clips.

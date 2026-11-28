@@ -34,7 +34,13 @@ uint32_t GuardCalls();
 // 006625D0, SetCurrentActionRatio 00652640, SetBlendFactorPersistence 00652D60, SetBlendFactor 00652B10,
 // SetTimeScalePersistence 00652A40, SetTimeScale 006528B0, GetCurrentAction 00666C80, the controller 00666BB0.
 struct DriveState {
-    int      bhvState = -1;       // behaviour component: -1 unknown, 0 off (we own the body)
+    // Fight mode (phase 3c, set by the owner of this state before Drive): the puppet's own fight state machine animates
+    // it, so the behaviour is on and the action copy pauses; the matrix is still ours. v1 ran its ground puppet the same
+    // way (behaviour enabled when "the FSM should own the puppet", phase1.cpp:3462-3490) and paused the action copy while
+    // the puppet fought (s7-fight-intents). UNVERIFIED in v2: that guards engage a puppet in this mode (S-combat).
+    bool     fight = false;
+    uint32_t bhvToggles = 0, fightFrames = 0;
+    int      bhvState = -1;       // behaviour component: -1 unknown, 0 off (we own the body), 1 on (fight mode)
     int      switchCd = 0;        // frames without action writes after the toggle (v1 g_switchCd = 4)
     bool     casDone = false;     // the local player's CharacterActionSet given to the puppet once
     bool     collisionDone = false;

@@ -2244,6 +2244,33 @@
    "size": 0,
    "status": "unknown"
   },
+  "01D269F0": {
+   "addr": "01D269F0",
+   "claimed_at": null,
+   "name": "HG_CanEnterFight",
+   "owner": null,
+   "receipts": [],
+   "size": 98,
+   "status": "unknown"
+  },
+  "01D26B10": {
+   "addr": "01D26B10",
+   "claimed_at": null,
+   "name": "HG_CanExitFight",
+   "owner": null,
+   "receipts": [],
+   "size": 98,
+   "status": "unknown"
+  },
+  "01D505E0": {
+   "addr": "01D505E0",
+   "claimed_at": null,
+   "name": "HG_PerformCombo",
+   "owner": null,
+   "receipts": [],
+   "size": 141,
+   "status": "unknown"
+  },
   "01D51690": {
    "addr": "01D51690",
    "claimed_at": null,
@@ -2296,6 +2323,24 @@
    "owner": null,
    "receipts": [],
    "size": 113,
+   "status": "unknown"
+  },
+  "01D79A50": {
+   "addr": "01D79A50",
+   "claimed_at": null,
+   "name": "HG_DoEnterFight",
+   "owner": null,
+   "receipts": [],
+   "size": 380,
+   "status": "unknown"
+  },
+  "01D79C30": {
+   "addr": "01D79C30",
+   "claimed_at": null,
+   "name": "HG_DoExitFight",
+   "owner": null,
+   "receipts": [],
+   "size": 379,
    "status": "unknown"
   }
  }

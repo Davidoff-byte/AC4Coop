@@ -6,4 +6,9 @@ bool LocalPos(float out[3]);
 bool PeerPos(unsigned char peer, float out[3]);
 // Any thread: the entity of a peer's puppet on this machine (null when none). Published on spawn / removal.
 void* PuppetEntity(unsigned char peer);
+void* PuppetHuman(unsigned char peer);
+// Phase 3c fight mode (sync/combat): while on, the puppet's behaviour is on and its own fight state machine animates it
+// (engine/puppet DriveState::fight). PuppetBhv: 1 = behaviour on and settled, 0 = off, -1 = not yet / no puppet.
+void  SetPuppetFight(unsigned char peer, bool on);
+int   PuppetBhv(unsigned char peer);
 }

@@ -17,5 +17,7 @@ constexpr uint16_t kGuardSpawned = 2;   // sync/guards: host -> peers, a guard e
 constexpr uint16_t kGuardRemoved = 3;   // sync/guards: host -> peers, the guard left sync (unseen 10 s)
 constexpr uint16_t kGuardKilled = 4;    // sync/guards: host -> peers, the guard died on the host
 constexpr uint16_t kGuardDamage = 5;    // sync/guards: guest -> host, damage on a copy {total permille u32, last u32}
+constexpr uint16_t kFightIntent = 6;    // sync/combat: guest -> host, the guest's fight enter / attack / exit {op u8}, netId =
+                                        // the guard it fights (0 for exit)
 
 }  // namespace v2::wire

@@ -51,6 +51,8 @@ struct Remote {
     // shared
     std::atomic<void*>   human{nullptr};
     Plan                 plan;
+    std::atomic<int>     fightWant{0};        // sync/combat -> the own update: fight mode (phase 3c)
+    std::atomic<int>     bhvSeen{-1};         // the own update -> sync/combat: 1 behaviour on and settled, 0 off, -1 not yet
     // the puppet's own update
     engine::puppet::DriveState drive;
 };
@@ -115,6 +117,7 @@ void Despawn(Remote& v, uint8_t id, const char* why) {
     if (!v.ent) return;
     v.human.store(nullptr, std::memory_order_release);       // the own update stops touching it first
     g_puppetPub[id].store(nullptr, std::memory_order_release);
+    v.fightWant.store(0); v.bhvSeen.store(-1);
     engine::puppet::Remove(v.ent);                           // deferred by the engine to the next frame
     LOGI("[Avatar] puppet of peer %u removed (%s)\n", id, why);
     v.ent = nullptr; ++v.despawns;   // v.drive is reset at the next spawn (an own update may still be inside Drive now)
@@ -173,7 +176,10 @@ void OwnUpdate(void* human) {
         const uint8_t valid = v.plan.valid;
         std::atomic_thread_fence(std::memory_order_acquire);
         if (v.plan.seq.load(std::memory_order_relaxed) != s1 || !valid) return;
+        v.drive.fight = v.fightWant.load(std::memory_order_acquire) != 0;
         engine::puppet::Drive(v.ent, human, m, a, ctx, v.drive);
+        v.bhvSeen.store(v.drive.bhvState == 1 && v.drive.switchCd == 0 ? 1 : v.drive.bhvState == 0 ? 0 : -1,
+                        std::memory_order_release);
         return;
     }
 }
@@ -223,10 +229,11 @@ void Tick(void*, uint64_t nowUs) {
         any = true;
         LOGI("[Stats] avatar peer=%u poses=%u anims=%u aliasChanges=%u alias=%08X world=%d puppet=%p spawns=%u spawnFails=%u "
              "despawns=%u applies=%u aliasSet=%u blendFixes=%u keyRejects=%u how hold/lin/spl/step/ext=%u/%u/%u/%u/%u "
-             "tx=%u txFail=%u noCapture=%u decodeFail=%u\n", id, v.poseN, v.animRx, v.aliasChanges, v.lastAlias,
-             g_localWorld && v.worldId == g_localWorld ? 1 : 0, v.ent, v.spawns, v.spawnFails, v.despawns,
-             v.drive.applies, v.drive.aliasSet, v.drive.blendFixes, v.drive.keyRejects, v.how[1], v.how[2], v.how[3],
-             v.how[4], v.how[5], g_tx, g_txFail, g_noCapture, g_decodeFail);
+             "tx=%u txFail=%u noCapture=%u decodeFail=%u fightWant=%d bhvToggles=%u fightFrames=%u\n", id, v.poseN, v.animRx,
+             v.aliasChanges, v.lastAlias, g_localWorld && v.worldId == g_localWorld ? 1 : 0, v.ent, v.spawns, v.spawnFails,
+             v.despawns, v.drive.applies, v.drive.aliasSet, v.drive.blendFixes, v.drive.keyRejects, v.how[1], v.how[2],
+             v.how[3], v.how[4], v.how[5], g_tx, g_txFail, g_noCapture, g_decodeFail, v.fightWant.load(), v.drive.bhvToggles,
+             v.drive.fightFrames);
         v.poseN = v.animRx = v.aliasChanges = 0;
         memset(v.how, 0, sizeof(v.how));
         for (int c = 0; c < 32; ++c) {
@@ -246,6 +253,9 @@ void Tick(void*, uint64_t nowUs) {
 }  // namespace
 
 void* PuppetEntity(unsigned char peer) { return peer < net::kMaxPeers ? g_puppetPub[peer].load(std::memory_order_acquire) : nullptr; }
+void* PuppetHuman(unsigned char peer) { return peer < net::kMaxPeers ? g_remote[peer].human.load(std::memory_order_acquire) : nullptr; }
+void  SetPuppetFight(unsigned char peer, bool on) { if (peer < net::kMaxPeers) g_remote[peer].fightWant.store(on ? 1 : 0, std::memory_order_release); }
+int   PuppetBhv(unsigned char peer) { return peer < net::kMaxPeers ? g_remote[peer].bhvSeen.load(std::memory_order_acquire) : -1; }
 
 bool LocalPos(float out[3]) { if (!g_localHave) return false; memcpy(out, g_localPos, sizeof(g_localPos)); return true; }
 

@@ -23,4 +23,18 @@ void Watch(int slot, void* body);        // game tick: the body to count in this
 HitCounts Counts(int slot);              // any thread
 void ArmFirst(int slot);                 // game tick: forget firstFdeUs, so the next FDE stamps it
 
+// ---- a body's own fight state machine (v1 FightIntents, phase1.cpp:11277-11320, 12761-12870; live 2026-11-15
+// s7-fight-intents: enter/exit 3/3, one attack) ------------------------------------------------------------------------
+// HumanGround = *(Human+0x720), vt 0x026E8AE8 at +0, IHumanGround (vt 0x026E7DC0) at +0x10; its FSM *(HG+0xA0) keeps the
+// path at *(u16**)(fsm+0x118): path[2] 163 = in a fight, path[4] 173 = attacking. IHumanGround slots (vt read in IDA
+// 2026-11-29): 75 CanEnterFight(const Handle&) 0x01D269F0, 76 DoEnterFight(const Handle&) 0x01D79A50, 112 CanExitFight(
+// type) 0x01D26B10, 113 DoExitFight(type) 0x01D79C30, 160 PerformCombo(Entity*, count, endCondition, 0) 0x01D505E0.
+// Calls only on that body's own update (or the game tick for the local player).
+constexpr uint16_t kPathFight = 163, kPathAttack = 173;
+bool     Path(void* human, uint16_t out[6]);     // false = no HumanGround / unreadable
+void*    FocusTarget(void* human);               // the fight's focus body: [fsm+0x74] -> fight, handle at fight+0x1C8
+bool     EnterFight(void* human, void* target);  // CanEnterFight then DoEnterFight with the target's own handle (+0xC8)
+uint32_t Combo(void* human, void* target);       // PerformCombo(target, 1, 0 = ComboEndCondition_Damage, 0)
+bool     ExitFight(void* human);                 // CanExitFight(Normal) then DoExitFight(Normal)
+
 }  // namespace v2::engine::fight

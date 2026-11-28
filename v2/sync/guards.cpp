@@ -458,6 +458,19 @@ void Tick(void*, uint64_t nowUs) {
 
 }  // namespace
 
+uint32_t NetIdOfBody(void* ent) {
+    if (!ent) return 0;
+    if (net::IsHost()) { for (const HostGuard& h : g_host) if (h.used && h.ent == ent) return h.netId; return 0; }
+    for (const Copy& c : g_copy) if (c.used && c.ent == ent && !c.release.load()) return c.netId;
+    return 0;
+}
+
+void* HostBody(uint32_t netId) {
+    if (!net::IsHost() || !netId) return nullptr;
+    for (const HostGuard& h : g_host) if (h.used && h.netId == netId) return h.dead ? nullptr : h.ent;
+    return nullptr;
+}
+
 void Init() {
     if (!Cfg().guards) { LOGI("[Guards] off ([Coop] Guards=0)\n"); return; }
     net::OnRecordKind(wire::kGuard, &OnGuard);
