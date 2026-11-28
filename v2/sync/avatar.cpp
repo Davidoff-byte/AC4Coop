@@ -202,7 +202,7 @@ void Tick(void*, uint64_t nowUs) {
                            p.pos[2], p.contextId, a.alias);
         for (uint8_t id = 0; id < net::kMaxPeers; ++id) {
             const Remote& v = g_remote[id];
-            if (!v.ent) continue;
+            if (!v.ent || !v.drive.applies) continue;   // actual is only known after the first apply
             LOGI("[Pose] pup peer=%u t=%llu target=%.3f,%.3f,%.3f actual=%.3f,%.3f,%.3f ctx=%d\n", id, (unsigned long long)hostNow,
                  v.target[0], v.target[1], v.target[2], v.drive.actual[0], v.drive.actual[1], v.drive.actual[2], v.ctx);
         }
