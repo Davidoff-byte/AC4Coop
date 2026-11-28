@@ -79,6 +79,7 @@
     <ClCompile Include="sync\presence.cpp" />
     <ClCompile Include="sync\avatar.cpp" />
     <ClCompile Include="engine\avatar.cpp" />
+    <ClCompile Include="engine\puppet.cpp" />
     <ClCompile Include="engine\world.cpp" />
     <ClCompile Include="engine\title.cpp" />
     <ClCompile Include="engine\Hook.cpp" />
@@ -87,6 +88,7 @@
     <ClCompile Include="dev\pilot.cpp" Condition="'$(Configuration)'=='DevTools'" />
     <ClCompile Include="dev\pilot_world.cpp" Condition="'$(Configuration)'=='DevTools'" />
     <ClCompile Include="dev\compat.cpp" Condition="'$(Configuration)'=='DevTools'" />
+    <ClCompile Include="dev\puppet_stress.cpp" Condition="'$(Configuration)'=='DevTools'" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

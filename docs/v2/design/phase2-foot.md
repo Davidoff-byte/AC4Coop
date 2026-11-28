@@ -50,6 +50,15 @@ oracle: 20 spawns, 0 faults (v1: 4 of 7 first builds faulted).
   Next: a DevTools spawn stress (20 build / remove cycles on the tick, `[Puppet] build n ok/fail`) on two copies;
   a crash there is the diagnosis the 2026-11-22 rig never produced.
 
+### The pad guard is part of the spawn (IDA 2026-11-28)
+`sub_18317F0` (BhvAssassin::AddToWorldInternal, the only caller of `PlayerPadManager::GetUnusedPadID` 0x00744CF0)
+pre-zeroes a pad id, asks GetUnusedPadID for a free slot, stores it at this+63, then `sub_1B06CE0(entity, this+76,
+pad)` and `sub_734500(padMgr, entity, pad)` (RegisterPlayer). The engine's candidate list is {0} only (v1 RE
+2026-11-27), so for a second BhvAssassin body the call fails, the id stays 0 and the puppet registers on the real
+player's pad. v1's detour (`LegacyPadIdHook`, phase1.cpp:19418-19461, code default 1) forces the first empty slot of
+0..7 while the puppet marker is set. v2 ports it as a hook-manager FunctionHook: 0x00744CF0, expected
+`55 8B EC 83 EC 08`, the marker an atomic pointer the detour only reads (R3).
+
 ## Order
 1. Protocol cap change + avatar codec + `HookMath` round-trip test (offline).
 2. `engine/avatar`: capture reads with units; `sync/avatar` sends pose + anim; a receive-side probe logs what arrives

@@ -38,6 +38,8 @@ struct Config {
     int  pilot;               // Enabled
     int  pilotKeepFocus;      // KeepFocus
     int  pilotPadIndex;       // PadIndex
+    // [Dev] (DevTools build only)
+    int  devPuppetStress;     // PuppetStress: N build/add/remove cycles of a puppet body (0 = off)
 };
 
 const Config& Cfg();

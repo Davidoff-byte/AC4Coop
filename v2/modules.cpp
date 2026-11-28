@@ -7,6 +7,7 @@
 #include "sync/avatar.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
+#include "dev/puppet_stress.h"
 #include <windows.h>
 #include <process.h>
 #endif
@@ -33,6 +34,7 @@ void Init() {
         tick::Register("pilot", 900, &PilotTick);
         _beginthreadex(nullptr, 0, PilotPoll, nullptr, 0, nullptr);
     }
+    dev::InitPuppetStress();
 #endif
 }
 

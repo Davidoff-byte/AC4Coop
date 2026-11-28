@@ -1,0 +1,122 @@
+#include "puppet.h"
+#include "avatar.h"
+#include "../core/hooks.h"
+#include "../core/log.h"
+#include "../core/mem.h"
+#include "scimitar/World.h"
+#include "scimitar/Entity.h"
+#include "scimitar/EntityBuilder.h"
+#include "scimitar/RowSelector.h"
+#include "scimitar/DuplicationManager.h"
+#include "scimitar/LoadingManager.h"
+#include "scimitar/PlayerProgression.h"
+#include "Hook.h"
+
+#include <windows.h>
+#include <intrin.h>
+#include <atomic>
+
+namespace v2::engine::puppet {
+namespace {
+
+std::atomic<void*>    g_marker{nullptr};     // the body whose AddToWorld gets its own pad slot (read by the detour)
+std::atomic<int>      g_lastPad{-1};
+std::atomic<uint32_t> g_guardCalls{0};
+
+// PlayerPadManager::GetUnusedPadID 0x00744CF0: __thiscall (ecx = pad manager), one stack arg BYTE* out, retn 4. Its
+// one caller, BhvAssassin::AddToWorldInternal (sub_18317F0), pre-zeroes *out and ignores the return: with no free
+// candidate (the engine offers only {0}) a second body takes pad 0, the real player's. While the marker is set, the
+// first empty slot of 0..7 (the pad table holds 8) is forced (v1 phase1.cpp:19442-19451).
+typedef char(__fastcall* GetUnusedPad_t)(void* padMgr, void* edx, uint8_t* out);
+GetUnusedPad_t g_origGetUnusedPad = nullptr;
+char __fastcall MyGetUnusedPadID(void* padMgr, void* edx, uint8_t* out) {
+    if (g_marker.load(std::memory_order_acquire)) {
+        g_guardCalls.fetch_add(1);
+        for (int i = 0; i < 8; ++i) {
+            uint32_t slot = 1;
+            if (mem::Read((uintptr_t)padMgr + 4 * i, &slot) && slot == 0) { *out = (uint8_t)i; g_lastPad.store(i); return 1; }
+        }
+    }
+    return g_origGetUnusedPad(padMgr, edx, out);
+}
+
+}  // namespace
+
+const char* FailName(Fail f) {
+    static const char* const n[] = { "none", "no world", "no player", "white room", "loading", "no builder", "no selector",
+                                     "selector duplicate failed", "build produced no entity" };
+    return n[(int)f];
+}
+
+bool InstallPadGuard() {
+    static const uint8_t kPrologue[6] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 };   // push ebp; mov ebp,esp; sub esp,8
+    return hooks::FunctionHook("puppet", "GetUnusedPadID", 0x00744CF0, kPrologue, sizeof(kPrologue),
+                               (void*)&MyGetUnusedPadID, (void**)&g_origGetUnusedPad);
+}
+
+int DupDepth() {
+    // v1 PuppetDupDepth (phase1.cpp:694-702): TlsIndex dword 0x04DDF92C, TLS[idx] + 0x18 = the frame stack, depth at +2016.
+    uint32_t idx = 0;
+    if (!mem::Read(0x04DDF92Cu, &idx)) return -2;
+    void** tls = (void**)__readfsdword(0x2C);
+    uint32_t slot = 0, stack = 0; int32_t depth = -1;
+    if (!tls || !mem::Read((uintptr_t)&tls[idx], &slot) || !slot) return -1;
+    if (!mem::Read(slot + 0x18, &stack) || !stack) return -1;
+    return mem::Read(stack + 2016, &depth) ? depth : -2;
+}
+
+int      LastGuardPad() { return g_lastPad.load(); }
+uint32_t GuardCalls() { return g_guardCalls.load(); }
+
+void* Build(Fail& why) {
+    why = Fail::None;
+    World* world = World::GetCurrentWorld();
+    if (!world) { why = Fail::NoWorld; return nullptr; }
+    if (avatar::InWhiteRoom(world)) { why = Fail::WhiteRoom; return nullptr; }
+    if (!world->GetPlayer()) { why = Fail::NoPlayer; return nullptr; }
+    if (LoadingManager::IsLoading()) { why = Fail::Loading; return nullptr; }
+    RowSelector* selector = PlayerProgression::GetCachedSelector();
+    void* builder = mem::HandleObject(PlayerProgression::GetCachedBuilderHandle());
+    // v1 reloaded a released builder by id (reloadBuilder, 412-438, blocking the game thread up to 2 s, never run live):
+    // not ported. A released builder is a refusal here.
+    if (!builder || !mem::Readable(builder, 8)) { why = Fail::NoBuilder; return nullptr; }
+    if (!selector || !mem::Readable(selector, 8)) { why = Fail::NoSelector; return nullptr; }
+    // BuildEntityWithSelector consumes the selector it gets, so it gets a duplicate, made inside a duplication scope as
+    // the engine's own sub_12F9C90 does (A2D5A0(1,0) / Duplicate / A2F320).
+    DuplicationManager::Begin(1, 0);
+    RowSelector* dup = selector->Duplicate(0, 0);
+    DuplicationManager::End();
+    if (!dup || !mem::Readable(dup, 8)) { why = Fail::DupFailed; return nullptr; }
+    Entity* ent = nullptr;
+    ((EntityBuilder*)builder)->BuildEntityWithSelector(&ent, dup);
+    if (!ent || !mem::Readable(ent, 0x50)) { why = Fail::BuildFailed; return nullptr; }
+    return ent;
+}
+
+bool AddToWorld(void* ent, const float pos[3]) {
+    World* world = World::GetCurrentWorld();
+    if (!world || !ent) return false;
+    g_marker.store(ent, std::memory_order_release);   // stays set while the body lives: its AddToWorld runs next frame
+    world->AddEntity((Entity*)ent);                   // deferred by the engine to the next frame
+    Entity* e = (Entity*)ent;
+    e->m_GlobalMatrix.M41 = pos[0]; e->m_GlobalMatrix.M42 = pos[1]; e->m_GlobalMatrix.M43 = pos[2];   // v1: SetPosition
+    return true;
+}
+
+void Remove(void* ent) {
+    if (!ent) return;
+    if (g_marker.load() == ent) g_marker.store(nullptr);
+    World* world = World::GetCurrentWorld();
+    if (!world) return;
+    // v1 LeaveFightBeforeDespawn: entity+0x5C world, world+0x8DC FightManager, entity+0xE8 AI, ai+0x98 fighter record,
+    // whose entity handle at +0x14 must be this body. RemoveFighter takes the FightManager CS: no SEH around it.
+    uint32_t w = 0, fm = 0, ai = 0, rec = 0, h = 0;
+    if (mem::Read((uintptr_t)ent + 0x5C, &w) && w && mem::Read(w + 0x8DC, &fm) && fm &&
+        mem::Read((uintptr_t)ent + 0xE8, &ai) && ai && mem::Read(ai + 0x98, &rec) && rec && mem::Read(rec + 0x14, &h) && h &&
+        mem::HandleObject((const void*)(uintptr_t)h) == ent) {
+        Hook::CallClassMethod<void, void*, void*>(0x0161F420, (void*)(uintptr_t)fm, (void*)(uintptr_t)rec);
+    }
+    world->RemoveEntity((Entity*)ent);                // deferred by the engine
+}
+
+}  // namespace v2::engine::puppet
