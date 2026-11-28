@@ -15,12 +15,14 @@ param(
   [Parameter(Mandatory)][string]$Ini,
   [int]$Minutes = 10,
   [string]$SaveFrom = '',
+  [string[]]$Set = @(),   # Section.Key=Value overrides, passed to S-boot
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path
 $bootArgs = @{ Asi = $Asi; Ini = $Ini; Minutes = $Minutes; GameDir = $GameDir }
 if ($SaveFrom) { $bootArgs.SaveFrom = $SaveFrom }
+if ($Set) { $bootArgs.Set = $Set }
 $boot = & (Join-Path $here 'S-boot.ps1') @bootArgs
 $boot
 $m = ($boot | Select-String '^copies: (\d+), (\d+)' | Select-Object -First 1)
