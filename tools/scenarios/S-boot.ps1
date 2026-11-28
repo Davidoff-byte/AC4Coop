@@ -52,6 +52,7 @@ try {
     "ini $Ini -> game ([Pilot] Enabled=1$(if ($Set) { '; ' + ($Set -join ', ') }))"
   }
   "asi $($asiHash.Substring(0,16)) -> game; backup $bk"
+  $runStart = (Get-Date).AddSeconds(-2)
   $a = Start-Process -FilePath $exe -WorkingDirectory $GameDir -PassThru
   $ids = @($a.Id)
   if ($Copies -eq 2) { Start-Sleep 6; $b = Start-Process -FilePath $exe -WorkingDirectory $GameDir -PassThru; $ids += $b.Id }
@@ -85,8 +86,11 @@ try {
     $hz = @($txt | Select-String '\[Stats\] tick hz=([\d.]+)' | ForEach-Object { [double]$_.Matches[0].Groups[1].Value } | Sort-Object)
     $med = if ($hz.Count) { $hz[[int]($hz.Count / 2)] } else { 0 }
     $b4 = $med -ge 20
-    $crash = @(Get-ChildItem (Join-Path $GameDir "AC4Coop_crashctx_${id}_*.txt") -ErrorAction SilentlyContinue).Count
-    $dump = Test-Path "$env:LOCALAPPDATA\CrashDumps\AC4BFSP.exe.$id.dmp"
+    # Only files written during this run: pids are reused, and an old crashctx of an earlier process with the same pid
+    # failed a clean run (S-foot 2026-11-28 23:2x: AC4Coop_crashctx_24228_1.txt was from 00:58 that morning).
+    $crash = @(Get-ChildItem (Join-Path $GameDir "AC4Coop_crashctx_${id}_*.txt") -ErrorAction SilentlyContinue | Where-Object LastWriteTime -ge $runStart).Count
+    $dumpFile = Get-Item "$env:LOCALAPPDATA\CrashDumps\AC4BFSP.exe.$id.dmp" -ErrorAction SilentlyContinue
+    $dump = [bool]($dumpFile -and $dumpFile.LastWriteTime -ge $runStart)
     $b5 = [bool](Get-Process -Id $id -ErrorAction SilentlyContinue) -and $crash -eq 0 -and -not $dump
     $results["$id"] = "B1=$b1 B2=$b2 (init: $($init.Line -replace '.*\[Init\] ', ''); missing: $($missing -join ',')) B3=$b3 B4=$b4 (median hz $med, n $($hz.Count)) B5=$b5 (crash $crash dump $dump)"
   }
