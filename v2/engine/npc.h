@@ -36,6 +36,7 @@ int  Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOn
 // Guest: candidate bodies (BhvGenericNPC with a skeleton) within radius of a point.
 int  Bodies(const float center[3], float radius, Body* out, int cap);
 void* HumanOf(void* ent);
+bool  Position(void* ent, float out[3]);                     // the entity matrix translation (raw read)
 
 // On the body's own update only.
 bool  Take(void* ent);                                         // behaviour off, m_DriveEntity off (true when done)
@@ -43,5 +44,17 @@ void  Release(void* ent);                                      // behaviour on, 
 void  Drive(void* ent, HookMath::Transform& m, bool physics);  // SetGlobalMatrixInternal
 bool  PlayAlias(void* human, uint32_t alias, uint16_t channel, int8_t layer, float ratio);   // false: already current / bad key
 uint32_t CurrentAlias(void* human);
+
+// Health and kills (phase 3b). Engine calls: CSrvNPCHealth::SetLife 019FB4C0 (hooked on the guest: the filter decides,
+// on any thread, whether a SetLife that is not ours is blocked), combat is-alive service 010EF8C0, collision filter
+// 00636480, SetTargetAction 006625D0 (death clip 1818493434, recorded from a real kill in v1).
+using LifeFilter = bool (*)(uint32_t svc, int newLife);   // true = block (the change is not applied); any thread
+bool     InstallLifeHook(LifeFilter filter);
+uint32_t HealthService(void* ent);
+int      Life(uint32_t svc);                               // signed: 0xFFFF reads -1 (dead)
+int      MaxLife(uint32_t svc);
+bool     SetLifeOwned(uint32_t svc, int value);            // our own change: passes the hook
+void     SetLifeLikeCombat(uint32_t svc, int value);       // DevTools lifehit: unmarked, as combat calls it
+bool     Kill(void* ent, bool playClip);                   // v1 KillGuardEntityInner; true when the engine reads it dead
 
 }  // namespace v2::engine::npc

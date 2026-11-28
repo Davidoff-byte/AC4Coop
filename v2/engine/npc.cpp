@@ -9,6 +9,7 @@
 #include "scimitar/Components/Component.h"
 
 #include <cstring>
+#include <intrin.h>
 
 namespace v2::engine::npc {
 namespace {
@@ -52,6 +53,8 @@ bool IsFighterRole(int role) {
 }
 
 void* HumanOf(void* ent) { return ent ? (void*)AIEntityHelper::GetHuman((Entity*)ent) : nullptr; }
+
+bool Position(void* ent, float out[3]) { return ent && mem::Read(&((Entity*)ent)->m_GlobalMatrix.M41, out, 12); }
 
 int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap) {
     World* world = World::GetCurrentWorld();
@@ -189,6 +192,80 @@ bool PlayAlias(void* human, uint32_t alias, uint16_t channel, int8_t layer, floa
     ac->SetTargetAction((int)alias, 0, 0, (int)channel, (int)layer);
     if (ratio > 0.0f && ratio < 1.0f) ac->SetCurrentActionRatio(ratio, 0, false, false, kLayerPrimary);
     return true;
+}
+
+}  // namespace v2::engine::npc
+
+// ---- health, kills, damage (phase 3b) ------------------------------------------------------------------------------
+#include "../core/hooks.h"
+
+namespace v2::engine::npc {
+namespace {
+thread_local int t_relay = 0;   // our own SetLife calls: the life hook lets them through
+LifeFilter g_lifeFilter = nullptr;
+typedef int(__fastcall* SetLife_t)(void* svc, void* edx, int value);
+SetLife_t g_origSetLife = nullptr;
+int __fastcall MySetLife(void* svc, void* edx, int value) {
+    // CSrvNPCHealth::SetLife 0x019FB4C0 (__thiscall svc, int life; retn 4). Blocked: return the value, change nothing
+    // (v1 OwnerDamageDetour: mov eax,[esp+4]; ret 4).
+    if (!t_relay && g_lifeFilter && g_lifeFilter((uint32_t)(uintptr_t)svc, value)) return value;
+    return g_origSetLife(svc, edx, value);
+}
+int SetLifeRelay(uint32_t svc, int value) {
+    t_relay = 1;
+    const int rc = ((int(__thiscall*)(void*, int))0x019FB4C0)((void*)(uintptr_t)svc, value);
+    t_relay = 0;
+    return rc;
+}
+}  // namespace
+
+uint32_t HealthService(void* ent) {
+    if (!ent) return 0;
+    return HealthOf((uint32_t)(uintptr_t)AIEntityHelper::GetEntityAI((Entity*)ent));
+}
+int Life(uint32_t svc) { int16_t v = -1; return svc && mem::Read(svc + 0x5C, &v) ? (int)v : -1; }
+int MaxLife(uint32_t svc) { int16_t v = 0; return svc && mem::Read(svc + 0x5E, &v) ? (int)v : 0; }
+
+bool InstallLifeHook(LifeFilter filter) {
+    static int s_done = -1;
+    if (s_done >= 0) return s_done == 1;
+    g_lifeFilter = filter;
+    static const uint8_t kPrologue[6] = { 0x55, 0x8B, 0xEC, 0x56, 0x8B, 0xF1 };   // push ebp; mov ebp,esp; push esi; mov esi,ecx (v1 11122)
+    s_done = hooks::FunctionHook("npc", "SetLife", 0x019FB4C0, kPrologue, sizeof(kPrologue), (void*)&MySetLife,
+                                 (void**)&g_origSetLife) ? 1 : 0;
+    return s_done == 1;
+}
+
+bool SetLifeOwned(uint32_t svc, int value) {
+    if (!svc) return false;
+    SetLifeRelay(svc, value);
+    return true;
+}
+
+void SetLifeLikeCombat(uint32_t svc, int value) {
+    if (svc) ((int(__thiscall*)(void*, int))0x019FB4C0)((void*)(uintptr_t)svc, value);
+}
+
+bool Kill(void* entv, bool playClip) {
+    // v1 KillGuardEntityInner (phase1.cpp:15980-16078) without the peer notify.
+    Entity* e = (Entity*)entv;
+    if (!e) return false;
+    const uint32_t ai = (uint32_t)(uintptr_t)AIEntityHelper::GetEntityAI(e);
+    const uint32_t hp = HealthOf(ai);
+    if (!hp || !ai || !mem::Readable((void*)(uintptr_t)ai, 0xC0)) return false;
+    SetLifeRelay(hp, -1);                                                          // the engine's own death write
+    _InterlockedOr((volatile long*)(uintptr_t)(hp + 0x60), (long)0x01000000);      // v1 WR-16
+    const uint32_t svc = ((uint32_t(__cdecl*)(int))0x010EF8C0)((int)(uintptr_t)e);   // combat is-alive service
+    if (svc && mem::Readable((void*)(uintptr_t)svc, 0x20)) *(volatile uint32_t*)(uintptr_t)(svc + 4) |= 0x1000u;
+    *(volatile uint8_t*)(uintptr_t)(ai + 0x8C) = 1;                                // AI-side stop (v1: not the combat flag)
+    Human* h = AIEntityHelper::GetHuman(e);
+    if (h && mem::Readable(h, 4)) {
+        ActionComponent* ac = h->GetActionComponent();
+        if (playClip && ac && mem::Readable(ac, 0x40)) ac->SetTargetAction((int)1818493434u, 0, 0, 0xFFFF, kLayerPrimary);   // recorded death clip
+        CharacterController* cc = (CharacterController*)h->GetCharacterComponent();
+        if (cc && mem::Readable(cc, 0x600)) ((char(__thiscall*)(void*, int))0x00636480)((void*)&cc->m_FilterInfo, 0x28);   // collision Disabled
+    }
+    return Life(hp) == (int)(int16_t)0xFFFF;
 }
 
 }  // namespace v2::engine::npc

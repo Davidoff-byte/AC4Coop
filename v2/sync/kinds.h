@@ -15,5 +15,7 @@ constexpr uint8_t kGuard = 4;        // sync/guards: host guard pose, health, st
 constexpr uint16_t kBeat = 1;        // sync/presence: a counter every second (reliable-channel oracle)
 constexpr uint16_t kGuardSpawned = 2;   // sync/guards: host -> peers, a guard enters sync (objId, arch, position)
 constexpr uint16_t kGuardRemoved = 3;   // sync/guards: host -> peers, the guard left sync (unseen 10 s)
+constexpr uint16_t kGuardKilled = 4;    // sync/guards: host -> peers, the guard died on the host
+constexpr uint16_t kGuardDamage = 5;    // sync/guards: guest -> host, damage on a copy {total permille u32, last u32}
 
 }  // namespace v2::wire

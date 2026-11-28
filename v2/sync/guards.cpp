@@ -56,11 +56,13 @@ bool Decode(const net::Record& r, Rx& o) {
 }
 
 // ---- host ----------------------------------------------------------------------------------------------------------
-struct HostGuard { bool used; uint64_t objId; uint32_t netId; uint64_t lastSeenUs; };
+struct HostGuard { bool used; uint64_t objId; uint32_t netId; uint64_t lastSeenUs; void* ent; uint8_t dead;
+                   uint32_t dmgTotal; int dmgApplied; };   // dmg*: the guest's permille total and the life it cost here
 HostGuard g_host[kMax];
 uint32_t  g_counter = 0;
 uint64_t  g_lastScanUs = 0;
-uint32_t  h_scanned = 0, h_sent = 0, h_spawned = 0, h_removed = 0, h_full = 0;
+uint32_t  h_scanned = 0, h_sent = 0, h_spawned = 0, h_removed = 0, h_full = 0, h_killed = 0, h_dmgApplied = 0, h_dmgKills = 0,
+          h_dmgUnresolved = 0;
 engine::npc::Guard g_scan[kMax];
 
 HostGuard* HostFind(uint64_t objId) { for (HostGuard& h : g_host) if (h.used && h.objId == objId) return &h; return nullptr; }
@@ -103,11 +105,18 @@ void HostTick(uint64_t nowUs) {
         if (!h) {
             for (HostGuard& s : g_host) if (!s.used) { h = &s; break; }
             if (!h) { ++h_full; continue; }
-            *h = HostGuard{ true, g.objId, net::MakeNetId(0, ++g_counter), nowUs };
+            *h = HostGuard{ true, g.objId, net::MakeNetId(0, ++g_counter), nowUs, g.ent, g.dead, 0, 0 };
             PostSpawned(net::kAllPeers, *h, g.arch, g.pos);
             ++h_spawned;
         }
         h->lastSeenUs = nowUs;
+        h->ent = g.ent;
+        if (g.dead && !h->dead) {   // host death -> every guest's copy dies (v1 PushHostDeath, 17/17)
+            net::Event e; e.type = wire::kGuardKilled; e.netId = h->netId; e.len = 0;
+            net::PostEvent(net::kAllPeers, e);
+            ++h_killed;
+        }
+        h->dead = g.dead;
         net::Record r; r.netId = h->netId; Encode(g, r);
         if (!net::AddRecord(w, r)) {   // datagram full: send it, start the next
             net::EndCount(w, off, cnt); net::SendState(body, w.size());
@@ -122,6 +131,32 @@ void HostTick(uint64_t nowUs) {
         net::Event e; e.type = wire::kGuardRemoved; e.netId = h.netId; e.len = 0;
         net::PostEvent(net::kAllPeers, e);
         h.used = false; ++h_removed;
+    }
+}
+
+void OnDamage(const net::InEvent& e) {
+    if (!net::IsHost()) return;
+    HostGuard* h = nullptr;
+    for (HostGuard& s : g_host) if (s.used && s.netId == e.ev.netId) { h = &s; break; }
+    net::Reader rd(e.ev.data, e.ev.len);
+    const uint32_t total = rd.U32(); (void)rd.U32();
+    if (!h || !h->ent || !rd.ok()) { ++h_dmgUnresolved; return; }
+    if (total <= h->dmgTotal) return;                                   // replayed or older: nothing new
+    h->dmgTotal = total;
+    const uint32_t svc = engine::npc::HealthService(h->ent);
+    const int cur = engine::npc::Life(svc), maxL = engine::npc::MaxLife(svc);
+    if (!svc || cur < 0 || maxL < 1) return;                            // already dead here
+    const int target = (int)((total * (uint32_t)maxL + 500) / 1000);
+    const int dmg = target - h->dmgApplied;
+    if (dmg <= 0) return;
+    h->dmgApplied = target;
+    if (cur - dmg <= 0) {
+        engine::npc::Kill(h->ent, true);                                // the scan sees it dead and tells every guest
+        ++h_dmgKills;
+        LOGI("[Guards] host kill id=%08X by guest damage (life %d, +%u permille)\n", h->netId, cur, total);
+    } else {
+        engine::npc::SetLifeOwned(svc, cur - dmg);
+        ++h_dmgApplied;
     }
 }
 
@@ -149,10 +184,25 @@ struct Copy {
     uint32_t            lastAlias = 0;
     float               actual[3] = {};
     uint32_t            applies = 0, aliasSet = 0, kept = 0, keptScored = 0;
+    // phase 3b: 0 alive (driven), 1 kill requested, 2 dying (released, killed; latch after 8 own updates), 3 corpse
+    std::atomic<int>    life{0};
+    int                 dyingUpdates = 0;
+    uint32_t            svc = 0;              // its health service (the life hook's key)
+    uint32_t            dmgTotal = 0;         // permille sent to the host so far
 };
 Copy     g_copy[kMax];
 uint64_t g_lastBindUs = 0, g_lastStatsUs = 0, g_lastPoseLogUs = 0;
-uint32_t c_binds = 0, c_bindFails = 0, c_releases = 0, c_decodeFail = 0, c_unknown = 0;
+uint32_t c_binds = 0, c_bindFails = 0, c_releases = 0, c_decodeFail = 0, c_unknown = 0, c_killsRx = 0, c_killsOk = 0,
+         c_killsFailed = 0, c_dmgTx = 0;
+std::atomic<uint32_t> c_blocked{0}, c_postDropped{0};
+
+// The life hook's table: bound live copies' health services -> NetId, double-buffered (the hook runs on any thread).
+struct SvcMap { uint32_t svc[kMax]; uint32_t netId[kMax]; int n; };
+SvcMap g_svcMap[2];
+std::atomic<int> g_svcIdx{0};
+void PublishSvcMap();
+struct DamageCmd { uint32_t netId; uint32_t permille; };
+void ApplyDamageCmd(const void* args);
 
 Copy* CopyFind(uint32_t netId) { for (Copy& c : g_copy) if (c.used && c.netId == netId) return &c; return nullptr; }
 bool  BodyTaken(void* ent) { for (Copy& c : g_copy) if (c.used && c.ent == ent) return true; return false; }
@@ -173,6 +223,50 @@ void OnSpawned(const net::InEvent& e) {
     if (!rd.ok()) return;
     if (!c->used) { c->used = true; c->netId = e.ev.netId; c->ent = nullptr; c->haveRx = false; c->buf.Clear(); c->release.store(0); c->releaseAtUs = 0; }
     c->objId = objId; c->arch = arch; memcpy(c->spawnPos, pos, sizeof(pos));
+}
+
+void OnKilled(const net::InEvent& e) {
+    if (net::IsHost() || e.peer != 0) return;
+    Copy* c = CopyFind(e.ev.netId);
+    ++c_killsRx;
+    if (c && c->ent && c->life.load() == 0) c->life.store(1, std::memory_order_release);
+    else if (c && !c->ent) c->life.store(3);   // never bound: it stays unbound as a corpse id
+}
+
+// Any thread (the SetLife hook): damage to a bound live copy is not applied here; it becomes a request to the host.
+bool LifeFilter(uint32_t svc, int newLife) {
+    const SvcMap& m = g_svcMap[g_svcIdx.load(std::memory_order_acquire)];
+    uint32_t netId = 0;
+    for (int i = 0; i < m.n; ++i) if (m.svc[i] == svc) { netId = m.netId[i]; break; }
+    if (!netId) return false;
+    const int cur = engine::npc::Life(svc), maxL = engine::npc::MaxLife(svc);
+    if (cur < 0 || maxL < 1 || newLife >= cur) return false;           // a corpse, not a health service, or a heal
+    const int dmg = cur - (newLife < 0 ? -1 : newLife);                 // a kill asks for the whole remaining life
+    uint32_t pm = (uint32_t)((dmg * 1000 + maxL / 2) / maxL); if (pm < 1) pm = 1;   // v1 OwnerDamageShouldBlock
+    const DamageCmd cmd{ netId, pm };
+    if (!tick::Post(&ApplyDamageCmd, &cmd, sizeof(cmd))) c_postDropped.fetch_add(1);
+    c_blocked.fetch_add(1);
+    return true;
+}
+
+void ApplyDamageCmd(const void* args) {   // the tick: accumulate and ask the host
+    DamageCmd d; memcpy(&d, args, sizeof(d));
+    Copy* c = CopyFind(d.netId);
+    if (!c || c->life.load() != 0) return;   // already dying here: v1 skipped hits on corpses (combat-breadth fix)
+    c->dmgTotal += d.permille;
+    net::Event e; e.type = wire::kGuardDamage; e.netId = d.netId;
+    net::Writer w(e.data, sizeof(e.data)); w.U32(c->dmgTotal); w.U32(d.permille); e.len = (uint8_t)w.size();
+    net::PostEvent(0, e);
+    ++c_dmgTx;
+}
+
+void PublishSvcMap() {
+    const int next = 1 - g_svcIdx.load(std::memory_order_relaxed);
+    SvcMap& m = g_svcMap[next];
+    m.n = 0;
+    for (const Copy& c : g_copy)
+        if (c.used && c.ent && c.svc && c.life.load() == 0 && !c.release.load() && m.n < kMax) { m.svc[m.n] = c.svc; m.netId[m.n] = c.netId; ++m.n; }
+    g_svcIdx.store(next, std::memory_order_release);
 }
 
 void OnRemoved(const net::InEvent& e) {
@@ -196,7 +290,7 @@ void Bind(uint64_t nowUs) {
     g_lastBindUs = nowUs;
     static engine::npc::Body bodies[256];
     for (Copy& c : g_copy) {
-        if (!c.used || c.ent || c.release.load() || !c.haveRx) continue;
+        if (!c.used || c.ent || c.release.load() || !c.haveRx || c.last.dead || c.life.load() != 0) continue;
         const int n = engine::npc::Bodies(c.last.pos, kBindRadiusM, bodies, 256);
         int best = -1; float bestD = 1e30f;
         for (int i = 0; i < n; ++i) {
@@ -208,6 +302,7 @@ void Bind(uint64_t nowUs) {
         if (best < 0) { ++c_bindFails; continue; }
         c.ent = bodies[best].ent;
         c.taken = false; c.lastAlias = 0; c.applies = c.aliasSet = c.kept = c.keptScored = 0;
+        c.svc = engine::npc::HealthService(c.ent); c.life.store(0); c.dyingUpdates = 0;
         c.human.store(engine::npc::HumanOf(c.ent), std::memory_order_release);
         ++c_binds;
     }
@@ -216,7 +311,7 @@ void Bind(uint64_t nowUs) {
 void PublishPlans(uint64_t hostNow) {
     const int64_t T = (int64_t)hostNow - (int64_t)Cfg().guardDelayMs * 1000;
     for (Copy& c : g_copy) {
-        if (!c.used || !c.ent || c.release.load()) continue;
+        if (!c.used || !c.ent || c.release.load() || c.life.load() != 0) continue;
         interp::Pose p;
         const interp::How how = c.buf.Sample(T, kExtrapUs, p);
         if (how == interp::How::Empty) continue;
@@ -254,10 +349,25 @@ void OwnUpdate(void* human) {
         const float ratio = c.plan.ratio; const bool physics = c.plan.physics != 0; const bool valid = c.plan.valid != 0;
         std::atomic_thread_fence(std::memory_order_acquire);
         if (c.plan.seq.load(std::memory_order_relaxed) != s1 || !valid) return;
+        const int life = c.life.load(std::memory_order_acquire);
+        if (life == 1) {            // the host's kill: give the body back to the engine and kill it (v1 GuestKillMirrorEntity)
+            if (c.taken) engine::npc::Release(c.ent);
+            c.taken = false;
+            if (engine::npc::Kill(c.ent, true)) ++c_killsOk; else ++c_killsFailed;
+            c.dyingUpdates = 0;
+            c.life.store(2, std::memory_order_release);
+            return;
+        }
+        if (life == 2) {            // v1 corpse latch: after ~8 updates the AI is turned off again so it never re-poses the corpse
+            if (++c.dyingUpdates >= 8) { engine::npc::Take(c.ent); c.life.store(3, std::memory_order_release); }
+            return;
+        }
+        if (life == 3) return;      // a corpse: nothing more to drive
         if (!c.taken) { if (!engine::npc::Take(c.ent)) return; c.taken = true; }
         if (c.lastAlias) { ++c.keptScored; if (engine::npc::CurrentAlias(human) == c.lastAlias) ++c.kept; }
         engine::npc::Drive(c.ent, m, physics);
-        c.actual[0] = m.M41; c.actual[1] = m.M42; c.actual[2] = m.M43;
+        float now[3];   // where the body really is after the write (the drive metric, not the commanded matrix)
+        if (engine::npc::Position(c.ent, now)) memcpy(c.actual, now, sizeof(now));
         if (alias && alias != c.lastAlias) { if (engine::npc::PlayAlias(human, alias, channel, layer, ratio)) ++c.aliasSet; c.lastAlias = alias; }
         ++c.applies;
         return;
@@ -271,6 +381,7 @@ void GuestTick(uint64_t nowUs) {
     } else {
         Bind(nowUs);
         PublishPlans(hostNow);
+        PublishSvcMap();
     }
     for (Copy& c : g_copy) {
         if (!c.used || !c.release.load()) continue;
@@ -286,8 +397,9 @@ void LogStats(uint64_t nowUs) {
     g_lastStatsUs = nowUs;
     if (net::IsHost()) {
         int live = 0; for (const HostGuard& h : g_host) live += h.used ? 1 : 0;
-        LOGI("[Stats] guards host live=%d scanned=%u sent=%u spawned=%u removed=%u full=%u\n", live, h_scanned, h_sent,
-             h_spawned, h_removed, h_full);
+        LOGI("[Stats] guards host live=%d scanned=%u sent=%u spawned=%u removed=%u full=%u killed=%u dmgApplied=%u dmgKills=%u "
+             "dmgUnresolved=%u\n", live, h_scanned, h_sent, h_spawned, h_removed, h_full, h_killed, h_dmgApplied, h_dmgKills,
+             h_dmgUnresolved);
         h_scanned = h_sent = 0;
         return;
     }
@@ -304,8 +416,10 @@ void LogStats(uint64_t nowUs) {
         c.applies = c.aliasSet = c.kept = c.keptScored = 0;
     }
     LOGI("[Stats] guards guest known=%d bound=%d near40=%d bound40=%d binds=%u bindFails=%u releases=%u applies=%u "
-         "aliasSet=%u kept=%u/%u (%.1f%%) unknown=%u decodeFail=%u\n", known, bound, near40, bound40, c_binds, c_bindFails,
-         c_releases, applies, aliasSet, kept, ks, ks ? 100.0 * kept / ks : 0.0, c_unknown, c_decodeFail);
+         "aliasSet=%u kept=%u/%u (%.1f%%) unknown=%u decodeFail=%u killsRx=%u killsOk=%u killsFailed=%u blocked=%u dmgTx=%u "
+         "postDropped=%u\n", known, bound, near40, bound40, c_binds, c_bindFails, c_releases, applies, aliasSet, kept, ks,
+         ks ? 100.0 * kept / ks : 0.0, c_unknown, c_decodeFail, c_killsRx, c_killsOk, c_killsFailed, c_blocked.load(), c_dmgTx,
+         c_postDropped.load());
     c_bindFails = 0;
 }
 
@@ -346,6 +460,9 @@ void Init() {
     net::OnRecordKind(wire::kGuard, &OnGuard);
     net::OnEventType(wire::kGuardSpawned, &OnSpawned);
     net::OnEventType(wire::kGuardRemoved, &OnRemoved);
+    net::OnEventType(wire::kGuardKilled, &OnKilled);
+    net::OnEventType(wire::kGuardDamage, &OnDamage);
+    if (!engine::npc::InstallLifeHook(&LifeFilter)) LOGE("[Guards] SetLife hook refused: guest hits on copies stay local\n");
     tick::Register("guards", 250, &Tick);
     tick::RegisterOwnUpdate("guards-copy", &OwnUpdate);
     LOGI("[Guards] on (SyncRadiusM %d, GuardDelayMs %d)\n", Cfg().syncRadiusM, Cfg().guardDelayMs);

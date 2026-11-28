@@ -2,12 +2,23 @@
 #include "../core/log.h"
 #include "../core/mem.h"
 #include "../engine/world.h"
+#include "../engine/npc.h"
 #include "../engine/scimitar/AI/Human.h"
 
 void Phase1_LogLine(const char* s) { LOGI("%s", s); }
 
-// v1 S9 test command (kCmdLifeHit): not served in v2 (phase 3 brings the combat module).
-int Phase1_TestLifeHit(void*, int, int*, int*) { return -9; }
+// v1 S9 test command (kCmdLifeHit, phase1.cpp:11150-11163): SetLife(life - dmg) on ENT's health service, unmarked like a
+// combat hit, from the player's frame. On a guest it lands on a bound copy's life hook and becomes a damage request.
+int Phase1_TestLifeHit(void* ent, int dmg, int* before, int* after) {
+    if (!ent || dmg <= 0) return -1;
+    const uint32_t svc = v2::engine::npc::HealthService(ent);
+    if (!svc) return -1;
+    *before = v2::engine::npc::Life(svc);
+    v2::engine::npc::SetLifeLikeCombat(svc, *before - dmg);
+    *after = v2::engine::npc::Life(svc);
+    LOGI("[Pilot] lifehit ent=%p svc=%08X life %d -> requested %d -> now %d\n", ent, svc, *before, *before - dmg, *after);
+    return 0;
+}
 
 namespace {
 // A Scimitar Handle holds a HandleContainer* {object, ?, flags}; the engine's "none" sentinel is 0x04DD5F8C.
