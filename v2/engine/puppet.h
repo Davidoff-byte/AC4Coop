@@ -44,7 +44,9 @@ struct DriveState {
     uint32_t applies = 0, aliasSet = 0, blendFixes = 0, keyRejects = 0;
     // v1 ActMatchNote (phase1.cpp:3239-3283): per peer context, frames where the puppet's layer-0 action equals the
     // alias we were given (rxZero = frames with no alias to match). Read and reset by the tick every 5 s.
-    struct Match { uint32_t frames, match, rxZero; };
+    // kept: at the start of an apply, the puppet still plays the alias we targeted last time (the engine kept it for a
+    // frame): stricter than match, which reads right after our own SetTargetAction.
+    struct Match { uint32_t frames, match, rxZero, kept, keptScored; };
     Match    match[32] = {};
     float    actual[3] = {};      // the puppet entity's position after the last apply
 };

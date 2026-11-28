@@ -1,7 +1,8 @@
 # S-foot (docs/v2/ARCHITECTURE.md s9, phase 2): two copies, the puppet on ([Coop] Avatar=2), both players on the Dry
 # Tortuga fort dock (foot_rig.ps1), the host walked by the pilot. Runs S-link (B1-B5, L1-L6) with -Set Coop.Avatar=2,
 # then tools\foot_metrics.py on both logs. PASS iff S-link passes and:
-#   F1 alias match on foot (contexts other than 25) >= 92 % on both copies (v1 carry=2: 92-97 %, brain-s0:701-726)
+#   F1 alias kept on foot (contexts other than 25) >= 92 % on both copies: the puppet still plays the alias we set, one
+#      frame later (stricter than v1's match right after the write; v1 carry=2: 92-97 %, brain-s0:701-726)
 #   F2 no crash context, no dump (in S-boot B5), puppets spawned on both copies and never despawned while both live
 # Reported, no bar yet (v1 never measured them): puppet reconstruction / drive / lag error p50/p95; frames from the guest.
 #   tools\scenarios\S-foot.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini [-Minutes 10]
@@ -28,7 +29,7 @@ $metrics = & py -3.14 (Join-Path $tools 'foot_metrics.py') $la $lb
 $metrics
 $r = [ordered]@{ Link = [bool]($link | Select-String '^S-link PASS') }
 $ok = $true
-foreach ($l in ($metrics | Select-String 'alias match .*on foot (\d+)/(\d+)')) {
+foreach ($l in ($metrics | Select-String 'alias match .*kept (\d+)/(\d+) =')) {
   $s = [int]$l.Matches[0].Groups[2].Value
   if ($s -lt 100 -or (100.0 * [int]$l.Matches[0].Groups[1].Value / $s) -lt 92) { $ok = $false }
 }

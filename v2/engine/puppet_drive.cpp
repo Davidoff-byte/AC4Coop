@@ -60,6 +60,12 @@ void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim&
         ActionComponent* lac = lph ? lph->GetActionComponent() : nullptr;
         if (lac && mem::Readable(lac, 0x40)) { ac->ActivateCharacterActionSet((char*)lac + 0x18); st.casDone = true; }
     }
+    DriveState::Match& mb = st.match[ctx >= 0 && ctx < 32 ? ctx : 31];
+    if (st.lastAlias) {   // did the engine keep last frame's target until now?
+        unsigned char mir0 = 0;
+        ++mb.keptScored;
+        if (AliasOf((uint32_t)(uintptr_t)ac->GetCurrentAction(&mir0, 0, kLayerPrimary)) == st.lastAlias) ++mb.kept;
+    }
     // The peer's action, only when it changed and the puppet is not already playing it (re-forcing a current action
     // crashes, v1 3055-3059).
     if (a.alias && a.alias != st.lastAlias) {
@@ -129,7 +135,6 @@ void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim&
         }
     }
     // Alias match, after our writes (v1 ActMatchNote: layer 0 only, the puppet's current action vs the given alias).
-    DriveState::Match& mb = st.match[ctx >= 0 && ctx < 32 ? ctx : 31];
     ++mb.frames;
     if (!a.alias) ++mb.rxZero;
     else {

@@ -27,7 +27,7 @@ Start-Sleep 4
 foreach ($id in @($hostId, $guestId)) { P $id tap B --sec 1.5 | Out-Null }
 Start-Sleep 4
 P $hostId teleport -4035.4 4087.2 3.0 | Select-Object -Last 1
-P $guestId teleport -4031.4 4087.2 3.0 | Select-Object -Last 1
+P $guestId teleport -4031.4 4087.2 3.0 --yaw 180 | Select-Object -Last 1   # facing the host (row 1 = (cos y, sin y))
 Start-Sleep 8
 P $hostId status | Select-Object -First 2
 P $guestId status | Select-Object -First 2

@@ -21,7 +21,7 @@ import sys
 
 SELF = re.compile(r'\[Pose\] self t=(\d+) pos=([-\d.]+),([-\d.]+),([-\d.]+) ctx=(-?\d+)')
 PUP = re.compile(r'\[Pose\] pup peer=(\d+) t=(\d+) target=([-\d.]+),([-\d.]+),([-\d.]+) actual=([-\d.]+),([-\d.]+),([-\d.]+) ctx=(-?\d+)')
-MATCH = re.compile(r'\[ActMatch\] mode=actions ctx=(\d+) frames=(\d+) match=(\d+)/(\d+)')
+MATCH = re.compile(r'\[ActMatch\] mode=actions ctx=(\d+) frames=(\d+) match=(\d+)/(\d+)(?:.*? kept=(\d+)/(\d+))?')
 
 
 def load(path):
@@ -37,8 +37,8 @@ def load(path):
             continue
         m = MATCH.search(line)
         if m:
-            c = int(m[1]); f, ok, scored = match.get(c, (0, 0, 0))
-            match[c] = (f + int(m[2]), ok + int(m[3]), scored + int(m[4]))
+            c = int(m[1]); f, ok, scored, kept, ks = match.get(c, (0, 0, 0, 0, 0))
+            match[c] = (f + int(m[2]), ok + int(m[3]), scored + int(m[4]), kept + int(m[5] or 0), ks + int(m[6] or 0))
     return selfs, pups, match
 
 
@@ -95,8 +95,10 @@ def main():
     for name, m in (('on A (B\'s actions)', ma), ('on B (A\'s actions)', mb)):
         foot = [(c, v) for c, v in sorted(m.items()) if c != 25]
         ok = sum(v[1] for _, v in foot); scored = sum(v[2] for _, v in foot)
-        detail = ' '.join(f'ctx{c}={v[1]}/{v[2]}' for c, v in sorted(m.items()))
-        print(f'alias match {name}: on foot {ok}/{scored} = {100.0 * ok / scored if scored else float("nan"):.1f} %  [{detail}]')
+        kept = sum(v[3] for _, v in foot); ks = sum(v[4] for _, v in foot)
+        detail = ' '.join(f'ctx{c}={v[1]}/{v[2]} kept {v[3]}/{v[4]}' for c, v in sorted(m.items()))
+        print(f'alias match {name}: on foot {ok}/{scored} = {100.0 * ok / scored if scored else float("nan"):.1f} %, '
+              f'kept {kept}/{ks} = {100.0 * kept / ks if ks else float("nan"):.1f} %  [{detail}]')
     return 0
 
 

@@ -227,8 +227,9 @@ void Tick(void*, uint64_t nowUs) {
             if (!q.frames) continue;
             v.drive.match[c] = {};
             const uint32_t scored = q.frames - q.rxZero;
-            LOGI("[ActMatch] mode=actions ctx=%d frames=%u match=%u/%u (%.1f%%) rxZero=%u peer=%u\n", c, q.frames, q.match, scored,
-                 scored ? 100.0 * q.match / scored : 0.0, q.rxZero, id);
+            LOGI("[ActMatch] mode=actions ctx=%d frames=%u match=%u/%u (%.1f%%) rxZero=%u kept=%u/%u (%.1f%%) peer=%u\n", c,
+                 q.frames, q.match, scored, scored ? 100.0 * q.match / scored : 0.0, q.rxZero, q.kept, q.keptScored,
+                 q.keptScored ? 100.0 * q.kept / q.keptScored : 0.0, id);
         }
     }
     if (!any) LOGI("[Stats] avatar peers=0 tx=%u txFail=%u noCapture=%u decodeFail=%u\n", g_tx, g_txFail, g_noCapture, g_decodeFail);
