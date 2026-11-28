@@ -45,6 +45,7 @@ void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim&
     const int wantBhv = st.fight ? 1 : 0;
     if (st.bhvState != wantBhv) {
         void* bhv = ent->GetBehaviorComponent();
+        st.bhv = bhv;
         if (bhv && mem::Readable(bhv, 8)) {
             ((Component*)bhv)->SetEnabled(wantBhv != 0);
             st.bhvState = wantBhv; st.switchCd = 4; st.casDone = false; st.lastAlias = 0; ++st.bhvToggles;

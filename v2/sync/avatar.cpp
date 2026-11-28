@@ -10,6 +10,7 @@
 #include "../core/config.h"
 #include "../core/interp.h"
 #include "../core/log.h"
+#include "../core/mem.h"
 #include "../core/tick.h"
 #include "../engine/puppet.h"
 #include "../net/net.h"
@@ -232,8 +233,9 @@ void Tick(void*, uint64_t nowUs) {
         else if (v.stallSinceUs && !v.stallLogged && nowUs - v.stallSinceUs > 2000000) {
             v.stallLogged = true;
             LOGW("[Avatar] puppet of peer %u: its own update is silent for 2 s (applies %u, fightWant %d, bhvState %d, "
-                 "bhvToggles %u, fightFrames %u)\n", id, v.drive.applies, v.fightWant.load(), v.drive.bhvState,
-                 v.drive.bhvToggles, v.drive.fightFrames);
+                 "bhvToggles %u, fightFrames %u; flags human %08X behaviour %08X, enabled bit 0x04000000)\n", id, v.drive.applies, v.fightWant.load(), v.drive.bhvState,
+                 v.drive.bhvToggles, v.drive.fightFrames, mem::ReadOr<uint32_t>((uintptr_t)v.human.load() + 4, 0),
+                 v.drive.bhv ? mem::ReadOr<uint32_t>((uintptr_t)v.drive.bhv + 4, 0) : 0u);
         }
     }
     if (nowUs - g_lastStatsUs < 5000000) return;

@@ -40,6 +40,7 @@ struct DriveState {
     // the puppet fought (s7-fight-intents). UNVERIFIED in v2: that guards engage a puppet in this mode (S-combat).
     bool     fight = false;
     uint32_t bhvToggles = 0, fightFrames = 0;
+    void*    bhv = nullptr;        // the behaviour component last toggled (read-only diagnostics: its flags at +4)
     int      bhvState = -1;       // behaviour component: -1 unknown, 0 off (we own the body), 1 on (fight mode)
     int      switchCd = 0;        // frames without action writes after the toggle (v1 g_switchCd = 4)
     bool     casDone = false;     // the local player's CharacterActionSet given to the puppet once
