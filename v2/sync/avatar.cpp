@@ -12,6 +12,7 @@
 #include "../core/log.h"
 #include "../core/mem.h"
 #include "../core/tick.h"
+#include "../engine/fight.h"
 #include "../engine/puppet.h"
 #include "../net/net.h"
 
@@ -65,6 +66,7 @@ std::atomic<void*> g_puppetPub[net::kMaxPeers];   // for engine-thread readers (
 uint32_t g_tx = 0, g_txFail = 0, g_noCapture = 0, g_decodeFail = 0;
 uint64_t g_lastStatsUs = 0, g_localWorld = 0, g_lastPoseLogUs = 0;
 float    g_localPos[3] = {};
+uint16_t g_localPath[6] = {};   // the local player's HumanGround path this tick (diagnostics: 163 = in a fight)
 bool     g_localHave = false;
 
 void OnPose(const net::InRecord& r) {
@@ -191,6 +193,7 @@ void OwnUpdate(void* human) {
 void Tick(void*, uint64_t nowUs) {
     engine::avatar::Pose p; engine::avatar::Anim a;
     const bool captured = engine::avatar::CaptureLocal(p, a);
+    { void* me = tick::PlayerHuman(); if (!me || !engine::fight::Path(me, g_localPath)) memset(g_localPath, 0, sizeof(g_localPath)); }
     g_localWorld = captured ? p.worldId : 0;
     g_localHave = captured;
     if (captured) memcpy(g_localPos, p.pos, sizeof(g_localPos));
@@ -252,6 +255,16 @@ void Tick(void*, uint64_t nowUs) {
              v.despawns, v.drive.applies, v.drive.aliasSet, v.drive.blendFixes, v.drive.keyRejects, v.how[1], v.how[2],
              v.how[3], v.how[4], v.how[5], g_tx, g_txFail, g_noCapture, g_decodeFail, v.fightWant.load(), v.drive.bhvToggles,
              v.drive.fightFrames);
+        if (v.ent) {   // differential state for the own-update stall (S-combat: ~30 s after the host's fight starts)
+            void* hu = v.human.load();
+            uint16_t pp[6] = {};
+            const bool havePath = hu && engine::fight::Path(hu, pp);
+            LOGI("[Stats] avatar-state peer=%u human=%p flags human %08X entity %08X +8 %08X hg %08X path %s%u/%u/%u/%u/%u/%u "
+                 "local path %u/%u/%u\n", id, hu, hu ? mem::ReadOr<uint32_t>((uintptr_t)hu + 4, 0) : 0u,
+                 mem::ReadOr<uint32_t>((uintptr_t)v.ent + 4, 0), mem::ReadOr<uint32_t>((uintptr_t)v.ent + 8, 0),
+                 hu ? mem::ReadOr<uint32_t>((uintptr_t)hu + 0x720, 0) : 0u, havePath ? "" : "(unread) ", pp[0], pp[1], pp[2],
+                 pp[3], pp[4], pp[5], g_localPath[0], g_localPath[2], g_localPath[4]);
+        }
         v.poseN = v.animRx = v.aliasChanges = 0;
         memset(v.how, 0, sizeof(v.how));
         for (int c = 0; c < 32; ++c) {
