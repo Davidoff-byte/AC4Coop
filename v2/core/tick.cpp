@@ -75,6 +75,7 @@ void RunTick(void* human, bool fallback) {
         void* ph = engine::LocalPlayerHuman();
         g_player.store(ph);
         const int now = (ph && ph == human && ph == g_lastValidated) ? 1 : 0;
+        if (ph != g_lastValidated) LOGI("[Tick] validate: player %p (was %p), updating human %p\n", ph, g_lastValidated, human);
         g_lastValidated = ph;
         if (now != g_inWorld.load()) LOGI("[Tick] %s world (player human %p)\n", now ? "in" : "left", ph);
         g_inWorld.store(now);
@@ -116,7 +117,10 @@ void __cdecl OnHumanUpdate(void* human) {
         if (now - last < 250000) return;
         uint64_t exp = last;
         if (!g_lastResolveUs.compare_exchange_strong(exp, now)) return;
-        g_player.store(engine::LocalPlayerHuman());   // its own next update runs the tick (and validates it)
+        void* ph = engine::LocalPlayerHuman();          // its own next update runs the tick (and validates it)
+        g_player.store(ph);
+        static void* s_logged = nullptr;
+        if (ph && ph != s_logged) { s_logged = ph; LOGI("[Tick] player human resolved: %p (in world after two validations)\n", ph); }
         return;
     }
     // Fallback (see g_witness): once the player missed kFallbackFrames witness frames, every witness update runs a tick,
