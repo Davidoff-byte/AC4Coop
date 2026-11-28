@@ -42,7 +42,11 @@ void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim&
     }
     // Behaviour off (carry = 2: we animate) or, in fight mode, on; each toggle is followed by 4 frames with no action
     // writes (v1 3466-3490).
-    const int wantBhv = st.fight ? 1 : 0;
+    // S-combat runs 3/4/6 (2026-11-29): ~15 s after the behaviour went on -> off the engine stopped updating the puppet and
+    // its Human / behaviour flag words read 0 (UNVERIFIED: destroyed or disabled by the engine). So fight mode keeps the
+    // behaviour off and only pauses the action copy; whether CanEnterFight works so is what the next run measures.
+    constexpr bool kFightBehaviourOn = false;
+    const int wantBhv = (st.fight && kFightBehaviourOn) ? 1 : 0;
     if (st.bhvState != wantBhv) {
         void* bhv = ent->GetBehaviorComponent();
         st.bhv = bhv;
@@ -50,6 +54,11 @@ void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim&
             ((Component*)bhv)->SetEnabled(wantBhv != 0);
             st.bhvState = wantBhv; st.switchCd = 4; st.casDone = false; st.lastAlias = 0; ++st.bhvToggles;
         }
+        return;
+    }
+    if (st.fight != st.lastFight) {   // entering / leaving fight mode: 4 quiet frames, then the FSM or the copy owns actions
+        st.lastFight = st.fight; st.switchCd = 4; st.lastAlias = 0; ++st.fightToggles;
+        if (!st.fight) st.casDone = false;
         return;
     }
     if (st.switchCd > 0) { --st.switchCd; return; }

@@ -56,7 +56,7 @@ struct Remote {
     std::atomic<void*>   human{nullptr};
     Plan                 plan;
     std::atomic<int>     fightWant{0};        // sync/combat -> the own update: fight mode (phase 3c)
-    std::atomic<int>     bhvSeen{-1};         // the own update -> sync/combat: 1 behaviour on and settled, 0 off, -1 not yet
+    std::atomic<int>     bhvSeen{-1};         // the own update -> sync/combat: 1 fight mode on and settled, 0 off, -1 not yet
     // the puppet's own update
     engine::puppet::DriveState drive;
 };
@@ -182,7 +182,7 @@ void OwnUpdate(void* human) {
         if (v.plan.seq.load(std::memory_order_relaxed) != s1 || !valid) return;
         v.drive.fight = v.fightWant.load(std::memory_order_acquire) != 0;
         engine::puppet::Drive(v.ent, human, m, a, ctx, v.drive);
-        v.bhvSeen.store(v.drive.bhvState == 1 && v.drive.switchCd == 0 ? 1 : v.drive.bhvState == 0 ? 0 : -1,
+        v.bhvSeen.store(v.drive.fight && v.drive.lastFight && v.drive.switchCd == 0 ? 1 : v.drive.fight ? -1 : 0,
                         std::memory_order_release);
         return;
     }

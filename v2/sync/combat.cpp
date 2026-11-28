@@ -174,7 +174,7 @@ void PuppetOwnUpdate(void* human) {
     if (FiOp* f = g_fiq.Front()) {
         if (f->op == kEnter) {
             avatar::SetPuppetFight(1, true);
-            if (avatar::PuppetBhv(1) == 1) {   // behaviour on and settled: the fight state machine runs
+            if (avatar::PuppetBhv(1) == 1) {   // fight mode settled: the action copy is paused
                 const bool ok = engine::fight::EnterFight(human, f->body);
                 (ok ? g_fiApplied : g_fiFailed)[kEnter].fetch_add(1, std::memory_order_relaxed);
                 LOGI("[FI] apply enter body=%p ok=%d puppet path before %u/%u/%u/%u/%u/%u\n", f->body, ok ? 1 : 0, p[0], p[1],
