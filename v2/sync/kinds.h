@@ -9,8 +9,11 @@ namespace v2::wire {
 constexpr uint8_t kPresence = 1;     // sync/presence: tick count + host time, 20 Hz (link and latency oracle)
 constexpr uint8_t kAvatarPose = 2;   // sync/avatar: worldId, position, rotation, context (every tick)
 constexpr uint8_t kAvatarAnim = 3;   // sync/avatar: action alias, ratio, blend-in, time scale, blend factors (every tick)
+constexpr uint8_t kGuard = 4;        // sync/guards: host guard pose, health, stage, action (20 Hz)
 
 // EVENTS types (< 64)
 constexpr uint16_t kBeat = 1;        // sync/presence: a counter every second (reliable-channel oracle)
+constexpr uint16_t kGuardSpawned = 2;   // sync/guards: host -> peers, a guard enters sync (objId, arch, position)
+constexpr uint16_t kGuardRemoved = 3;   // sync/guards: host -> peers, the guard left sync (unseen 10 s)
 
 }  // namespace v2::wire

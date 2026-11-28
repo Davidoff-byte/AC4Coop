@@ -1,0 +1,47 @@
+#pragma once
+// Engine layer: NPC bodies for the guard lane (docs/v2/design/phase3-combat.md 3a). Ports of v1 CaptureGuards'
+// selection (src/phase1.cpp:7907-8106), EmitGuardEntity's reads (7699-7780), FindHealthInAI (15194-15205),
+// EntityKindRole (7037-7068) and the guest takeover (13963-13975) / drive (OwnDrain 13162-13362).
+// Engine calls (decomp/units.json): AIEntityHelper::GetEntityAI 006F5F70, AIEntityHelper::GetHuman 013905A0,
+// combat is-alive 0133F550, Human::GetActionComponent 005FC110, GetCurrentAction 00666C80, GetCurrentActionRatio
+// 00667170, SetTargetAction 006625D0, Component::SetEnabled 007130C0, Human::GetCharacterComponent 005FC130,
+// Entity::SetGlobalMatrixInternal 00528200. Raw reads through mem::Read. Game tick (scan, bodies) and the body's own
+// update (take, release, drive) only.
+#include "HookMath.h"
+
+#include <cstdint>
+
+namespace v2::engine::npc {
+
+struct Guard {
+    void*    ent;
+    uint64_t objId;              // HandleContainer +0x0C (the engine's id; minted ones read 0xF000xxxx)
+    uint16_t arch;               // BhvGenericNPC +0x14 & 0xFFFF: a class match only (v1: "proven unstable" as an id)
+    uint8_t  kind, role;         // entity +0x9C: kind = & 7, role = >> 3 & 0x3F
+    float    pos[3], quat[4];
+    uint16_t hp, maxHp;          // CSrvNPCHealth +0x5C / +0x5E
+    uint8_t  dead;               // health +0x60 & 0x01000000, or the combat is-alive test says no
+    uint8_t  stage;              // HumanGroundStage (4 = fight, 1 = navigation)
+    uint32_t alias;              // current action (layer 0): alias, body-part channel, layer, phase
+    uint16_t channel;
+    int8_t   layer;
+    float    ratio;
+};
+
+struct Body { void* ent; uint16_t arch; float pos[3]; };
+
+bool IsFighterRole(int role);   // v1 IsFighterRole: 1,3,5,6,15,16,17,23,25,28
+// Host: every BhvGenericNPC human with an AI health service within radius of any centre (fighters only when asked).
+int  Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap);
+// Guest: candidate bodies (BhvGenericNPC with a skeleton) within radius of a point.
+int  Bodies(const float center[3], float radius, Body* out, int cap);
+void* HumanOf(void* ent);
+
+// On the body's own update only.
+bool  Take(void* ent);                                         // behaviour off, m_DriveEntity off (true when done)
+void  Release(void* ent);                                      // behaviour on, m_DriveEntity on
+void  Drive(void* ent, HookMath::Transform& m, bool physics);  // SetGlobalMatrixInternal
+bool  PlayAlias(void* human, uint32_t alias, uint16_t channel, int8_t layer, float ratio);   // false: already current / bad key
+uint32_t CurrentAlias(void* human);
+
+}  // namespace v2::engine::npc

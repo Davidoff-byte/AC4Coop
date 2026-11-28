@@ -57,6 +57,8 @@ struct Remote {
 Remote   g_remote[net::kMaxPeers];
 uint32_t g_tx = 0, g_txFail = 0, g_noCapture = 0, g_decodeFail = 0;
 uint64_t g_lastStatsUs = 0, g_localWorld = 0, g_lastPoseLogUs = 0;
+float    g_localPos[3] = {};
+bool     g_localHave = false;
 
 void OnPose(const net::InRecord& r) {
     if (r.peer >= net::kMaxPeers) return;
@@ -177,6 +179,8 @@ void Tick(void*, uint64_t nowUs) {
     engine::avatar::Pose p; engine::avatar::Anim a;
     const bool captured = engine::avatar::CaptureLocal(p, a);
     g_localWorld = captured ? p.worldId : 0;
+    g_localHave = captured;
+    if (captured) memcpy(g_localPos, p.pos, sizeof(g_localPos));
     if (net::LivePeers() > 0) {
         if (captured) {
             uint8_t body[net::kMaxDatagram - net::kHeaderBytes];
@@ -237,6 +241,16 @@ void Tick(void*, uint64_t nowUs) {
 }
 
 }  // namespace
+
+bool LocalPos(float out[3]) { if (!g_localHave) return false; memcpy(out, g_localPos, sizeof(g_localPos)); return true; }
+
+bool PeerPos(unsigned char peer, float out[3]) {
+    if (peer >= net::kMaxPeers || !g_remote[peer].have) return false;
+    const interp::Snap* s = g_remote[peer].poses.Newest();
+    if (!s) return false;
+    memcpy(out, s->pose.pos, sizeof(s->pose.pos));
+    return true;
+}
 
 void Init() {
     const int mode = Cfg().avatar;

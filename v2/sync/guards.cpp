@@ -1,0 +1,354 @@
+// sync/guards (docs/v2/design/phase3-combat.md 3a): the host's guards on every guest.
+//  Host: every 50 ms, the fighter NPCs within SyncRadiusM of the host player or a guest's avatar (engine/npc Scan).
+//    Each gets a NetId (owner 0) keyed by its objId; kGuardSpawned (objId, arch, position) when it enters sync,
+//    kGuardRemoved after 10 s unseen; kGuard records (pose, health, stage, action) every scan.
+//  Guest: each Spawned guard is bound to a local body (same arch, nearest within 12 m; v1 BindLock: a live link is never
+//    re-pointed and one body never plays two guards). The tick samples the guard's interpolation buffer at host now -
+//    GuardDelayMs and publishes a plan; the body's own Human update takes it (behaviour off, drive off), writes the
+//    matrix and plays the host's action on a change (one writer, R8). Removed / link loss releases the body to its AI.
+#include "guards.h"
+#include "avatar.h"
+#include "kinds.h"
+#include "../core/config.h"
+#include "../core/interp.h"
+#include "../core/log.h"
+#include "../core/tick.h"
+#include "../engine/npc.h"
+#include "../net/net.h"
+
+#include <atomic>
+#include <cmath>
+#include <cstring>
+
+namespace v2::guards {
+namespace {
+
+constexpr int      kMax = 128;
+constexpr uint64_t kScanUs = 50000;          // 20 Hz, time-based (v1 SnapshotHz 20 ran at 10 Hz: every 6th frame)
+constexpr uint64_t kUnseenUs = 10000000;     // v1: a slot is released after 10 s unseen
+constexpr float    kBindRadiusM = 12.0f;     // v1 BindRadiusM tpl 12 (s3-guard-identity: nobod 101 -> 0)
+constexpr int64_t  kExtrapUs = 100000;       // v1 GuardExtrapMs 100
+constexpr float    kSnapM = 5.0f;            // v1: physics only on a > 5 m jump
+constexpr uint64_t kBindEveryUs = 250000;    // v1 WideBindPrepass 4 Hz
+
+// ---- wire --------------------------------------------------------------------------------------------------------
+// kGuard: pos f32x3 | quat f32x4 | hp u16 | maxHp u16 | dead u8 | stage u8 | alias u32 | channel u16 | layer i8 | ratio u16
+constexpr uint8_t kGuardLen = 43;
+void Encode(const engine::npc::Guard& g, net::Record& r) {
+    net::Writer w(r.data, sizeof(r.data));
+    for (float f : g.pos) w.F32(f);
+    for (float f : g.quat) w.F32(f);
+    w.U16(g.hp); w.U16(g.maxHp); w.U8(g.dead); w.U8(g.stage);
+    w.U32(g.alias); w.U16(g.channel); w.U8((uint8_t)g.layer);
+    const float rr = g.ratio < 0 ? 0 : g.ratio > 1 ? 1 : g.ratio;
+    w.U16((uint16_t)lroundf(rr * 65535.0f));
+    r.kind = wire::kGuard; r.mask = 0; r.len = (uint8_t)w.size();
+}
+struct Rx { float pos[3], quat[4]; uint16_t hp, maxHp; uint8_t dead, stage; uint32_t alias; uint16_t channel; int8_t layer; float ratio; };
+bool Decode(const net::Record& r, Rx& o) {
+    if (r.kind != wire::kGuard || r.len != kGuardLen) return false;
+    net::Reader rd(r.data, r.len);
+    for (float& f : o.pos) f = rd.F32();
+    for (float& f : o.quat) f = rd.F32();
+    o.hp = rd.U16(); o.maxHp = rd.U16(); o.dead = rd.U8(); o.stage = rd.U8();
+    o.alias = rd.U32(); o.channel = rd.U16(); o.layer = (int8_t)rd.U8(); o.ratio = rd.U16() / 65535.0f;
+    return rd.ok();
+}
+
+// ---- host ----------------------------------------------------------------------------------------------------------
+struct HostGuard { bool used; uint64_t objId; uint32_t netId; uint64_t lastSeenUs; };
+HostGuard g_host[kMax];
+uint32_t  g_counter = 0;
+uint64_t  g_lastScanUs = 0;
+uint32_t  h_scanned = 0, h_sent = 0, h_spawned = 0, h_removed = 0, h_full = 0;
+engine::npc::Guard g_scan[kMax];
+
+HostGuard* HostFind(uint64_t objId) { for (HostGuard& h : g_host) if (h.used && h.objId == objId) return &h; return nullptr; }
+bool g_announced[net::kMaxPeers] = {};   // a peer that joined got kGuardSpawned for every guard already in sync
+
+void PostSpawned(uint8_t peer, const HostGuard& h, uint16_t arch, const float pos[3]) {
+    net::Event e; e.type = wire::kGuardSpawned; e.netId = h.netId;
+    net::Writer ew(e.data, sizeof(e.data));
+    ew.U64(h.objId); ew.U16(arch); for (int k = 0; k < 3; ++k) ew.F32(pos[k]);
+    e.len = (uint8_t)ew.size();
+    net::PostEvent(peer, e);
+}
+
+void HostTick(uint64_t nowUs) {
+    if (nowUs - g_lastScanUs < kScanUs) return;
+    g_lastScanUs = nowUs;
+    float centers[1 + net::kMaxPeers][3]; int nc = 0;
+    if (avatar::LocalPos(centers[nc])) ++nc;
+    for (uint8_t p = 1; p < net::kMaxPeers; ++p) if (net::PeerLive(p) && avatar::PeerPos(p, centers[nc])) ++nc;
+    if (!nc) return;
+    const int n = engine::npc::Scan(centers, nc, (float)Cfg().syncRadiusM, true, g_scan, kMax);
+    h_scanned += n;
+    for (uint8_t p = 1; p < net::kMaxPeers; ++p) {   // a new peer: announce every guard already in sync
+        if (!net::PeerLive(p)) { g_announced[p] = false; continue; }
+        if (g_announced[p]) continue;
+        g_announced[p] = true;
+        for (const HostGuard& h : g_host) {
+            if (!h.used) continue;
+            for (int i = 0; i < n; ++i) if (g_scan[i].objId == h.objId) { PostSpawned(p, h, g_scan[i].arch, g_scan[i].pos); break; }
+        }
+    }
+    uint8_t body[net::kMaxDatagram - net::kHeaderBytes];
+    net::Writer w(body, sizeof(body));
+    size_t off = net::BeginState(w, net::HostNowUs());
+    uint8_t cnt = 0;
+    for (int i = 0; i < n; ++i) {
+        const engine::npc::Guard& g = g_scan[i];
+        if (!g.objId) continue;
+        HostGuard* h = HostFind(g.objId);
+        if (!h) {
+            for (HostGuard& s : g_host) if (!s.used) { h = &s; break; }
+            if (!h) { ++h_full; continue; }
+            *h = HostGuard{ true, g.objId, net::MakeNetId(0, ++g_counter), nowUs };
+            PostSpawned(net::kAllPeers, *h, g.arch, g.pos);
+            ++h_spawned;
+        }
+        h->lastSeenUs = nowUs;
+        net::Record r; r.netId = h->netId; Encode(g, r);
+        if (!net::AddRecord(w, r)) {   // datagram full: send it, start the next
+            net::EndCount(w, off, cnt); net::SendState(body, w.size());
+            w = net::Writer(body, sizeof(body)); off = net::BeginState(w, net::HostNowUs()); cnt = 0;
+            net::AddRecord(w, r);
+        }
+        ++cnt; ++h_sent;
+    }
+    if (cnt) { net::EndCount(w, off, cnt); net::SendState(body, w.size()); }
+    for (HostGuard& h : g_host) {
+        if (!h.used || nowUs - h.lastSeenUs < kUnseenUs) continue;
+        net::Event e; e.type = wire::kGuardRemoved; e.netId = h.netId; e.len = 0;
+        net::PostEvent(net::kAllPeers, e);
+        h.used = false; ++h_removed;
+    }
+}
+
+// ---- guest ---------------------------------------------------------------------------------------------------------
+struct Plan { std::atomic<uint32_t> seq{0}; HookMath::Transform m; uint32_t alias; uint16_t channel; int8_t layer; float ratio; uint8_t physics; uint8_t valid; };
+struct Copy {
+    // tick
+    bool                used = false;
+    uint32_t            netId = 0;
+    uint64_t            objId = 0;
+    uint16_t            arch = 0;
+    float               spawnPos[3] = {};
+    interp::Buffer      buf;
+    Rx                  last{};
+    bool                haveRx = false;
+    void*               ent = nullptr;
+    uint64_t            releaseAtUs = 0;     // releasing: free the slot at this time even if the body never updated
+    float               target[3] = {};
+    // shared with the body's own update
+    std::atomic<void*>  human{nullptr};
+    std::atomic<int>    release{0};          // 1 = the own update must release the body and then clear human
+    Plan                plan;
+    // the body's own update
+    bool                taken = false;
+    uint32_t            lastAlias = 0;
+    float               actual[3] = {};
+    uint32_t            applies = 0, aliasSet = 0, kept = 0, keptScored = 0;
+};
+Copy     g_copy[kMax];
+uint64_t g_lastBindUs = 0, g_lastStatsUs = 0, g_lastPoseLogUs = 0;
+uint32_t c_binds = 0, c_bindFails = 0, c_releases = 0, c_decodeFail = 0, c_unknown = 0;
+
+Copy* CopyFind(uint32_t netId) { for (Copy& c : g_copy) if (c.used && c.netId == netId) return &c; return nullptr; }
+bool  BodyTaken(void* ent) { for (Copy& c : g_copy) if (c.used && c.ent == ent) return true; return false; }
+
+void StartRelease(Copy& c, uint64_t nowUs) {
+    if (!c.ent) { c.used = false; return; }
+    c.release.store(1, std::memory_order_release);
+    c.releaseAtUs = nowUs + 2000000;
+}
+
+void OnSpawned(const net::InEvent& e) {
+    if (net::IsHost() || e.peer != 0) return;
+    Copy* c = CopyFind(e.ev.netId);
+    if (!c) { for (Copy& s : g_copy) if (!s.used) { c = &s; break; } }
+    if (!c) return;
+    net::Reader rd(e.ev.data, e.ev.len);
+    const uint64_t objId = rd.U64(); const uint16_t arch = rd.U16(); float pos[3]; for (float& f : pos) f = rd.F32();
+    if (!rd.ok()) return;
+    if (!c->used) { c->used = true; c->netId = e.ev.netId; c->ent = nullptr; c->haveRx = false; c->buf.Clear(); c->release.store(0); c->releaseAtUs = 0; }
+    c->objId = objId; c->arch = arch; memcpy(c->spawnPos, pos, sizeof(pos));
+}
+
+void OnRemoved(const net::InEvent& e) {
+    if (net::IsHost() || e.peer != 0) return;
+    if (Copy* c = CopyFind(e.ev.netId)) StartRelease(*c, net::HostNowUs());
+}
+
+void OnGuard(const net::InRecord& r) {
+    if (net::IsHost()) return;
+    Copy* c = CopyFind(r.rec.netId);
+    if (!c) { ++c_unknown; return; }
+    Rx x;
+    if (!Decode(r.rec, x)) { ++c_decodeFail; return; }
+    c->last = x; c->haveRx = true;
+    interp::Pose p; memcpy(p.pos, x.pos, sizeof(p.pos)); memcpy(p.quat, x.quat, sizeof(p.quat));
+    c->buf.Push((int64_t)r.stampUs, p);
+}
+
+void Bind(uint64_t nowUs) {
+    if (nowUs - g_lastBindUs < kBindEveryUs) return;
+    g_lastBindUs = nowUs;
+    static engine::npc::Body bodies[256];
+    for (Copy& c : g_copy) {
+        if (!c.used || c.ent || c.release.load() || !c.haveRx) continue;
+        const int n = engine::npc::Bodies(c.last.pos, kBindRadiusM, bodies, 256);
+        int best = -1; float bestD = 1e30f;
+        for (int i = 0; i < n; ++i) {
+            if (bodies[i].arch != c.arch || BodyTaken(bodies[i].ent)) continue;
+            const float dx = bodies[i].pos[0] - c.last.pos[0], dy = bodies[i].pos[1] - c.last.pos[1], dz = bodies[i].pos[2] - c.last.pos[2];
+            const float d = dx * dx + dy * dy + dz * dz;
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        if (best < 0) { ++c_bindFails; continue; }
+        c.ent = bodies[best].ent;
+        c.taken = false; c.lastAlias = 0; c.applies = c.aliasSet = c.kept = c.keptScored = 0;
+        c.human.store(engine::npc::HumanOf(c.ent), std::memory_order_release);
+        ++c_binds;
+    }
+}
+
+void PublishPlans(uint64_t hostNow) {
+    const int64_t T = (int64_t)hostNow - (int64_t)Cfg().guardDelayMs * 1000;
+    for (Copy& c : g_copy) {
+        if (!c.used || !c.ent || c.release.load()) continue;
+        interp::Pose p;
+        const interp::How how = c.buf.Sample(T, kExtrapUs, p);
+        if (how == interp::How::Empty) continue;
+        HookMath::Quaternion q; q.x = p.quat[0]; q.y = p.quat[1]; q.z = p.quat[2]; q.w = p.quat[3];
+        HookMath::Transform m; HookMath::ToMatrix(&q, &m);
+        m.M41 = p.pos[0]; m.M42 = p.pos[1]; m.M43 = p.pos[2]; m.M44 = 1.0f;
+        const float dx = p.pos[0] - c.actual[0], dy = p.pos[1] - c.actual[1], dz = p.pos[2] - c.actual[2];
+        const bool snap = !c.applies || dx * dx + dy * dy + dz * dz > kSnapM * kSnapM;
+        memcpy(c.target, p.pos, sizeof(c.target));
+        const uint32_t s = c.plan.seq.load(std::memory_order_relaxed);
+        c.plan.seq.store(s + 1, std::memory_order_release);
+        std::atomic_thread_fence(std::memory_order_release);
+        c.plan.m = m; c.plan.alias = c.last.alias; c.plan.channel = c.last.channel; c.plan.layer = c.last.layer;
+        c.plan.ratio = c.last.ratio; c.plan.physics = snap ? 1 : 0; c.plan.valid = 1;
+        c.plan.seq.store(s + 2, std::memory_order_release);
+    }
+}
+
+// A guard body's own Human update.
+void OwnUpdate(void* human) {
+    if (!human) return;
+    for (Copy& c : g_copy) {
+        if (c.human.load(std::memory_order_acquire) != human) continue;
+        if (c.release.load(std::memory_order_acquire)) {
+            if (c.taken) engine::npc::Release(c.ent);
+            c.taken = false;
+            c.human.store(nullptr, std::memory_order_release);
+            c.release.store(2, std::memory_order_release);   // the tick frees the slot
+            return;
+        }
+        const uint32_t s1 = c.plan.seq.load(std::memory_order_acquire);
+        if (s1 & 1) return;
+        HookMath::Transform m = c.plan.m;
+        const uint32_t alias = c.plan.alias; const uint16_t channel = c.plan.channel; const int8_t layer = c.plan.layer;
+        const float ratio = c.plan.ratio; const bool physics = c.plan.physics != 0; const bool valid = c.plan.valid != 0;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (c.plan.seq.load(std::memory_order_relaxed) != s1 || !valid) return;
+        if (!c.taken) { if (!engine::npc::Take(c.ent)) return; c.taken = true; }
+        if (c.lastAlias) { ++c.keptScored; if (engine::npc::CurrentAlias(human) == c.lastAlias) ++c.kept; }
+        engine::npc::Drive(c.ent, m, physics);
+        c.actual[0] = m.M41; c.actual[1] = m.M42; c.actual[2] = m.M43;
+        if (alias && alias != c.lastAlias) { if (engine::npc::PlayAlias(human, alias, channel, layer, ratio)) ++c.aliasSet; c.lastAlias = alias; }
+        ++c.applies;
+        return;
+    }
+}
+
+void GuestTick(uint64_t nowUs) {
+    const uint64_t hostNow = net::HostNowUs();
+    if (!net::PeerLive(0)) {   // the host is gone: every body goes back to its AI
+        for (Copy& c : g_copy) if (c.used && !c.release.load()) StartRelease(c, hostNow);
+    } else {
+        Bind(nowUs);
+        PublishPlans(hostNow);
+    }
+    for (Copy& c : g_copy) {
+        if (!c.used || !c.release.load()) continue;
+        if (c.release.load() == 2 || hostNow >= c.releaseAtUs) {
+            if (c.release.load() != 2) c.human.store(nullptr);   // the body never updated: give up on it
+            c.used = false; c.ent = nullptr; ++c_releases;
+        }
+    }
+}
+
+void LogStats(uint64_t nowUs) {
+    if (nowUs - g_lastStatsUs < 5000000) return;
+    g_lastStatsUs = nowUs;
+    if (net::IsHost()) {
+        int live = 0; for (const HostGuard& h : g_host) live += h.used ? 1 : 0;
+        LOGI("[Stats] guards host live=%d scanned=%u sent=%u spawned=%u removed=%u full=%u\n", live, h_scanned, h_sent,
+             h_spawned, h_removed, h_full);
+        h_scanned = h_sent = 0;
+        return;
+    }
+    float me[3]; const bool haveMe = avatar::LocalPos(me);
+    int known = 0, bound = 0, near40 = 0, bound40 = 0; uint32_t applies = 0, aliasSet = 0, kept = 0, ks = 0;
+    for (Copy& c : g_copy) {
+        if (!c.used || c.release.load()) continue;
+        ++known; if (c.ent) ++bound;
+        if (haveMe && c.haveRx) {
+            const float dx = c.last.pos[0] - me[0], dy = c.last.pos[1] - me[1], dz = c.last.pos[2] - me[2];
+            if (dx * dx + dy * dy + dz * dz <= 1600.0f) { ++near40; if (c.ent) ++bound40; }
+        }
+        applies += c.applies; aliasSet += c.aliasSet; kept += c.kept; ks += c.keptScored;
+        c.applies = c.aliasSet = c.kept = c.keptScored = 0;
+    }
+    LOGI("[Stats] guards guest known=%d bound=%d near40=%d bound40=%d binds=%u bindFails=%u releases=%u applies=%u "
+         "aliasSet=%u kept=%u/%u (%.1f%%) unknown=%u decodeFail=%u\n", known, bound, near40, bound40, c_binds, c_bindFails,
+         c_releases, applies, aliasSet, kept, ks, ks ? 100.0 * kept / ks : 0.0, c_unknown, c_decodeFail);
+    c_bindFails = 0;
+}
+
+void PoseLog(uint64_t nowUs) {   // S-guards inputs (tools/guard_metrics.py): 5 Hz, host time
+    if (nowUs - g_lastPoseLogUs < 200000 || net::LivePeers() == 0) return;
+    g_lastPoseLogUs = nowUs;
+    const unsigned long long t = (unsigned long long)net::HostNowUs();
+    if (net::IsHost()) {
+        int shown = 0;
+        for (int i = 0; i < kMax && shown < 16; ++i) {
+            const HostGuard& h = g_host[i];
+            if (!h.used) continue;
+            for (int k = 0; k < kMax; ++k) if (g_scan[k].ent && g_scan[k].objId == h.objId) {
+                LOGI("[GPose] host id=%08X t=%llu pos=%.3f,%.3f,%.3f alias=%08X\n", h.netId, t, g_scan[k].pos[0], g_scan[k].pos[1],
+                     g_scan[k].pos[2], g_scan[k].alias);
+                ++shown; break;
+            }
+        }
+        return;
+    }
+    for (const Copy& c : g_copy)
+        if (c.used && c.ent && c.applies)
+            LOGI("[GPose] copy id=%08X t=%llu target=%.3f,%.3f,%.3f actual=%.3f,%.3f,%.3f\n", c.netId, t, c.target[0], c.target[1],
+                 c.target[2], c.actual[0], c.actual[1], c.actual[2]);
+}
+
+void Tick(void*, uint64_t nowUs) {
+    if (net::LivePeers() == 0 && net::IsHost()) return;
+    if (net::IsHost()) HostTick(nowUs); else GuestTick(nowUs);
+    PoseLog(nowUs);
+    LogStats(nowUs);
+}
+
+}  // namespace
+
+void Init() {
+    if (!Cfg().guards) { LOGI("[Guards] off ([Coop] Guards=0)\n"); return; }
+    net::OnRecordKind(wire::kGuard, &OnGuard);
+    net::OnEventType(wire::kGuardSpawned, &OnSpawned);
+    net::OnEventType(wire::kGuardRemoved, &OnRemoved);
+    tick::Register("guards", 250, &Tick);
+    tick::RegisterOwnUpdate("guards-copy", &OwnUpdate);
+    LOGI("[Guards] on (SyncRadiusM %d, GuardDelayMs %d)\n", Cfg().syncRadiusM, Cfg().guardDelayMs);
+}
+
+}  // namespace v2::guards

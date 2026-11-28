@@ -78,6 +78,8 @@
     <ClCompile Include="net\net.cpp" />
     <ClCompile Include="sync\presence.cpp" />
     <ClCompile Include="sync\avatar.cpp" />
+    <ClCompile Include="sync\guards.cpp" />
+    <ClCompile Include="engine\npc.cpp" />
     <ClCompile Include="engine\avatar.cpp" />
     <ClCompile Include="engine\puppet.cpp" />
     <ClCompile Include="engine\puppet_drive.cpp" />
