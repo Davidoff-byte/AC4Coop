@@ -16,6 +16,13 @@ int Phase1_TestLifeHit(void* ent, int dmg, int* before, int* after) {
     *before = v2::engine::npc::Life(svc);
     v2::engine::npc::SetLifeLikeCombat(svc, *before - dmg);
     *after = v2::engine::npc::Life(svc);
+    // SetLife alone leaves a body standing at life <= 0 (S-kills run 3, 2026-11-29: 4/4 host bodies at -9949 kept their
+    // pose and death flag 0); the engine's damage path kills it then. Do the same when the write landed (not blocked).
+    if (*after <= 0 && *after < *before) {
+        const bool dead = v2::engine::npc::Kill(ent, true);
+        LOGI("[Pilot] lifehit ent=%p: life %d, killed (engine reads dead: %d)\n", ent, *after, dead ? 1 : 0);
+        *after = v2::engine::npc::Life(svc);
+    }
     LOGI("[Pilot] lifehit ent=%p svc=%08X life %d -> requested %d -> now %d\n", ent, svc, *before, *before - dmg, *after);
     return 0;
 }

@@ -30,13 +30,22 @@ function Pirates($id) {   # fighters (v1 IsFighterRole) within 55 m, nearest fir
   $fighter = 'ent=([0-9A-F]{8}) kind=[23] role=(1|3|5|6|15|16|17|23|25|28)\('   # v1 IsFighterRole, the guard lane's filter
   [Console]::Out.WriteLine("scan $id : $($rows[0]) (fighters: $(@($rows | Select-String $fighter).Count))")
   foreach ($row in ($rows | Select-Object -Skip 1 -First 6)) { [Console]::Out.WriteLine("  $row") }
-  @($rows | Select-String $fighter | ForEach-Object { $_.Matches[0].Groups[1].Value })
+  @($rows | Select-String $fighter | ForEach-Object {
+    $p = [regex]::Match($_.Line, 'pos=\(([-\d.]+),([-\d.]+),([-\d.]+)\)')
+    [pscustomobject]@{ Ent = $_.Matches[0].Groups[1].Value; X = [double]$p.Groups[1].Value; Y = [double]$p.Groups[2].Value; Z = [double]$p.Groups[3].Value }
+  })
 }
-$hostTargets = Pirates $hostId | Select-Object -First $HostKills
+$hostRows = @(Pirates $hostId | Select-Object -First $HostKills)
+$hostTargets = @($hostRows | ForEach-Object { $_.Ent })
 "host targets: $($hostTargets -join ' ')"
 foreach ($e in $hostTargets) { "host lifehit $e : $(P $hostId lifehit $e 9999 | Select-Object -Last 1)"; Start-Sleep 8 }
 Start-Sleep 10
-$guestTargets = Pirates $guestId | Select-Object -First ($GuestKills + 6)
+# The guest's copies of the host's targets are dead there (run 3: the guest hit those, and the host ignored hits on its dead
+# bodies); skip every body within 1.5 m of a host target's position at the host's scan.
+$guestTargets = @(Pirates $guestId | Where-Object { $g = $_; -not @($hostRows | Where-Object {
+  [math]::Sqrt(($_.X - $g.X) * ($_.X - $g.X) + ($_.Y - $g.Y) * ($_.Y - $g.Y) + ($_.Z - $g.Z) * ($_.Z - $g.Z)) -lt 1.5 }).Count } |
+  ForEach-Object { $_.Ent } | Select-Object -First ($GuestKills + 6))
+"guest targets: $($guestTargets -join ' ')"
 $done = 0
 foreach ($e in $guestTargets) {
   if ($done -ge $GuestKills) { break }
