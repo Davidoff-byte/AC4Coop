@@ -14,7 +14,11 @@ int Phase1_TestLifeHit(void* ent, int dmg, int* before, int* after) {
     const uint32_t svc = v2::engine::npc::HealthService(ent);
     if (!svc) return -1;
     *before = v2::engine::npc::Life(svc);
-    v2::engine::npc::SetLifeLikeCombat(svc, *before - dmg);
+    // A lethal hit writes 0, not life - dmg: SetLife 0x019FB4C0 ignores a negative write while life is already negative
+    // (IDA 2026-11-29: `if (GetLife() >= 0 || value >= 0) { life = value; if (value < 0) sub_A014A0(...) }`), so the kill
+    // below could not write its -1 after a -9949 (S-kills run 4: 4/4 "engine reads dead: 0", life left at -9949).
+    const int want = *before - dmg;
+    v2::engine::npc::SetLifeLikeCombat(svc, want > 0 ? want : 0);
     *after = v2::engine::npc::Life(svc);
     // SetLife alone leaves a body standing at life <= 0 (S-kills run 3, 2026-11-29: 4/4 host bodies at -9949 kept their
     // pose and death flag 0); the engine's damage path kills it then. Do the same when the write landed (not blocked).

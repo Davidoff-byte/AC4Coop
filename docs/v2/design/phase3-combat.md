@@ -30,6 +30,15 @@ DevTools `lifehit` on both sides for the oracle (kills mirrored 100 % both ways)
 trigger) from the puppet to the victim and its neighbours (v1 PuppetStim layout; the receiver handle in +0x0C, which
 v1's broadcast mode 2 got wrong). GuardSeesPuppet (3 call-site redirects of World::GetPlayer: 0x0103D61D, 0x0103D7A1,
 0x0131EFD5) and the two keep flags at value 2 (conflict-gate PASS n=2). Oracle S-combat as above.
+- Measurement (2026-11-29, written before the first run; `tools/scenarios/S-combat.ps1`): a read-only count of the
+  FightDamageEvents the engine posts to the guest's body and to the host's player (hook 0x0064A080, engine/fight; v1
+  PlayerDamageProbe H1, which counted "13 guard hits on the puppet"). It runs with Combat=0 too, as the negative control.
+  Phase S: the guest hits 3 live bound copies for 5 life each. Phase C: the host hits another fighter and posts stim 257.
+  - V (context): phase C gives the host's player >= 1 FDE; else the spot has nobody hostile and the run is INVALID.
+  - Arm 1: >= 1 engagement (first FDE on the guest's body after a guest hit) within 5 s, none missed (15 s), >= 3 hits.
+  - Arm 0: 0 hits and 0 engagements on the guest's body.
+  - Known risk: the save's boot spot (Dry Tortuga dock) has only friendly crew in range (S-kills scans: roles 23); v1's
+    soldier runs used a Havana save that no longer loads. A V failure there is expected until a hostile spot is found.
 **3d. Guard hits on the guest.** v1 PlayerDamageRelay (host hook 0x0064A080 → event → the guest posts the damage event on
 its own player; 13/13). Needs units for 0x0064A080 and the post chain.
 

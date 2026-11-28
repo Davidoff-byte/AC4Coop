@@ -19,6 +19,7 @@
 #include "../core/tick.h"
 #include "../engine/fight.h"
 #include "../engine/stim.h"
+#include "../engine/world.h"
 #include "../net/net.h"
 
 #include <windows.h>
@@ -87,8 +88,9 @@ bool     g_pending = false;
 
 void Tick(void*, uint64_t) {
     const uint64_t now = clock::NowUs();
-    engine::fight::Watch(net::IsHost() ? avatar::PuppetEntity(1) : nullptr);
-    const engine::fight::HitCounts hc = engine::fight::Counts();
+    engine::fight::Watch(0, net::IsHost() ? avatar::PuppetEntity(1) : nullptr);
+    engine::fight::Watch(1, engine::LocalPlayerEntity());   // the context control: is anyone here fighting at all?
+    const engine::fight::HitCounts hc = engine::fight::Counts(0);
     if (hc.fde != g_fdeSeen) { g_fdeSeen = hc.fde; g_lastFdeUs = now; }
     if (g_pending && hc.firstFdeUs >= g_engT0) {
         g_engLastMs = (uint32_t)((hc.firstFdeUs - g_engT0) / 1000);
@@ -102,11 +104,12 @@ void Tick(void*, uint64_t) {
     if (now - g_lastStatsUs < 5000000) return;
     g_lastStatsUs = now;
     if (!net::IsHost()) return;
+    const engine::fight::HitCounts pc = engine::fight::Counts(1);
     LOGI("[Stats] combat on=%d guestHits=%u engages=%u missed=%u engageMsLast=%u engageMsMax=%u fde=%u hits=%u "
-         "attackers=%u | sight create/retarget/detect=%u/%u/%u puppetPicks=%u switches=%u detectKept=%u | alerts=%u "
-         "receivers=%u direct=%u noPuppet=%u\n", Cfg().combat, g_guestHits, g_engages, g_missed, g_engLastMs, g_engMaxMs,
-         hc.fde, hc.hits, hc.attackers, g_calls[0].load(), g_calls[1].load(), g_calls[2].load(), g_picks.load(),
-         g_switches.load(), g_kept.load(), g_alerts, g_receivers, g_direct, g_noPuppet);
+         "attackers=%u playerFde=%u playerHits=%u | sight create/retarget/detect=%u/%u/%u puppetPicks=%u switches=%u "
+         "detectKept=%u | alerts=%u receivers=%u direct=%u noPuppet=%u\n", Cfg().combat, g_guestHits, g_engages, g_missed,
+         g_engLastMs, g_engMaxMs, hc.fde, hc.hits, hc.attackers, pc.fde, pc.hits, g_calls[0].load(), g_calls[1].load(),
+         g_calls[2].load(), g_picks.load(), g_switches.load(), g_kept.load(), g_alerts, g_receivers, g_direct, g_noPuppet);
 }
 
 }  // namespace
@@ -115,7 +118,7 @@ void GuestHit(void* victim, bool victimAlive) {
     if (!Cfg().guards || !net::IsHost()) return;
     const uint64_t now = clock::NowUs();
     ++g_guestHits;
-    if (!g_pending && now - g_lastFdeUs > 10000000) { g_pending = true; g_engT0 = now; engine::fight::ArmFirst(); }
+    if (!g_pending && now - g_lastFdeUs > 10000000) { g_pending = true; g_engT0 = now; engine::fight::ArmFirst(0); }
     if (!Cfg().combat) return;   // negative control: count, do not alert
     void* pup = avatar::PuppetEntity(1);
     if (!pup) { ++g_noPuppet; return; }
