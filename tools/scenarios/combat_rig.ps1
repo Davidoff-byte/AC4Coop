@@ -78,24 +78,25 @@ if ($templars.Count) {
 }
 Start-Sleep 25   # the guards around the players get scanned, announced and bound
 
-# phase S: the guest's Edward enters a fight with the nearest bound copy on his own update (IHumanGround 75/76, as v1
-# s7-fight-intents run 3), attacks it 3 times (PerformCombo 160), hits it for 5 life (the damage request path), and so
-# on for up to GuestHits copies; then leaves the fight (112/113).
+# phase S: the guest "fights" the nearest bound copy. A DevTools fight on the guest's own Edward lasts one frame (run 3:
+# path 163 at +1, back at +2: the copy has no AI there), so the rig sends the fight intents the guest would send (pilot
+# fi, sync/combat DevInjectIntent): enter, 3 attacks 3 s apart, one 5-life hit (the damage request path), and the exit
+# after the wait. The host replays them on the puppet; the host player stays idle 10 m away.
 $used = @()
-foreach ($t in (Fighters $guestId $only)) {
-  if ($used.Count -ge $GuestHits) { break }
-  "guest enter fight $($t.Ent) role $($t.Role) : $(P $guestId hg --can 75 --do 76 --arg "h:0x$($t.Ent)" | Select-Object -Last 1)"
-  Start-Sleep 2
-  foreach ($k in 1..3) { "guest combo $($t.Ent) : $(P $guestId hg --do 160 --arg "0x$($t.Ent)" --arg 1 --arg 0 --arg 0 | Select-Object -Last 1)"; Start-Sleep 3 }
+$t = Fighters $guestId $only | Select-Object -First 1
+if ($t) {
+  "guest fi enter $($t.Ent) role $($t.Role) : $(P $guestId fi enter $t.Ent | Select-Object -Last 1)"
+  Start-Sleep 3
+  foreach ($k in 1..3) { "guest fi attack $($t.Ent) : $(P $guestId fi attack $t.Ent | Select-Object -Last 1)"; Start-Sleep 3 }
   $r = P $guestId lifehit $t.Ent $Dmg | Select-Object -Last 1
   "guest lifehit $($t.Ent) role $($t.Role) : $r"
   if ($r -match 'life before (\d+) after (\d+)' -and $Matches[1] -eq $Matches[2] -and [int]$Matches[1] -gt 0) { $used += $t }   # blocked = a bound copy
-  Start-Sleep 3
 }
-"guest exit fight : $(P $guestId hg --can 112 --do 113 --arg 0 | Select-Object -Last 1)"
 "phase S: guest hits on bound copies $($used.Count), $(Get-Date -Format HH:mm:ss)"
 Start-Sleep 25
 Mark 'S'
+"guest fi exit : $(P $guestId fi exit | Select-Object -Last 1)"
+Start-Sleep 3
 
 # phase C
 $cands = @(Fighters $hostId $only)

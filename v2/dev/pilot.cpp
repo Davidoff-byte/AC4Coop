@@ -13,6 +13,7 @@
 #include "../core/paths.h"
 #include "../engine/Hook.h"
 #include "../engine/stim.h"
+#include "../sync/combat.h"
 #include "../engine/scimitar/Entity.h"
 #include "../engine/scimitar/World.h"
 #include "../engine/scimitar/AI/AIActor.h"
@@ -666,6 +667,11 @@ void RunCommand(Entity* pl)
         uint32_t u[2]; memcpy(u, c->f, sizeof(u));
         if (!pl) status = -1;
         else status = v2::engine::stim::PostStim(pl, (void*)(uintptr_t)u[0], u[1] ? (int)u[1] : 257) ? 0 : -5;   // phase 3c
+    } else if (c->cmd == kCmdFightIntent) {
+        // Test harness (phase 3c, S-combat): send a fight intent {op 1 enter / 2 attack / 3 exit} for a bound copy as if
+        // our player fought it (sync/combat DevInjectIntent). Isolates the host's replay from the guest's own fight.
+        uint32_t u[2]; memcpy(u, c->f, sizeof(u));
+        status = v2::combat::DevInjectIntent((uint8_t)u[0], (void*)(uintptr_t)u[1]) ? 0 : -5;
     } else if (c->cmd == kCmdStop) {
         g_goto.on = false; g_intentUntil = 0; g_climbUntil = 0; if (c->reserved[0] == 1) c->reserved[0] = 4;
     } else if (c->cmd >= kCmdRay && c->cmd <= kCmdSense) {

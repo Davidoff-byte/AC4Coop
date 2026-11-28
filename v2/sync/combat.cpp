@@ -209,6 +209,11 @@ void PuppetOwnUpdate(void* human) {
         gp_pfsTarget = nullptr;
     }
     if (gp_pfsTarget && inFight && now >= gp_pfsNextUs) Pfs(pup, gp_pfsTarget, "repost");   // v1 PFS repost
+    static uint64_t s_pathLogUs = 0;   // the puppet's path around a fight, 1/s (run 3: its updates stopped ~15 s after one)
+    if (gp_enterUs && now - gp_lastInFightUs < 20000000 && now - s_pathLogUs >= 1000000) {
+        s_pathLogUs = now;
+        LOGI("[FI] puppet path %u/%u/%u/%u/%u/%u bhv %d\n", p[0], p[1], p[2], p[3], p[4], p[5], avatar::PuppetBhv(1));
+    }
     g_pupFight.store(inFight ? 1 : 0, std::memory_order_relaxed);
 }
 
@@ -264,6 +269,14 @@ void GuestHit(void* victim, bool victimAlive) {
     const int ids[2] = { 8, 257 };                // v1 PuppetAlertIds "8,257" (conflict-gate s6 run 8)
     for (int id : ids) g_receivers += (uint32_t)engine::stim::Broadcast(pup, id, 32);
     ++g_alerts;
+}
+
+bool DevInjectIntent(unsigned char op, void* body) {
+    if (net::IsHost() || !Cfg().combat || op < kEnter || op > kExit) return false;
+    const uint32_t id = op == kExit ? 0 : guards::NetIdOfBody(body);
+    if (op != kExit && !id) return false;
+    SendIntent(op, id);
+    return true;
 }
 
 void Init() {

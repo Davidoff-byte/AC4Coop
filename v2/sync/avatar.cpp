@@ -47,6 +47,9 @@ struct Remote {
     void*                ent = nullptr;
     uint32_t             poseN = 0, animRx = 0, aliasChanges = 0, lastAlias = 0, spawns = 0, spawnFails = 0, despawns = 0;
     uint32_t             how[6] = {};
+    uint32_t             stallApplies = 0;    // own-update stall detector (tick)
+    uint64_t             stallSinceUs = 0;
+    bool                 stallLogged = false;
     engine::puppet::Fail lastFail = engine::puppet::Fail::None;
     // shared
     std::atomic<void*>   human{nullptr};
@@ -218,6 +221,19 @@ void Tick(void*, uint64_t nowUs) {
             if (!v.ent || !v.drive.applies) continue;   // actual is only known after the first apply
             LOGI("[Pose] pup peer=%u t=%llu target=%.3f,%.3f,%.3f actual=%.3f,%.3f,%.3f ctx=%d\n", id, (unsigned long long)hostNow,
                  v.target[0], v.target[1], v.target[2], v.drive.actual[0], v.drive.actual[1], v.drive.actual[2], v.ctx);
+        }
+    }
+    // The puppet's own update can go silent while its plan is still published (S-combat run 3, 2026-11-29: applies
+    // stopped ~15 s after a fight-mode episode; the engine no longer updated that Human). Say when, once per episode.
+    for (uint8_t id = 0; id < net::kMaxPeers; ++id) {
+        Remote& v = g_remote[id];
+        if (!v.ent) { v.stallApplies = 0; v.stallSinceUs = 0; v.stallLogged = false; continue; }
+        if (v.drive.applies != v.stallApplies) { v.stallApplies = v.drive.applies; v.stallSinceUs = nowUs; v.stallLogged = false; }
+        else if (v.stallSinceUs && !v.stallLogged && nowUs - v.stallSinceUs > 2000000) {
+            v.stallLogged = true;
+            LOGW("[Avatar] puppet of peer %u: its own update is silent for 2 s (applies %u, fightWant %d, bhvState %d, "
+                 "bhvToggles %u, fightFrames %u)\n", id, v.drive.applies, v.fightWant.load(), v.drive.bhvState,
+                 v.drive.bhvToggles, v.drive.fightFrames);
         }
     }
     if (nowUs - g_lastStatsUs < 5000000) return;

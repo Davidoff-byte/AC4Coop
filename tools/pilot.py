@@ -432,6 +432,15 @@ def cmd_lifehit(p, a):
     return 0 if st == 0 else 3
 
 
+def cmd_fi(p, a):
+    """Test harness (kCmdFightIntent 17, guest): send a fight intent (enter / attack / exit) for bound copy ENT as if Edward
+    fought it (v2 sync/combat DevInjectIntent); the host replays it on the puppet."""
+    op = {'enter': 1, 'attack': 2, 'exit': 3}[a.op]
+    st = p.ctl_send_u32(17, [op, int(a.ent, 16) & 0xFFFFFFFF])
+    print(f'status {st}')
+    return 0 if st == 0 else 3
+
+
 def cmd_intent(p, a):
     before = p.read()['pos']
     end = time.time() + a.sec
@@ -683,6 +692,7 @@ def main():
     x = sub.add_parser('frame'); x.add_argument('--out')
     x = sub.add_parser('lifehit'); x.add_argument('ent'); x.add_argument('dmg', type=int)
     x = sub.add_parser('stim'); x.add_argument('ent'); x.add_argument('--id', type=int, default=257)
+    x = sub.add_parser('fi'); x.add_argument('op', choices=['enter', 'attack', 'exit']); x.add_argument('ent', nargs='?', default='0')
     x = sub.add_parser('route'); x.add_argument('x', type=float); x.add_argument('y', type=float)
     x = sub.add_parser('boot'); x.add_argument('--pulses', type=int, default=6); x.add_argument('--wait', type=float, default=5)
     x.add_argument('--settle', type=float, default=60); x.add_argument('--fps', type=float, default=0)   # 0: no Present patch (cap preceded 4 lost copies in 7 two-copy runs, docs/evidence/s0-two-copy-rig-2026-11-15.md)
