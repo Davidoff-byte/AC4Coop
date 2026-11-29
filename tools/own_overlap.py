@@ -37,7 +37,16 @@ def main():
     h, g = timeline(sys.argv[1]), timeline(sys.argv[2])
     end = max([e[-1][0] for e in list(h.values()) + list(g.values()) if e] + [0]) + 1
     keys = sorted(set(h) | set(g))
-    changes = {k: (len(h.get(k, [])), len(g.get(k, []))) for k in keys}
+    # real role changes only: a re-attach logs "replica -> replica" (S-handover run 12: 37 such lines, max 7 edges on a
+    # key whose real changes peaked at 4), which is no change of owner
+    def real(edges):
+        n, prev = 0, "unowned"
+        for _, role in edges:
+            if role != prev:
+                n += 1
+            prev = role
+        return n
+    changes = {k: (real(h.get(k, [])), real(g.get(k, []))) for k in keys}
     print(f"keys {len(keys)}; role changes host {sum(c[0] for c in changes.values())}, guest {sum(c[1] for c in changes.values())}; "
           f"max per key host {max([c[0] for c in changes.values()] + [0])}, guest {max([c[1] for c in changes.values()] + [0])}")
     moved = [k for k in keys if any(r == "owner" for _, r in g.get(k, []))]

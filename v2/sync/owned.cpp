@@ -199,7 +199,7 @@ public:
             e->want.store(1, std::memory_order_release);
         }
         if (s.dead && e->life.load() == 0) e->life.store(e->ent && r == own::Role::Replica ? 1 : 3);
-        if (s_edges < 800) {
+        if (before != r && s_edges < 800) {   // a re-attach re-announces the same role: not an edge
             ++s_edges;
             LOGI("[Own] key %016llX %s -> %s epoch %u host %llu us\n", (unsigned long long)k, RoleName(before), RoleName(r),
                  g_tablePtr->EpochOf(k), (unsigned long long)net::HostNowUs());
@@ -469,7 +469,7 @@ void Pair(uint64_t nowUs) {
                               e.life.load() == 0 && hostNow - e.lastRxUs < 1000000 && Dist2(e.last.pos, me) <= 1600.0f;
             if (!want) { e.noBodyUs = 0; continue; }
             if (!e.noBodyUs) { e.noBodyUs = hostNow; continue; }
-            if (hostNow - e.noBodyUs < 3000000 || hostNow - e.createdUs < 6000000 || engine::spawnlib::Pending(e.id)) continue;   // young NetIds may merge
+            if (hostNow - e.noBodyUs < 2000000 || hostNow - e.createdUs < 4000000 || engine::spawnlib::Pending(e.id)) continue;   // young NetIds may merge (run 11: 3 s + 6 s left 2 missing at a 20 s mark)
             if (engine::spawnlib::Want(e.arch, e.key, e.id)) ++s_spawnWants;
         }
     }

@@ -124,6 +124,35 @@ checkpoint reload revives on one machine is killed again or stays a corpse there
 the other player's body plays that player's actions (blocks, hurt reactions, deaths). Impact FX and hit sounds come from
 the owner's damage system and may be missing on the watcher's screen (UNVERIFIED); measured in 3E.
 
+### What 3A/3B measured (2026-11-29, `docs/v2/evidence/identity-2026-11-29.md`)
+
+**Identity**
+- **A spawn key is a hint, not an id.** Static spawn points match on two copies (Dry Tortuga S-identity PASS, 15/15),
+  but Havana's soldiers come mostly from blob specs (190 of 268 requests), and each copy picks its own spec, class and
+  point for the same guard.
+- **So identity is a NetId per guard** (the first machine that has it announces it) **plus pairing on every other
+  machine:**
+  - by exact spawn key, then one cell away, then the same class within 40 m among unclaimed bodies;
+  - a higher peer's duplicate NetId merges into the lower peer's.
+
+**Population**
+- **Havana frees NPCs ~60 m from the local player**, as single player does. The far machine has no body to drive
+  (S-handover H5 unreachable), and ownership by distance (claim 50 m, release 57 m) fits inside that.
+- **The engine frees and replaces bodies constantly.** A freed body keeps its NetId for 2 s, so the replacement pairs
+  without a hand-over.
+
+**Replica spawn** (`engine/spawnlib`, v1's NPC path):
+- It builds a body for another machine's guard that has none here.
+- Blob specs are never replayed: their placement crashed the guest in run 6, `sub_19DD110`.
+- When the class is unknown it falls back to any fighter class, which looks different until 3E.
+
+**Status**
+- **S-handover v4 PASS (run 10, Havana):** no double owner, at most 5 changes per key, at most 1 missing guard, every
+  step under 1 m, no crash. Runs 1-9 and earlier oracles are recorded as failed, with each oracle change justified
+  there.
+- **Not done:** guest-only guards near the host still have no host body unless a replica is built. Suppression of a
+  higher peer's own spawns in the shared area is not built.
+
 ## 4. Build plan (supersedes phases 3c-3d of the rewrite plan; 0-2, 3a, 3b and S-reload stand)
 
 Every step: static first, pre-registered oracle in the scenario header, ~5 min runs (rig stop file), evidence in
