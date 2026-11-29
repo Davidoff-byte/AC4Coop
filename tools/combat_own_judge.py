@@ -13,6 +13,7 @@ HIT = re.compile(r"\[Own\] our player hit \((\d+)\) by \S+ = ([0-9A-F]{8}) \((\w
 TRACK = re.compile(r"\[Own\] track ([0-9A-F]{8}) (\w+) pos (\S+) (\S+) (\S+) alias ([0-9A-F]{8}) played ([0-9A-F]{8}) "
                    r"stage (\d+) hp (\d+) dead (\d) host (\d+) us")
 PAIR_GAP_US, MIN_PAIRS, MAX_M, ALIAS_LAG_US, ALIAS_EARLY_US = 200000, 100, 3.0, 500000, 100000
+C2R_MIN = 2   # the fewest hits by any guard in the native baseline N5-N8 (7, 2, 7, 4): a native fight's floor
 
 
 def tracks(lines, key, role, t0, t1):
@@ -86,6 +87,7 @@ def replica_side(gw, hw, k, t1, hits):
               f"{'' if m else ' (asked for: %s)' % ('+%.3f s' % ((pl[0][0] - tg) / 1e6) if pl else 'no')}")
         ok += bool(m)
     c7 = bool(attacks) and ok == len(attacks)
+    replica_side.last = (len(ds), ds[-1] if ds else None, len(attacks), ok)   # for the revised checks (C6R/C7R)
     return c6, c7
 
 
@@ -111,7 +113,7 @@ def main():
         print(f"JUDGE V={bool(hits) or True} N1={n1}")
         return
     v = bool(engages)
-    c1 = c2 = c3 = c4 = c6 = c7 = False
+    c1 = c2 = c3 = c4 = c6 = c7 = c2r = c6r = c7r = False
     if v:
         k = engages[0].group(1)
         t0 = int(engages[0].group(4))
@@ -127,6 +129,25 @@ def main():
             c2 = len(later) >= 3
             print(f"  hits on the guest's player by {k} within 25 s of the hand-over: {len(later)} (by any owned guard: {len(anyown)})")
             c6, c7 = replica_side(gw, hw, k, t1, later)
+            # Revised checks (pre-registered 2026-11-29 after the native baseline N5-N8, before their first run): every
+            # guard the provoker owns that hit its player in the window counts, each from when the provoker owned it
+            c2r = len(anyown) >= C2R_MIN
+            hitters = sorted({m.group(2) for m in anyown})
+            npairs = 0; c6r = True; natt = 0; nok = 0
+            for g in hitters:
+                g16 = g.rjust(16, "0")
+                ge = [int(m.group(4)) for m in (EDGE.search(l) for l in gw) if m and m.group(1) == g16 and m.group(3) == "owner" and int(m.group(4)) >= t0 - 100000]
+                tg = ge[0] if ge else t1
+                gh = [m for m in anyown if m.group(2) == g]
+                print(f"  revised: owned hitter {g} ({len(gh)} hits), owner from {tg / 1e6:.3f} s")
+                replica_side(gw, hw, g, tg, gh)
+                n, mx, a, o = replica_side.last
+                npairs += n; natt += a; nok += o
+                if mx is not None and mx > MAX_M:
+                    c6r = False
+            c6r = c6r and npairs >= MIN_PAIRS
+            c7r = natt >= 1 and nok == natt
+            print(f"  revised: C2R {len(anyown)} hits by {len(hitters)} owned guards (>= {C2R_MIN}); C6R {npairs} pairs; C7R {nok} of {natt} attacks")
         real = 0; prev = None
         for _, a, b in gedges:
             if a != b:
@@ -136,7 +157,7 @@ def main():
         hedges = [(int(m.group(4)), m.group(2), m.group(3)) for m in (EDGE.search(l) for l in hw) if m and m.group(1) == key16]
         c4 = any(b == "replica" and t >= t0 - 100000 for t, a, b in hedges)
         print(f"  {k} on the host in phase S: {[(round(t / 1e6, 3), a, b) for t, a, b in hedges][:6]}")
-    print(f"JUDGE V={v} C1={c1} C2={c2} C3={c3} C4={c4} C6={c6} C7={c7}")
+    print(f"JUDGE V={v} C1={c1} C2={c2} C3={c3} C4={c4} C6={c6} C7={c7} C2R={c2r} C6R={c6r} C7R={c7r}")
 
 
 if __name__ == "__main__":

@@ -212,7 +212,12 @@ Every step: static first, pre-registered oracle in the scenario header, ~5 min r
     failure mode. All four flags stay default 0.
   - **Native baseline (N5-N8):** a guard fighting on its own machine, with no hand-over, meets C2's bar in 1 of 4 runs
     (ownership: 7 of 12). Path 377 / stage 5 is a native fight-cycle state (7-18 s of every 25 s). So C2's failures
-    match native behaviour. The oracle is unchanged; a revised C2 is the owner's call.
+    match native behaviour.
+  - **Revised C2/C6/C7 (decided by the owner):** C2R counts >= 2 hits by any guard the provoker owns, the native floor;
+    C6R and C7R cover every owned hitter.
+    - With all five flags (`OwnCombat`, `OwnConflict`, `ReplicaAliasKeep`, `ReplicaHold`, `OwnRebody`), S-combat-own
+      passes in both directions (runs 25, S5).
+    - Run 24 (no `OwnRebody`) failed C7R on a hitter the host had no body for.
 
 **3D Stealth and detection (1 session).**
 - The sight redirect becomes the trigger of R-own-4 (detection on a puppet -> hand to that player); restricted areas

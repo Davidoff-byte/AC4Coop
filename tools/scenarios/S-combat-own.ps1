@@ -25,6 +25,16 @@
 #      coop-model.md 3C wrote into this oracle before the first run and that L lacked (run 12 failed on it): when only L6
 #      fails, L passes if tools\link_l6_reload.py excuses every stall (each inside a copy's left-world -> in-world window,
 #      -15 s / +10 s, host time; checked on run 12: excused; with its reload lines removed: not excused; run 13: no stalls)
+#  Revised C2/C6/C7 (pre-registered 2026-11-29, decided by the owner after the native baseline N5-N8, before their
+#   first run; runs 1-23 and S1-S3 stand as judged): native guards met C2's ">= 3 hits by the first guard" in 1 of 4
+#   runs (first-guard hits 0, 2, 2, 4; hits by any guard 7, 2, 7, 4), so C2 measured the AI's turn-taking, not the
+#   hand-over. From run 24 / S4 the verdict uses:
+#   C2R >= 2 hits on the provoker's player within 25 s of the first guard's hand-over by guards the provoker owns (2 =
+#       the fewest hits by any guard in N5-N8; arm 0 gives 0)
+#   C6R C6 for every owned guard that hit in that window, each from when the provoker owned it; >= 100 pairs in total
+#   C7R C7 for every hit by those guards (the alias each hitter's body plays at its hit), all within 0.5 s, >= 1 attack
+#   C2, C6, C7 are still printed as measures. The judge's self-test: first guard 1 hit + another 3 hits passes C2R/C6R/
+#   C7R (old C2 fails); 1 hit in all fails C2R only; late attacks fail C7R only; a replica 4 m off fails C6R only.
 #  -Swap (pre-registered 2026-11-29, before its first run; coop-model.md 3C "the same with host and guest swapped"): the
 #   guest owns the group first and the host provokes (combat_own_rig.ps1 header). Every check above with the roles
 #   exchanged: V/C1/C2/C3 on the host's log (its engage line, its ownership, hits on the host's player, its role
@@ -40,6 +50,7 @@ param(
   [switch]$Conflict,   # Coop.OwnConflict=1 (added 2026-11-29 before run 9; run 10 changed its meaning to the reaction seed; oracle unchanged)
   [switch]$AliasKeep,  # Coop.ReplicaAliasKeep=1 (added 2026-11-29 before run 21; oracle unchanged)
   [switch]$Hold,       # Coop.ReplicaHold=1 (added 2026-11-29 before swap run S2; oracle unchanged)
+  [switch]$Rebody,     # Coop.OwnRebody=1 (added 2026-11-29 before run 25; oracle unchanged)
   [switch]$Swap,       # the host provokes a guest-owned group (added 2026-11-29 before its first run)
   [switch]$Native,     # the native step-back baseline: the host provokes its own soldier, no hand-over (a measurement, no verdict)
   [int]$Minutes = 9,
@@ -49,8 +60,11 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
-$rig = Start-Process powershell -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'combat_own_rig.ps1')`"", '-Repo', "`"$repo`"") + $($(if ($Swap) { @('-Swap') } else { @() }) + $(if ($Native) { @('-Native') } else { @() }))) -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', "Coop.OwnCombat=$Arm", "Coop.OwnConflict=$([int]$Conflict.IsPresent)", "Coop.ReplicaAliasKeep=$([int]$AliasKeep.IsPresent)", "Coop.ReplicaHold=$([int]$Hold.IsPresent)", 'Pilot.KeepFocus=1')   # KeepFocus: the unfocused copy still takes pad input (run 1: the guest's taps did nothing)
+$rigArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'combat_own_rig.ps1')`"", '-Repo', "`"$repo`"")
+if ($Swap) { $rigArgs += '-Swap' }
+if ($Native) { $rigArgs += '-Native' }
+$rig = Start-Process powershell -ArgumentList $rigArgs -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
+$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', "Coop.OwnCombat=$Arm", "Coop.OwnConflict=$([int]$Conflict.IsPresent)", "Coop.ReplicaAliasKeep=$([int]$AliasKeep.IsPresent)", "Coop.ReplicaHold=$([int]$Hold.IsPresent)", "Coop.OwnRebody=$([int]$Rebody.IsPresent)",'Pilot.KeepFocus=1')   # KeepFocus: the unfocused copy still takes pad input (run 1: the guest's taps did nothing)
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
@@ -81,7 +95,10 @@ if (-not $r.L -and $ll -match 'L6=False' -and $ll -notmatch 'L[1-5]=False') {
   $l6r = @(& py -3.14 (Join-Path $tools 'link_l6_reload.py') $lh $lj); $l6r
   $r.L = "$($l6r | Select-Object -Last 1)" -match '^L6R=True'
 }
-if ($Arm -eq 1) { foreach ($n in 'V', 'C1', 'C2', 'C3', 'C4', 'C6', 'C7') { $r[$n] = Flag $n }; $r.C5 = $ovRc -eq 0 } else { $r.N1 = Flag 'N1' }
+if ($Arm -eq 1) {
+  foreach ($n in 'V', 'C1', 'C2R', 'C3', 'C4', 'C6R', 'C7R') { $r[$n] = Flag $n }; $r.C5 = $ovRc -eq 0   # the revised checks (header)
+  "  measures (not in the verdict from run 24): C2=$(Flag 'C2') C6=$(Flag 'C6') C7=$(Flag 'C7')"
+} else { $r.N1 = Flag 'N1' }
 "S-combat-own$(if ($Swap) { ' swap' }) arm $Arm L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
 $verdict = if (-not $r.L) { 'FAIL' } elseif ($Arm -eq 1 -and -not $r.V) { 'INVALID (the provocation reached no guard)' } elseif ($r.Values -contains $false) { 'FAIL' } else { 'PASS' }
 "S-combat-own$(if ($Swap) { ' swap' }) arm $Arm " + $verdict

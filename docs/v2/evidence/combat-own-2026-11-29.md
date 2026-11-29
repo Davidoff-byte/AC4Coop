@@ -342,3 +342,64 @@ provocation, with no hand-over.
 - **What this does not settle:** whether C2 (">= 3 hits by the first guard") is the right bar for "a native fight". The
   S-combat-own oracle is unchanged. A revised C2 (for example, hits by any guard the provoker owns, measured against
   this baseline) would be a separate pre-registered change, for the owner to decide.
+
+## Revised C2, C6, C7 (pre-registered 2026-11-29, before runs 24 and S4)
+
+**Decided by the owner** after the native baseline. Runs 1-23 and S1-S3 stand as judged.
+
+**Why:** native guards, with the same provocation and no hand-over, met C2 (">= 3 hits by the first guard in 25 s")
+in 1 of 4 runs. First-guard hits were 0, 2, 2, 4; hits by any guard 7, 2, 7, 4. C2 measured the AI's turn-taking, not
+whether the hand-over leaves a working fight. C6 and C7 followed only that first guard, so they change with it.
+
+**The revised checks** (`combat_own_judge.py`; the verdict from run 24 / S4):
+- **C2R:** >= 2 hits on the provoker's player within 25 s of the first guard's hand-over, by guards the provoker owns.
+  - 2 is the fewest hits by any guard in N5-N8, so this is a native fight's floor. Arm 0 gives 0.
+- **C6R:** C6 for every owned guard that hit in that window, each from when the provoker owned it; >= 100 pairs in
+  total.
+- **C7R:** C7 for every hit by those guards, all within 0.5 s; >= 1 attack.
+- V, C1, C3, C4, C5, L and arm 0's N1 are unchanged. C2, C6 and C7 are still printed as measures.
+
+**Judge self-test** (synthetic):
+- First guard 1 hit plus another guard 3 hits: passes C2R, C6R and C7R; C2 fails.
+- 1 hit in all: fails C2R only.
+- That second guard's attacks 0.7 s late: fails C7R only.
+- Its replica 4 m off: fails C6R only.
+- The run-20 self-test is unchanged.
+
+**What C2R alone would have said on the recorded counts** (retrospective, not a verdict; C6R and C7R were not
+computed for those runs):
+- Owned-guard hits: 15: 2, 16: 4, 18: 7, 21: 7, so C2R would hold where C2 failed.
+- S1: 0 hits, so it would still fail.
+
+**Fresh runs:**
+- **Run 24:** `-Arm 1 -Conflict -AliasKeep -Hold`.
+- **S4:** the same with `-Swap`.
+- Build `5A54E1E8` (`OwnRebody=0`). Both reported.
+
+| run | time | result | notes |
+|---|---|---|---|
+| 24 | 22:24-22:26 | FAIL (C7R: 3 of 6 attacks) | L, V, C1 (+0.02 s), C2R (6 hits by 2 owned guards), C3, C4, C6R (420 pairs, max 0.89 m), C5 pass. Under the old checks it would pass: `0x16` 3 hits, max 0.89 m, 3 of 3 attacks within +0.07 s. The second guest-owned hitter `0x1A` (3 hits) had no body on the host. The host's engine freed it at 175.5 s, it went to the guest ("unloaded here"), and with `OwnRebody=0` the host got no body back: 0 host track samples, so its 3 attacks never showed there. That is the identity gap of `rebody-2026-11-29.md`, caught by the revised C7R. |
+| S4 | 22:28-22:30 | **PASS** (L, V, C1, C2R, C3, C4, C6R, C7R, C5) | Swapped. The host owned `0x16` +0.01 s after its engage line; 2 hits, both by it (old C2: 2 < 3). C6R 419 pairs, max 0.51 m; C7R 2 of 2 attacks, +0.07 s. |
+
+**Runs 25 and S5, pre-registered before run 25 (oracle unchanged, flag added):** the same commands plus `-Rebody`
+(`Coop.OwnRebody=1`), so every fix from today is on.
+
+| run | time | result | notes |
+|---|---|---|---|
+| 25 | 22:33-22:35 | **PASS** (L, V, C1, C2R, C3, C4, C6R, C7R, C5) | All five flags. `0x16` the guest's +0.02 s after its engage line; 6 hits, all by it. C6R 420 pairs, max 0.90 m; C7R 6 of 6 attacks, +0.07 .. +0.11 s. No body loss this run (`rebodyPaired` 0). |
+| S5 | 22:37-22:39 | **PASS** (the same, swapped) | The host owned `0x16` +0.02 s after its engage line; 3 hits, all by it. C6R 416 pairs, max 0.54 m; C7R 3 of 3, +0.04 .. +0.07 s. The host rebodied 4 guards when it came back from the portal in phase A (`rebodyPaired` 4). No crash on any copy. |
+
+### With the revised checks (runs 24, 25, S4, S5)
+
+| run | direction | flags | verdict |
+|---|---|---|---|
+| 24 | guest provokes | `OwnConflict`, `ReplicaAliasKeep`, `ReplicaHold` | FAIL: C7R, a hitter with no host body (`OwnRebody` off) |
+| S4 | host provokes | the same | PASS |
+| 25 | guest provokes | the same + `OwnRebody` | PASS |
+| S5 | host provokes | the same + `OwnRebody` | PASS |
+
+- **With every fix on, both directions pass, 2 of 2.**
+- The one failure under the revised checks is a real sync gap that the old C2 could not see: a guard attacking one
+  player while the other player's copy had no body for it. `OwnRebody` fixes it.
+- `OwnCombat`, `OwnConflict`, `ReplicaAliasKeep`, `ReplicaHold` and `OwnRebody` stay default 0. Turning them on in the
+  shipped ini is the owner's call.
