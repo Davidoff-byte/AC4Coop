@@ -278,3 +278,67 @@ and Hold have no guard to act on in a fight), N1 on the host's log.
   - C6 in S1 (no hold);
   - L in run 12 (before the reload exception).
 - `OwnCombat`, `OwnConflict`, `ReplicaAliasKeep` and `ReplicaHold` stay default 0.
+
+## Native step-back baseline (pre-registered 2026-11-29, before the first native run)
+
+**The question:** C2 failed in 5 of 12 ownership runs. Each time, the first engaged guard landed 0-2 hits in 25 s. In
+runs 15, 18 and 21 it spent seconds in path 377 / stage 5, and other guards took the attacks. Does a guard fighting on
+its own machine, with no hand-over, do the same?
+
+**Setup:** `S-combat-own.ps1 -Native -Arm 1 -Conflict -AliasKeep -Hold`, build `5A54E1E8` (`OwnRebody=0`).
+- Phase A as usual: both players at the group, which the host owns.
+- Phase S: the host goes 2 m from its own soldier, provokes it (lifehit 5 on its own body), stays passive 25 s, leaves.
+- The guard runs on its own AI where it always has. The guest stands 6 m off, the same geometry as the ownership runs.
+
+**Measures** (`tools/native_fight_judge.py`, the host's log in phase S): the first engaged guard; hits on the host's
+player by it and by any guard within 25 s of its engage line; its seconds in path 377; its hits before the first 377
+second.
+- Sanity check on run 23's guest log: 6 hits by `0x16`, 7 seconds in 377 from +3 s, all before its first hit. So 377
+  is not only a step-back after hits.
+
+**Comparison** (the ownership runs, hits by the first guard within 25 s): 12: 7, 13: 4, 15: 2, 16: 2, 18: 2, 19: 7,
+20: 7, 21: 1, 22: 6, 23: 6, S1: 0, S2: 7. C2's bar (>= 3) was met in 7 of 12.
+
+**Decision rule, fixed before the runs** (4 native runs N1-N4, all reported):
+- C2's bar met in <= 2 of 4 native runs: C2's failures match native behaviour, and the ownership path is not shown to
+  lose attacks.
+- Met in 4 of 4: the ownership path has a real deficit in sustained attacks, to be traced.
+- Met in 3 of 4: inconclusive.
+
+Either way the S-combat-own oracle stays as it is. Any change to C2 would be a separate pre-registered revision, decided
+by the owner.
+
+| run | time | result | notes |
+|---|---|---|---|
+| N1 | 21:46-21:48 | INVALID (no engagement) | S-link PASS. The host's lifehit landed on its own soldier (life 36 -> 31), but 0 engage lines and 0 hits in 25 s. |
+| N2 | 21:50-21:52 | INVALID (no engagement) | The same (36 -> 31, 0 engage lines, 0 hits). |
+| N3 | 21:54-21:56 | INVALID (no engagement) | The same. |
+| N4 | 21:58-22:00 | INVALID (no engagement) | The same. |
+
+**What N1-N4 show:** a hit with no attacker does not start a fight natively (4 of 4). In the ownership runs the fight
+comes from the seed's stimuli (8 + 257 from the provoker's player, R-own-5), not from the hit.
+
+**Runs N5-N8, pre-registered before N5 (measures and decision rule unchanged, provocation changed):** after the lifehit,
+the host posts stimuli 8 and 257 from its player to the same body (`pilot.py stim`). That is the ownership seed's
+provocation, with no hand-over.
+
+| run | time | first guard: hits in 25 s | by any guard | first guard's seconds in path 377 | C2 bar (>= 3) | notes |
+|---|---|---|---|---|---|---|
+| N5 | 22:04-22:05 | 0 (`0x16`) | 7 (`0x1B` 1, `0x1A` 6) | 7 (from +3 s) | no | It fought (163), went to 377 for 7 s, fought again, then walked off (path 3). S-link L6 had a presence stall on the guest; the `-Native` path skips the reload check, and the host had taken 7 hits. Not part of the measure. |
+| N6 | 22:08-22:09 | 2 (`0x01000017`) | 2 | 18 (from +2 s) | no | Alternated 163 and 377 in ~6 s cycles. |
+| N7 | 22:12-22:13 | 2 (`0x16`) | 7 (`0x1C` 1, `0x1B` 4) | 13 (from +4 s) | no | One hit before its first 377. Others took the attacks. |
+| N8 | 22:16-22:17 | 4 (`0x01`) | 4 | 17 (from +2 s) | yes | Alternated 163 and 377. |
+
+### Native baseline: result
+
+- **Native guards meet C2's bar in 1 of 4 runs.** Under ownership the bar was met in 7 of 12 runs (S-combat-own runs
+  12-23, S1, S2). By the pre-registered rule (<= 2 of 4), **C2's failures match native behaviour**, and the ownership
+  path is not shown to lose attacks.
+- **Path 377 / stage 5 is part of a native fight cycle, not a step-back our hand-over causes.** Every native first guard
+  alternated attack path 163 with 6-7 s spells of 377: 7-18 of 25 s. Other guards took the attacks in 2 of 4 runs, as in
+  ownership runs 16, 18 and 21.
+- **The provocation matters.** A hit with no attacker starts no fight natively (N1-N4, 0 of 4). The seed's stimuli
+  8 + 257 do (N5-N8, 4 of 4).
+- **What this does not settle:** whether C2 (">= 3 hits by the first guard") is the right bar for "a native fight". The
+  S-combat-own oracle is unchanged. A revised C2 (for example, hits by any guard the provoker owns, measured against
+  this baseline) would be a separate pre-registered change, for the owner to decide.

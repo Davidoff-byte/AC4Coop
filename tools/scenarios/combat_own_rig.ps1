@@ -12,7 +12,9 @@
 # 30 s, so the guest claims the group; then the host goes 6 m from it, 15 s (its bodies load and pair). S: the host
 # provokes a guest-owned soldier (a lifehit that its log shows as "[Own] hit on replica", up to 3 bodies), passive 25 s,
 # then leaves to its start. H: the guest provokes its own soldier.
-param([Parameter(Mandatory)][string]$Repo, [switch]$Swap)
+# -Native (2026-11-29, the native step-back baseline): phase A as usual (the host owns the group), then in S the host
+# provokes its own soldier (no hand-over: the guard runs on its own AI where it always did), passive 25 s, leaves.
+param([Parameter(Mandatory)][string]$Repo, [switch]$Swap, [switch]$Native)
 $pilot = Join-Path $Repo 'tools\pilot.py'
 $gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
@@ -30,7 +32,8 @@ if ($ps.Count -ne 2) { "combat_own_rig: no two copies in the world"; Set-Content
 Start-Sleep 15
 function P { param([Parameter(ValueFromRemainingArguments)]$a) & py -3.14 $pilot --pid $a[0] @($a | Select-Object -Skip 1) 2>&1 }
 $hostId = $ps[0].Id; $guestId = $ps[1].Id
-if ($Swap) { $provId = $hostId; $provName = 'host'; $ownId = $guestId; $ownName = 'guest' } else { $provId = $guestId; $provName = 'guest'; $ownId = $hostId; $ownName = 'host' }
+if ($Native) { $provId = $hostId; $provName = 'host'; $ownId = $hostId; $ownName = 'host' }
+elseif ($Swap) { $provId = $hostId; $provName = 'host'; $ownId = $guestId; $ownName = 'guest' } else { $provId = $guestId; $provName = 'guest'; $ownId = $hostId; $ownName = 'host' }
 "combat_own_rig: host $hostId guest $guestId at $(Get-Date -Format HH:mm:ss)$(if ($Swap) { ' (swap: the host provokes)' })"
 $sm = [regex]::Match("$(P $hostId status)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')
 $havana = $sm.Success -and [math]::Abs([double]$sm.Groups[1].Value) -lt 1500 -and [double]$sm.Groups[1].Value -ne 0
@@ -102,6 +105,12 @@ if ($Swap -and $gb) {   # the provocation must land on a replica (a request to t
     $gb = $cands[$n]
     "$provName lifehit $($gb.Ent) at ($($gb.X), $($gb.Y), $($gb.Z)): $(P $provId lifehit $gb.Ent 5 | Select-Object -Last 1)"
   }
+}
+# -Native from N5 (native runs N1-N4: the lifehit alone, with no attacker, engaged no guard in 4 of 4): the same
+# provocation the ownership seed gives (R-own-5): stimuli 8 (sight) and 257 (fight trigger) from our player to the body
+if ($Native -and $gb) {
+  "  $provName stim 8 to $($gb.Ent): $(P $provId stim $gb.Ent --id 8 | Select-Object -Last 1)"
+  "  $provName stim 257 to $($gb.Ent): $(P $provId stim $gb.Ent --id 257 | Select-Object -Last 1)"
 }
 # Runs 4-11 then shot once and attacked 30 times. Run 11's per-second lines (hp/dead added) show that this killed the guards
 # C2 counts: the first engaged guard dead 0.8 s after its hand-over, right after the pistol shot; the next two after 6 and
