@@ -229,6 +229,24 @@ Every step: static first, pre-registered oracle in the scenario header, ~5 min r
 - Oracle **S-stealth**: the guest walks into a restricted area held by host-owned guards: ownership moves to the guest
   and the guards' native detection reaction runs on the guest within 5 s; the host's player walking in alone is the
   control.
+- **Built differently (owner: "you choose", 2026-11-30): R-own-3b, nearer-player ownership (`OwnNear`).**
+  - The trigger:
+    - a guard goes to a player's machine when it is within 30 m of that player, at least 5 m nearer to them than to its
+      owner's player, for 1 s;
+    - there is a 5 s tenure between near hand-overs;
+    - a detection start on the owner's player latches the guard for 12 s.
+  - Its detection then runs natively, with that player's own zones.
+  - The sight redirect is not used. Host-side detection of the guest's body follows the host player's state (v1); AC
+    Unity's model needs a second perceivable player that AC4 lacks (AU-RW ACU-RE-0107, static).
+  - **S-stealth on Havana rooftops** (land notoriety was a dead end: no soldier-AI reader found statically):
+    - baseline PASS (native detection 0.34 s after stepping onto the roof);
+    - arm 1 PASS 2 of 3. The failure: guards whose bodies the guest got late from replica builds, one per 1.5 s;
+    - arm 0 control PASS 2 of 2 on the fixed build.
+    - Evidence: `docs/v2/evidence/stealth-2026-11-30.md`.
+  - **Default 1** after S-shipped PASS with it (no near claims there: the players stood together).
+  - **Open:**
+    - replica bodies still start detections while taken;
+    - the replica-build rate limits how fast a guest-side group gets bodies.
 
 **3E Visual parity (1 session).** Guard replica alignment to its target's body, assassination pairs (the victim's
 paired animation on the owner after a kill request), hit FX on the watcher if missing. Oracle: alignment p95 numbers plus a
