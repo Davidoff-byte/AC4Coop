@@ -40,3 +40,5 @@ Mark 'R1'
 Start-Sleep $Settle
 Mark 'R2'
 "reload_rig: done, $(Get-Date -Format HH:mm:ss)"
+Start-Sleep 10   # the last stats lines, then end the run early (S-boot polls this file every 5 s)
+Set-Content (Join-Path $env:TEMP 'ac4_rig.stop') "reload_rig done"

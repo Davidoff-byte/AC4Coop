@@ -22,7 +22,8 @@ while ((Get-Date) -lt $deadline) {
   }
   Start-Sleep 3
 }
-if ($ps.Count -ne 2) { "combat_rig: no two copies in the world"; return }
+$stopFile = Join-Path $env:TEMP 'ac4_rig.stop'   # S-boot ends the run when this appears
+if ($ps.Count -ne 2) { "combat_rig: no two copies in the world"; Set-Content $stopFile "combat_rig: no two copies"; return }
 Start-Sleep 15
 function P { param([Parameter(ValueFromRemainingArguments)]$a) & py -3.14 $pilot --pid $a[0] @($a | Select-Object -Skip 1) 2>&1 }
 $hostId = $ps[0].Id; $guestId = $ps[1].Id
@@ -136,6 +137,15 @@ function PadAttack($id, $n) {   # real attacks: X on the Pilot pad (run 14: a De
   for ($k = 0; $k -lt $n; ++$k) { P $id tap X --sec 0.12 | Out-Null; Start-Sleep -Milliseconds 700 }
 }
 
+# Preconditions, checked before the phases so a broken run ends in minutes, not after -Minutes (S-boot's stop file).
+function Abort($why) { "combat_rig: ABORT ($why) at $(Get-Date -Format HH:mm:ss)"; Set-Content $stopFile "combat_rig abort: $why"; exit 0 }
+if ($ToHavana -and -not $havana) { Abort 'not both copies in Havana' }
+$pupDeadline = (Get-Date).AddSeconds(60)
+while (-not (Select-String -Path (Join-Path $gd "phase1_log_$hostId.txt") -SimpleMatch 'puppet of peer 1 spawned' -Quiet)) {
+  if ((Get-Date) -gt $pupDeadline) { Abort "the host built no body for the guest in 60 s (run 17: every build refused)" }
+  Start-Sleep 3
+}
+
 # census
 $all = @(Rows $hostId 400)
 "census host: $($all.Count) characters within 400 m"
@@ -242,3 +252,5 @@ if ($c) {
 Start-Sleep 25
 Mark 'C'
 "combat_rig: done, $(Get-Date -Format HH:mm:ss)"
+Start-Sleep 10   # the last stats line after the marks, then end the run (S-boot polls the stop file every 5 s)
+Set-Content $stopFile "combat_rig done"

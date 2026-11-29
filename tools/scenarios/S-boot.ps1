@@ -23,6 +23,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $tools = Split-Path (Split-Path $MyInvocation.MyCommand.Path)
 $lock = 'D:\AC4-RE\rig.lock'
+$stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
+Remove-Item $stopFile -Force -ErrorAction SilentlyContinue   # a stale one from an earlier run would end this one at once
 $exe = Join-Path $GameDir 'AC4BFSP.exe'; $gameIni = Join-Path $GameDir 'AC4Coop.ini'; $gameAsi = Join-Path $GameDir 'AC4Coop.asi'
 $saves = Join-Path $GameDir 'save3dmgames'
 if (Get-Process AC4BFSP -ErrorAction SilentlyContinue) { throw 'AC4BFSP already running' }
@@ -58,9 +60,19 @@ try {
   if ($Copies -eq 2) { Start-Sleep 6; $b = Start-Process -FilePath $exe -WorkingDirectory $GameDir -PassThru; $ids += $b.Id }
   "copies: $($ids -join ', ')"
   $t0 = Get-Date
+  # First try on every copy at once (they were booted one after the other: the guest waited out the host's boot), then
+  # the old one-by-one retries for any copy not in the world yet.
+  $first = @{}
   foreach ($id in $ids) {
-    $ok = $false
-    for ($t = 1; $t -le 4 -and -not $ok; $t++) {
+    $out = Join-Path $env:TEMP "s_boot_$id.txt"
+    $first[$id] = Start-Process py -ArgumentList @('-3.14', "`"$(Join-Path $tools 'pilot.py')`"", '--pid', $id, 'boot', '--pulses', '4', '--wait', '6', '--fps', 0) -RedirectStandardOutput $out -NoNewWindow -PassThru
+  }
+  foreach ($id in $ids) { if (-not $first[$id].WaitForExit(120000)) { $first[$id] | Stop-Process -Force } }
+  foreach ($id in $ids) {
+    $last = (Get-Content (Join-Path $env:TEMP "s_boot_$id.txt") -ErrorAction SilentlyContinue | Select-Object -Last 1) -join ''
+    "boot $id try 1 (parallel) : $last"
+    $ok = $last -match '^in world'
+    for ($t = 2; $t -le 4 -and -not $ok; $t++) {
       $out = Join-Path $env:TEMP "s_boot_$id.txt"
       $bp = Start-Process py -ArgumentList @('-3.14', "`"$(Join-Path $tools 'pilot.py')`"", '--pid', $id, 'boot', '--pulses', '4', '--wait', '6', '--fps', 0) -RedirectStandardOutput $out -NoNewWindow -PassThru
       if (-not $bp.WaitForExit(120000)) { $bp | Stop-Process -Force }
@@ -70,8 +82,11 @@ try {
   }
   if ($Copies -eq 2) { & (Join-Path $tools 'arrange_windows.ps1') $a.Id $b.Id -Resize | Out-Null }
   $deadline = $t0.AddMinutes($Minutes)
+  # A scenario rig ends the run early by writing %TEMP%\ac4_rig.stop (done, or a failed precondition): runs no longer
+  # idle out the full -Minutes after the rig has finished (2026-11-29: ~5 of every 12 minutes).
   while ((Get-Date) -lt $deadline) {
-    Start-Sleep 20
+    Start-Sleep 5
+    if (Test-Path $stopFile) { "stop file at $([int]((Get-Date) - $t0).TotalSeconds) s: $(Get-Content $stopFile -ErrorAction SilentlyContinue)"; break }
     $alive = @($ids | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
     if ($alive.Count -lt $Copies) { "copy exited at $([int]((Get-Date) - $t0).TotalSeconds) s"; break }
   }
