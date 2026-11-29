@@ -33,20 +33,22 @@ bool Pos(const void* e, float* p) { return mem::Read(&((const Entity*)e)->m_Glob
 
 }  // namespace
 
-bool PostStim(void* source, void* receiver, int id) {
+bool PostStimAs(void* source, void* receiver, int id, bool sourceInBoth) {
     char* hs = OwnHandle(source);
     char* hr = OwnHandle(receiver);
     if (!hs || !hr) return false;
     char* ev = (char*)((NewEvent_t)0x00FA3260)();
     if (!ev) return false;
     *(uint32_t*)(ev + 0x10) = (uint32_t)id;
-    SetHandle(ev, 0x0C, hr);
+    SetHandle(ev, 0x0C, sourceInBoth ? hs : hr);
     SetHandle(ev, 0x08, hs);
     ((Post_t)0x0064A020)(ev, receiver);
     return true;
 }
 
-int Broadcast(void* source, int id, int maxReceivers) {
+bool PostStim(void* source, void* receiver, int id) { return PostStimAs(source, receiver, id, false); }
+
+int Broadcast(void* source, int id, int maxReceivers, bool sourceInBoth) {
     char* hs = OwnHandle(source);
     uint32_t mgr = 0;
     if (!hs || !mem::Read(0x04DE6D4Cu, &mgr) || !mgr || id < 0 || id > 1023) return 0;
@@ -70,7 +72,7 @@ int Broadcast(void* source, int id, int maxReceivers) {
         if (!Pos((void*)(uintptr_t)e, pe)) continue;
         const float dx = pe[0] - ps[0], dy = pe[1] - ps[1], dz = pe[2] - ps[2];
         if (fabsf(dz) > (dz > 0 ? up : dn) || dx * dx + dy * dy + dz * dz > r * r) continue;
-        if (PostStim(source, (void*)(uintptr_t)e, id)) ++got;
+        if (PostStimAs(source, (void*)(uintptr_t)e, id, sourceInBoth)) ++got;
     }
     return got;
 }

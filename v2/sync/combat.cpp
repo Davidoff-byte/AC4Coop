@@ -160,7 +160,7 @@ void OnGuestLoud(const net::InEvent& e) {   // game tick
     ++g_loudRx;
     void* pup = avatar::PuppetEntity(1);
     if (!pup) { ++g_noPuppet; return; }
-    const int r48 = engine::stim::Broadcast(pup, 48, 64), r49 = engine::stim::Broadcast(pup, 49, 64);
+    const int r48 = engine::stim::Broadcast(pup, 48, 64, true), r49 = engine::stim::Broadcast(pup, 49, 64, true);
     g_loudRecv += (uint32_t)(r48 + r49);
     ArmEngage(clock::NowUs());
     if (g_loudRx <= 40) LOGI("[Loud] rx: the guest fired; 48 to %d listeners, 49 to %d\n", r48, r49);

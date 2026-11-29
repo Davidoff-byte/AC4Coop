@@ -84,6 +84,15 @@ void* Build(Fail& why) {
     // not ported. A released builder is a refusal here.
     if (!builder || !mem::Readable(builder, 8)) { why = Fail::NoBuilder; return nullptr; }
     if (!selector || !mem::Readable(selector, 8)) { why = Fail::NoSelector; return nullptr; }
+    // S-combat run 16 (guest): BuildEntityWithSelector faulted in sub_519E40 (a sorted-array search given the array -2)
+    // on a later rebuild with these same caches. Their first dwords are class vtables; a build whose builder or selector
+    // vtable differs from the first good build's is refused (retried later) rather than run on a released object.
+    static uint32_t s_builderVt = 0, s_selectorVt = 0;
+    const uint32_t bvt = mem::ReadOr<uint32_t>((uintptr_t)builder, 0), svt = mem::ReadOr<uint32_t>((uintptr_t)selector, 0);
+    const bool vtOk = [](uint32_t vt) { return vt >= 0x01E3A000u && vt < 0x02743000u; }(bvt) &&
+                      [](uint32_t vt) { return vt >= 0x01E3A000u && vt < 0x02743000u; }(svt);   // .idata + .rdata
+    if (!vtOk || (s_builderVt && bvt != s_builderVt)) { why = Fail::NoBuilder; return nullptr; }
+    if (s_selectorVt && svt != s_selectorVt) { why = Fail::NoSelector; return nullptr; }
     // BuildEntityWithSelector consumes the selector it gets, so it gets a duplicate, made inside a duplication scope as
     // the engine's own sub_12F9C90 does (A2D5A0(1,0) / Duplicate / A2F320).
     DuplicationManager::Begin(1, 0);
@@ -93,6 +102,7 @@ void* Build(Fail& why) {
     Entity* ent = nullptr;
     ((EntityBuilder*)builder)->BuildEntityWithSelector(&ent, dup);
     if (!ent || !mem::Readable(ent, 0x50)) { why = Fail::BuildFailed; return nullptr; }
+    if (!s_builderVt) { s_builderVt = bvt; s_selectorVt = svt; }
     return ent;
 }
 

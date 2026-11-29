@@ -25,7 +25,8 @@ namespace v2::avatar {
 namespace {
 
 constexpr int64_t  kExtrapUs = 100000;      // v1 InterpMaxExtrapMs 100 (phase1.cpp:19624-19626)
-constexpr uint64_t kStaleUs = 3000000;      // v1: peer absent > 180 frames (~3 s) -> despawn (18992-18996)
+constexpr uint64_t kStaleUs = 3000000;      // v1: peer absent > 180 frames (~3 s) -> despawn (18992-18996); v2: stop driving
+constexpr uint64_t kGoneUs = 20000000;      // v2: despawn only after 20 s of silence (a reload takes ~5 s; run 16)
 constexpr uint64_t kSpawnRetryUs = 2000000; // v1: 120 frames between spawn tries (19010)
 constexpr uint64_t kStableUs = 1000000;     // v1: stable > 60 frames before the first spawn
 
@@ -158,12 +159,17 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     if (v.ent && !v.handle) v.handle = engine::npc::HandleOf(v.ent);   // from the first tick its handle decodes to it
     if (v.ent && v.handle && !engine::npc::StillIs(v.handle, v.ent)) Forget(v, id, hostNow, false);
     if (!v.have) return;
+    // A short silence (the peer's reload or load screen, ~5 s) keeps the body where it stands: S-combat run 16's guest
+    // crashed in BuildEntityWithSelector rebuilding the host's body 4 s after removing it for the host's reload (the
+    // cached builder / selector the build reuses are not always valid later). Gone = silent for kGoneUs.
+    const bool gone = hostNow - v.lastRxUs >= kGoneUs;
     const bool live = net::PeerLive(id) && hostNow - v.lastRxUs < kStaleUs;
-    if (!live || (g_localWorld && v.worldId != g_localWorld)) {
-        Despawn(v, id, !live ? "peer silent" : "other world");
-        if (!live) { v.have = false; v.poses.Clear(); v.animN = 0; }
+    if (gone || (g_localWorld && v.worldId != g_localWorld)) {
+        Despawn(v, id, gone ? "peer silent" : "other world");
+        if (gone) { v.have = false; v.poses.Clear(); v.animN = 0; }
         return;
     }
+    if (!live) return;   // waiting for the peer: no new plan, the body holds its last pose
     const int64_t T = (int64_t)hostNow - (int64_t)Cfg().puppetDelayMs * 1000;
     interp::Pose p;
     const interp::How how = v.poses.Sample(T, kExtrapUs, p);

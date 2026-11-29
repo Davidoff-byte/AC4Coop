@@ -130,7 +130,7 @@ function GuestTx {   # the guest's "[FI] tx enter" lines so far (its own fight t
   @(Get-Content (Join-Path $gd "phase1_log_$guestId.txt") | Select-String -SimpleMatch '[FI] tx enter').Count
 }
 function PadShoot($id, $n) {   # pistol shots: Y on the Pilot pad (owner 2026-11-29: a shot draws the guards nearby)
-  for ($k = 0; $k -lt $n; ++$k) { P $id tap Y --sec 0.15 | Out-Null; Start-Sleep -Milliseconds 1500 }
+  for ($k = 0; $k -lt $n; ++$k) { P $id tap Y --sec 0.15 | Out-Null; Start-Sleep -Milliseconds 2500 }   # run 16: 1 of 3 at 1.5 s
 }
 function PadAttack($id, $n) {   # real attacks: X on the Pilot pad (run 14: a DevTools DoEnterFight on a player's Edward lasts one frame)
   for ($k = 0; $k -lt $n; ++$k) { P $id tap X --sec 0.12 | Out-Null; Start-Sleep -Milliseconds 700 }
@@ -168,7 +168,24 @@ Start-Sleep 25   # the guards around the players get scanned, announced and boun
 # fi, sync/combat DevInjectIntent): enter, 3 attacks 3 s apart, one 5-life hit (the damage request path), and the exit
 # after the wait. The host replays them on the puppet; the host player stays idle on the dock.
 $used = @()
-$t = Fighters $guestId $only | Select-Object -First 1
+function HostSoldierNear($p) {   # the host's own body of the target role nearest p (its position now: soldiers patrol)
+  @(Rows $hostId 150 | Where-Object { $_.Kind -in 2, 3 -and $_.Role -in $only }) | Sort-Object { Dist $_ $p } | Select-Object -First 1
+}
+$hs = $null
+if ($havana -and $only) {
+  # Havana (runs 15-16): copies bind poorly there (the guest's crowd is its own: 20 of 21 copies lost their bodies as the
+  # guest moved), and an unbound local soldier keeps its own AI on the guest. The guards that matter are the host's, so
+  # the guest goes 3 m from the host's soldier where it is now and fires its pistol (the shot relay, kGuestLoud).
+  $hs = HostSoldierNear $templars[0]
+  $t = $null
+  if ($hs) {
+    $g3 = GroundNear $guestId $hs 3
+    if ($g3) { "guest to ($($g3 -join ', ')) 3 m from the host's soldier $($hs.Ent) at ($($hs.X), $($hs.Y), $($hs.Z)) : $(P $guestId teleport $g3[0] $g3[1] $g3[2] | Select-Object -Last 1)"; Start-Sleep 1 }
+    PadShoot $guestId 4
+    "guest shots: Y x4 near the host's soldier $($hs.Ent), $(Get-Date -Format HH:mm:ss)"
+  } else { "phase S: no host soldier of role $($only -join ',') within 150 m of the host" }
+}
+if (-not $hs) { $t = Fighters $guestId $only | Select-Object -First 1 }
 if ($t) {
   # First the guest's own Edward attacks for real (pad X, 6 presses); its fight transitions send the intents themselves.
   # Only when it never entered a fight does the rig inject them (the run 4-12 method).
@@ -199,6 +216,7 @@ Start-Sleep 3
 # phase C
 $cands = @(Fighters $hostId $only)
 if ($t) { $cands = @(Fighters $guestId $only) }   # the host is still far away; pick from the guest's view, then walk in
+if ($hs) { $cands = @(HostSoldierNear $hs) }      # Havana: the host's own soldier, where it is now
 $c = $cands | Where-Object { $h = $_; -not @($used | Where-Object { (Dist $_ $h) -lt 1.5 }).Count } | Select-Object -First 1
 if (-not $c) { $c = $cands | Select-Object -First 1 }
 if ($c) {
