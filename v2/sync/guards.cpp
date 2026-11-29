@@ -31,6 +31,9 @@ constexpr int      kMax = 128;
 constexpr uint64_t kScanUs = 50000;          // 20 Hz, time-based (v1 SnapshotHz 20 ran at 10 Hz: every 6th frame)
 constexpr uint64_t kUnseenUs = 10000000;     // v1: a slot is released after 10 s unseen
 constexpr float    kBindRadiusM = 12.0f;     // v1 BindRadiusM tpl 12 (s3-guard-identity: nobod 101 -> 0)
+constexpr float    kBindWideM = 40.0f;       // v2, Havana (S-combat runs 15-18): patrols and crowds are each copy's own, so a
+                                             // copy with no same-class body within 12 m takes the nearest free one within 40 m
+                                             // (it is driven to the host's position); an unbound soldier keeps its own AI here
 constexpr int64_t  kExtrapUs = 100000;       // v1 GuardExtrapMs 100
 constexpr float    kSnapM = 5.0f;            // v1: physics only on a > 5 m jump
 constexpr uint64_t kBindEveryUs = 250000;    // v1 WideBindPrepass 4 Hz
@@ -210,7 +213,7 @@ struct Copy {
 Copy     g_copy[kMax];
 uint64_t g_lastBindUs = 0, g_lastStatsUs = 0, g_lastPoseLogUs = 0;
 uint32_t c_binds = 0, c_bindFails = 0, c_releases = 0, c_decodeFail = 0, c_unknown = 0, c_killsRx = 0, c_killsOk = 0,
-         c_killsFailed = 0, c_dmgTx = 0, c_lost = 0;
+         c_killsFailed = 0, c_dmgTx = 0, c_lost = 0, c_wideBinds = 0;
 std::atomic<uint32_t> c_blocked{0}, c_postDropped{0};
 
 // The life hook's table: bound live copies' health services -> NetId, double-buffered (the hook runs on any thread).
@@ -308,7 +311,7 @@ void Bind(uint64_t nowUs) {
     static engine::npc::Body bodies[256];
     for (Copy& c : g_copy) {
         if (!c.used || c.ent || c.release.load() || !c.haveRx || c.last.dead || c.life.load() != 0) continue;
-        const int n = engine::npc::Bodies(c.last.pos, kBindRadiusM, bodies, 256);
+        const int n = engine::npc::Bodies(c.last.pos, kBindWideM, bodies, 256);
         int best = -1; float bestD = 1e30f;
         for (int i = 0; i < n; ++i) {
             if (bodies[i].arch != c.arch || BodyTaken(bodies[i].ent)) continue;
@@ -317,6 +320,7 @@ void Bind(uint64_t nowUs) {
             if (d < bestD) { bestD = d; best = i; }
         }
         if (best < 0) { ++c_bindFails; continue; }
+        if (bestD > kBindRadiusM * kBindRadiusM) ++c_wideBinds;
         const uint32_t hd = engine::npc::HandleOf(bodies[best].ent);
         if (!hd) { ++c_bindFails; continue; }
         c.ent = bodies[best].ent; c.handle = hd; c.lost.store(0);
@@ -482,9 +486,9 @@ void LogStats(uint64_t nowUs) {
     }
     LOGI("[Stats] guards guest known=%d bound=%d near40=%d bound40=%d binds=%u bindFails=%u releases=%u applies=%u "
          "aliasSet=%u kept=%u/%u (%.1f%%) unknown=%u decodeFail=%u killsRx=%u killsOk=%u killsFailed=%u blocked=%u dmgTx=%u "
-         "postDropped=%u reloads=%u lost=%u\n", known, bound, near40, bound40, c_binds, c_bindFails, c_releases, applies, aliasSet, kept, ks,
+         "postDropped=%u reloads=%u lost=%u wideBinds=%u\n", known, bound, near40, bound40, c_binds, c_bindFails, c_releases, applies, aliasSet, kept, ks,
          ks ? 100.0 * kept / ks : 0.0, c_unknown, c_decodeFail, c_killsRx, c_killsOk, c_killsFailed, c_blocked.load(), c_dmgTx,
-         c_postDropped.load(), g_reloads, c_lost);
+         c_postDropped.load(), g_reloads, c_lost, c_wideBinds);
     c_bindFails = 0;
 }
 

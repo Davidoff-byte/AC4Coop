@@ -33,13 +33,17 @@ bool Pos(const void* e, float* p) { return mem::Read(&((const Entity*)e)->m_Glob
 
 }  // namespace
 
-bool PostStimAs(void* source, void* receiver, int id, bool sourceInBoth) {
+bool PostStimAs(void* source, void* receiver, int id, bool sourceInBoth, int flags = -1) {
     char* hs = OwnHandle(source);
     char* hr = OwnHandle(receiver);
     if (!hs || !hr) return false;
     char* ev = (char*)((NewEvent_t)0x00FA3260)();
     if (!ev) return false;
     *(uint32_t*)(ev + 0x10) = (uint32_t)id;
+    if (flags >= 0) {   // as sub_1340E60 copies a template's: bit 0x200 of u16 +0x14, then bit 7 of its low byte (IDA)
+        uint16_t& f = *(uint16_t*)(ev + 0x14);
+        f = (uint16_t)((f & ~0x0280u) | ((unsigned)flags & 0x0280u));
+    }
     SetHandle(ev, 0x0C, sourceInBoth ? hs : hr);
     SetHandle(ev, 0x08, hs);
     ((Post_t)0x0064A020)(ev, receiver);
@@ -48,7 +52,7 @@ bool PostStimAs(void* source, void* receiver, int id, bool sourceInBoth) {
 
 bool PostStim(void* source, void* receiver, int id) { return PostStimAs(source, receiver, id, false); }
 
-int Broadcast(void* source, int id, int maxReceivers, bool sourceInBoth) {
+int Broadcast(void* source, int id, int maxReceivers, bool sourceInBoth, int flags) {
     char* hs = OwnHandle(source);
     uint32_t mgr = 0;
     if (!hs || !mem::Read(0x04DE6D4Cu, &mgr) || !mgr || id < 0 || id > 1023) return 0;
@@ -72,7 +76,7 @@ int Broadcast(void* source, int id, int maxReceivers, bool sourceInBoth) {
         if (!Pos((void*)(uintptr_t)e, pe)) continue;
         const float dx = pe[0] - ps[0], dy = pe[1] - ps[1], dz = pe[2] - ps[2];
         if (fabsf(dz) > (dz > 0 ? up : dn) || dx * dx + dy * dy + dz * dz > r * r) continue;
-        if (PostStimAs(source, (void*)(uintptr_t)e, id, sourceInBoth)) ++got;
+        if (PostStimAs(source, (void*)(uintptr_t)e, id, sourceInBoth, flags)) ++got;
     }
     return got;
 }

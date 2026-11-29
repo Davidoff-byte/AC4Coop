@@ -149,10 +149,12 @@ void GuestLoudTick(uint64_t now) {
     const uint32_t n = loud - gs_loudSeen;
     gs_loudSeen = loud; gs_loudNextUs = now + 250000;
     net::Event e; e.type = wire::kGuestLoud; e.netId = 0;
-    net::Writer w(e.data, sizeof(e.data)); w.U32(loud); e.len = (uint8_t)w.size();
+    const uint32_t fl = engine::fight::Counts(1).loudFlags;   // 0x10000 | the real template's u16 +0x14
+    net::Writer w(e.data, sizeof(e.data)); w.U32(loud); w.U32(fl); e.len = (uint8_t)w.size();
     const bool ok = net::PostEvent(0, e);
     ++g_loudTx;
-    LOGI("[Loud] tx shots=%u (+%u) ok=%d\n", loud, n, ok ? 1 : 0);
+    LOGI("[Loud] tx shots=%u (+%u) ok=%d template +0x14 %s%04X\n", loud, n, ok ? 1 : 0, (fl & 0x10000u) ? "" : "(none) ",
+         fl & 0xFFFFu);
 }
 
 void OnGuestLoud(const net::InEvent& e) {   // game tick
@@ -160,10 +162,12 @@ void OnGuestLoud(const net::InEvent& e) {   // game tick
     ++g_loudRx;
     void* pup = avatar::PuppetEntity(1);
     if (!pup) { ++g_noPuppet; return; }
-    const int r48 = engine::stim::Broadcast(pup, 48, 64, true), r49 = engine::stim::Broadcast(pup, 49, 64, true);
+    net::Reader rd(e.ev.data, e.ev.len); (void)rd.U32(); const uint32_t fl = rd.U32();
+    const int flags = rd.ok() && (fl & 0x10000u) ? (int)(fl & 0xFFFFu) : -1;   // the guest's real shot template flags
+    const int r48 = engine::stim::Broadcast(pup, 48, 64, true, flags), r49 = engine::stim::Broadcast(pup, 49, 64, true, flags);
     g_loudRecv += (uint32_t)(r48 + r49);
     ArmEngage(clock::NowUs());
-    if (g_loudRx <= 40) LOGI("[Loud] rx: the guest fired; 48 to %d listeners, 49 to %d\n", r48, r49);
+    if (g_loudRx <= 40) LOGI("[Loud] rx: the guest fired; 48 to %d listeners, 49 to %d (flags %d)\n", r48, r49, flags);
 }
 
 // host: the tick resolves the guard, the puppet's own update applies
@@ -304,6 +308,13 @@ void Tick(void*, uint64_t) {
         if (pup && engine::stim::EntityPos(pup, pq)) {
             static engine::npc::Body bodies[64];
             const int n = engine::npc::Bodies(pq, 12.0f, bodies, 64);
+            for (int i = 1; i < n; ++i) {   // nearest first (run 18: the soldier 3 m away was not among the 4 shown)
+                const engine::npc::Body b = bodies[i];
+                const float d = D2(b.pos, pq);
+                int j = i - 1;
+                while (j >= 0 && D2(bodies[j].pos, pq) > d) { bodies[j + 1] = bodies[j]; --j; }
+                bodies[j + 1] = b;
+            }
             void* me = engine::LocalPlayerEntity();
             char line[640]; int len = 0, shown = 0, fighting = 0;
             line[0] = 0;

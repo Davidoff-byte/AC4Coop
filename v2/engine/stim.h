@@ -11,7 +11,8 @@
 namespace v2::engine::stim {
 
 bool PostStim(void* source, void* receiver, int id);   // one stimulus to one receiver (handles checked)
-int  Broadcast(void* source, int id, int maxReceivers, bool sourceInBoth = false); // to every AI listener within the id's
+int  Broadcast(void* source, int id, int maxReceivers, bool sourceInBoth = false, int flags = -1); // flags: a template's u16
+// +0x14 whose bits 0x200 and 0x80 the broadcast copies (-1 = the constructor's). To every AI listener within the id's
 // radius (v1 mode 2). sourceInBoth: the source's handle in +0x0C too, as the engine's own template broadcast sub_1340E60
 // builds it (one stimulus, +0x08 and +0x0C copied from the template, which a shot fills with the shooter for both:
 // IDA 2026-11-29 and v1 player-stimuli); default = the receiver's handle there, as sub_17B7A80 builds 257.
