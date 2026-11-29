@@ -1,0 +1,176 @@
+# The co-op model for AC4 (2026-11-29): owner and replica, with migration
+
+Decision: every synced thing has exactly one **owner** (the machine that simulates it natively) and a **replica**
+on every other machine (driven from the owner's stream, never deciding). Ownership of NPCs and AI ships **migrates**
+between players by distance, with a fight override. Damage and other state changes on a replica become requests to
+the owner. Crowds are not synced. This replaces "the host owns every guard" (ARCHITECTURE.md s6) and retires the
+stand-in-fighter work of phase 3c.
+
+## 1. Why this model
+
+1. **It is this engine's own design.** `AC4BFMP.exe` (AC4's online multiplayer, same engine) carries a
+   master/replica layer: message families `M2R_` (master to replica: `M2R_ReplicateEnterCustomActionState`,
+   `M2R_BlendInMasterCoordinator`, `M2R_DefensiveLock`, ...), `R2M_` (replica to master: `R2M_SendApplyDazeEffects`,
+   `R2M_ForceLedgeRelease`, ...), `M2A_` / `A2M_`, `S2C_SetMoveReplicationMode`, and an NPC migration service
+   `GcLSrvNetworkMigrationNPCMode` / `GcLSrvNetworkMigration` (IDA string scan of the MP IDB, 2026-11-29). The same
+   scan of `AC4BFSP.exe` finds none of them (0 matches): the campaign binary does not ship the layer, so we build it.
+2. **It is AC Unity's design** (AU-RW, the owner's ACU.exe RE, branches `acu-85-coop-re-plan` / `acu-85-coop-core`;
+   not re-verified here): a master per net object, NPC AI on the master, remote players as their own class
+   (`HumanReplica`), replicas re-enacting 96 high-level intentions, hand-over by a world-grid radius with hysteresis
+   (claim at R-45, release at R-40, R ~ 96 m; an owner inside the radius keeps it; a gone master is replaced within
+   3 s; causer requests, owner decides; no state at hand-over), hits on replicas sent to the master
+   (`SendFightDamageEventToMaster`), owner-arbitrated attack tickets (`ConflictLoopDirector_RequestTicket_Master`),
+   detection ownership (`AwarenessDirector_RequestDetectiveOwnership_RFC`), crowds local. Findings ACU-RE-0091, -0092,
+   -0097, -0102, -0103.
+3. **Our own runs say so.** 20 S-combat runs tried to make the host's engine fight a stand-in body for the guest:
+   it needs a fight team, a nav service, hittable collision, accepted stimulus sources and conflict membership, and
+   each fix exposed the next gap (0 guard hits on it in Havana runs 16-20). Meanwhile each game fights its own player
+   natively and perfectly (the guest's local soldiers killed it in runs 16-20: 81 FDEs, 5 hits, 3 attackers in run 20).
+   AC4's one-player engine fights its local player; ownership moves each fight to the machine whose player is in it.
+
+The one Unity piece we do not copy is **fight lockstep** (`NetFight`, 30 Hz deterministic input lockstep, ACU-RE-0102):
+AC4's SP fight code is not deterministic across machines and has no input lane. Ownership by engagement replaces it:
+a guard fights the player whose machine owns it, so every fight is native for the player in it.
+
+## 2. AC4 against the model, mechanism by mechanism
+
+| Mechanism | Unity | AC4 SP today (v1 / v2 evidence) | Plan |
+|---|---|---|---|
+| Peers, clock, events, state stream | Storm session, mementos + RFCs | v2 net: S-link PASS (0 drops, clock p95 10-14 us), reliable go-back-N events, 20 Hz state | keep |
+| Remote player body | `HumanReplica` class (14 overrides) | puppet built from the player's builder, behaviour off, matrix forced on its own update, action copy (alias match 92-97 %, v1; v2 S-foot) | keep; it is the replica |
+| NPC identity | placed: data id; spawned: created from a record | host objId keys; guest binds by class + position (Havana: lost 109, wide binds 51 in run 20). v1: spawner key equal on two copies 68/69, SpawnKeyBind 12/12 at 0.0 m, NPC follow builds a body per host key 27/27 | **spawn keys + replica spawn** (phase 3A) |
+| NPC AI | on the master | host only | **on the owner** |
+| Replica NPC | re-enacts intentions | taken body (behaviour off, drive off), pose + action copy at 20 Hz (kept 91.8 %, S-reload) | keep the copy; intentions are not available in SP |
+| Hand-over | radius + hysteresis, owner decides | none | **port `acoop/session.hpp`** (Announce/Claim/Grant, epoch, lower-id tie-break, 75 synthetic checks incl. 20 % loss) |
+| Fights | lockstep | host-only; stand-in fighter failed | **ownership by engagement** |
+| Damage on a replica | request to master | built: guest hit -> host applies (S-kills 3/3), host kill -> guest (7/7) | generalise to any peer -> owner |
+| Detection / stealth | detection ownership RFC | sight redirect picks the puppet (hundreds of picks per run) | redirect = the trigger that hands the guard to the seen player |
+| Crowd | local | local (fighters only synced) | keep local |
+| World reload / death | gone master replaced <= 3 s | v2 world generation: bodies forgotten and rebuilt, S-reload PASS | add gone-master claim |
+| Own ships | (no ships) | v1 ShipGhost + ShipGhostInterp (pops 0) + PuppetOnGhost | port in phase 4 |
+| AI ships | n/a | v1 ShipClassBind 168/168, SpawnLib replay 7/7, ShipInterp, ShipLocalWater built, hull via 0x1225A10 | same ownership core (phase 5) |
+| Boarding, forts | n/a | v1 BoardStartGuest built, unexercised; forts not synced | ownership core + world state (phase 5) |
+| World state | per system | v1 TimeOfDaySync built (`[ToD] applied=5`), counters built | host authority (phase 6) |
+
+## 3. Rules
+
+**R-own-1 Identity.** A NetId is the same on every machine and never a pointer: placed fighters use the data id
+(check: objId equality across two copies for placed bodies), spawned ones the v1 spawn key (world spawn point of a
+static-anchored spec, computed without engine calls) or (spawner id, index). A host fighter with no local match on a
+peer gets a replica body spawned from its record through SpawnLib (v1 NPC follow, 27/27). A peer's own fighter with no
+NetId inside the shared area is suppressed (despawned, or never spawned: v1 `DisableSpawns`), so no guard exists twice.
+
+**R-own-2 One simulator.** Exactly one machine runs a NetId's AI at any time: its owner releases the local body to its
+AI (`npc::Release`), every other machine takes it (`npc::Take`) and drives it from the owner's stream. Measured per
+frame as the oracle "AI bodies per NetId == 1".
+
+**R-own-3 Hand-over, by distance.** Unity's rule with AC4's numbers: a peer claims an unowned or far-owned NetId when
+it is within the claim radius and the owner is beyond the release radius; an owner inside its radius keeps it; the
+owner grants or refuses; epoch + lower peer id break ties. The radii are measured, not copied: AC4's NPC load
+distance from a census (the farthest loaded fighter per machine, p95) sets R; start at Unity's 50 / 57 m.
+
+**R-own-4 Hand-over, by engagement (overrides R-own-3).** A guard whose fight focus is player P, or that player P hits
+(a damage request), or whose detection starts on P's body (the sight redirect's mode 2 on P's puppet), goes to P's
+machine if P has it loaded, after it held that target 1 s (hysteresis 3 s back). While both players fight one guard it
+stays with its current owner; the other player's hits are requests.
+
+**R-own-5 Seeding at hand-over.** No full AI state moves (as Unity). The new owner gets the replica's last pose and
+the owner's life (already streamed), and, when the guard was engaged with or alerted to the new owner's player, the
+new owner posts the native stimuli from its own player to it (sight 8 and fight trigger 257: `stim::PostStim` with the
+real player as source, the layout the engine accepts) so its AI picks the fight up locally.
+
+**R-own-6 Requests, owner decides.** Damage, kills, assassination kills and state changes on a replica go to the owner
+(the existing kGuardDamage / kGuardKilled paths, now any peer -> owner); the owner applies them through engine paths
+and streams the result.
+
+**R-own-7 Gone owner.** When an owner leaves the world (reload after death, fast travel, quit), its NetIds go to a peer
+that still has them loaded within 3 s; that peer releases its copies to AI. The returning machine rebinds as a
+non-owner. Deaths stay native on the dying player's machine; the host keeps the authoritative dead set, so a guard a
+checkpoint reload revives on one machine is killed again or stays a corpse there.
+
+**R-own-8 What the watcher sees.** A replica plays the owner's pose and action (the existing copy, alias kept ~92 %);
+the other player's body plays that player's actions (blocks, hurt reactions, deaths). Impact FX and hit sounds come from
+the owner's damage system and may be missing on the watcher's screen (UNVERIFIED); measured in 3E.
+
+## 4. Build plan (supersedes phases 3c-3d of the rewrite plan; 0-2, 3a, 3b and S-reload stand)
+
+Every step: static first, pre-registered oracle in the scenario header, ~5 min runs (rig stop file), evidence in
+`docs/v2/evidence/`, default 0 until it passes, commit + push.
+
+**3A Ownership core and identity (2 sessions).**
+- Port `acoop/session.hpp` into `v2/sync/own` (owner table, Announce/Claim/Grant/Refuse, epoch, tie-break) with its
+  synthetic checks in `v2/tests` (incl. 20 % loss, reordering, a peer leaving mid-claim).
+- Identity: spawn keys for spawned fighters (port v1 SpawnKeyBind + spawn census), data ids for placed ones, replica
+  spawn for the unmatched (port SpawnLib NPC follow), suppression of unkeyed local fighters in the shared area.
+- Oracles: unit checks pass; **S-identity**: of the fighters within 40 m of both players, >= 98 % share a NetId on
+  both copies, 0 doubled guards (a NetId with two AI bodies, or a local unkeyed fighter in range), Dry Tortuga dock and
+  Havana boot saves.
+
+**3B Roles and hand-over (1-2 sessions).**
+- Generalise sync/guards' host/guest split to owner/non-owner per NetId; streaming from any owner; Take/Release at a
+  hand-over; R-own-3 by distance.
+- Oracle **S-handover**: the guest walks from the host to 100 m away and back through a guard group: every guard's owner
+  follows R-own-3 with no flapping (<= 2 changes per guard per pass), AI bodies per NetId == 1 every frame, position
+  step at a hand-over < 1 m, no crash.
+
+**3C Combat by ownership (1-2 sessions).**
+- R-own-4 engagement override, R-own-5 seeding, R-own-6 requests both ways, R-own-7 gone owner.
+- Oracle **S-combat v2** (Havana boot save, real pad input): the guest provokes (pistol, sword) a host-owned soldier:
+  its owner becomes the guest within 2 s; >= 3 native hits on the guest's player on the guest within 20 s; on the host
+  the replica stays within 3 m of the guest's body and plays attack aliases within 0.5 s of the guest-side attacks;
+  kills of either player reach both copies; a player's own death and checkpoint reload is allowed (the link check
+  ignores presence gaps inside that copy's out-of-world window); arm 0 (ownership off) keeps today's behaviour
+  (negative control). The same with host and guest swapped.
+
+**3D Stealth and detection (1 session).**
+- The sight redirect becomes the trigger of R-own-4 (detection on a puppet -> hand to that player); restricted areas
+  and notoriety stay per player (local).
+- Oracle **S-stealth**: the guest walks into a restricted area held by host-owned guards: ownership moves to the guest
+  and the guards' native detection reaction runs on the guest within 5 s; the host's player walking in alone is the
+  control.
+
+**3E Visual parity (1 session).** Guard replica alignment to its target's body, assassination pairs (the victim's
+paired animation on the owner after a kill request), hit FX on the watcher if missing. Oracle: alignment p95 numbers plus a
+game-only clip for the owner's eye.
+
+**4 Sailing together.** Each player owns their Jackdaw; the ghost is its replica (port v1 ShipGhost, ShipGhostInterp,
+PuppetOnGhost, ShipLocalWater) with world-generation safety (v1's clone crash on sea -> Havana transitions). Oracles
+as in the rewrite plan (S-sea).
+
+**5 Naval combat, boarding, forts.** AI ships through the same core (identity: ShipClassBind + SpawnLib replay;
+owner by distance at sea, engagement = cannon target or a hit), hull damage as requests (0x1225A10), sink and cripple
+state from the owner; boarding: the boarding player owns the target ship and its crew; forts: owner by distance, capture
+state host-authoritative. Oracle S-naval (rewrite plan).
+
+**6 World and connection.** Host-authoritative time of day, weather, counters (port v1 TimeOfDaySync, CounterSync);
+co-op presence only inside the same World (gates, fast travel, interiors: the other player's body leaves and returns);
+lobby UX; then the two-machine run (O6/O7).
+
+**7 Cut-over** as planned.
+
+## 5. What stops or changes now
+
+- Off and to be removed after 3C passes: fight-intent replay on the puppet (kFightIntent, fight mode), 257 reposts,
+  the shot relay (kGuestLoud), PuppetNav, the guest-hit alert broadcast. Kept: NavNullGuard and SenseOwnerGuard (crash
+  guards), the hit watch (oracle counts), the sight redirect (3D trigger), world generation and handle checks.
+- `[Coop] Combat` keeps its meaning (guest-started combat) and switches to ownership in 3C.
+
+## 6. Unknowns, and the check that settles each (cheapest first)
+
+| Unknown | Check |
+|---|---|
+| What `GcLSrvNetworkMigrationNPCMode` does to an NPC in AC4MP (its own replica mode) | static, MP IDB: the service's vtable, fields and what it toggles; compare with our Take |
+| How AC4MP drives replicas (`S2C_SetMoveReplicationMode`, `M2R_BlendInMasterCoordinator`) | static, MP IDB |
+| AC4's NPC load radius (sets R-own-3) | census on both copies: farthest loaded fighter, p95, Dry Tortuga and Havana |
+| Placed fighters' objId equal on two copies | one run: dump host objIds and the guest's local bodies' objIds around the same spot |
+| A released copy resumes its AI mid-fight and accepts seeding stimuli from the local player | one run in 3B: release a taken soldier next to the guest and post 8 + 257 from the guest's player |
+| Spawned replica soldiers behave (v1 only tried generic NPCs, 20/20) | one run in 3A: SpawnLib a soldier from a host record on the guest |
+| Hit FX / sounds on the watcher's screen | 3E clip |
+
+## 7. Test infrastructure
+
+- Boot saves outside the repo: Dry Tortuga (the owner's current save) and Havana
+  (`D:\AC4-RE\saves\havana-checkpoint-20261129-070951`); S-boot restores the owner's save after every run.
+- Rigs end the run when done or on a failed precondition (`%TEMP%\ac4_rig.stop`): ~5 min per run.
+- Real pad input for provocation (pistol Y, sword X); DevTools fights on a player do not hold (one frame).
+- The link check gains a pre-registered exception for a copy's own reload window (S-combat v2 above).
