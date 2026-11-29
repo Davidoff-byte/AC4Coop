@@ -156,6 +156,7 @@ Entry* ById(uint32_t id) { for (Entry& e : g_e) if (e.used && e.id == id) return
 Entry* ByEnt(void* ent) { for (Entry& e : g_e) if (e.used && e.ent == ent) return &e; return nullptr; }
 Entry* NewEntry() { for (Entry& e : g_e) if (!e.used) return &e; ++s_full; return nullptr; }
 uint32_t s_killLines = 0;
+uint32_t s_rebodyPaired = 0;   // OwnRebody: our own NetIds another machine owns that got a body here by pairing
 constexpr uint32_t kKillLineCap = 600;   // S-kills-own lines (deaths, damage requests) per session
 const char* RoleName(own::Role r) { return r == own::Role::Owner ? "owner" : r == own::Role::Replica ? "replica" : "unowned"; }
 float Dist2(const float a[3], const float b[3]) { const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2]; return dx * dx + dy * dy + dz * dz; }
@@ -452,11 +453,17 @@ void Scan(uint64_t nowUs) {
 
 const engine::npc::Guard* ScanRow(void* ent) { for (int i = 0; i < g_nScan; ++i) if (g_scan[i].ent == ent) return &g_scan[i]; return nullptr; }
 
+// A NetId another machine's guard is: announced by another machine, or (OwnRebody) one of ours that another machine owns
+// now. S-kills-own runs 4, 5, 8: the engine freed the host's body of its own 0x1A, the NetId went to the guest ("unloaded
+// here"), and the host never paired or built a body for it again (both paths took only other machines' NetIds); its
+// respawned bodies got new NetIds 1.8 s later, which the guest built replicas for.
+bool OthersGuard(const Entry& e) { return e.alloc != g_self || (Cfg().ownRebody && e.role == own::Role::Replica); }
+
 void Pair(uint64_t nowUs) {
     // Remote NetIds without a body here: exact key, then near key, then class + position among loose bodies.
     for (int pass = 1; pass <= 2; ++pass)
     for (Entry& e : g_e) {
-        if (!e.used || e.ent || e.alloc == g_self || !e.haveDesc || e.life.load() != 0) continue;
+        if (!e.used || e.ent || !OthersGuard(e) || !e.haveDesc || e.life.load() != 0) continue;
         if (pass == 1 && !e.key) continue;
         const float* at = e.haveRx ? e.last.pos : e.annPos;
         int best = -1, bestTier = 9; float bestD = 1e30f;
@@ -476,7 +483,7 @@ void Pair(uint64_t nowUs) {
                 if (rec && k) {   // reserved for the NetId whose key it is
                     bool claimed = false;
                     for (const Entry& o : g_e)
-                        if (&o != &e && o.used && !o.ent && o.alloc != g_self && o.key && (o.key == k || engine::spawnkey::Near(o.key, k))) { claimed = true; break; }
+                        if (&o != &e && o.used && !o.ent && OthersGuard(o) && o.key && (o.key == k || engine::spawnkey::Near(o.key, k))) { claimed = true; break; }
                     if (claimed) continue;
                 }
                 tier = 2;
@@ -487,6 +494,10 @@ void Pair(uint64_t nowUs) {
         const engine::npc::Guard* g = ScanRow(g_loose[best].ent);
         Attach(e, *g, (uint8_t)bestTier);
         if (bestTier == 1) ++s_pairExact; else if (bestTier == 3) ++s_pairNear; else ++s_pairPos;
+        if (e.alloc == g_self) {   // OwnRebody
+            ++s_rebodyPaired;
+            if (s_edges < 800) { ++s_edges; LOGI("[Own] rebody %08X: paired (tier %d, %.1f m from its owner's stream) body %p host %llu us\n", e.id, bestTier, sqrtf(bestD), g->ent, (unsigned long long)net::HostNowUs()); }
+        }
         g_loose[best] = g_loose[--g_nLoose];
     }
     // Duplicates (S-handover run 1: the guest gave its own NetId to bodies that were host guards announced a moment
@@ -556,7 +567,7 @@ void Pair(uint64_t nowUs) {
         const bool haveMe = avatar::LocalPos(me);
         const uint64_t hostNow = net::HostNowUs();
         for (Entry& e : g_e) {
-            const bool want = haveMe && e.used && !e.ent && e.alloc != g_self && e.haveDesc && e.haveRx && !e.last.dead &&
+            const bool want = haveMe && e.used && !e.ent && OthersGuard(e) && e.haveDesc && e.haveRx && !e.last.dead &&
                               e.life.load() == 0 && hostNow - e.lastRxUs < 1000000 && Dist2(e.last.pos, me) <= 1600.0f;
             if (!want) { e.noBodyUs = 0; continue; }
             if (!e.noBodyUs) { e.noBodyUs = hostNow; continue; }
@@ -815,9 +826,9 @@ void LogStats(uint64_t nowUs) {
     }
     if (Cfg().replicaSpawn) {
         const engine::spawnlib::Stats k = engine::spawnlib::Get();
-        LOGI("[Stats] replicas wants=%u attached=%u reused=%u orphans=%u reattached=%u graceUnloads=%u | spawnlib lib=%u libArch=%u wants=%u noSpec=%u throttle=%u fired=%u "
+        LOGI("[Stats] replicas wants=%u attached=%u reused=%u orphans=%u reattached=%u graceUnloads=%u rebodyPaired=%u | spawnlib lib=%u libArch=%u wants=%u noSpec=%u throttle=%u fired=%u "
              "submitFail=%u built=%u timeouts=%u badSpec=%u unarmed=%u busy=%u dying=%u redirected=%u redirectFail=%u reqGone=%u fallback=%u blobSkipped=%u\n",
-             s_spawnWants, s_spawnAttached, s_spawnReused, s_spawnOrphans, s_reattached, s_graceUnloads, k.lib, k.libArch, k.wants, k.refusedNoSpec, k.refusedThrottle, k.fired,
+             s_spawnWants, s_spawnAttached, s_spawnReused, s_spawnOrphans, s_reattached, s_graceUnloads, s_rebodyPaired, k.lib, k.libArch, k.wants, k.refusedNoSpec, k.refusedThrottle, k.fired,
              k.submitFail, k.built, k.timeouts, k.badSpec, k.unarmed, k.busy, k.dying, k.redirected, k.redirectFail, k.reqGone, k.fallback, k.blobSkipped);
     }
 }

@@ -200,7 +200,9 @@ Every step: static first, pre-registered oracle in the scenario header, ~5 min r
     - PASS in run 8: kills by either player reach both copies, whichever copy owns the guard (HH, HG, GH, GG).
     - 17 of 17 kills with a body on both copies read dead on both within 0.13 s; requests are applied by the owner in
       <= 0.026 s; no guard came back.
-    - One guard (`0x1A`) lost its host body after a host teleport and got none back: an identity gap for 3A/3B.
+    - One guard (`0x1A`) lost its host body after a host teleport and got none back. Fixed by `OwnRebody` (S-rebody,
+      `docs/v2/evidence/rebody-2026-11-29.md`): the host's own NetIds that the guest owns now pair or replica-spawn like
+      the guest's. The control misses 3-5 guards and builds 3 doubles; with the fix, 0 and 0.
   - **Host and guest swapped (S1-S3):**
     - PASS (S2) with `ReplicaHold=1`: the host owned the guard in 0.02 s, took 7 native hits, the guest's replica
       stayed within 0.85 m, and 7 of 7 attacks showed within 0.09 s. The control passes (S3).
