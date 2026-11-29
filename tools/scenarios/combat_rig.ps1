@@ -9,7 +9,7 @@
 #   phase C (context control, the host provokes): the host hits a target (one not used in S if there is one) for 5 life
 #            and posts one fight trigger (stim 257) from Edward to it, then waits 25 s.
 # After each phase it copies the host's last "[Stats] combat" line as "mark S: ..." / "mark C: ...".
-param([Parameter(Mandatory)][string]$Repo, [int]$GuestHits = 3, [int]$Dmg = 5)
+param([Parameter(Mandatory)][string]$Repo, [int]$GuestHits = 3, [int]$Dmg = 5, [switch]$ToHavana)
 $pilot = Join-Path $Repo 'tools\pilot.py'
 $gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
 $deadline = (Get-Date).AddMinutes(8)
@@ -38,6 +38,36 @@ if (-not $havana) {
   foreach ($id in @($hostId, $guestId)) { P $id tap B --sec 1.5 | Out-Null }; Start-Sleep 4
   P $hostId teleport -4035.4 4087.2 3.0 | Select-Object -Last 1
   P $guestId teleport -4031.4 4087.2 3.0 --yaw 180 | Select-Object -Last 1
+  if ($ToHavana) {
+    # Map fast travel from the Dry Tortuga dock into Havana: v1 tools/sea_route.ps1's Dry Tortuga moves (cursor starts at
+    # map ~(249,789)), which "end at the Havana docks (~(107,-77))" 3 of 3 times on 2026-11-25. Open loop, both copies.
+    Start-Sleep 4
+    $saveDir = Join-Path $gd 'save3dmgames'; $save0 = (Get-Item (Join-Path $saveDir '2.save')).LastWriteTime
+    foreach ($id in @($hostId, $guestId)) {
+      P $id tap BACK --sec 0.15 | Out-Null; Start-Sleep 3          # map
+      P $id tap RS --sec 0.15 | Out-Null; Start-Sleep 2            # world zoom
+      P $id stick -0.1 -1 --sec 1.0 | Out-Null; Start-Sleep 0.5
+      P $id stick 0.6 0.9 --sec 0.2 | Out-Null; Start-Sleep 0.5
+      P $id stick 0.5 0.9 --sec 0.08 | Out-Null; Start-Sleep 0.5
+      P $id stick 0.3 0.8 --sec 0.06 | Out-Null; Start-Sleep 1
+      P $id tap X --sec 0.15 | Out-Null; Start-Sleep 1.5           # "fast travel"
+      P $id tap A --sec 0.15 | Out-Null                            # confirm
+      "fast travel sent: $id at $(Get-Date -Format HH:mm:ss)"
+    }
+    Start-Sleep 45
+    $sm = [regex]::Match("$(P $hostId status)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')
+    $gm = [regex]::Match("$(P $guestId status)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')
+    $havana = $sm.Success -and $gm.Success -and [math]::Abs([double]$sm.Groups[1].Value) -lt 1500 -and [math]::Abs([double]$gm.Groups[1].Value) -lt 1500
+    "after fast travel: host ($($sm.Groups[1].Value), $($sm.Groups[2].Value), $($sm.Groups[3].Value)) guest ($($gm.Groups[1].Value), $($gm.Groups[2].Value), $($gm.Groups[3].Value)) -> $(if ($havana) { 'Havana' } else { 'NOT in Havana' })"
+    if ($havana) {   # keep the Havana checkpoint once the game has written it, as a boot save for later runs (never committed)
+      Start-Sleep 15
+      if ((Get-Item (Join-Path $saveDir '2.save')).LastWriteTime -gt $save0) {
+        $keep = "D:\AC4-RE\saves\havana-checkpoint-$(Get-Date -Format yyyyMMdd-HHmmss)"
+        New-Item -ItemType Directory -Force $keep | Out-Null; Copy-Item (Join-Path $saveDir '*') $keep -Force
+        "havana checkpoint kept: $keep"
+      } else { "havana checkpoint: 2.save not rewritten yet" }
+    }
+  }
 }
 Start-Sleep 5
 

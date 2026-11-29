@@ -13,6 +13,7 @@ param(
   [Parameter(Mandatory)][string]$Ini,
   [Parameter(Mandatory)][ValidateSet(0, 1)][int]$Arm,
   [int]$Minutes = 8,
+  [switch]$ToHavana,        # the rig fast-travels both copies from the Dry Tortuga dock into Havana first
   [string]$SaveFrom = '',   # a folder with *.save to boot from (S-boot copies them in and restores the owner's after)
   [string]$Out = $(Join-Path $env:TEMP 'scombat'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
@@ -20,7 +21,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
-$rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'combat_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
+$rig = Start-Process powershell -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'combat_rig.ps1')`"", '-Repo', "`"$repo`"") + $(if ($ToHavana) { @('-ToHavana') } else { @() })) -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $linkArgs = @{ Asi = $Asi; Ini = $Ini; Minutes = $Minutes; GameDir = $GameDir }; if ($SaveFrom) { $linkArgs.SaveFrom = $SaveFrom }
 $link = & (Join-Path $here 'S-link.ps1') @linkArgs -Set @('Coop.Avatar=2', 'Coop.Guards=1', "Coop.Combat=$Arm")   # Avatar=2: the guest's body (run 1 had none)
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
