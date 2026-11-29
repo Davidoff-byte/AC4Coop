@@ -105,9 +105,18 @@ $cands = @(Fighters $hostId $only)
 $c = $cands | Where-Object { $h = $_; -not @($used | Where-Object { (Dist $_ $h) -lt 1.5 }).Count } | Select-Object -First 1
 if (-not $c) { $c = $cands | Select-Object -First 1 }
 if ($c) {
+  # Runs 8-11 (both arms): a 5-life DevTools hit plus one fight trigger drew nothing, where runs 2-3 drew a fight. Since
+  # run 12 the host's own Edward also really fights the target (IHumanGround enter 75/76 and 3 combos, 160): on the host
+  # the target has its AI, so the fight is a real one. The oracle (V) is unchanged; only the provocation is stronger.
+  $fr = Join-Path $env:TEMP 'scombat_phaseC.png'
+  "host frame : $(P $hostId frame --out $fr | Select-Object -Last 1)"
+  "host enter fight $($c.Ent) : $(P $hostId hg --can 75 --do 76 --arg "h:0x$($c.Ent)" | Select-Object -Last 1)"
+  Start-Sleep 1
+  foreach ($k in 1..3) { "host combo $($c.Ent) : $(P $hostId hg --do 160 --arg "0x$($c.Ent)" --arg 1 --arg 0 --arg 0 | Select-Object -Last 1)"; Start-Sleep 2 }
   "host lifehit $($c.Ent) role $($c.Role) : $(P $hostId lifehit $c.Ent $Dmg | Select-Object -Last 1)"
   "host stim $($c.Ent) : $(P $hostId stim $c.Ent | Select-Object -Last 1)"
 } else { "phase C: no host target" }
 Start-Sleep 25
 Mark 'C'
+"host exit fight : $(P $hostId hg --can 112 --do 113 --arg 0 | Select-Object -Last 1)"
 "combat_rig: done, $(Get-Date -Format HH:mm:ss)"

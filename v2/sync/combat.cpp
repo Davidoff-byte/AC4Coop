@@ -255,9 +255,11 @@ void Tick(void*, uint64_t) {
     // Whom the guards beside the guest's body fight (S-combat runs 8-9: the puppet fought natively ~40 s, no guard hit it,
     // and the host's own provocation then drew nothing either). Every 2 s while one of them, or the puppet, is in a fight:
     // up to 4 bodies within 12 m with their path and fight focus (puppet / host / other / -). Reads only.
-    static uint64_t s_nearUs = 0;
+    // Run 10: their focus named the puppet while they stood idle; both arms now log it, also outside fights (every 5 s),
+    // to see when it is set.
+    static uint64_t s_nearUs = 0, s_nearQuietUs = 0;
     static uint32_t s_nearLogs = 0;
-    if (net::IsHost() && Cfg().combat && s_nearLogs < 300 && now - s_nearUs >= 2000000) {
+    if (net::IsHost() && s_nearLogs < 300 && now - s_nearUs >= 2000000) {
         s_nearUs = now;
         void* pup = avatar::PuppetEntity(1);
         float pq[3];
@@ -281,7 +283,8 @@ void Tick(void*, uint64_t) {
                 if (w > 0 && len + w < (int)sizeof(line)) len += w;
                 ++shown;
             }
-            if (fighting || g_pupFight.load(std::memory_order_relaxed)) {
+            if (shown && (fighting || g_pupFight.load(std::memory_order_relaxed) || now - s_nearQuietUs >= 5000000)) {
+                if (!fighting && !g_pupFight.load(std::memory_order_relaxed)) s_nearQuietUs = now;
                 ++s_nearLogs;
                 LOGI("[Combat] near the puppet (%d bodies within 12 m, %d in a fight, puppet fight %d):%s\n", n, fighting,
                      g_pupFight.load(std::memory_order_relaxed), line);
