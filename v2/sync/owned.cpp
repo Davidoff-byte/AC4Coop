@@ -102,6 +102,7 @@ struct Entry {
     std::atomic<int>   seedResult{0};         // 1 EnterFight ok, 2 already fighting, 3 refused
     std::atomic<uint32_t> guardPath{0};       // its own update: path[2] << 16 | path[4] (163 fight, 173 attack)
     uint64_t    fightLogUs = 0;               // tick: last S-combat-own diagnostic line for it
+    uint32_t    releasedUpdates = 0;          // its own update: updates since our last Release of it
 };
 Entry g_e[kMax];
 
@@ -113,7 +114,7 @@ int      g_nLoose = 0;
 own::Table* g_tablePtr = nullptr;
 std::atomic<void*> g_myEnt{nullptr};            // our player's entity (tick-published, read by guard own updates)
 uint32_t c_engHit = 0, c_engFocus = 0, c_engTheirs = 0, c_engClaims = 0, c_seeds = 0, c_seedStim = 0, c_seedOk = 0,
-         c_seedFighting = 0, c_seedRefused = 0, c_hitLogs = 0;
+         c_seedFighting = 0, c_seedRefused = 0, c_seedNoFsm = 0, c_hitLogs = 0;
 uint32_t g_lastHits = 0;
 uint8_t  g_self = own::kNone;
 uint32_t g_counter = 0, g_gen = 0;
@@ -600,17 +601,24 @@ void OwnUpdate(void* human) {
         if (life == 2) { if (++e.dyingUpdates >= 8) { engine::npc::Take(e.ent); e.taken = true; e.life.store(3, std::memory_order_release); } return; }
         if (life == 3) return;
         if (e.want.load(std::memory_order_acquire) != 1) {   // owner, unowned or leaving: its own AI
-            if (e.taken) { engine::npc::Release(e.ent); e.taken = false; }
+            if (e.taken) { engine::npc::Release(e.ent); e.taken = false; e.releasedUpdates = 0; return; }   // the AI resumes next update
             if (Cfg().ownCombat) {
-                uint16_t path[6];
-                const bool fighting = engine::fight::Path(human, path) && path[2] == engine::fight::kPathFight;
+                uint16_t path[6] = {};
+                const bool readable = engine::fight::Path(human, path);
+                const bool fighting = readable && path[2] == engine::fight::kPathFight;
                 e.guardFocus.store(fighting ? engine::fight::FocusTarget(human) : nullptr, std::memory_order_release);
-                e.guardPath.store(fighting || path[2] ? ((uint32_t)path[2] << 16) | path[4] : 0u, std::memory_order_release);
-                // R-own-5 seed: once, after the stimuli, a guard not yet fighting enters a fight with our player
+                e.guardPath.store(readable ? ((uint32_t)path[2] << 16) | path[4] : 0u, std::memory_order_release);
+                if (e.releasedUpdates < 100000) ++e.releasedUpdates;
+                // R-own-5 seed, after the stimuli: a guard not yet fighting enters a fight with our player once its state machine
+                // runs again (S-combat-own run 5: the seed in the update that released the body met path 0/0, returned ok and did
+                // nothing; nothing retried). Wait for path[2] != 0 up to ~90 own updates (~3 s), then give up (result 4).
                 void* me = g_myEnt.load(std::memory_order_acquire);
                 if (e.fightSeed.load(std::memory_order_acquire) == 1 && me) {
-                    e.seedResult.store(fighting ? 2 : engine::fight::EnterFight(human, me) ? 1 : 3, std::memory_order_release);
-                    e.fightSeed.store(2, std::memory_order_release);
+                    int res = 0;
+                    if (fighting) res = 2;
+                    else if (readable && path[2] != 0) res = engine::fight::EnterFight(human, me) ? 1 : 3;
+                    else if (e.releasedUpdates > 90) res = 4;
+                    if (res) { e.seedResult.store(res, std::memory_order_release); e.fightSeed.store(2, std::memory_order_release); }
                 }
             }
             return;
@@ -688,9 +696,9 @@ void LogStats(uint64_t nowUs) {
     LOGI("[Stats] ownedfar owner40=%d replica40=%d\n", farOwner40, farReplica40);
     {
         const engine::fight::HitCounts hc = engine::fight::Counts(1);
-        LOGI("[Stats] owncombat engaged hit/focus/theirs=%u/%u/%u claims=%u held=%llu seeds=%u stim=%u enterOk=%u fighting=%u refused=%u "
+        LOGI("[Stats] owncombat engaged hit/focus/theirs=%u/%u/%u claims=%u held=%llu seeds=%u stim=%u enterOk=%u fighting=%u refused=%u noFsm=%u "
              "playerFde=%u playerHits=%u attackers=%u\n", c_engHit, c_engFocus, c_engTheirs, c_engClaims,
-             (unsigned long long)g_table.stats().claimsHeld, c_seeds, c_seedStim, c_seedOk, c_seedFighting, c_seedRefused, hc.fde, hc.hits,
+             (unsigned long long)g_table.stats().claimsHeld, c_seeds, c_seedStim, c_seedOk, c_seedFighting, c_seedRefused, c_seedNoFsm, hc.fde, hc.hits,
              hc.attackers);
     }
     if (Cfg().replicaSpawn) {
@@ -740,8 +748,8 @@ void CombatTick() {
         }
         const int sr = e.seedResult.exchange(0, std::memory_order_acq_rel);
         if (sr) {
-            if (sr == 1) ++c_seedOk; else if (sr == 2) ++c_seedFighting; else ++c_seedRefused;
-            if (s_edges < 800) { ++s_edges; LOGI("[Own] seed %08X: %s\n", e.id, sr == 1 ? "EnterFight ok" : sr == 2 ? "already fighting" : "EnterFight refused"); }
+            if (sr == 1) ++c_seedOk; else if (sr == 2) ++c_seedFighting; else if (sr == 4) ++c_seedNoFsm; else ++c_seedRefused;
+            if (s_edges < 800) { ++s_edges; LOGI("[Own] seed %08X: %s\n", e.id, sr == 1 ? "EnterFight ok" : sr == 2 ? "already fighting" : sr == 4 ? "no fight state machine after ~3 s (path 0)" : "EnterFight refused"); }
         }
     }
     // S-combat-own diagnostics (run 2: the handed-over guard focused our player ~1.5 s, 6 attacks, 0 hits): every second,
