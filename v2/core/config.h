@@ -29,6 +29,7 @@ struct Config {
     int  players;             // Players
     int  avatar, guards, combat, aiShips, peerShip, naval, boarding, worldTime;
     int  puppetNav;           // PuppetNav: start the guest's body's CSrvNavigation (v1 PuppetNavService)
+    int  guardKeyBind;        // GuardKeyBind: guards carry their spawn key and the guest binds keyed copies by key (engine/spawnkey)
     int  guestShipTraffic;    // GuestShipTraffic: 0 = the guest declines its own naval spawns in the shared area
     int  puppetDelayMs, guardDelayMs, aiShipDelayMs, peerShipDelayMs;
     int  syncRadiusM, shipSyncRadiusM;

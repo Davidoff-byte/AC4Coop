@@ -539,6 +539,15 @@
    "size": 21,
    "status": "unknown"
   },
+  "005BC470": {
+   "addr": "005BC470",
+   "claimed_at": null,
+   "name": "SpawnClient_AddBuilt (thiscall(request, entity); called at 0x5C57A9; hooked by v2 engine/spawnkey)",
+   "owner": null,
+   "receipts": [],
+   "size": null,
+   "status": "unknown"
+  },
   "005FAC00": {
    "addr": "005FAC00",
    "claimed_at": "2026-11-08T12:06:27Z",
@@ -1515,6 +1524,15 @@
    "size": 759,
    "status": "claimed"
   },
+  "00F72ED0": {
+   "addr": "00F72ED0",
+   "claimed_at": null,
+   "name": "SpawningRequestFactory (singleton dword_2AC1E88 vt[0x84/4]; thiscall(ctx, item) -> request, retn 8; hooked by v2 engine/spawnkey)",
+   "owner": null,
+   "receipts": [],
+   "size": null,
+   "status": "unknown"
+  },
   "00F91B20": {
    "addr": "00F91B20",
    "claimed_at": null,
@@ -1987,13 +2005,13 @@
    "status": "claimed"
   },
   "01780610": {
-    "addr": "01780610",
-    "claimed_at": null,
-    "name": "NavLocationCheck",
-    "owner": null,
-    "receipts": [],
-    "size": 182,
-    "status": "unknown"
+   "addr": "01780610",
+   "claimed_at": null,
+   "name": "NavLocationCheck",
+   "owner": null,
+   "receipts": [],
+   "size": 182,
+   "status": "unknown"
   },
   "017895F0": {
    "addr": "017895F0",

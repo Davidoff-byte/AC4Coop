@@ -1,0 +1,211 @@
+// engine/spawnkey (spawnkey.h): v1's spawn-key capture, ported. Rings are multi-producer (any spawning thread),
+// single-consumer (the game tick); a slot is published by writing its key field (req / ent) last.
+#include "spawnkey.h"
+#include "../core/hooks.h"
+#include "../core/mem.h"
+#include "../core/tick.h"
+
+#include <windows.h>
+#include <cmath>
+#include <cstring>
+
+namespace v2::engine::spawnkey {
+namespace {
+
+constexpr uint32_t kVtPosStatic = 0x01E5F428u;   // SpawnPositionStaticParams (v1 spawn_census.cpp:437)
+constexpr uint32_t kVtEntity = 0x01E4CE90u;      // Entity (v1 StaticKey :594)
+
+// ---- detour side (any thread: reads and ring writes only) ------------------------------------------------------------
+struct Cap { volatile uintptr_t req; uintptr_t item; };                       // factory: request -> spec
+struct RK  { volatile uintptr_t req; uint64_t key; uint8_t kind; };            // submit: request -> key
+struct EK  { volatile uintptr_t ent; uint64_t key; uint8_t kind; uint32_t gen; uint8_t haveReq; };   // built: body -> key
+constexpr int kCap = 1024, kRK = 2048, kEK = 2048;
+Cap g_cap[kCap]; volatile LONG g_capPos = 0;
+RK  g_rk[kRK];   volatile LONG g_rkPos = 0;
+EK  g_ek[kEK];   volatile LONG g_ekPos = 0;
+volatile LONG s_fac = 0, s_req = 0, s_reqKeyed = 0, s_reqOther = 0, s_built = 0, s_builtNoReq = 0;
+
+using FacFn = uintptr_t(__thiscall*)(void*, uintptr_t, uintptr_t);
+using SubmitFn = char(__thiscall*)(void*);
+FacFn    g_origFac = nullptr;
+SubmitFn g_origSubmit = nullptr;
+void*    g_origSet = nullptr;
+bool     g_installed = false;
+
+// Position params classes (ops/evidence/class-info-map.tsv). All share SpawnPositionParams' layout: local point +0x10,
+// +0x20 a second vector, anchor handle +0x30, flags byte +0x38 (sub_6963E0 / sub_6ABE20 copy +0x10/+0x20 to +0x40/+0x50),
+// and the static class's world point is anchor matrix x local, or local without an anchor (sub_69D090).
+// Measured 2026-11-29 (S-identity runs 3-4, Havana): static points can fall on a 0.5 m cell edge (the copies' keys then
+// differ by one cell: Near() matches them), and blob specs (BulkAI-style) differ between copies for the same pair of
+// bodies (host (33.5, -97.5) vs guest (25, -94.5)): each copy picks its own spec, so a blob key is a hint, not an id.
+constexpr uint32_t kVtPos[5] = { 0x01E5F428u,    // 0 SpawnPositionStaticParams
+                                 0x01E5F488u,    // 1 SpawnPositionVolumeParams
+                                 0x0270FC58u,    // 2 SpawnPositionBlobParams
+                                 0x026CB638u,    // 3 SpawnPositionNavigationTargetParams
+                                 0x01E5F3C8u };  // 4 SpawnPositionParams (the base)
+volatile LONG s_cls[6] = {}, s_kind[5] = {};      // requests by class (5 = no params / unknown class) and kind
+
+uint64_t KeyOf(int cls, const float* w) {   // class + 1 in the top nibble, then x, y, z on a 0.5 m grid (20 bits each)
+    const int32_t q[3] = { (int32_t)floorf(w[0] * 2.f), (int32_t)floorf(w[1] * 2.f), (int32_t)floorf(w[2] * 2.f) };
+    return ((uint64_t)(cls + 1) << 60) | ((uint64_t)(q[0] & 0xFFFFF) << 40) | ((uint64_t)(q[1] & 0xFFFFF) << 20) | (uint64_t)(q[2] & 0xFFFFF);
+}
+
+// The spec's spawner point (v1 SpawnPoint, generalised to every position class): kind and, for kStatic, the key.
+uint8_t SpecKey(uintptr_t spec, uint64_t* key) {
+    *key = 0;
+    const uintptr_t pos = mem::ReadOr<uintptr_t>(spec + 0x28, 0);
+    const uint32_t vt = pos ? mem::ReadOr<uint32_t>(pos, 0) : 0;
+    int cls = 5;
+    for (int i = 0; i < 5; ++i) if (vt == kVtPos[i]) { cls = i; break; }
+    InterlockedIncrement(&s_cls[cls]);
+    if (cls == 5) return kNoPos;
+    float loc[3];
+    if (!mem::Read((const void*)(pos + 0x10), loc, sizeof(loc))) return kNoPos;
+    const uintptr_t hc = mem::ReadOr<uintptr_t>(pos + 0x30, 0);
+    const uintptr_t e = hc ? mem::ReadOr<uintptr_t>(hc, 0) : 0;
+    if (!e) { *key = KeyOf(cls, loc); return kStatic; }   // no anchor: the local point is the world point (sub_69D090)
+    if (mem::ReadOr<uintptr_t>(e + 8, 1) != 0) return kParent;
+    float m[16];
+    if (!mem::Read((const void*)(e + 0x10), m, sizeof(m))) return kNoPos;
+    if (mem::ReadOr<uint32_t>(e, 0) != kVtEntity) return kOtherAnchor;
+    float w[3];
+    for (int j = 0; j < 3; ++j) w[j] = loc[0] * m[0 + j] + loc[1] * m[4 + j] + loc[2] * m[8 + j] + m[12 + j];
+    *key = KeyOf(cls, w);
+    return kStatic;
+}
+
+uintptr_t __fastcall DetFac(void* self, void*, uintptr_t ctx, uintptr_t item) {
+    const uintptr_t req = g_origFac(self, ctx, item);
+    InterlockedIncrement(&s_fac);
+    if (req) {
+        Cap& c = g_cap[(InterlockedIncrement(&g_capPos) - 1) & (kCap - 1)];
+        c.req = 0; c.item = item; c.req = req;
+    }
+    return req;
+}
+
+char __fastcall DetSubmit(void* reqv, void*) {
+    const uintptr_t req = (uintptr_t)reqv;
+    const LONG pos = g_capPos;
+    uintptr_t item = 0;
+    for (int i = 0; i < 64; ++i) { const Cap& c = g_cap[(pos - 1 - i) & (kCap - 1)]; if (c.req == req) { item = c.item; break; } }
+    if (item) {
+        uint64_t key = 0;
+        const uint8_t kind = SpecKey(item, &key);
+        InterlockedIncrement(&s_kind[kind < 5 ? kind : 0]);
+        RK& r = g_rk[(InterlockedIncrement(&g_rkPos) - 1) & (kRK - 1)];
+        r.req = 0; r.key = key; r.kind = kind; r.req = req;
+        InterlockedIncrement(&s_req);
+        InterlockedIncrement(key ? &s_reqKeyed : &s_reqOther);
+    }
+    return g_origSubmit(reqv);
+}
+
+extern "C" void __cdecl NoteBuilt(const uint32_t* esp) {   // esp[1] = request, esp[2] = the built entity (v1 DetSet)
+    const uintptr_t req = esp[1], ent = esp[2];
+    if (!req || !ent) return;
+    InterlockedIncrement(&s_built);
+    const LONG pos = g_rkPos;
+    for (int i = 0; i < kRK; ++i) {
+        const RK& r = g_rk[(pos - 1 - i) & (kRK - 1)];
+        if (r.req != req) continue;
+        EK& e = g_ek[(InterlockedIncrement(&g_ekPos) - 1) & (kEK - 1)];
+        e.ent = 0; e.key = r.key; e.kind = r.kind; e.gen = tick::WorldGen(); e.haveReq = 1; e.ent = ent;
+        return;
+    }
+    InterlockedIncrement(&s_builtNoReq);
+}
+
+__declspec(naked) void DetSet() {   // sub_5BC470 entry: [esp+4] = request, [esp+8] = built entity
+    __asm {
+        pushad
+        lea  eax, [esp + 32]
+        push eax
+        call NoteBuilt
+        add  esp, 4
+        popad
+        jmp  dword ptr [g_origSet]
+    }
+}
+
+// ---- game tick side ---------------------------------------------------------------------------------------------------
+struct Row { uintptr_t ent; uint64_t key; uint8_t kind; bool used; uint32_t seq; };   // seq: build order in this process
+constexpr int kRows = 4096;           // open addressing, linear probe; rebuilt on overflow by dropping the oldest half
+Row      g_rows[kRows];
+int      g_nRows = 0;
+LONG     g_read = 0;                  // EK ring position drained so far
+uint32_t g_gen = 0, s_overwrites = 0, s_clears = 0;
+
+size_t Slot(uintptr_t ent) { return (size_t)(((uint32_t)(ent >> 4) * 2654435761u) >> 20) & (kRows - 1); }
+
+void Put(uintptr_t ent, uint64_t key, uint8_t kind, uint32_t seq) {
+    if (g_nRows >= kRows * 3 / 4) { memset(g_rows, 0, sizeof(g_rows)); g_nRows = 0; ++s_clears; }   // rare: full table
+    size_t i = Slot(ent);
+    while (g_rows[i].used && g_rows[i].ent != ent) i = (i + 1) & (kRows - 1);
+    if (g_rows[i].used) ++s_overwrites; else { g_rows[i].used = true; g_rows[i].ent = ent; ++g_nRows; }
+    g_rows[i].key = key; g_rows[i].kind = kind; g_rows[i].seq = seq;
+}
+
+}  // namespace
+
+bool Install() {
+    static int s_done = -1;
+    if (s_done >= 0) return s_done == 1;
+    static const uint8_t kFac[6] = { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08 };          // push ebp; mov ebp,esp; mov eax,[ebp+8]
+    static const uint8_t kSub[5] = { 0x56, 0x8B, 0xF1, 0x8B, 0x06 };                // push esi; mov esi,ecx; mov eax,[esi]
+    static const uint8_t kSet[7] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x8B, 0xF1 };    // push ebp; mov ebp,esp; push ebx; push esi; mov esi,ecx
+    const bool a = hooks::FunctionHook("spawnkey", "SpawnRequestFactory", 0x00F72ED0, kFac, sizeof(kFac), (void*)&DetFac, (void**)&g_origFac);
+    const bool b = a && hooks::FunctionHook("spawnkey", "SpawningRequestSpawn", 0x0079B8D0, kSub, sizeof(kSub), (void*)&DetSubmit, (void**)&g_origSubmit);
+    const bool c = b && hooks::FunctionHook("spawnkey", "SpawnClientAddBuilt", 0x005BC470, kSet, sizeof(kSet), (void*)&DetSet, &g_origSet);
+    // UNVERIFIED in v2 until S-identity: a refused later hook leaves the earlier ones installed (they only fill rings).
+    g_installed = a && b && c;
+    s_done = g_installed ? 1 : 0;
+    return g_installed;
+}
+
+bool Installed() { return g_installed; }
+
+namespace {
+int32_t Field20(uint64_t k, int shift) { int32_t v = (int32_t)((k >> shift) & 0xFFFFF); return v & 0x80000 ? v - 0x100000 : v; }
+}
+bool Near(uint64_t a, uint64_t b, int cells) {
+    if (!a || !b || (a >> 60) != (b >> 60)) return false;
+    static const int kShift[3] = { 40, 20, 0 };
+    for (int sh : kShift) { const int32_t d = Field20(a, sh) - Field20(b, sh); if (d > cells || d < -cells) return false; }
+    return true;
+}
+void PointOf(uint64_t k, float out[3]) { out[0] = Field20(k, 40) * 0.5f; out[1] = Field20(k, 20) * 0.5f; out[2] = Field20(k, 0) * 0.5f; }
+int ClassOf(uint64_t k) { return (int)(k >> 60) - 1; }
+
+void Drain() {
+    const uint32_t gen = tick::WorldGen();
+    if (gen != g_gen) { memset(g_rows, 0, sizeof(g_rows)); g_nRows = 0; g_gen = gen; }
+    const LONG pos = g_ekPos;
+    if (pos - g_read > kEK) g_read = pos - kEK;   // the consumer fell behind a whole ring: the oldest are lost
+    for (; g_read < pos; ++g_read) {
+        const EK& e = g_ek[g_read & (kEK - 1)];
+        const uintptr_t ent = e.ent;
+        if (!ent) break;                      // claimed but not yet published: read it on the next tick
+        if (e.gen != gen) continue;           // built in an older world
+        Put(ent, e.key, e.kind, (uint32_t)g_read);
+    }
+}
+
+bool Of(void* ent, uint64_t* key, uint8_t* kind, uint32_t* seq) {
+    *key = 0; *kind = kNoPos; if (seq) *seq = 0;
+    if (!ent) return false;
+    size_t i = Slot((uintptr_t)ent);
+    for (int n = 0; n < kRows && g_rows[i].used; ++n, i = (i + 1) & (kRows - 1))
+        if (g_rows[i].ent == (uintptr_t)ent) { *key = g_rows[i].key; *kind = g_rows[i].kind; if (seq) *seq = g_rows[i].seq; return true; }
+    return false;
+}
+
+Stats Get() {
+    Stats s{ (uint32_t)s_fac, (uint32_t)s_req, (uint32_t)s_reqKeyed, (uint32_t)s_reqOther, (uint32_t)s_built,
+             (uint32_t)s_builtNoReq, (uint32_t)g_nRows, s_overwrites, s_clears, {}, {} };
+    for (int i = 0; i < 6; ++i) s.cls[i] = (uint32_t)s_cls[i];
+    for (int i = 0; i < 5; ++i) s.kind[i] = (uint32_t)s_kind[i];
+    return s;
+}
+
+}  // namespace v2::engine::spawnkey

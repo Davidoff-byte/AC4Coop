@@ -81,10 +81,12 @@
     <ClCompile Include="sync\guards.cpp" />
     <ClCompile Include="sync\combat.cpp" />
     <ClCompile Include="sync\owners.cpp" />
+    <ClCompile Include="sync\owned.cpp" />
     <ClCompile Include="engine\stim.cpp" />
     <ClCompile Include="engine\fight.cpp" />
     <ClCompile Include="engine\sense.cpp" />
     <ClCompile Include="engine\npc.cpp" />
+    <ClCompile Include="engine\spawnkey.cpp" />
     <ClCompile Include="engine\avatar.cpp" />
     <ClCompile Include="engine\puppet.cpp" />
     <ClCompile Include="engine\puppet_drive.cpp" />

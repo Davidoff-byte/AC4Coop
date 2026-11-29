@@ -6,6 +6,7 @@
 #include "sync/presence.h"
 #include "sync/avatar.h"
 #include "sync/guards.h"
+#include "sync/owned.h"
 #include "sync/combat.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
@@ -29,7 +30,8 @@ void Init() {
         tick::Register("net-in", 100, [](void*, uint64_t) { net::TickDrain(); });   // every received record and event
         presence::Init();   // phase 1: the presence / beat oracle
         avatar::Init();     // phase 2: the avatar stream
-        guards::Init();     // phase 3a-b: the host's guards on the guest, kills both ways
+        guards::Init();     // phase 3a-b: the host's guards on the guest, kills both ways ([Coop] Guards=1)
+        owned::Init();      // phase 3B: guards owned per spawn key, moved by distance ([Coop] Guards=2)
         combat::Init();     // phase 3c: guard sight of the guest's body, alert on guest hits
     }
 #ifdef AC4COOP_DEVTOOLS

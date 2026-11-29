@@ -1,0 +1,607 @@
+// sync/owned (owned.h): coop-model.md R-own-1..3 and R-own-6..7 on live guards ([Coop] Guards=2, GuardKeyBind=1).
+//
+// Identity (R-own-1, as measured 2026-11-29): a NetId per guard, allocated by the machine that first has the body
+// (owner byte = its peer id) and announced with the body's class, position and spawn key (kGuardSpawned). Every other
+// machine pairs one of its own bodies to it: the exact spawn key, else a key one cell away, else the nearest same-class
+// body within 40 m that no other NetId's key claims (spawn keys are hints: Havana's blob specs differ per copy). A local
+// fighter nobody announced gets a NetId of this machine after a grace (host 0.5 s, others 2 s, so the host announces
+// first when both see one guard).
+// Ownership (R-own-2/3): a body this machine has is Loaded into the ownership table (sync/owners) under its NetId; the
+// table gives one owner per NetId (the announcer at first) and moves it by distance (claim 50 m, release 57 m) and on
+// unload (R-own-7).
+//   Owner: the body's own AI runs; pose, health and action stream as kGuard records (netId = the NetId); its life
+//   changes go to the table (Outcome, R-own-6).
+//   Replica: the body is taken (behaviour off, drive off) and driven from the owner's stream at host now - GuardDelayMs,
+//   one writer (the body's own update); a SetLife on it becomes a damage request to the owner; the owner's death kills it.
+// Unkeyed ship crews are paired like anyone else (class and position). Role edges log as "[Own] key <NetId> a -> b".
+#include "owned.h"
+#include "avatar.h"
+#include "guard_wire.h"
+#include "kinds.h"
+#include "owners.h"
+#include "../core/config.h"
+#include "../core/interp.h"
+#include "../core/log.h"
+#include "../core/tick.h"
+#include "../engine/npc.h"
+#include "../engine/spawnkey.h"
+#include "../net/net.h"
+
+#include <atomic>
+#include <cmath>
+#include <cstring>
+
+namespace v2::owned {
+namespace {
+
+constexpr int      kMax = 192;
+constexpr uint64_t kScanUs = 50000, kBindUs = 250000, kStatsUs = 5000000;
+constexpr uint64_t kUnseenUs = 10000000;       // a body this machine's scan has not seen for 10 s is gone here
+constexpr uint64_t kGraceHostUs = 500000, kGraceUs = 2000000;   // an unannounced local fighter gets our NetId after this
+constexpr uint64_t kForgetUs = 30000000;       // an entry with no body here and no stream for 30 s is dropped
+constexpr float    kKeyPairM = 80.0f, kPosPairM = 40.0f;
+constexpr int64_t  kExtrapUs = 100000;
+constexpr float    kSnapM = 5.0f;
+
+struct Plan { std::atomic<uint32_t> seq{0}; HookMath::Transform m; uint32_t alias; uint16_t channel; int8_t layer; float ratio; uint8_t physics; uint8_t valid; };
+
+struct Entry {
+    // tick
+    bool        used = false;
+    uint32_t    id = 0;                       // NetId (allocator << 24 | counter); the ownership key
+    uint8_t     alloc = 0;                    // the machine that announced it
+    uint64_t    key = 0; uint8_t keyKind = 0xFF; uint16_t arch = 0; float annPos[3] = {};   // the announced descriptor
+    bool        haveDesc = false;
+    void*       ent = nullptr;
+    uint32_t    handle = 0, svc = 0;
+    uint64_t    lastSeenUs = 0, lastRxUs = 0, createdUs = 0;
+    bool        loaded = false;
+    uint8_t     pairedBy = 0;                 // 0 our own, 1 exact key, 3 key one cell away, 2 class + position
+    own::Role   role = own::Role::Unowned;
+    uint64_t    roleSinceUs = 0;
+    engine::npc::Guard snap{};
+    bool        haveSnap = false;
+    uint16_t    reportedHp = 0xFFFF;
+    interp::Buffer buf;
+    guardwire::Rx last{};
+    bool        haveRx = false;
+    // shared with the body's own update
+    std::atomic<void*> human{nullptr};
+    uint32_t    gen = 0;
+    std::atomic<int> want{0};                 // 1 drive (replica), 2 release (owner, or nobody)
+    std::atomic<int> life{0};                 // 0 alive, 1 kill requested, 2 dying, 3 corpse
+    std::atomic<int> lost{0};
+    Plan        plan;
+    // the body's own update
+    bool        taken = false;
+    uint32_t    lastAlias = 0;
+    float       actual[3] = {};
+    int         dyingUpdates = 0;
+    uint32_t    applies = 0;
+};
+Entry g_e[kMax];
+
+// Local fighters no entry holds yet, with when this machine first saw each (the allocation grace).
+struct Loose { void* ent; uint64_t firstUs, lastUs; };
+Loose    g_loose[kMax];
+int      g_nLoose = 0;
+
+own::Table* g_tablePtr = nullptr;
+uint8_t  g_self = own::kNone;
+uint32_t g_counter = 0, g_gen = 0;
+bool     g_up[net::kMaxPeers] = {};
+uint64_t g_lastScanUs = 0, g_lastBindUs = 0, g_lastStatsUs = 0;
+engine::npc::Guard g_scan[kMax];
+int      g_nScan = 0;
+
+uint32_t s_edges = 0, s_alloc = 0, s_pairExact = 0, s_pairNear = 0, s_pairPos = 0, s_pairFail = 0, s_tx = 0, s_rx = 0,
+         s_rxNotReplica = 0, s_rxWrongSender = 0, s_full = 0, s_dmgReq = 0, s_reported = 0, s_shown = 0, s_unloads = 0,
+         s_reloads = 0, s_forgot = 0, s_annRx = 0, s_annTx = 0, s_merged = 0, s_roleSync = 0;
+std::atomic<uint32_t> s_blocked{0}, s_postDropped{0};
+float    s_stepMax = 0; uint32_t s_steps = 0, s_stepsOver1 = 0;
+
+Entry* ById(uint32_t id) { for (Entry& e : g_e) if (e.used && e.id == id) return &e; return nullptr; }
+Entry* ByEnt(void* ent) { for (Entry& e : g_e) if (e.used && e.ent == ent) return &e; return nullptr; }
+Entry* NewEntry() { for (Entry& e : g_e) if (!e.used) return &e; ++s_full; return nullptr; }
+const char* RoleName(own::Role r) { return r == own::Role::Owner ? "owner" : r == own::Role::Replica ? "replica" : "unowned"; }
+float Dist2(const float a[3], const float b[3]) { const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2]; return dx * dx + dy * dy + dz * dz; }
+
+void Reset(Entry& e) {
+    if (e.used && e.role != own::Role::Unowned && s_edges < 800) {   // the NetId ends here: close its timeline
+        ++s_edges;
+        LOGI("[Own] key %016llX %s -> unowned epoch 0 host %llu us (entry dropped)\n", (unsigned long long)e.id, RoleName(e.role),
+             (unsigned long long)net::HostNowUs());
+    }
+    e.used = false; e.id = 0; e.alloc = 0; e.key = 0; e.keyKind = 0xFF; e.arch = 0; e.haveDesc = false; e.ent = nullptr;
+    e.handle = e.svc = 0; e.lastSeenUs = e.lastRxUs = e.createdUs = 0; e.loaded = false; e.pairedBy = 0;
+    e.role = own::Role::Unowned; e.haveSnap = false; e.reportedHp = 0xFFFF; e.buf.Clear(); e.haveRx = false;
+    e.human.store(nullptr); e.want.store(0); e.life.store(0); e.lost.store(0); e.taken = false; e.lastAlias = 0;
+    e.dyingUpdates = 0; e.applies = 0;
+}
+
+void Attach(Entry& e, const engine::npc::Guard& g, uint8_t pairedBy) {
+    e.ent = g.ent; e.handle = engine::npc::HandleOf(g.ent); e.svc = engine::npc::HealthService(g.ent);
+    e.taken = false; e.lastAlias = 0; e.applies = 0; e.dyingUpdates = 0; e.lost.store(0); e.pairedBy = pairedBy;
+    e.gen = tick::WorldGen();
+    e.snap = g; e.haveSnap = true; e.lastSeenUs = g_lastScanUs;
+    e.want.store(e.role == own::Role::Replica ? 1 : 2, std::memory_order_release);
+    e.human.store(engine::npc::HumanOf(g.ent), std::memory_order_release);
+    if (!e.loaded) { e.loaded = true; g_tablePtr->Loaded(e.id); }
+}
+
+void Detach(Entry& e) {   // the body is gone here (unseen, freed, reload): no engine call on it
+    e.human.store(nullptr, std::memory_order_release);
+    e.ent = nullptr; e.handle = 0; e.svc = 0; e.taken = false; e.haveSnap = false; e.lost.store(0);
+    if (e.loaded) { e.loaded = false; ++s_unloads; g_tablePtr->Unloaded(e.id); }
+}
+
+class Game final : public own::Game {
+public:
+    bool Position(own::Key k, own::Vec3& out) override {
+        Entry* e = ById((uint32_t)k);
+        if (!e || !e->ent || !e->haveSnap) return false;
+        out.x = e->snap.pos[0]; out.y = e->snap.pos[1]; out.z = e->snap.pos[2];
+        return true;
+    }
+    bool PlayerPos(uint8_t peer, own::Vec3& out) override {
+        float p[3];
+        const bool ok = peer == g_self ? avatar::LocalPos(p) : (net::PeerLive(peer) && avatar::PeerPos(peer, p));
+        if (ok) { out.x = p[0]; out.y = p[1]; out.z = p[2]; }
+        return ok;
+    }
+    void OnRole(own::Key k, own::Role r, const own::State& s) override {
+        Entry* e = ById((uint32_t)k);
+        if (!e) return;
+        const own::Role before = e->role;
+        e->role = r;
+        e->roleSinceUs = net::HostNowUs();
+        if (r == own::Role::Owner) {
+            if (before == own::Role::Replica && e->haveRx && e->taken) {   // where we drove it vs the old owner's last
+                const float d = sqrtf(Dist2(e->actual, e->last.pos));
+                ++s_steps; if (d > 1.0f) ++s_stepsOver1; if (d > s_stepMax) s_stepMax = d;
+            }
+            e->want.store(2, std::memory_order_release);
+            e->buf.Clear(); e->haveRx = false; e->reportedHp = 0xFFFF;
+        } else if (r == own::Role::Replica) {
+            e->want.store(1, std::memory_order_release);
+        }
+        if (s.dead && e->life.load() == 0) e->life.store(e->ent && r == own::Role::Replica ? 1 : 3);
+        if (s_edges < 800) {
+            ++s_edges;
+            LOGI("[Own] key %016llX %s -> %s epoch %u host %llu us\n", (unsigned long long)k, RoleName(before), RoleName(r),
+                 g_tablePtr->EpochOf(k), (unsigned long long)net::HostNowUs());
+        }
+    }
+    int32_t ApplyDamage(own::Key k, int32_t amount, own::Key) override {
+        Entry* e = ById((uint32_t)k);
+        if (!e || !e->ent || !e->svc) return 0;
+        const int cur = engine::npc::Life(e->svc);
+        if (cur < 0) return -1;
+        const int next = cur - amount;
+        if (next <= 0) { engine::npc::Kill(e->ent, true); return 0; }
+        engine::npc::SetLifeOwned(e->svc, next);
+        return next;
+    }
+    void ShowLife(own::Key k, int32_t life) override {
+        Entry* e = ById((uint32_t)k);
+        if (!e || !e->svc || life <= 0 || e->life.load() != 0) return;
+        if (engine::npc::Life(e->svc) != life) { engine::npc::SetLifeOwned(e->svc, life); ++s_shown; }
+    }
+    void OnDeath(own::Key k) override {
+        // A replica's body is killed by its own update; the owner's already died in its own engine (killing a dead body
+        // again is the crash AU-RW's health.md H4 warns about), so it only becomes a corpse here.
+        Entry* e = ById((uint32_t)k);
+        if (e && e->life.load() == 0) e->life.store(e->ent && e->role == own::Role::Replica ? 1 : 3, std::memory_order_release);
+    }
+};
+
+class Out final : public own::Out {
+public:
+    bool Post(uint8_t peer, const net::Event& e) override { return net::PostEvent(peer, e); }
+};
+
+Game       g_game;
+Out        g_out;
+own::Table g_table(g_game, g_out);
+
+// ---- announce ------------------------------------------------------------------------------------------------------
+// kGuardSpawned in this mode: arch u16 | pos f32x3 | key u64 | kind u8 (netId = the NetId, its allocator in the top byte)
+void Announce(uint8_t peer, const Entry& e) {
+    net::Event ev; ev.type = wire::kGuardSpawned; ev.netId = e.id;
+    net::Writer w(ev.data, sizeof(ev.data));
+    w.U16(e.arch); for (int k = 0; k < 3; ++k) w.F32(e.annPos[k]); w.U64(e.key); w.U8(e.keyKind);
+    ev.len = (uint8_t)w.size();
+    if (net::PostEvent(peer, ev)) ++s_annTx;
+}
+
+void OnSpawned(const net::InEvent& in) {
+    const uint32_t id = in.ev.netId;
+    if (!id || net::OwnerOf(id) != in.peer) return;   // a machine announces only its own NetIds
+    net::Reader rd(in.ev.data, in.ev.len);
+    const uint16_t arch = rd.U16(); float pos[3]; for (float& f : pos) f = rd.F32();
+    const uint64_t key = rd.U64(); const uint8_t kind = rd.U8();
+    if (!rd.ok()) return;
+    Entry* e = ById(id);
+    if (!e) { e = NewEntry(); if (!e) return; Reset(*e); e->used = true; e->id = id; e->alloc = in.peer; e->createdUs = net::HostNowUs(); }
+    e->arch = arch; memcpy(e->annPos, pos, sizeof(pos)); e->key = key; e->keyKind = kind; e->haveDesc = true;
+    ++s_annRx;
+}
+
+void OnRemoved(const net::InEvent& in) {
+    Entry* e = ById(in.ev.netId);
+    if (!e || net::OwnerOf(in.ev.netId) != in.peer) return;
+    if (e->ent) Detach(*e);
+    e->want.store(2);
+    Reset(*e);
+}
+
+// ---- the life hook (any thread): a SetLife on a live replica body becomes a request to the owner ----------------------
+struct SvcMap { uint32_t svc[kMax]; uint32_t id[kMax]; int n; };
+SvcMap g_svcMap[2];
+std::atomic<int> g_svcIdx{0};
+struct DamageCmd { uint32_t id; int32_t amount; };
+void ApplyDamageCmd(const void* args) { DamageCmd d; memcpy(&d, args, sizeof(d)); ++s_dmgReq; g_table.LocalHit(d.id, d.amount, 0); }
+bool LifeFilter(uint32_t svc, int newLife) {
+    const SvcMap& m = g_svcMap[g_svcIdx.load(std::memory_order_acquire)];
+    uint32_t id = 0;
+    for (int i = 0; i < m.n; ++i) if (m.svc[i] == svc) { id = m.id[i]; break; }
+    if (!id) return false;
+    const int cur = engine::npc::Life(svc);
+    if (cur < 0 || newLife >= cur) return false;
+    const DamageCmd cmd{ id, cur - (newLife < 0 ? 0 : newLife) };
+    if (!tick::Post(&ApplyDamageCmd, &cmd, sizeof(cmd))) s_postDropped.fetch_add(1);
+    s_blocked.fetch_add(1);
+    return true;
+}
+void PublishSvcMap() {
+    const int next = 1 - g_svcIdx.load(std::memory_order_relaxed);
+    SvcMap& m = g_svcMap[next];
+    m.n = 0;
+    for (const Entry& e : g_e)
+        if (e.used && e.ent && e.svc && e.role == own::Role::Replica && e.life.load() == 0 && m.n < kMax) { m.svc[m.n] = e.svc; m.id[m.n] = e.id; ++m.n; }
+    g_svcIdx.store(next, std::memory_order_release);
+}
+
+// ---- session, world, scan, pairing ---------------------------------------------------------------------------------
+void CheckGen() {
+    const uint32_t gen = tick::WorldGen();
+    if (gen == g_gen) return;
+    const bool first = g_gen == 0;
+    g_gen = gen;
+    if (first) return;
+    int n = 0;
+    for (Entry& e : g_e) if (e.used && e.ent) { Detach(e); ++n; }
+    g_nLoose = 0;
+    ++s_reloads;
+    LOGW("[Own] the world was reloaded (gen %u): %d bodies forgotten; their NetIds go to the other player (R-own-7)\n", gen, n);
+}
+
+void Peers() {
+    const uint8_t self = net::SelfId();
+    if (self != g_self) {
+        g_self = self;
+        g_table.Reset(self);
+        for (bool& u : g_up) u = false;
+        for (Entry& e : g_e) if (e.used) { if (e.ent) e.want.store(2); Reset(e); }
+        g_nLoose = 0;
+        if (self == own::kNone) return;
+        LOGI("[Own] session self=%u: the table starts empty\n", self);
+    }
+    if (self == own::kNone) return;
+    for (uint8_t p = 0; p < net::kMaxPeers; ++p) {
+        if (p == self) continue;
+        const bool live = net::PeerLive(p);
+        if (live && !g_up[p]) {
+            g_up[p] = true; g_table.PeerUp(p);
+            for (const Entry& e : g_e) if (e.used && e.alloc == self && e.haveDesc) Announce(p, e);   // join resync of our NetIds
+            LOGI("[Own] peer %u up\n", p);
+        } else if (!live && g_up[p]) { g_up[p] = false; g_table.PeerDown(p); LOGI("[Own] peer %u down\n", p); }
+    }
+}
+
+void Scan(uint64_t nowUs) {
+    float centers[1 + net::kMaxPeers][3]; int nc = 0;
+    if (avatar::LocalPos(centers[nc])) ++nc;
+    for (uint8_t p = 0; p < net::kMaxPeers; ++p) if (p != g_self && net::PeerLive(p) && avatar::PeerPos(p, centers[nc])) ++nc;
+    g_nScan = nc ? engine::npc::Scan(centers, nc, (float)Cfg().syncRadiusM, true, g_scan, kMax) : 0;
+    // loose list: keep those still seen, add the new ones
+    Loose keep[kMax]; int nk = 0;
+    for (int i = 0; i < g_nScan; ++i) {
+        const engine::npc::Guard& g = g_scan[i];
+        if (Entry* e = ByEnt(g.ent)) { e->snap = g; e->haveSnap = true; e->lastSeenUs = nowUs; continue; }
+        uint64_t first = nowUs;
+        for (int j = 0; j < g_nLoose; ++j) if (g_loose[j].ent == g.ent) { first = g_loose[j].firstUs; break; }
+        if (nk < kMax) keep[nk++] = Loose{ g.ent, first, nowUs };
+    }
+    memcpy(g_loose, keep, sizeof(Loose) * nk); g_nLoose = nk;
+    for (Entry& e : g_e) {
+        if (!e.used || !e.ent) continue;
+        if (e.lost.load(std::memory_order_acquire) || !engine::npc::StillIs(e.handle, e.ent) || nowUs - e.lastSeenUs > kUnseenUs) Detach(e);
+    }
+}
+
+const engine::npc::Guard* ScanRow(void* ent) { for (int i = 0; i < g_nScan; ++i) if (g_scan[i].ent == ent) return &g_scan[i]; return nullptr; }
+
+void Pair(uint64_t nowUs) {
+    // Remote NetIds without a body here: exact key, then near key, then class + position among loose bodies.
+    for (int pass = 1; pass <= 2; ++pass)
+    for (Entry& e : g_e) {
+        if (!e.used || e.ent || e.alloc == g_self || !e.haveDesc || e.life.load() != 0) continue;
+        if (pass == 1 && !e.key) continue;
+        const float* at = e.haveRx ? e.last.pos : e.annPos;
+        int best = -1, bestTier = 9; float bestD = 1e30f;
+        for (int j = 0; j < g_nLoose; ++j) {
+            const engine::npc::Guard* g = ScanRow(g_loose[j].ent);
+            if (!g || g->dead) continue;
+            uint64_t k = 0; uint8_t kind = 0;
+            const bool rec = engine::spawnkey::Of(g->ent, &k, &kind);
+            const float d = Dist2(g->pos, at);
+            int tier;
+            if (pass == 1) {
+                if (!rec || !k || d > kKeyPairM * kKeyPairM) continue;
+                tier = k == e.key ? 1 : engine::spawnkey::Near(k, e.key) ? 3 : 9;
+                if (tier == 9) continue;
+            } else {
+                if (g->arch != e.arch || d > kPosPairM * kPosPairM) continue;
+                if (rec && k) {   // reserved for the NetId whose key it is
+                    bool claimed = false;
+                    for (const Entry& o : g_e)
+                        if (&o != &e && o.used && !o.ent && o.alloc != g_self && o.key && (o.key == k || engine::spawnkey::Near(o.key, k))) { claimed = true; break; }
+                    if (claimed) continue;
+                }
+                tier = 2;
+            }
+            if (tier < bestTier || (tier == bestTier && d < bestD)) { bestTier = tier; bestD = d; best = j; }
+        }
+        if (best < 0) { if (pass == 2) ++s_pairFail; continue; }
+        const engine::npc::Guard* g = ScanRow(g_loose[best].ent);
+        Attach(e, *g, (uint8_t)bestTier);
+        if (bestTier == 1) ++s_pairExact; else if (bestTier == 3) ++s_pairNear; else ++s_pairPos;
+        g_loose[best] = g_loose[--g_nLoose];
+    }
+    // Duplicates (S-handover run 1: the guest gave its own NetId to bodies that were host guards announced a moment
+    // later, so one guard had an owner on each machine): a lower peer's NetId still unpaired here takes the body of one
+    // of OUR NetIds if that body fits it (its key exactly or one cell away, or the same class within 12 m). Our NetId is
+    // retired (kGuardRemoved); only the higher peer id gives way, so the two machines never both retire.
+    for (Entry& e : g_e) {
+        if (!e.used || e.ent || e.alloc == g_self || e.alloc > g_self || !e.haveDesc || e.life.load() != 0) continue;
+        const float* at = e.haveRx ? e.last.pos : e.annPos;
+        Entry* best = nullptr; int bestTier = 9; float bestD = 1e30f;
+        for (Entry& m : g_e) {
+            if (!m.used || !m.ent || m.alloc != g_self || !m.haveSnap || m.life.load() != 0) continue;
+            uint64_t k = 0; uint8_t kind = 0;
+            const bool rec = engine::spawnkey::Of(m.ent, &k, &kind);
+            const float d = Dist2(m.snap.pos, at);
+            int tier = 9;
+            if (rec && k && e.key && d <= kKeyPairM * kKeyPairM) tier = k == e.key ? 1 : engine::spawnkey::Near(k, e.key) ? 3 : 9;
+            if (tier == 9 && m.snap.arch == e.arch && d <= 12.0f * 12.0f) tier = 2;
+            if (tier == 9) continue;
+            if (tier < bestTier || (tier == bestTier && d < bestD)) { bestTier = tier; bestD = d; best = &m; }
+        }
+        if (!best) continue;
+        const engine::npc::Guard g = best->snap;
+        const uint32_t retired = best->id;
+        Detach(*best);
+        net::Event ev; ev.type = wire::kGuardRemoved; ev.netId = retired; ev.len = 0; net::PostEvent(net::kAllPeers, ev);
+        Reset(*best);
+        Attach(e, g, (uint8_t)bestTier);
+        ++s_merged;
+        if (s_edges < 800) { ++s_edges; LOGI("[Own] merge: our %08X gives its body to %08X (tier %d, %.1f m)\n", retired, e.id, bestTier, sqrtf(bestD)); }
+    }
+    // Loose bodies past the grace: our own NetId, announced.
+    const uint64_t grace = g_self == 0 ? kGraceHostUs : kGraceUs;
+    for (int j = 0; j < g_nLoose;) {
+        const engine::npc::Guard* g = ScanRow(g_loose[j].ent);
+        if (!g || g->dead || nowUs - g_loose[j].firstUs < grace) { ++j; continue; }
+        Entry* e = NewEntry();
+        if (!e) break;
+        Reset(*e);
+        e->used = true; e->id = net::MakeNetId(g_self, ++g_counter); e->alloc = g_self; e->createdUs = net::HostNowUs();
+        uint8_t kind = 0xFF; uint64_t k = 0;
+        if (engine::spawnkey::Of(g->ent, &k, &kind)) { e->key = k; e->keyKind = kind; }
+        e->arch = g->arch; memcpy(e->annPos, g->pos, sizeof(e->annPos)); e->haveDesc = true;
+        Attach(*e, *g, 0);
+        Announce(net::kAllPeers, *e);
+        ++s_alloc;
+        g_loose[j] = g_loose[--g_nLoose];
+    }
+    // Forget entries with no body here and no stream for a while (the guard left every machine's range).
+    for (Entry& e : g_e) {
+        if (!e.used || e.ent) continue;
+        const uint64_t lastHost = e.lastRxUs > e.createdUs ? e.lastRxUs : e.createdUs;
+        if (net::HostNowUs() - lastHost > kForgetUs) {
+            if (e.alloc == g_self) { net::Event ev; ev.type = wire::kGuardRemoved; ev.netId = e.id; ev.len = 0; net::PostEvent(net::kAllPeers, ev); }
+            Reset(e); ++s_forgot;
+        }
+    }
+}
+
+void Stream() {   // owner: every owned body seen by this scan
+    uint8_t body[net::kMaxDatagram - net::kHeaderBytes];
+    net::Writer w(body, sizeof(body));
+    size_t off = net::BeginState(w, net::HostNowUs());
+    uint8_t cnt = 0;
+    for (Entry& e : g_e) {
+        if (!e.used || !e.ent || !e.haveSnap || e.role != own::Role::Owner || e.lastSeenUs != g_lastScanUs) continue;
+        net::Record r; r.netId = e.id; guardwire::Encode(e.snap, r);
+        if (!net::AddRecord(w, r)) {
+            net::EndCount(w, off, cnt); net::SendState(body, w.size());
+            w = net::Writer(body, sizeof(body)); off = net::BeginState(w, net::HostNowUs()); cnt = 0;
+            net::AddRecord(w, r);
+        }
+        ++cnt; ++s_tx;
+        const uint16_t hp = e.snap.dead ? 0 : e.snap.hp;   // R-own-6: the owner's life to every replica, on change
+        if (hp != e.reportedHp) { e.reportedHp = hp; g_table.ReportLife(e.id, (int32_t)hp); ++s_reported; }
+    }
+    if (cnt) { net::EndCount(w, off, cnt); net::SendState(body, w.size()); }
+}
+
+void OnGuard(const net::InRecord& r) {
+    Entry* e = ById(r.rec.netId);
+    if (!e) return;
+    if (e->role == own::Role::Owner) { ++s_rxNotReplica; return; }
+    if (e->role == own::Role::Replica && r.peer != g_table.OwnerOf(e->id)) { ++s_rxWrongSender; return; }
+    guardwire::Rx x;
+    if (!guardwire::Decode(r.rec, x)) return;
+    e->last = x; e->haveRx = true; e->lastRxUs = net::HostNowUs(); ++s_rx;
+    interp::Pose p; memcpy(p.pos, x.pos, sizeof(p.pos)); memcpy(p.quat, x.quat, sizeof(p.quat));
+    e->buf.Push((int64_t)r.stampUs, p);
+}
+
+void OnOwnEvent(const net::InEvent& e) { g_table.OnEvent(e.peer, e.ev); }
+
+void PublishPlans(uint64_t hostNow) {
+    const int64_t T = (int64_t)hostNow - (int64_t)Cfg().guardDelayMs * 1000;
+    for (Entry& e : g_e) {
+        if (!e.used || !e.ent || e.role != own::Role::Replica || e.life.load() != 0) continue;
+        interp::Pose p;
+        if (e.buf.Sample(T, kExtrapUs, p) == interp::How::Empty) continue;
+        HookMath::Quaternion q; q.x = p.quat[0]; q.y = p.quat[1]; q.z = p.quat[2]; q.w = p.quat[3];
+        HookMath::Transform m; HookMath::ToMatrix(&q, &m);
+        m.M41 = p.pos[0]; m.M42 = p.pos[1]; m.M43 = p.pos[2]; m.M44 = 1.0f;
+        const bool snap = !e.applies || Dist2(p.pos, e.actual) > kSnapM * kSnapM;
+        const uint32_t s = e.plan.seq.load(std::memory_order_relaxed);
+        e.plan.seq.store(s + 1, std::memory_order_release);
+        std::atomic_thread_fence(std::memory_order_release);
+        e.plan.m = m; e.plan.alias = e.last.alias; e.plan.channel = e.last.channel; e.plan.layer = e.last.layer;
+        e.plan.ratio = e.last.ratio; e.plan.physics = snap ? 1 : 0; e.plan.valid = 1;
+        e.plan.seq.store(s + 2, std::memory_order_release);
+    }
+}
+
+// A guard body's own Human update (the only writer of the body).
+void OwnUpdate(void* human) {
+    if (!human) return;
+    for (Entry& e : g_e) {
+        if (e.human.load(std::memory_order_acquire) != human) continue;
+        if (e.gen != tick::WorldGen()) return;
+        if (!engine::npc::StillIs(e.handle, e.ent)) { e.human.store(nullptr, std::memory_order_release); e.lost.store(1, std::memory_order_release); return; }
+        const int life = e.life.load(std::memory_order_acquire);
+        if (life == 1) {   // the owner's death: back to the engine, then killed (v1 GuestKillMirrorEntity)
+            if (e.taken) engine::npc::Release(e.ent);
+            e.taken = false;
+            engine::npc::Kill(e.ent, true);
+            e.dyingUpdates = 0;
+            e.life.store(2, std::memory_order_release);
+            return;
+        }
+        if (life == 2) { if (++e.dyingUpdates >= 8) { engine::npc::Take(e.ent); e.taken = true; e.life.store(3, std::memory_order_release); } return; }
+        if (life == 3) return;
+        if (e.want.load(std::memory_order_acquire) != 1) {   // owner, unowned or leaving: its own AI
+            if (e.taken) { engine::npc::Release(e.ent); e.taken = false; }
+            return;
+        }
+        const uint32_t s1 = e.plan.seq.load(std::memory_order_acquire);
+        if (s1 & 1) return;
+        HookMath::Transform m = e.plan.m;
+        const uint32_t alias = e.plan.alias; const uint16_t channel = e.plan.channel; const int8_t layer = e.plan.layer;
+        const float ratio = e.plan.ratio; const bool physics = e.plan.physics != 0; const bool valid = e.plan.valid != 0;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (e.plan.seq.load(std::memory_order_relaxed) != s1 || !valid) return;
+        if (!e.taken) { if (!engine::npc::Take(e.ent)) return; e.taken = true; }
+        engine::npc::Drive(e.ent, m, physics);
+        float now[3];
+        if (engine::npc::Position(e.ent, now)) memcpy(e.actual, now, sizeof(now));
+        if (alias && alias != e.lastAlias) { engine::npc::PlayAlias(human, alias, channel, layer, ratio); e.lastAlias = alias; }
+        ++e.applies;
+        return;
+    }
+}
+
+void LogStats(uint64_t nowUs) {
+    if (nowUs - g_lastStatsUs < kStatsUs) return;
+    g_lastStatsUs = nowUs;
+    int used = 0, mine = 0, bodies = 0, owner = 0, replica = 0, unowned = 0, driven = 0, untaken = 0, noBody = 0, owner40 = 0,
+        replica40 = 0, loose40 = 0, remoteNoBody40 = 0;
+    uint32_t applies = 0;
+    float me[3]; const bool haveMe = avatar::LocalPos(me);
+    for (Entry& e : g_e) {
+        if (!e.used) continue;
+        ++used; if (e.alloc == g_self) ++mine; if (e.ent) ++bodies;
+        if (e.role == own::Role::Owner) ++owner; else if (e.role == own::Role::Replica) ++replica; else ++unowned;
+        if (e.role == own::Role::Replica) {
+            if (!e.ent) ++noBody;
+            else if (e.taken) ++driven;
+            else if (e.life.load() == 0 && net::HostNowUs() - e.roleSinceUs > 2000000) ++untaken;   // a replica whose AI still runs
+        }
+        if (haveMe) {
+            const float* at = e.ent && e.haveSnap ? e.snap.pos : e.haveRx ? e.last.pos : e.annPos;
+            if (Dist2(at, me) <= 1600.0f) {
+                if (e.ent && e.role == own::Role::Owner) ++owner40;
+                else if (e.ent && e.role == own::Role::Replica) ++replica40;
+                else if (!e.ent && e.life.load() == 0 && (!e.haveRx || !e.last.dead)) ++remoteNoBody40;
+            }
+        }
+        applies += e.applies; e.applies = 0;
+    }
+    if (haveMe) for (int j = 0; j < g_nLoose; ++j) { const engine::npc::Guard* g = ScanRow(g_loose[j].ent); if (g && !g->dead && Dist2(g->pos, me) <= 1600.0f) ++loose40; }
+    const own::Stats& t = g_table.stats();
+    LOGI("[Stats] owned self=%u entries=%d mine=%d bodies=%d owner=%d replica=%d unowned=%d owner40=%d replica40=%d driven=%d "
+         "untakenReplica=%d replicaNoBody=%d noBody40=%d loose40=%d alloc=%u pair=%u/%u/%u pairFail=%u merged=%u roleSync=%u annTx=%u annRx=%u applies=%u "
+         "tx=%u rx=%u rxNotReplica=%u rxWrongSender=%u full=%u unloads=%u reloads=%u forgot=%u dmgReq=%u blocked=%u reported=%u "
+         "shown=%u steps=%u stepsOver1m=%u stepMax=%.2f | table announces=%llu claims=%llu refused=%llu held=%llu grants=%llu "
+         "applied=%llu stale=%llu takeovers=%llu dmgFwd=%llu dmgDropped=%llu outcomes=%llu/%llu deaths=%llu bad=%llu postFails=%llu\n",
+         g_self, used, mine, bodies, owner, replica, unowned, owner40, replica40, driven, untaken, noBody, remoteNoBody40, loose40, s_alloc,
+         s_pairExact, s_pairNear, s_pairPos, s_pairFail, s_merged, s_roleSync, s_annTx, s_annRx, applies, s_tx, s_rx, s_rxNotReplica, s_rxWrongSender, s_full,
+         s_unloads, s_reloads, s_forgot, s_dmgReq, s_blocked.load(), s_reported, s_shown, s_steps, s_stepsOver1, s_stepMax,
+         (unsigned long long)t.announces, (unsigned long long)t.claimsSent, (unsigned long long)t.claimsRefused,
+         (unsigned long long)t.claimsHeld, (unsigned long long)t.grantsSent, (unsigned long long)t.grantsApplied,
+         (unsigned long long)t.grantsStale, (unsigned long long)t.takeovers, (unsigned long long)t.damageForwarded,
+         (unsigned long long)t.damageDropped, (unsigned long long)t.outcomesSent, (unsigned long long)t.outcomesApplied,
+         (unsigned long long)t.deaths, (unsigned long long)t.badEvents, (unsigned long long)t.postFails);
+    s_tx = s_rx = s_pairFail = 0;
+}
+
+// A hand-over while this machine has no body (an owner's unload, R-own-7) changes the role in the table without an
+// OnRole: keep every entry's role equal to the table's and log the edge, so the S-handover timelines are complete.
+void SyncRoles() {
+    for (Entry& e : g_e) {
+        if (!e.used) continue;
+        const own::Role r = g_table.RoleOf(e.id);
+        if (r == e.role) continue;
+        if (s_edges < 800) {
+            ++s_edges;
+            LOGI("[Own] key %016llX %s -> %s epoch %u host %llu us (no body here)\n", (unsigned long long)e.id, RoleName(e.role),
+                 RoleName(r), g_table.EpochOf(e.id), (unsigned long long)net::HostNowUs());
+        }
+        e.role = r; e.roleSinceUs = net::HostNowUs(); ++s_roleSync;
+        if (e.ent) e.want.store(r == own::Role::Replica ? 1 : 2, std::memory_order_release);
+    }
+}
+
+void Tick(void*, uint64_t nowUs) {
+    CheckGen();
+    engine::spawnkey::Drain();
+    Peers();
+    if (g_self == own::kNone || net::LivePeers() == 0) return;
+    if (nowUs - g_lastScanUs >= kScanUs) {
+        g_lastScanUs = nowUs;
+        Scan(nowUs);
+        Stream();
+    }
+    if (nowUs - g_lastBindUs >= kBindUs) { g_lastBindUs = nowUs; Pair(nowUs); }
+    g_table.Tick(net::HostNowUs());
+    SyncRoles();
+    PublishPlans(net::HostNowUs());
+    PublishSvcMap();
+    LogStats(nowUs);
+}
+
+}  // namespace
+
+void Init() {
+    if (Cfg().guards != 2) return;
+    if (!Cfg().guardKeyBind) { LOGE("[Own] Guards=2 needs GuardKeyBind=1 (spawn keys): owned guards off\n"); return; }
+    if (!engine::spawnkey::Install()) { LOGE("[Own] spawn-key hooks refused: owned guards off\n"); return; }
+    g_tablePtr = &g_table;
+    net::OnRecordKind(wire::kGuard, &OnGuard);
+    net::OnEventType(wire::kGuardSpawned, &OnSpawned);
+    net::OnEventType(wire::kGuardRemoved, &OnRemoved);
+    for (uint16_t t = wire::kOwnAnnounce; t <= wire::kOwnOutcome; ++t) net::OnEventType(t, &OnOwnEvent);
+    if (!engine::npc::InstallLifeHook(&LifeFilter)) LOGE("[Own] SetLife hook refused: hits on replicas stay local\n");
+    tick::Register("owned", 250, &Tick);
+    tick::RegisterOwnUpdate("owned-body", &OwnUpdate);
+    LOGI("[Own] on (claim 50 m, release 57 m, SyncRadiusM %d, GuardDelayMs %d)\n", Cfg().syncRadiusM, Cfg().guardDelayMs);
+}
+
+}  // namespace v2::owned
