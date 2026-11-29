@@ -50,4 +50,17 @@ bool     ExitFight(void* human);                 // CanExitFight(Normal) then Do
 // 5 the target's handle does not decode to it); out = HG, vt0, vt10, fsm, path, target handle.
 int      Diagnose(void* human, void* target, uint32_t out[6]);
 
+// ---- the FightManager (world +0x8DC; ops/evidence/guard-ai/fightmanager.md) -----------------------------------------
+// StartFightFM: the FM's own "start the fight between a and b", sub_1625590 (thiscall(fm, a, b), retn 8; its one caller,
+// the FM request handler sub_1625840, passes two entities whose world (+0x5C) is set). It removes a's fighter record,
+// starts the conflict (sub_1625330), sets a's status to 1 (sub_1620350: the FM's order 2 needs it) and cross-sets the
+// two records' targets (sub_156CB00 both ways). The AI's own conflict action sub_131FC90 calls sub_1625330 from its
+// update without the FM lock, so this runs on a's own update. false = no world or FM.
+bool StartFightFM(void* a, void* b);
+// Raw reads of the FM state around a fighter (any thread): FM, its one target record (fm+0x304), the fighter's record
+// (REC = *(*(e+0xE8)+0x98)), its status (+0x2C: 1 = attacking side), its target record (+0x40), its attack token (+0x370),
+// and the other entity's record.
+struct FmInfo { uint32_t fm, fmTarget, rec, status, recTarget, otherRec; uint8_t token; };
+bool FmState(void* fighter, void* other, FmInfo& out);
+
 }  // namespace v2::engine::fight

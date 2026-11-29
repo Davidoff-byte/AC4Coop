@@ -103,6 +103,12 @@ struct Entry {
     std::atomic<uint32_t> guardPath{0};       // its own update: path[2] << 16 | path[4] (163 fight, 173 attack)
     uint64_t    fightLogUs = 0;               // tick: last S-combat-own diagnostic line for it
     uint32_t    releasedUpdates = 0;          // its own update: updates since our last Release of it
+    bool        fmStarted = false;            // its own update: StartFightFM called for this seed
+    std::atomic<int> fmStartOk{0};            // 1 called, 2 refused (no world / FM); the tick logs and clears it
+    std::atomic<int> engagedNow{0};           // tick: our player fought it within the latch (its own update reads it)
+    uint32_t    deadPathUpdates = 0;          // its own update: updates with path 0 since the seed
+    uint32_t    unstickTries = 0;             // its own update: take-release-reseed tries this engagement
+    std::atomic<int> unstickDone{0};          // its own update -> tick: tries made (logged)
 };
 Entry g_e[kMax];
 
@@ -114,7 +120,7 @@ int      g_nLoose = 0;
 own::Table* g_tablePtr = nullptr;
 std::atomic<void*> g_myEnt{nullptr};            // our player's entity (tick-published, read by guard own updates)
 uint32_t c_engHit = 0, c_engFocus = 0, c_engTheirs = 0, c_engClaims = 0, c_seeds = 0, c_seedStim = 0, c_seedOk = 0,
-         c_seedFighting = 0, c_seedRefused = 0, c_seedNoFsm = 0, c_hitLogs = 0;
+         c_seedFighting = 0, c_seedRefused = 0, c_seedNoFsm = 0, c_hitLogs = 0, c_fmStarts = 0, c_unsticks = 0;
 uint32_t g_lastHits = 0;
 uint8_t  g_self = own::kNone;
 uint32_t g_counter = 0, g_gen = 0;
@@ -148,6 +154,7 @@ void Reset(Entry& e) {
     e.human.store(nullptr); e.want.store(0); e.life.store(0); e.lost.store(0); e.taken = false; e.lastAlias = 0;
     e.dyingUpdates = 0; e.applies = 0; e.noBodyUs = 0; e.unloadAtUs = 0; e.lastBodyHostUs = 0;
     e.engagedUs = 0; e.engagedBy = 0; e.seedPending = false; e.guardFocus.store(nullptr); e.fightSeed.store(0); e.seedResult.store(0);
+    e.fmStarted = false; e.fmStartOk.store(0); e.engagedNow.store(0); e.deadPathUpdates = 0; e.unstickTries = 0; e.unstickDone.store(0);
 }
 
 void Attach(Entry& e, const engine::npc::Guard& g, uint8_t pairedBy) {
@@ -615,10 +622,28 @@ void OwnUpdate(void* human) {
                 void* me = g_myEnt.load(std::memory_order_acquire);
                 if (e.fightSeed.load(std::memory_order_acquire) == 1 && me) {
                     int res = 0;
+                    // The FM's own fight start first (S-combat-own runs 2-6: a seeded guard fought on its own state machine
+                    // but sat at 0.8 m without attacking; the FM coordinates attacks only around its target record and
+                    // gives order 2 only to status 1, neither of which the stimuli + EnterFight set)
+                    if (readable && path[2] != 0 && !e.fmStarted) { e.fmStarted = true; e.fmStartOk.store(engine::fight::StartFightFM(e.ent, me) ? 1 : 2); }
                     if (fighting) res = 2;
                     else if (readable && path[2] != 0) res = engine::fight::EnterFight(human, me) ? 1 : 3;
                     else if (e.releasedUpdates > 90) res = 4;
-                    if (res) { e.seedResult.store(res, std::memory_order_release); e.fightSeed.store(2, std::memory_order_release); }
+                    if (res) { e.seedResult.store(res, std::memory_order_release); e.fightSeed.store(2, std::memory_order_release); e.deadPathUpdates = 0; }
+                }
+                // Unstick (S-combat-own runs 5, 7: the guard our player hit while it was a taken replica read path 0/0 after the
+                // release and never got a fighter record): an engaged guard whose path stays 0 for ~45 own updates after its
+                // seed is taken for one update and released again, then seeded again; at most 2 tries per engagement.
+                if (e.fightSeed.load(std::memory_order_acquire) == 2 && e.engagedNow.load(std::memory_order_acquire)) {
+                    if (!readable || path[2] == 0) {
+                        if (++e.deadPathUpdates > 45 && e.unstickTries < 2) {
+                            ++e.unstickTries; e.deadPathUpdates = 0;
+                            if (engine::npc::Take(e.ent)) e.taken = true;
+                            e.fmStarted = false;
+                            e.fightSeed.store(1, std::memory_order_release);
+                            e.unstickDone.fetch_add(1, std::memory_order_acq_rel);
+                        }
+                    } else e.deadPathUpdates = 0;
                 }
             }
             return;
@@ -716,6 +741,7 @@ void LogStats(uint64_t nowUs) {
 // EnterFight on its own update), so its own AI fights our player natively here.
 void Engaged(Entry& e, uint8_t by) {
     const bool fresh = !e.engagedUs || net::HostNowUs() - e.engagedUs > kLatchUs;
+    if (fresh) e.unstickTries = 0;
     e.engagedUs = net::HostNowUs(); e.engagedBy = by;
     if (by == 1) ++c_engHit; else if (by == 2) ++c_engFocus; else ++c_engTheirs;
     if (e.role == own::Role::Replica) { g_table.Engage(e.id); ++c_engClaims; }
@@ -742,10 +768,18 @@ void CombatTick() {
             e.seedPending = false;
             const bool a = engine::stim::PostStim(myEnt, e.ent, 8), b = engine::stim::PostStim(myEnt, e.ent, 257);
             if (a || b) ++c_seedStim;
+            e.fmStarted = false;
             e.fightSeed.store(1, std::memory_order_release);
             ++c_seeds;
             if (s_edges < 800) { ++s_edges; LOGI("[Own] seed %08X from our player: stim 8 %d, 257 %d; fight entry on its own update\n", e.id, a ? 1 : 0, b ? 1 : 0); }
         }
+        e.engagedNow.store(e.engagedUs && net::HostNowUs() - e.engagedUs < kLatchUs ? 1 : 0, std::memory_order_release);
+        if (const int ud = e.unstickDone.exchange(0, std::memory_order_acq_rel)) {
+            c_unsticks += (uint32_t)ud;
+            if (s_edges < 800) { ++s_edges; LOGI("[Own] unstick %08X: path 0 after the seed; taken one update, released, seeded again\n", e.id); }
+        }
+        const int fs = e.fmStartOk.exchange(0, std::memory_order_acq_rel);
+        if (fs) { if (fs == 1) ++c_fmStarts; if (s_edges < 800) { ++s_edges; LOGI("[Own] seed %08X: FM fight start %s\n", e.id, fs == 1 ? "called" : "refused (no world or FM)"); } }
         const int sr = e.seedResult.exchange(0, std::memory_order_acq_rel);
         if (sr) {
             if (sr == 1) ++c_seedOk; else if (sr == 2) ++c_seedFighting; else if (sr == 4) ++c_seedNoFsm; else ++c_seedRefused;
@@ -763,9 +797,14 @@ void CombatTick() {
             const uint32_t pth = e.guardPath.load(std::memory_order_acquire);
             void* pup = net::kMaxPeers > 1 ? avatar::PuppetEntity(g_self == 0 ? 1 : 0) : nullptr;
             float me3[3]; const bool hm = avatar::LocalPos(me3);
-            LOGI("[Own] fight %08X path %u/%u focus %s (%p) dist %.1f m host %llu us\n", e.id, pth >> 16, pth & 0xFFFF,
+            engine::fight::FmInfo fi;
+            engine::fight::FmState(e.ent, myEnt, fi);
+            LOGI("[Own] fight %08X path %u/%u focus %s (%p) dist %.1f m | fm %08X target %08X%s rec %08X status %u recTarget %08X%s "
+                 "token %u playerRec %08X stage %u host %llu us\n", e.id, pth >> 16, pth & 0xFFFF,
                  !f ? "none" : f == myEnt ? "our player" : f == pup ? "the other player's body" : ByEnt(f) ? "a guard" : "other", f,
-                 hm && e.haveSnap ? sqrtf(Dist2(e.snap.pos, me3)) : -1.0f, (unsigned long long)net::HostNowUs());
+                 hm && e.haveSnap ? sqrtf(Dist2(e.snap.pos, me3)) : -1.0f, fi.fm, fi.fmTarget,
+                 fi.fmTarget && fi.fmTarget == fi.otherRec ? " (our player)" : "", fi.rec, fi.status, fi.recTarget,
+                 fi.recTarget && fi.recTarget == fi.otherRec ? " (our player)" : "", fi.token, fi.otherRec, (unsigned)e.snap.stage, (unsigned long long)net::HostNowUs());
         }
     }
     const engine::fight::HitCounts hc = engine::fight::Counts(1);   // hits on our player: who

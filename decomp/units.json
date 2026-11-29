@@ -1920,6 +1920,15 @@
    "size": 1074,
    "status": "unknown"
   },
+  "01625590": {
+   "addr": "01625590",
+   "claimed_at": null,
+   "name": "FightManager_StartFightBetween (thiscall(fm, a, b), retn 8: remove a's record, sub_1625330 conflict, status 1, cross SetTarget; called by v2 engine/fight StartFightFM)",
+   "owner": null,
+   "receipts": [],
+   "size": 686,
+   "status": "unknown"
+  },
   "01626AB0": {
    "addr": "01626AB0",
    "claimed_at": null,

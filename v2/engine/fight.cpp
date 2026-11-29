@@ -158,3 +158,37 @@ bool ExitFight(void* human) {
 }
 
 }  // namespace v2::engine::fight
+
+namespace v2::engine::fight {
+
+bool StartFightFM(void* a, void* b) {
+    if (!a || !b) return false;
+    const uintptr_t wa = mem::ReadOr<uintptr_t>((uintptr_t)a + 0x5C, 0), wb = mem::ReadOr<uintptr_t>((uintptr_t)b + 0x5C, 0);
+    if (!wa || !wb) return false;
+    const uintptr_t fm = mem::ReadOr<uintptr_t>(wa + 0x8DC, 0);
+    if (!fm) return false;
+    ((int(__thiscall*)(void*, void*, void*))0x01625590)((void*)fm, a, b);
+    return true;
+}
+
+bool FmState(void* fighter, void* other, FmInfo& o) {
+    o = FmInfo{};
+    if (!fighter) return false;
+    const uintptr_t w = mem::ReadOr<uintptr_t>((uintptr_t)fighter + 0x5C, 0);
+    o.fm = w ? mem::ReadOr<uint32_t>(w + 0x8DC, 0) : 0;
+    if (o.fm) o.fmTarget = mem::ReadOr<uint32_t>(o.fm + 0x304, 0);
+    auto recOf = [](void* e) -> uint32_t {
+        const uintptr_t aic = e ? mem::ReadOr<uintptr_t>((uintptr_t)e + 0xE8, 0) : 0;
+        return aic ? mem::ReadOr<uint32_t>(aic + 0x98, 0) : 0;
+    };
+    o.rec = recOf(fighter);
+    if (o.rec) {
+        o.status = mem::ReadOr<uint32_t>(o.rec + 0x2C, 0);
+        o.recTarget = mem::ReadOr<uint32_t>(o.rec + 0x40, 0);
+        o.token = mem::ReadOr<uint8_t>(o.rec + 0x370, 0);
+    }
+    o.otherRec = recOf(other);
+    return o.fm != 0;
+}
+
+}  // namespace v2::engine::fight
