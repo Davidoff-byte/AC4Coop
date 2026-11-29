@@ -41,6 +41,15 @@ bool Near(uint64_t a, uint64_t b, int cells = 1);
 void PointOf(uint64_t key, float out[3]);
 int  ClassOf(uint64_t key);   // 0 static, 1 volume, 2 blob, 3 navtarget, 4 base
 
+// For engine/spawnlib (game tick): the engine's spawn submits and built bodies in order (each reader keeps its cursor),
+// and the tag around spawnlib's own submit (its request is the factory's return on this thread).
+struct SubmitRec { uintptr_t req, spec, owner, ctx; uint64_t key; uint8_t kind, ours; };
+struct BuiltRec  { uintptr_t req, ent, spec; uint32_t gen; };
+int       ReadSubmits(uint32_t* cursor, SubmitRec* out, int cap);
+int       ReadBuilt(uint32_t* cursor, BuiltRec* out, int cap);
+void      SetOurSubmit(bool on);
+uintptr_t TakeOurRequest();
+
 struct Stats { uint32_t fac, req, reqKeyed, reqOther, built, builtNoReq, table, overwrites, clears;
                uint32_t cls[6];      // requests by position class: static, volume, blob, navtarget, base, none/unknown
                uint32_t kind[5]; };  // requests by Kind

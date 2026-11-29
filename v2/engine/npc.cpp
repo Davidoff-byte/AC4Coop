@@ -63,6 +63,12 @@ bool StillIs(uint32_t handle, void* ent) {
     return handle && ent && mem::HandleObject((const void*)(uintptr_t)handle) == ent && HandleOf(ent) == handle;
 }
 
+uint16_t ArchOf(void* ent) {   // pure reads (the component walk Scan / Bodies use)
+    bool skel = false; uint32_t bhv = 0;
+    if (!ent || !Components((uint32_t)(uintptr_t)ent, skel, bhv) || !bhv) return 0;
+    return (uint16_t)(mem::ReadOr<uint32_t>(bhv + 0x14, 0) & 0xFFFF);
+}
+
 bool Position(void* ent, float out[3]) { return ent && mem::Read(&((Entity*)ent)->m_GlobalMatrix.M41, out, 12); }
 
 int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap) {

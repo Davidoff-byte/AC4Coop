@@ -11,12 +11,19 @@
 #   H6 hand-over step: stepsOver1m <= 5 % of steps at the last mark of each copy (where its replica body was vs the old
 #      owner's last stream, at the moment it became owner)
 #   L  S-link PASS (link, clock, no crash: S-boot B5)
-#   tools\scenarios\S-handover.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save dir>
+# Runs 1-3 (2026-11-29): H5 is not reachable. Havana's own population manager frees every NPC more than ~60 m from a
+# machine's player (run 3, mark B: the host 61 m from the group kept 0 of its 13 bodies, and all 20 of its bodies were
+# within 40 m of it), as single player does, so the far machine has no body to drive. Replacement, pre-registered before
+# run 4; H5 stays recorded as failed:
+#   H5' replicas driven where this machine keeps the body: driven >= 1 on both copies at marks A and D (players together)
+#   H7  one population where the players meet: at mark D, noBody40 <= 1 on each copy (a NetId within 40 m of the player
+#       with no body there: the other machine's guard this one cannot show) -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save dir>
 param(
   [Parameter(Mandatory)][string]$Asi,
   [Parameter(Mandatory)][string]$Ini,
   [Parameter(Mandatory)][string]$SaveFrom,
   [int]$Minutes = 9,
+  [switch]$ReplicaSpawn,     # Coop.ReplicaSpawn=1 (engine/spawnlib replica bodies)
   [string]$Out = $(Join-Path $env:TEMP 'shandover'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
@@ -24,7 +31,7 @@ $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'handover_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set @('Coop.Avatar=1', 'Coop.Guards=2', 'Coop.GuardKeyBind=1')
+$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set (@('Coop.Avatar=1', 'Coop.Guards=2', 'Coop.GuardKeyBind=1') + $(if ($ReplicaSpawn) { @('Coop.ReplicaSpawn=1') } else { @() }))
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
@@ -32,6 +39,7 @@ $m = $link | Select-String '^host (\d+) join (\d+)' | Select-Object -First 1
 if (-not $m) { 'S-handover FAIL (no S-link roles)'; return }
 $lh = Join-Path $GameDir "phase1_log_$($m.Matches[0].Groups[1].Value).txt"; $lj = Join-Path $GameDir "phase1_log_$($m.Matches[0].Groups[2].Value).txt"
 $ov = @(& py -3.14 (Join-Path $tools 'own_overlap.py') $lh $lj); $ovRc = $LASTEXITCODE
+foreach ($l in @($lh, $lj)) { $x = Get-Content $l | Select-String '\[Stats\] replicas ' | Select-Object -Last 1; if ($x) { "replicas $(Split-Path $l -Leaf): $($x.Line.Substring($x.Line.IndexOf('[Stats]')))" } }
 $ov
 function Field($line, $name) { $x = [regex]::Match("$line", "\b$name=(\d+)"); if ($x.Success) { [int]$x.Groups[1].Value } else { -1 } }
 function Mk($phase, $who) { $rigOut | Where-Object { $_ -like "mark $phase ${who}:*" } | Select-Object -Last 1 }
@@ -52,4 +60,25 @@ $r.H6 = $h6
 "S-handover untakenReplica per mark (A..D host,guest): $($untaken -join ',')"
 "S-handover L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
 $verdict = if (-not $r.L) { 'FAIL' } elseif (-not $r.V) { 'INVALID (no keyed guards around the group)' } elseif ($r.Values -contains $false) { 'FAIL' } else { 'PASS' }
-"S-handover " + $verdict
+"S-handover (original H5) " + $verdict
+$r2 = [ordered]@{}; foreach ($k in $r.Keys) { if ($k -ne 'H5') { $r2[$k] = $r[$k] } }
+$r2["H5'"] = (Field (Mk 'A' 'host') 'driven') -ge 1 -and (Field (Mk 'A' 'guest') 'driven') -ge 1 -and (Field (Mk 'D' 'host') 'driven') -ge 1 -and (Field (Mk 'D' 'guest') 'driven') -ge 1
+$r2.H7 = (Field (Mk 'D' 'host') 'noBody40') -in 0, 1 -and (Field (Mk 'D' 'guest') 'noBody40') -in 0, 1
+"S-handover noBody40 at D host,guest: $(Field (Mk 'D' 'host') 'noBody40'),$(Field (Mk 'D' 'guest') 'noBody40'); driven A host,guest $(Field (Mk 'A' 'host') 'driven'),$(Field (Mk 'A' 'guest') 'driven') D $(Field (Mk 'D' 'host') 'driven'),$(Field (Mk 'D' 'guest') 'driven')"
+"S-handover v2 L: " + (($r2.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
+"S-handover v2 " + $(if (-not $r2.L) { 'FAIL' } elseif (-not $r2.V) { 'INVALID (no keyed guards around the group)' } elseif ($r2.Values -contains $false) { 'FAIL' } else { 'PASS' })
+# v3 (pre-registered before run 6, 2026-11-29; runs 4-5 recorded as failed):
+#   H5' assumed both copies drive replicas when the players are together; with the announcer owning every guard there
+#   (an owner inside the radius keeps it) only one copy can, so it is dropped. H7 counted NetIds no body backs anywhere
+#   (run 5: the host owned 31 with 9 bodies). Replaced by:
+#   H7' at marks A and D, missing40 <= 1 on each copy (the other machine's live, streaming guards within 40 m of the
+#       player that have no body here)
+#   H8  replica spawns: on some copy attached >= 1; on each copy timeouts <= 1 and orphans = 0
+$r3 = [ordered]@{ L = $r.L; V = $r.V; H1 = $r.H1; H2 = $r.H2; H3 = $r.H3; H4 = $r.H4; H6 = $r.H6 }
+$r3["H7'"] = (Field (Mk 'A' 'host') 'missing40') -in 0, 1 -and (Field (Mk 'A' 'guest') 'missing40') -in 0, 1 -and (Field (Mk 'D' 'host') 'missing40') -in 0, 1 -and (Field (Mk 'D' 'guest') 'missing40') -in 0, 1
+$rep = @(foreach ($l in @($lh, $lj)) { Get-Content $l | Select-String '\[Stats\] replicas ' | Select-Object -Last 1 })
+$att = ($rep | ForEach-Object { Field $_.Line 'attached' } | Measure-Object -Sum).Sum
+$r3.H8 = $rep.Count -eq 2 -and $att -ge 1 -and -not ($rep | Where-Object { (Field $_.Line 'timeouts') -gt 1 -or (Field $_.Line 'orphans') -ne 0 })
+"S-handover missing40 A host,guest $(Field (Mk 'A' 'host') 'missing40'),$(Field (Mk 'A' 'guest') 'missing40') D $(Field (Mk 'D' 'host') 'missing40'),$(Field (Mk 'D' 'guest') 'missing40'); replicas attached $att"
+"S-handover v3 L: " + (($r3.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
+"S-handover v3 " + $(if (-not $r3.L) { 'FAIL' } elseif (-not $r3.V) { 'INVALID (no keyed guards around the group)' } elseif ($r3.Values -contains $false) { 'FAIL' } else { 'PASS' })

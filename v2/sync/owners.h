@@ -48,6 +48,9 @@ public:
     virtual void ShowLife(Key k, int32_t life) = 0;            // replica: show the owner's value
     virtual void OnDeath(Key k) = 0;                           // exactly once per thing on every machine
     virtual bool HoldEngaged(Key) { return false; }            // owner: its own player holds a latched fight with it
+    // Diagnostics: this machine gives k away (why: 0 claim while not loaded here, 1 engagement claim, 2 distance claim,
+    // 3 unloaded here, handed to the nearest player) or takes it over from a gone owner (why 4, to = self).
+    virtual void OnTransfer(Key, uint8_t /*to*/, int /*why*/) {}
 };
 
 // Reliable, ordered per sender (net::PostEvent).

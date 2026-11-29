@@ -72,7 +72,7 @@ void Table::Unloaded(Key k) {
         const float d = Planar(pp, where);
         if (best == kNone || d < bestD) { best = p; bestD = d; }
     }
-    if (best != kNone) Transfer(k, r, best);
+    if (best != kNone) { game_.OnTransfer(k, best, 3); Transfer(k, r, best); }
 }
 
 void Table::Engage(Key k) {
@@ -115,6 +115,7 @@ void Table::Tick(uint64_t nowUs) {
         if (!up_[r.owner]) {
             // The owner left. Every machine that has it loaded takes over at the next epoch; equal epochs settle on the
             // lower peer id in OnGrant, so all machines end with one owner (acoop owner-disconnect rule).
+            game_.OnTransfer(kv.first, self_, 4);
             r.owner = self_; ++r.epoch;
             ++st_.grantsSent; ++st_.takeovers;
             game_.OnRole(kv.first, Role::Owner, r.state);
@@ -253,14 +254,15 @@ void Table::OnClaim(uint8_t from, Key k, uint32_t ep, Why why, bool hasPos, cons
     }
     Rec& r = it->second;
     Vec3 at;
-    if (!r.loaded || !game_.Position(k, at)) { Transfer(k, r, from); return; }   // cannot simulate it: whoever asks
+    if (!r.loaded || !game_.Position(k, at)) { game_.OnTransfer(k, from, 0); Transfer(k, r, from); return; }   // cannot simulate it: whoever asks
     if (game_.HoldEngaged(k)) { ++st_.claimsHeld; ++st_.claimsRefused; return; } // R-own-4 latch: our player fights it
-    if (why == Why::Engage) { Transfer(k, r, from); return; }                     // R-own-4: to the engaged player
+    if (why == Why::Engage) { game_.OnTransfer(k, from, 1); Transfer(k, r, from); return; }   // R-own-4: to the engaged player
     // R-own-3: the owner re-checks with its own authoritative position of the thing.
     Vec3 me; const bool haveMe = game_.PlayerPos(self_, me);
     const bool claimantInside = hasPos && Planar(claimant, at) < pol_.claimM;
     const bool ownerOutside = !haveMe || Planar(me, at) > pol_.releaseM;
     if (!claimantInside || !ownerOutside) { ++st_.claimsRefused; return; }
+    game_.OnTransfer(k, from, 2);
     Transfer(k, r, from);
 }
 

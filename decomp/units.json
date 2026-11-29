@@ -261,6 +261,15 @@
    "size": 967,
    "status": "unknown"
   },
+  "00501DF0": {
+   "addr": "00501DF0",
+   "claimed_at": null,
+   "name": "SpawningSpecificationDtorBody (thiscall ecx = spec; hooked by v2 engine/spawnlib: our queued request is moved off a dying spec)",
+   "owner": null,
+   "receipts": [],
+   "size": null,
+   "status": "unknown"
+  },
   "00503330": {
    "addr": "00503330",
    "claimed_at": "2026-11-08T19:48:44Z",
@@ -1241,6 +1250,24 @@
    ],
    "size": 74,
    "status": "claimed"
+  },
+  "0079C640": {
+   "addr": "0079C640",
+   "claimed_at": null,
+   "name": "SpawningRequestDtorBody (thiscall ecx = request; hooked by v2 engine/spawnlib)",
+   "owner": null,
+   "receipts": [],
+   "size": null,
+   "status": "unknown"
+  },
+  "0079C6C0": {
+   "addr": "0079C6C0",
+   "claimed_at": null,
+   "name": "SpawningRequestSetSource (thiscall(owner, id lo, id hi), retn 0Ch: req+0x0C = owner; hooked by v2 engine/spawnkey)",
+   "owner": null,
+   "receipts": [],
+   "size": null,
+   "status": "unknown"
   },
   "007A3BD0": {
    "addr": "007A3BD0",

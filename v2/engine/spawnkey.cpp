@@ -16,9 +16,9 @@ constexpr uint32_t kVtPosStatic = 0x01E5F428u;   // SpawnPositionStaticParams (v
 constexpr uint32_t kVtEntity = 0x01E4CE90u;      // Entity (v1 StaticKey :594)
 
 // ---- detour side (any thread: reads and ring writes only) ------------------------------------------------------------
-struct Cap { volatile uintptr_t req; uintptr_t item; };                       // factory: request -> spec
-struct RK  { volatile uintptr_t req; uint64_t key; uint8_t kind; };            // submit: request -> key
-struct EK  { volatile uintptr_t ent; uint64_t key; uint8_t kind; uint32_t gen; uint8_t haveReq; };   // built: body -> key
+struct Cap { volatile uintptr_t req; uintptr_t item, ctx, owner; uint8_t ours; };   // factory (+ source setter): request -> spec
+struct RK  { volatile uintptr_t req; uint64_t key; uint8_t kind; uintptr_t item, ctx, owner; uint8_t ours; };   // submit
+struct EK  { volatile uintptr_t ent; uint64_t key; uint8_t kind; uint32_t gen; uint8_t haveReq; uintptr_t req, item; };   // built
 constexpr int kCap = 1024, kRK = 2048, kEK = 2048;
 Cap g_cap[kCap]; volatile LONG g_capPos = 0;
 RK  g_rk[kRK];   volatile LONG g_rkPos = 0;
@@ -27,8 +27,12 @@ volatile LONG s_fac = 0, s_req = 0, s_reqKeyed = 0, s_reqOther = 0, s_built = 0,
 
 using FacFn = uintptr_t(__thiscall*)(void*, uintptr_t, uintptr_t);
 using SubmitFn = char(__thiscall*)(void*);
+using SrcFn = void(__thiscall*)(void*, uintptr_t, uint32_t, uint32_t);
 FacFn    g_origFac = nullptr;
 SubmitFn g_origSubmit = nullptr;
+SrcFn    g_origSrc = nullptr;
+__declspec(thread) int t_ours = 0;                // engine/spawnlib's own submit is running on this thread
+volatile uintptr_t g_ourReq = 0;
 void*    g_origSet = nullptr;
 bool     g_installed = false;
 
@@ -79,22 +83,30 @@ uintptr_t __fastcall DetFac(void* self, void*, uintptr_t ctx, uintptr_t item) {
     InterlockedIncrement(&s_fac);
     if (req) {
         Cap& c = g_cap[(InterlockedIncrement(&g_capPos) - 1) & (kCap - 1)];
-        c.req = 0; c.item = item; c.req = req;
+        c.req = 0; c.item = item; c.ctx = ctx; c.owner = 0; c.ours = t_ours ? 1 : 0; c.req = req;
+        if (t_ours) g_ourReq = req;
     }
     return req;
+}
+
+// sub_79C6C0(req, owner, id lo, id hi), thiscall retn 0Ch: req+0x0C = owner (v1 DetSrc, spawn_census.cpp:252-263).
+void __fastcall DetSrc(void* req, void*, uintptr_t owner, uint32_t lo, uint32_t hi) {
+    g_origSrc(req, owner, lo, hi);
+    const LONG pos = g_capPos;
+    for (int i = 0; i < 64; ++i) { Cap& c = g_cap[(pos - 1 - i) & (kCap - 1)]; if (c.req == (uintptr_t)req) { c.owner = owner; break; } }
 }
 
 char __fastcall DetSubmit(void* reqv, void*) {
     const uintptr_t req = (uintptr_t)reqv;
     const LONG pos = g_capPos;
-    uintptr_t item = 0;
-    for (int i = 0; i < 64; ++i) { const Cap& c = g_cap[(pos - 1 - i) & (kCap - 1)]; if (c.req == req) { item = c.item; break; } }
+    uintptr_t item = 0, ctx = 0, owner = 0; uint8_t ours = 0;
+    for (int i = 0; i < 64; ++i) { const Cap& c = g_cap[(pos - 1 - i) & (kCap - 1)]; if (c.req == req) { item = c.item; ctx = c.ctx; owner = c.owner; ours = c.ours; break; } }
     if (item) {
         uint64_t key = 0;
         const uint8_t kind = SpecKey(item, &key);
         InterlockedIncrement(&s_kind[kind < 5 ? kind : 0]);
         RK& r = g_rk[(InterlockedIncrement(&g_rkPos) - 1) & (kRK - 1)];
-        r.req = 0; r.key = key; r.kind = kind; r.req = req;
+        r.req = 0; r.key = key; r.kind = kind; r.item = item; r.ctx = ctx; r.owner = owner; r.ours = ours; r.req = req;
         InterlockedIncrement(&s_req);
         InterlockedIncrement(key ? &s_reqKeyed : &s_reqOther);
     }
@@ -110,7 +122,7 @@ extern "C" void __cdecl NoteBuilt(const uint32_t* esp) {   // esp[1] = request, 
         const RK& r = g_rk[(pos - 1 - i) & (kRK - 1)];
         if (r.req != req) continue;
         EK& e = g_ek[(InterlockedIncrement(&g_ekPos) - 1) & (kEK - 1)];
-        e.ent = 0; e.key = r.key; e.kind = r.kind; e.gen = tick::WorldGen(); e.haveReq = 1; e.ent = ent;
+        e.ent = 0; e.key = r.key; e.kind = r.kind; e.gen = tick::WorldGen(); e.haveReq = 1; e.req = req; e.item = r.item; e.ent = ent;
         return;
     }
     InterlockedIncrement(&s_builtNoReq);
@@ -154,16 +166,51 @@ bool Install() {
     static const uint8_t kFac[6] = { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08 };          // push ebp; mov ebp,esp; mov eax,[ebp+8]
     static const uint8_t kSub[5] = { 0x56, 0x8B, 0xF1, 0x8B, 0x06 };                // push esi; mov esi,ecx; mov eax,[esi]
     static const uint8_t kSet[7] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x8B, 0xF1 };    // push ebp; mov ebp,esp; push ebx; push esi; mov esi,ecx
+    static const uint8_t kSrc[7] = { 0x55, 0x8B, 0xEC, 0x53, 0x8B, 0x5D, 0x10 };    // push ebp; mov ebp,esp; push ebx; mov ebx,[ebp+10h]
     const bool a = hooks::FunctionHook("spawnkey", "SpawnRequestFactory", 0x00F72ED0, kFac, sizeof(kFac), (void*)&DetFac, (void**)&g_origFac);
     const bool b = a && hooks::FunctionHook("spawnkey", "SpawningRequestSpawn", 0x0079B8D0, kSub, sizeof(kSub), (void*)&DetSubmit, (void**)&g_origSubmit);
     const bool c = b && hooks::FunctionHook("spawnkey", "SpawnClientAddBuilt", 0x005BC470, kSet, sizeof(kSet), (void*)&DetSet, &g_origSet);
-    // UNVERIFIED in v2 until S-identity: a refused later hook leaves the earlier ones installed (they only fill rings).
-    g_installed = a && b && c;
+    const bool d = c && hooks::FunctionHook("spawnkey", "SpawnRequestSetSource", 0x0079C6C0, kSrc, sizeof(kSrc), (void*)&DetSrc, (void**)&g_origSrc);
+    // A refused later hook leaves the earlier ones installed (they only fill rings).
+    g_installed = a && b && c && d;
     s_done = g_installed ? 1 : 0;
     return g_installed;
 }
 
 bool Installed() { return g_installed; }
+
+void SetOurSubmit(bool on) { t_ours = on ? 1 : 0; if (on) g_ourReq = 0; }
+uintptr_t TakeOurRequest() { const uintptr_t r = g_ourReq; g_ourReq = 0; return r; }
+
+int ReadSubmits(uint32_t* cursor, SubmitRec* out, int cap) {
+    const LONG pos = g_rkPos;
+    LONG c = (LONG)*cursor;
+    if (pos - c > kRK) c = pos - kRK;
+    int n = 0;
+    for (; c < pos && n < cap; ++c) {
+        const RK& r = g_rk[c & (kRK - 1)];
+        const uintptr_t req = r.req;
+        if (!req) break;   // claimed, not yet published
+        out[n++] = SubmitRec{ req, r.item, r.owner, r.ctx, r.key, r.kind, r.ours };
+    }
+    *cursor = (uint32_t)c;
+    return n;
+}
+
+int ReadBuilt(uint32_t* cursor, BuiltRec* out, int cap) {
+    const LONG pos = g_ekPos;
+    LONG c = (LONG)*cursor;
+    if (pos - c > kEK) c = pos - kEK;
+    int n = 0;
+    for (; c < pos && n < cap; ++c) {
+        const EK& e = g_ek[c & (kEK - 1)];
+        const uintptr_t ent = e.ent;
+        if (!ent) break;
+        out[n++] = BuiltRec{ e.req, ent, e.item, e.gen };
+    }
+    *cursor = (uint32_t)c;
+    return n;
+}
 
 namespace {
 int32_t Field20(uint64_t k, int shift) { int32_t v = (int32_t)((k >> shift) & 0xFFFFF); return v & 0x80000 ? v - 0x100000 : v; }

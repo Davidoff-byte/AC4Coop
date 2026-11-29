@@ -42,6 +42,7 @@ void* HumanOf(void* ent);
 // thread. HandleOf: 0 when the handle does not decode back to ent.
 uint32_t HandleOf(void* ent);
 bool     StillIs(uint32_t handle, void* ent);
+uint16_t ArchOf(void* ent);                                 // BhvGenericNPC +0x14 & 0xFFFF, 0 = none (pure reads)
 bool  Position(void* ent, float out[3]);                     // the entity matrix translation (raw read)
 
 // On the body's own update only.
