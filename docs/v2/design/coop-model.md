@@ -28,6 +28,17 @@ stand-in-fighter work of phase 3c.
    natively and perfectly (the guest's local soldiers killed it in runs 16-20: 81 FDEs, 5 hits, 3 attackers in run 20).
    AC4's one-player engine fights its local player; ownership moves each fight to the machine whose player is in it.
 
+4. **AC4's fight layer allows nothing else, and AU-RW agrees** (cross-session review, 2026-11-29). AC4's
+   `FightManagerv2` (world `+0x8DC`, vt `0x026DB6E0`) has **one target slot per world**, fm`+0x304`: its only writer
+   `sub_15E5B70` runs for every new role-7 record without a check, and tokens, slots, distance bands and the engaged
+   limit are all computed around it (`ops/evidence/guard-ai/fightmanager.md` s4). Live 2026-11-14 the puppet was the fm
+   target, yet its guards stayed at status `+0x2C` = 2; the FM orders an attack only at status 1, which only the guard's
+   own statechart (`sub_1397450`, `sub_1625590`) sets. Fixed host ownership would need a second target slot plus a way to
+   drive status 1 for a remote target. AU-RW withdrew its "keep guards on the host" advice (its `combat.md` C1,
+   `fight-lifecycle.md` L5) for these reasons. ACU itself has a path that gives an NPC's master role to the fighting
+   peer (`FightDirector_RFC_RequestLoadBalanceMigration`, handler `sub_1404AFB50`, ACU-RE-0097). No readable sender was
+   found, so it is a supported path, not proven retail behaviour.
+
 The one Unity piece we do not copy is **fight lockstep** (`NetFight`, 30 Hz deterministic input lockstep, ACU-RE-0102):
 AC4's SP fight code is not deterministic across machines and has no input lane. Ownership by engagement replaces it:
 a guard fights the player whose machine owns it, so every fight is native for the player in it.
@@ -43,6 +54,7 @@ a guard fights the player whose machine owns it, so every fight is native for th
 | Replica NPC | re-enacts intentions | taken body (behaviour off, drive off), pose + action copy at 20 Hz (kept 91.8 %, S-reload) | keep the copy; intentions are not available in SP |
 | Hand-over | radius + hysteresis, owner decides | none | **port `acoop/session.hpp`** (Announce/Claim/Grant, epoch, lower-id tie-break, 75 synthetic checks incl. 20 % loss) |
 | Fights | lockstep | host-only; stand-in fighter failed | **ownership by engagement** |
+| Attack arbitration | one conflict director per world on its owner; tickets per target handle, any number of targets, 1 per target, 2-4.6 s (ACU-RE-0106, live) | FM attack tokens `sub_161ED30`, byte `+0x370` on the fighter record, <= 2 holders, around the single fm`+0x304` target | **native, on the target's own game**: a guard is owned by the game of the player it fights, so no cross-game ticket arbiter exists |
 | Damage on a replica | request to master | built: guest hit -> host applies (S-kills 3/3), host kill -> guest (7/7) | generalise to any peer -> owner |
 | Detection / stealth | detection ownership RFC | sight redirect picks the puppet (hundreds of picks per run) | redirect = the trigger that hands the guard to the seen player |
 | Crowd | local | local (fighters only synced) | keep local |
@@ -56,7 +68,8 @@ a guard fights the player whose machine owns it, so every fight is native for th
 
 **R-own-1 Identity.** A NetId is the same on every machine and never a pointer: placed fighters use the data id
 (check: objId equality across two copies for placed bodies), spawned ones the v1 spawn key (world spawn point of a
-static-anchored spec, computed without engine calls) or (spawner id, index). A host fighter with no local match on a
+static-anchored spec, computed without engine calls) or (spawner id, slot) as in ACU (ACU-RE-0113/0114; AC4
+`SpawnerComponent` factory `0x79C4F0` per AU-RW `ac4-mapping.md`, UNVERIFIED here). A host fighter with no local match on a
 peer gets a replica body spawned from its record through SpawnLib (v1 NPC follow, 27/27). A peer's own fighter with no
 NetId inside the shared area is suppressed (despawned, or never spawned: v1 `DisableSpawns`), so no guard exists twice.
 
@@ -71,17 +84,36 @@ distance from a census (the farthest loaded fighter per machine, p95) sets R; st
 
 **R-own-4 Hand-over, by engagement (overrides R-own-3).** A guard whose fight focus is player P, or that player P hits
 (a damage request), or whose detection starts on P's body (the sight redirect's mode 2 on P's puppet), goes to P's
-machine if P has it loaded, after it held that target 1 s (hysteresis 3 s back). While both players fight one guard it
-stays with its current owner; the other player's hits are requests.
+machine if P has it loaded, after it held that target 1 s. **Engagement latch** (AU-RW's thrash warning; ACU's only
+damping is the distance gap): once handed by engagement, the owner keeps the guard until it leaves the fight, its
+target dies, or a minimum hold passes (start at 12 s, the same as `kMinFightUs`). While both players fight one guard it
+stays with its latched owner; the other player's hits are requests. Expect a short window without attacks after a
+hand-over: the new owner's FM has no token or status for the guard, so it re-enters natively (R-own-5).
 
 **R-own-5 Seeding at hand-over.** No full AI state moves (as Unity). The new owner gets the replica's last pose and
 the owner's life (already streamed), and, when the guard was engaged with or alerted to the new owner's player, the
 new owner posts the native stimuli from its own player to it (sight 8 and fight trigger 257: `stim::PostStim` with the
-real player as source, the layout the engine accepts) so its AI picks the fight up locally.
+real player as source, the layout the engine accepts) so its AI picks the fight up locally. A **death latch**
+moves with the guard: a dead NetId refuses damage and revival on every machine, and health updates carry a stamp
+(newest wins), so an old update cannot undo a death (ACU-RE-0109).
 
 **R-own-6 Requests, owner decides.** Damage, kills, assassination kills and state changes on a replica go to the owner
 (the existing kGuardDamage / kGuardKilled paths, now any peer -> owner); the owner applies them through engine paths
-and streams the result.
+and streams the result. A forwarded hit uses AC4's own damage event (AU-RW's D-009 recipe, checked in our IDB
+2026-11-29):
+1. construct a `FightDamageEvent` (0x170 bytes) with `sub_18C9470` (vt `0x2700720`);
+2. fill it with `sub_18B5AC0(evt, 0, kind, &dir16, dword_4E36C9C, attacker)`, which stores dir at `+48`, the attacker's
+   handle (`attacker+0xC8`) at `+88` and kind at `+340`;
+3. get `comp = victim->vt[+72](victim, 96)`, then call `comp->vt[0]` (can receive) and `comp->vt[1]` (apply);
+4. destroy it with `sub_18C95E0`.
+
+The event has no amount field, so the receiver computes the damage (UNVERIFIED). The attacker is the remote player's
+puppet, so kill credit and the damage dealer stay right on the owner.
+
+**R-own-9 Missions stay on the host.** Coordinators and objectives never migrate (ACU-RE-0097: no hand-over path
+covers them). A guard's owner reports its status to the host's coordinator (ACU-RE-0113 `UpdateNPCStatus` /
+`Add_NPC`). Objectives are active, complete or failed, with a reset epoch; older epochs are dropped (ACU-RE-0112).
+Escort NPCs follow the guard rules, and their coordinator stays on the host.
 
 **R-own-7 Gone owner.** When an owner leaves the world (reload after death, fast travel, quit), its NetIds go to a peer
 that still has them loaded within 3 s; that peer releases its copies to AI. The returning machine rebinds as a
@@ -119,8 +151,10 @@ Every step: static first, pre-registered oracle in the scenario header, ~5 min r
   its owner becomes the guest within 2 s; >= 3 native hits on the guest's player on the guest within 20 s; on the host
   the replica stays within 3 m of the guest's body and plays attack aliases within 0.5 s of the guest-side attacks;
   kills of either player reach both copies; a player's own death and checkpoint reload is allowed (the link check
-  ignores presence gaps inside that copy's out-of-world window); arm 0 (ownership off) keeps today's behaviour
-  (negative control). The same with host and guest swapped.
+  ignores presence gaps inside that copy's out-of-world window); <= 1 owner change per guard per fight (latch); arm 0
+  (ownership off) keeps today's behaviour (negative control). The same with host and guest swapped.
+- Precheck before the run: the D-009 hit from a DevTools key on a host-owned soldier lands like a local hit (life
+  drops, the hit reaction plays, the guard turns to the attacker).
 
 **3D Stealth and detection (1 session).**
 - The sight redirect becomes the trigger of R-own-4 (detection on a puppet -> hand to that player); restricted areas
@@ -166,6 +200,10 @@ lobby UX; then the two-machine run (O6/O7).
 | A released copy resumes its AI mid-fight and accepts seeding stimuli from the local player | one run in 3B: release a taken soldier next to the guest and post 8 + 257 from the guest's player |
 | Spawned replica soldiers behave (v1 only tried generic NPCs, 20/20) | one run in 3A: SpawnLib a soldier from a host record on the guest |
 | Hit FX / sounds on the watcher's screen | 3E clip |
+| A D-009 hit applied on the owner counts like a local hit; the runtime value of `dword_4E36C9C` (0 in the image, 1 read, writers unproven) | 3C precheck: one DevTools hit, log the event fields |
+| Guards before engagement see the puppet (stealth approach): does the puppet carry a `TargetableComponent` (vt `0x1E455F8`, factory `0x48B970`) like the player? | 3D: walk both bodies' component lists (entity `+40`, count `+46`); attach one with the factory if missing |
+| A guard group split across two games (formation leader on the other game) | 3C run with two players in one group; ACU's `GSrvGroupFormation` handlers are unread (ACU-RE-0110) |
+| Hand-over during a fight: the no-attack window length | 3C stats: time from owner change to the first native attack |
 
 ## 7. Test infrastructure
 
