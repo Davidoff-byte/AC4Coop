@@ -170,6 +170,9 @@ if ($t) {
   # First the guest's own Edward attacks for real (pad X, 6 presses); its fight transitions send the intents themselves.
   # Only when it never entered a fight does the rig inject them (the run 4-12 method).
   $tx0 = GuestTx
+  # Run 15: the soldier patrols (12 m from the census spot by phase S), so the guest steps up to where it is now
+  $g15 = GroundNear $guestId $t 1.5
+  if ($g15) { "guest to ($($g15 -join ', ')) beside $($t.Ent) : $(P $guestId teleport $g15[0] $g15[1] $g15[2] | Select-Object -Last 1)"; Start-Sleep 1 }
   PadAttack $guestId 6
   Start-Sleep 2
   $txReal = (GuestTx) - $tx0

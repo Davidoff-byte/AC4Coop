@@ -57,7 +57,19 @@ struct DriveState {
     struct Match { uint32_t frames, match, rxZero, kept, keptScored; };
     Match    match[32] = {};
     float    actual[3] = {};      // the puppet entity's position after the last apply
+    // NavTick ([Coop] PuppetNav)
+    void*    navSvc = nullptr;    // the CSrvNavigation started (once per service)
+    uint32_t navStarts = 0, navTicks = 0, navSkips = 0;
 };
 void Drive(void* ent, void* human, HookMath::Transform& m, const avatar::Anim& a, int ctx, DriveState& st);
+
+// v1 PuppetNavService (src/puppet_stim.cpp:248-310; F7 root cause, ops/evidence/guard-ai/combat-nav.md): with the
+// behaviour off the puppet's CSrvNavigation (*(*(entity+0xE8)+0x94), vt 0x026F4B70) never starts, and every guard
+// reachability test reads it, so guards pick "intercept, no goal" instead of attacking. On the puppet's own update:
+// start it once with sub_A011D0 (statechart start, thiscall, plain retn; IDA 2026-11-29) when +0xA == 0 and +0x88 is
+// null, then sub_179CDF0 (vt slot 45 UpdateNavLocation, thiscall, plain retn) each update, skipped while
+// [[[svc+0x84]+4]+0x40] is null (v1 run 33576 crashed there). Returns 1 updated, 0 skipped, -1 no such service.
+// UNVERIFIED (as v1): that the started service's idle state never moves the puppet by itself (we write its matrix).
+int  NavTick(void* ent, DriveState& st);
 
 }  // namespace v2::engine::puppet

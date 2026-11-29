@@ -156,4 +156,25 @@ void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim&
     }
 }
 
+int NavTick(void* ent, DriveState& st) {
+    uint32_t aic = 0, svc = 0, vt = 0;
+    if (!ent || !mem::Read((uintptr_t)ent + 0xE8, &aic) || !aic || !mem::Read(aic + 0x94, &svc) || !svc ||
+        !mem::Read(svc, &vt) || vt != 0x026F4B70u) return -1;                       // CSrvNavigation
+    if (mem::ReadOr<uint32_t>(0x026F4B70u + 45u * 4u, 0) != 0x0179CDF0u) return -1;   // slot 45 as read in IDA
+    if (st.navSvc != (void*)(uintptr_t)svc) {
+        st.navSvc = (void*)(uintptr_t)svc;
+        uint16_t started = 0xFFFF; uint32_t owner = 1;
+        mem::Read(svc + 0xA, &started); mem::Read(svc + 0x88, &owner);
+        if (started == 0 && owner == 0) { ((int(__thiscall*)(void*))0x00A011D0u)((void*)(uintptr_t)svc); ++st.navStarts; }
+    }
+    uint32_t nctx = 0, n4 = 0, h40 = 0;
+    if (!mem::Read(svc + 0x84, &nctx) || !nctx || !mem::Read(nctx + 4, &n4) || !n4 || !mem::Read(n4 + 0x40, &h40) || !h40) {
+        ++st.navSkips;
+        return 0;
+    }
+    ((void(__thiscall*)(void*))0x0179CDF0u)((void*)(uintptr_t)svc);
+    ++st.navTicks;
+    return 1;
+}
+
 }  // namespace v2::engine::puppet

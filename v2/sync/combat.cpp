@@ -149,7 +149,12 @@ void OnFightIntent(const net::InEvent& e) {   // game tick
     if (op < kEnter || op > kExit) return;
     ++g_fiRx[op];
     void* body = op == kExit ? nullptr : guards::HostBody(e.ev.netId);
-    if (op != kExit && !body) { ++g_fiUnresolved; LOGW("[FI] rx %s guard=%08X: no live host guard\n", OpName(op), e.ev.netId); return; }
+    if (op != kExit && !body) {
+        ++g_fiUnresolved;
+        char why[192]; guards::DescribeHost(e.ev.netId, why, sizeof(why));
+        LOGW("[FI] rx %s guard=%08X: no live host guard (%s)\n", OpName(op), e.ev.netId, why);
+        return;
+    }
     if (!g_fiq.Push(FiOp{ op, body, clock::NowUs(), tick::WorldGen(), engine::npc::HandleOf(body) })) { ++g_fiDropped; return; }
     if (op != kExit) ArmEngage(clock::NowUs());
     LOGI("[FI] rx %s guard=%08X body=%p\n", OpName(op), e.ev.netId, body);
@@ -305,14 +310,14 @@ void Tick(void*, uint64_t) {
     LOGI("[Stats] combat on=%d guestHits=%u engages=%u missed=%u engageMsLast=%u engageMsMax=%u fde=%u hits=%u "
          "attackers=%u playerFde=%u playerHits=%u | sight create/retarget/detect=%u/%u/%u puppetPicks=%u switches=%u "
          "detectKept=%u | alerts=%u receivers=%u direct=%u noPuppet=%u | fi rx=%u/%u/%u applied=%u/%u/%u failed=%u/%u/%u "
-         "unresolved=%u dropped=%u stale=%u bhvTimeout=%u puppetFight=%d pfs=%u/%u | senseSkipped=%u lastBadOwner=%08X\n",
+         "unresolved=%u dropped=%u stale=%u bhvTimeout=%u puppetFight=%d pfs=%u/%u | senseSkipped=%u lastBadOwner=%08X navNull=%u\n",
          Cfg().combat, g_guestHits, g_engages, g_missed,
          g_engLastMs, g_engMaxMs, hc.fde, hc.hits, hc.attackers, pc.fde, pc.hits, g_calls[0].load(), g_calls[1].load(),
          g_calls[2].load(), g_picks.load(), g_switches.load(), g_kept.load(), g_alerts, g_receivers, g_direct, g_noPuppet,
          g_fiRx[kEnter], g_fiRx[kAttack], g_fiRx[kExit], g_fiApplied[kEnter].load(), g_fiApplied[kAttack].load(),
          g_fiApplied[kExit].load(), g_fiFailed[kEnter].load(), g_fiFailed[kAttack].load(), g_fiFailed[kExit].load(),
          g_fiUnresolved, g_fiDropped, g_fiStale.load(), g_fiBhvTimeout.load(), g_pupFight.load(), g_pfsPosted.load(), g_pfsTries.load(),
-         engine::sense::Skipped(), engine::sense::LastBadOwner());
+         engine::sense::Skipped(), engine::sense::LastBadOwner(), engine::sense::NavNullHits());
 }
 
 }  // namespace
@@ -347,6 +352,9 @@ void Init() {
     if (Cfg().guards || Cfg().avatar >= 2) {
         if (engine::sense::InstallOwnerGuard()) LOGI("[Combat] sight-check owner guard installed (0x0101CAA0)\n");
         else LOGE("[Combat] sight-check owner guard NOT installed (0x0101CAA0 differs)\n");
+        // v1 NavNullGuard (default on in v1's passing combat runs): run 15's host died at 0x01780657 inside a conflict.
+        if (engine::sense::InstallNavNullGuard()) LOGI("[Combat] nav null guard installed (0x01780647)\n");
+        else LOGE("[Combat] nav null guard NOT installed (0x01780647 differs)\n");
     }
     if (!Cfg().guards) return;   // no guards on the guest, no guest hits
     if (!engine::fight::InstallHitWatch()) LOGE("[Combat] hit count not installed (0x0064A080 differs)\n");

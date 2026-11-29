@@ -38,7 +38,37 @@ __declspec(naked) void Detour() {
     }
 }
 
+uintptr_t g_navResume = 0;
+volatile long g_navHits = 0;
+
+__declspec(naked) void NavDetour() {
+    __asm {
+        mov  ecx, [esi + 84h]      // the stolen instruction
+        test ecx, ecx
+        jz   bad
+        cmp  dword ptr [ecx + 14h], 0
+        jz   bad
+        jmp  dword ptr [g_navResume]
+    bad:
+        lock inc dword ptr [g_navHits]
+        xor  al, al                // sub_1780610's own early exit (0x01780640)
+        pop  esi
+        pop  ebp
+        ret  10h
+    }
+}
+
 }  // namespace
+
+bool InstallNavNullGuard() {
+    static int s_done = -1;
+    if (s_done >= 0) return s_done == 1;
+    static const uint8_t kBytes[6] = { 0x8B, 0x8E, 0x84, 0x00, 0x00, 0x00 };   // mov ecx,[esi+84h] at 0x01780647
+    s_done = hooks::JmpDetour("sense", "NavNullGuard", 0x01780647, kBytes, sizeof(kBytes), (void*)&NavDetour, &g_navResume) ? 1 : 0;
+    return s_done == 1;
+}
+
+uint32_t NavNullHits() { return (uint32_t)g_navHits; }
 
 bool InstallOwnerGuard() {
     static int s_done = -1;

@@ -28,6 +28,7 @@ struct Config {
     // [Coop]
     int  players;             // Players
     int  avatar, guards, combat, aiShips, peerShip, naval, boarding, worldTime;
+    int  puppetNav;           // PuppetNav: start the guest's body's CSrvNavigation (v1 PuppetNavService)
     int  guestShipTraffic;    // GuestShipTraffic: 0 = the guest declines its own naval spawns in the shared area
     int  puppetDelayMs, guardDelayMs, aiShipDelayMs, peerShipDelayMs;
     int  syncRadiusM, shipSyncRadiusM;

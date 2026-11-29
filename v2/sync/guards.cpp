@@ -10,6 +10,8 @@
 #include "avatar.h"
 #include "combat.h"
 #include "kinds.h"
+#include "../core/clock.h"
+#include "../core/mem.h"
 #include "../core/config.h"
 #include "../core/interp.h"
 #include "../core/log.h"
@@ -20,6 +22,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
 
 namespace v2::guards {
 namespace {
@@ -531,6 +534,20 @@ void* HostBody(uint32_t netId) {
     for (const HostGuard& h : g_host)
         if (h.used && h.netId == netId) return h.dead || !engine::npc::StillIs(h.handle, h.ent) ? nullptr : h.ent;
     return nullptr;
+}
+
+void DescribeHost(uint32_t netId, char* out, unsigned outLen) {
+    if (!out || !outLen) return;
+    for (const HostGuard& h : g_host) {
+        if (!h.used || h.netId != netId) continue;
+        const uint32_t now = engine::npc::HandleOf(h.ent);
+        const void* obj = h.handle ? mem::HandleObject((const void*)(uintptr_t)h.handle) : nullptr;
+        uint32_t w2 = 0; if (h.handle) mem::Read((uintptr_t)h.handle + 8, &w2);
+        snprintf(out, outLen, "ent %p handle %08X handle now %08X (+8 %08X) decodes to %p dead %u seen %llu ms ago", h.ent,
+                 h.handle, now, w2, obj, h.dead, (unsigned long long)((clock::NowUs() - h.lastSeenUs) / 1000));
+        return;
+    }
+    snprintf(out, outLen, "unknown id");
 }
 
 void Init() {

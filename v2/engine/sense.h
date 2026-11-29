@@ -16,4 +16,12 @@ bool     InstallOwnerGuard();   // init thread
 uint32_t Skipped();             // sight checks refused so far (any thread)
 uint32_t LastBadOwner();        // the last refused owner value
 
+// v1 NavNullGuard (src/puppet_stim.cpp:215-246; S-combat run 15 host crash 0x01780657 `cmp [edi+0Ch],edx` with edi = 0,
+// the conflict starter sub_1625330 on the stack). sub_1780610 (CSrvNavigation, thiscall, retn 10h), IDA 2026-11-29:
+// 0x01780647 `8B 8E 84 00 00 00 mov ecx,[esi+84h]`, then `mov edi,[ecx+14h]` and the faulting read. At 0x01780647 the
+// frame holds the pushed ebp and esi, as at the function's own early exit 0x01780640 (xor al,al / pop esi / pop ebp /
+// retn 10h), which the guard takes when [esi+84h] or its +0x14 is null. Pure reads (R3).
+bool     InstallNavNullGuard();   // init thread
+uint32_t NavNullHits();           // early exits taken (any thread)
+
 }  // namespace v2::engine::sense
