@@ -13,6 +13,8 @@
 # Judge self-test (synthetic logs): all four cases pass; without the remote death line of GG, K1 fails; with an
 # "alive again" line, K2 fails.
 #   tools\scenarios\S-kills-own.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
+# The 3C keys this scenario's runs had at their old default 0 are pinned in -Set (2026-11-29, when OwnCombat, OwnConflict,
+# ReplicaAliasKeep, ReplicaHold and OwnRebody went to default 1), so a rerun has the recorded runs' configuration.
 param(
   [Parameter(Mandatory)][string]$Asi,
   [Parameter(Mandatory)][string]$Ini,
@@ -25,7 +27,7 @@ $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'kills_own_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', 'Coop.OwnCombat=1', 'Coop.OwnConflict=1', 'Coop.ReplicaAliasKeep=1', 'Pilot.KeepFocus=1')
+$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', 'Coop.OwnCombat=1', 'Coop.OwnConflict=1', 'Coop.ReplicaAliasKeep=1', 'Coop.ReplicaHold=0', 'Coop.OwnRebody=0', 'Pilot.KeepFocus=1')
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut

@@ -403,3 +403,6 @@ computed for those runs):
   player while the other player's copy had no body for it. `OwnRebody` fixes it.
 - `OwnCombat`, `OwnConflict`, `ReplicaAliasKeep`, `ReplicaHold` and `OwnRebody` stay default 0. Turning them on in the
   shipped ini is the owner's call.
+- **Later the same day the owner turned them on:** default 1 in `v2/core/config.cpp` and `v2/AC4Coop.ini`
+  (`tools/v2_ini_check.py` PASS). They still act only with `Guards=2`, which ships 0. S-handover, S-rebody and
+  S-kills-own now pin the values their recorded runs had (0) in `-Set`.

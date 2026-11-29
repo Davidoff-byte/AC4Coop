@@ -12,6 +12,8 @@
 #  NetId stayed bodiless, and the guest built 2 replicas for the host's new NetIds); the fix is credited only if arm 0
 #  fails and arm 1 passes.
 #   tools\scenarios\S-rebody.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save> -Arm 1
+# The 3C keys this scenario's runs had at their old default 0 are pinned in -Set (2026-11-29, when OwnCombat, OwnConflict,
+# ReplicaAliasKeep, ReplicaHold and OwnRebody went to default 1), so a rerun has the recorded runs' configuration.
 param(
   [Parameter(Mandatory)][string]$Asi,
   [Parameter(Mandatory)][string]$Ini,
@@ -25,7 +27,7 @@ $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'rebody_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', "Coop.OwnRebody=$Arm", 'Pilot.KeepFocus=1')
+$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', "Coop.OwnRebody=$Arm", 'Coop.OwnCombat=0', 'Coop.OwnConflict=0', 'Coop.ReplicaAliasKeep=0', 'Coop.ReplicaHold=0', 'Pilot.KeepFocus=1')
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut

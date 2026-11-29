@@ -18,6 +18,8 @@
 #   H5' replicas driven where this machine keeps the body: driven >= 1 on both copies at marks A and D (players together)
 #   H7  one population where the players meet: at mark D, noBody40 <= 1 on each copy (a NetId within 40 m of the player
 #       with no body there: the other machine's guard this one cannot show) -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save dir>
+# The 3C keys this scenario's runs had at their old default 0 are pinned in -Set (2026-11-29, when OwnCombat, OwnConflict,
+# ReplicaAliasKeep, ReplicaHold and OwnRebody went to default 1), so a rerun has the recorded runs' configuration.
 param(
   [Parameter(Mandatory)][string]$Asi,
   [Parameter(Mandatory)][string]$Ini,
@@ -31,7 +33,7 @@ $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'handover_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set (@('Coop.Avatar=1', 'Coop.Guards=2', 'Coop.GuardKeyBind=1') + $(if ($ReplicaSpawn) { @('Coop.ReplicaSpawn=1') } else { @() }))
+$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set (@('Coop.Avatar=1', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.OwnCombat=0', 'Coop.OwnConflict=0', 'Coop.ReplicaAliasKeep=0', 'Coop.ReplicaHold=0', 'Coop.OwnRebody=0') + $(if ($ReplicaSpawn) { @('Coop.ReplicaSpawn=1') } else { @() }))
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
