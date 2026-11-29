@@ -191,4 +191,29 @@ bool FmState(void* fighter, void* other, FmInfo& o) {
     return o.fm != 0;
 }
 
+namespace {
+uintptr_t AiOf(void* e) {   // sub_6F5F70 / sub_6F9EC0: *(*(e+0xE8)+0x1C)
+    const uintptr_t aic = e ? mem::ReadOr<uintptr_t>((uintptr_t)e + 0xE8, 0) : 0;
+    return aic ? mem::ReadOr<uintptr_t>(aic + 0x1C, 0) : 0;
+}
+}  // namespace
+
+bool Logic(void* e, LogicInfo& o) {
+    o = LogicInfo{};
+    o.ai = (uint32_t)AiOf(e);
+    if (!o.ai) return false;
+    const uintptr_t bits = mem::ReadOr<uintptr_t>(o.ai + 0x40, 0);
+    o.bit4 = bits ? (uint8_t)((mem::ReadOr<uint32_t>(bits, 0) >> 4) & 1) : 0;
+    const uintptr_t slots = mem::ReadOr<uintptr_t>(o.ai + 0x30, 0);
+    o.slot4 = slots ? mem::ReadOr<uint32_t>(slots + 0x10, 0) : 0;
+    o.vt = o.slot4 ? mem::Vtable((void*)(uintptr_t)o.slot4) : 0;
+    if (o.vt == kVtCLReaction) {
+        for (uint32_t off = 4; off < 0x88; off += 4) {
+            const uint32_t p = mem::ReadOr<uint32_t>(o.slot4 + off, 0);
+            if (p > 0x10000u && mem::Vtable((void*)(uintptr_t)p) == kVtCLConflict) { o.childOff = (uint8_t)off; o.childVt = kVtCLConflict; break; }
+        }
+    }
+    return true;
+}
+
 }  // namespace v2::engine::fight

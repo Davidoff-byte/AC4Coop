@@ -1,9 +1,10 @@
 # S-combat-own choreography (beside S-link with Coop.Avatar=2, Coop.Guards=2, Coop.GuardKeyBind=1, Coop.ReplicaSpawn=1,
 # Coop.OwnCombat=<arm>), Havana boot save:
 #   A  both players at the soldier group nearest (33, -75) (host 4 m, guest 6 m from it); 30 s: the host owns the group
-#   S  the guest goes 2 m from the host's soldier and provokes it on the Pilot pad: 2 pistol shots (Y), 10 attacks (X)
-#      0.7 s apart; then 20 s
-#   H  control: the host provokes its own soldier the same way; 15 s
+#   S  the guest goes 2 m from the host's soldier and provokes it: the engine's damage call on its replica (pilot lifehit,
+#      5 life), then passive 25 s, then it goes back to its start (from run 18; 16-17: until 4 hits or 24 s; runs
+#      4-11: a pistol shot and 30 pad attacks, which killed the guards; 12: 27 s, the guest died; 13-15: 14 s)
+#   H  native baseline: the host provokes its own soldier the same way; passive 9 s
 # Marks both copies' "[Stats] owned" / "[Stats] owncombat" lines after each phase ("mark <phase> host|guest: ...",
 # "fight <phase> host|guest: ...") and prints "phase <X> at host-relative times" for the oracle.
 param([Parameter(Mandatory)][string]$Repo)
@@ -27,6 +28,8 @@ $hostId = $ps[0].Id; $guestId = $ps[1].Id
 "combat_own_rig: host $hostId guest $guestId at $(Get-Date -Format HH:mm:ss)"
 $sm = [regex]::Match("$(P $hostId status)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')
 $havana = $sm.Success -and [math]::Abs([double]$sm.Groups[1].Value) -lt 1500 -and [double]$sm.Groups[1].Value -ne 0
+$gm = [regex]::Match("$(P $guestId status)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')   # the guest's start, where it leaves to in phase S
+$g0 = if ($gm.Success) { @([double]$gm.Groups[1].Value, [double]$gm.Groups[2].Value, ([double]$gm.Groups[3].Value + 0.3)) } else { $null }
 if (-not $havana) { "combat_own_rig: ABORT (not in Havana)"; Set-Content $stopFile "combat_own_rig abort: not Havana"; return }
 function Rows($id, $r) {
   @(P $id scan --r $r | Select-Object -Skip 1 | ForEach-Object {
@@ -80,14 +83,37 @@ Start-Sleep 1
 $gb = @(Rows $guestId 12 | Where-Object { $_.Kind -in 2, 3 -and $_.Role -in $fighterRoles } |
         Sort-Object { ($_.X - $now.X) * ($_.X - $now.X) + ($_.Y - $now.Y) * ($_.Y - $now.Y) }) | Select-Object -First 1
 if ($gb) { "guest lifehit $($gb.Ent) at ($($gb.X), $($gb.Y), $($gb.Z)): $(P $guestId lifehit $gb.Ent 5 | Select-Object -Last 1)" } else { "guest lifehit: no guest body near the target" }
-PadShoot $guestId 1; PadAttack $guestId 30   # run 4: after 10 taps the guest left combat and the guard (163/323, 0.8 m) waited: keep fighting through the window
-Start-Sleep 4; Mark 'S'
+# Runs 4-11 then shot once and attacked 30 times. Run 11's per-second lines (hp/dead added) show that this killed the guards
+# C2 counts: the first engaged guard dead 0.8 s after its hand-over, right after the pistol shot; the next two after 6 and
+# 11 s of pad attacks (hp 36 -> 28 -> dead); run 4's "waiting at 0.8 m in 163/323" matches a dead guard's frozen path.
+# From run 12 (2026-11-29, before the run): after the lifehit the guest stays passive for the C2 window, so the guard it
+# provoked can attack it. The oracle is unchanged.
+# Run 12: the passive guest took 7 hits from the guard it provoked (+3.3 .. +22.2 s) and died at the 7th, and its checkpoint
+# reload stalled the link (L6). From run 13 (before the run): passive 14 s (run 12: 4 hits by +13.3 s), then the guest goes
+# back to where it started (run 12: (103.8, -73.8), ~68 m from the soldiers, past Havana's ~60 m cull), which ends that
+# fight; the C2 window is still the phase S lines.
+# Run 15 (same build as 13): 2 hits in those 14 s (+3.6, +12.6 s; the guard spent 6 s in path 377, stage 5, between them),
+# so 14 s cuts C2's 25 s window short. From run 16 (before the run): passive until the guest's player has taken 4 hits or
+# 24 s have passed, then it leaves. The stop rule cannot pass C2 by itself: a guard that never attacks leaves it 24 s.
+# Run 16: two guards engaged and split the attacks 2/2, and the stop rule ended the window at 12.9 s. From run 18 (before
+# the run), with L's reload exception in place (S-combat-own.ps1 header): passive for the whole 25 s C2 window, no stop
+# rule; a guest killed in it reloads, which L allows.
+$sLine = LogLines $guestId
+Start-Sleep 25
+$hits = @(Get-Content (Join-Path $gd "phase1_log_$guestId.txt") | Select-Object -Skip $sLine | Select-String -SimpleMatch '[Own] our player hit (').Count
+"  guest passive 25 s, hits on its player $hits"
+if ($g0) { Go $guestId $g0 'guest (leaves)' } else { "  guest (leaves): no start position" }
+Start-Sleep 12; Mark 'S'
 "phase H at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
 $h2 = GroundNear $hostId $now 2
 if ($h2) { Go $hostId $h2 'host' }
 Start-Sleep 1
-PadShoot $hostId 1; PadAttack $hostId 4   # run 2: 10 attacks + 15 s got the host killed (a reload stalls the link)
-Start-Sleep 8; Mark 'H'
+# The native baseline, provoked the same way from run 12: the host's own damage call on its own soldier, then passive
+# (runs 1-11: 1 shot + 4 attacks; run 2: 10 attacks + 15 s got the host killed, a reload stalls the link)
+$hb = @(Rows $hostId 12 | Where-Object { $_.Kind -in 2, 3 -and $_.Role -in $fighterRoles } |
+        Sort-Object { ($_.X - $now.X) * ($_.X - $now.X) + ($_.Y - $now.Y) * ($_.Y - $now.Y) }) | Select-Object -First 1
+if ($hb) { "host lifehit $($hb.Ent) at ($($hb.X), $($hb.Y), $($hb.Z)): $(P $hostId lifehit $hb.Ent 5 | Select-Object -Last 1)" } else { "host lifehit: no host body near the target" }
+Start-Sleep 9; Mark 'H'
 "combat_own_rig: done, $(Get-Date -Format HH:mm:ss)"
 Start-Sleep 6
 Set-Content $stopFile "combat_own_rig done"

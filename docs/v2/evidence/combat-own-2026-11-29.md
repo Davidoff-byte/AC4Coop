@@ -36,10 +36,127 @@ What is not met:
 Open, the cheapest check first:
 - does the host's own player, fought natively by its own guards, take more hits per guard in the same choreography (a native baseline for C2)? Run 2's phase H: the host took 7 hits from 3 attackers in about 15 s;
 - does the FightManager's attack-token gate (`sub_161ED30`) treat the guest's player differently after a seeded fight? Read live: the guard record `+0x370` and the target's C17 state.
-| 7 | 15:44-15:47 | FAIL (C2: 0 by the first guard; 4 by owned guards) | **The seed now calls the FM's own fight start** (`sub_1625590(fm, guard, player)`: remove and re-add the guard's record, conflict start, status 1, cross targets). FM state is logged per second on both copies. Native baseline (the host's own guards fighting the host in phase H): each guard has a record with status 1, its target is the host player's record, the FM target is the host player, the token toggles to 1. **Guest guard `0x1C` (engaged by focus) now matches it:** status 2 -> 1, record target = the guest's player, FM target = the guest's player, token 1, fight path 163 -> attack 173 -> a hit on the guest. Hits on the guest's player by owned guards: 4 (2 before). **The provoked guard `0x16` did not:** it was hit (lifehit + pad blows) while a taken replica. After the release its path read 0/0, it got no fighter record (rec 0; the FM start created only the player's), and it never fought. Next: unstick (an engaged guard whose path stays 0 for ~45 updates after its seed is taken one update, released, reseeded; at most 2 tries) and the ground stage in the log. |
-| 8 | 15:51-15:54 | FAIL (C2: 0) | Unstick added (it did not fire) and the ground stage logged. **This time the provoked guard `0x16` fought natively at first:** record with status 1, token 1, stage 4 (fight), attack path 173. About 4 s later its FM record was gone (rec 0, status 0, token 0). It stayed in fight path 163/326 -> 163/327, focused on the guest's player, for the rest of the window, with no attacks and no hits. No death was logged (its life was reported once in the window). |
+
+| run | time | result | notes |
+|---|---|---|---|
+| 7 | 15:30-15:32 | FAIL (C2: 0 by the first guard; 4 by owned guards) | **The seed now calls the FM's own fight start** (`sub_1625590(fm, guard, player)`: remove and re-add the guard's record, conflict start, status 1, cross targets). FM state is logged per second on both copies. Native baseline (the host's own guards fighting the host in phase H): each guard has a record with status 1, its target is the host player's record, the FM target is the host player, the token toggles to 1. **Guest guard `0x1C` (engaged by focus) now matches it:** status 2 -> 1, record target = the guest's player, FM target = the guest's player, token 1, fight path 163 -> attack 173 -> a hit on the guest. Hits on the guest's player by owned guards: 4 (2 before). **The provoked guard `0x16` did not:** it was hit (lifehit + pad blows) while a taken replica. After the release its path read 0/0, it got no fighter record (rec 0; the FM start created only the player's), and it never fought. Next: unstick (an engaged guard whose path stays 0 for ~45 updates after its seed is taken one update, released, reseeded; at most 2 tries) and the ground stage in the log. |
+| 8 | 15:37-15:39 | FAIL (C2: 0) | Unstick added (it did not fire) and the ground stage logged. **This time the provoked guard `0x16` fought natively at first:** record with status 1, token 1, stage 4 (fight), attack path 173. About 4 s later its FM record was gone (rec 0, status 0, token 0). It stayed in fight path 163/326 -> 163/327, focused on the guest's player, for the rest of the window, with no attacks and no hits. No death was logged (its life was reported once in the window). |
 
 **Run 7-8 findings, and the next RE target:**
 1. **Missing FM coordination was the first gap.** A seeded guard fought on its own state machine with no FightManager record: no status 1, no FM target, no attack token. The FM's own fight start (`sub_1625590`) closes it; the guard then matches a native host guard (record, status 1, FM target = the guest's player, token).
 2. **The guard then falls out of the FM within seconds and keeps "fighting" on its state machine alone.** Natively, the guard's own AI statechart holds it in the FM while it is in its conflict state, and the state's exit removes it (`sub_16200F0`; the event-165 / `sub_13A19B0` note in `ops/evidence/guard-ai/fightmanager.md`). Our seed (stimuli 8 + 257, the FM start, `EnterFight`) does not put that statechart into conflict, so the statechart drops the record. UNVERIFIED: the next check reads the guard's alert / detection state (`AIAlertState`: +0x40 detection bits, +0x146 alerted; `AI_Detection_GetStateName` 0x013DD550) on a seeded guard versus a native one.
 3. **The rig's provoked guard is the hardest case.** It is hit while a taken replica (lifehit and pad blows), so its fight state machine starts late or reads 0/0 (runs 5, 7).
+
+**Run 9, pre-registered before the run (oracle unchanged):** `S-combat-own.ps1 -Arm 1 -Conflict` (`Coop.OwnConflict=1`). The
+seed calls the engine's own fight action recipe (`sub_1C50970`: AI event, deactivate the current logic, build the
+conflict package `sub_1342F70(&guard, &player, -, 1, 0)`, install it `sub_73C380`) in place of the FM-only start
+(`sub_1625590`). The per-second `[Own] fight` line adds the guard's CharacterAI logic slot 4 (`*(*(ai+0x30)+0x10)`), its
+vtable and bit 4 of `*(*(ai+0x40))`. Hypothesis holds if the first engaged guard shows a CLConflict logic (alone or as a
+CLReaction's child) and keeps its FM record (rec != 0) through the window; C2 decides the run.
+
+| run | time | result | notes |
+|---|---|---|---|
+| 9 | 15:51-15:54 | FAIL (C2: 0) | `OwnConflict=1`, the bare conflict install. C1 (+0.04 s), C3, C4, C5, L pass. The install ran (`conflict start installed`, `EnterFight ok` at the same update), then guard `0x16` read **AI logic slot 4 empty, bit 4 clear, no FM record, path 0/0** for the whole window, standing 7.1 m from the guest's player. **Native baseline in the same run** (the host's own guards `0x17`, `0x18`, `0x1B`, `0x1C` fighting the host, 66 per-second lines): every line reads slot 4 = **CLReaction** (vt `0x026A29E0`), bit 4 set, record status 1 (status 2 once). So a native fight is carried by FightParams' reaction (`sub_1343D30` -> `sub_1342F70` -> `sub_197D230`, which wraps the conflict in a CLReaction, `sub_1322AA0` -> vt `0x026A29E0`, IDA 2026-11-29), not by a bare CLConflict. The direct install is removed. Also seen: before the seed (still a taken replica) the guard's slot 4 was already empty. |
+
+**Run 10, pre-registered before the run (oracle unchanged):** `OwnConflict=1` now means the reaction seed. The seed's stimuli
+(8, 257) wait until the released body's behaviour has run 2 updates (runs 4-9 posted them on the tick of the hand-over,
+while the body was still taken, behaviour off). Then the guard gets ~60 own updates for its own reaction (slot 4 =
+CLReaction with bit 4, logged `its own reaction`), else the run-8 direct entry (FM start + `EnterFight`). Hypothesis holds
+if the first engaged guard logs `its own reaction` and its per-second lines then match the native baseline (CLReaction,
+bit 4, status 1); C2 decides the run.
+
+| run | time | result | notes |
+|---|---|---|---|
+| 10 | 16:00-16:03 | FAIL (C2: 0 by the first guard; 1 by owned guards) | Reaction seed. C1 (+0.04 s), C3, C4, C5, L pass. **The stimuli after the release do start each guard's own reaction:** `0x16` (the provoked one, logic slot empty before) read CLReaction + bit 4 0.08 s after them; `0x1C` and `0x1B` (engaged by focus, CLReaction already) the same. `0x1C` then fought natively: status 2 -> 1, record target = the guest's player, token 1, attack path 173, **1 hit** at +3.5 s. **Then the reaction drops:** `0x1C` after ~10 s and `0x1B` after ~8 s read logic none, bit 4 clear, no FM record, and stood 1 m from the guest's player in fight path 163/327 for the rest of the window without attacking (the runs 4-8 idle). `0x16` lost its reaction within 0.85 s and read path 0/0 for 20 s; no unstick fired, so its own update did not run 45 times with path 0 while latched (UNVERIFIED which: the next build counts its own updates). |
+
+**Run 11, pre-registered before the run (oracle unchanged):** as run 10, plus a keep-alive: while the guest's player still
+fights an owned seeded guard (the 12 s latch) and the guard has no reaction (slot 4 not CLReaction or bit 4 clear), the
+tick posts stimuli 8 + 257 again, at most once a second (`[Own] keep`). Per-second lines add the logic slot pointer (a new
+reaction instance shows as a new pointer), the guard's own-update count since the last line, and its hp/dead. Hypothesis
+holds if a keep-alive brings back a reaction (new slot pointer, bit 4, status 1) and the guard attacks again; C2 decides.
+
+| run | time | result | notes |
+|---|---|---|---|
+| 11 | 16:09-16:11 | FAIL (C2: 0 by the first guard; 2 by owned guards) | Keep-alive + own-update count + hp/dead. C1 (+0.04 s), C3, C4, C5, L pass. Every guard's own update ran at ~26/s throughout. **The "lost reaction" is death:** from the line the logic empties, each guard reads hp 65535, dead 1. `0x16` died 0.8 s after its hand-over, right after the rig's pistol shot; `0x1C` fought (status 1, token, attack 173, 1 hit) and died ~6 s after its hand-over; `0x1B` fought (1 hit; hp 36 -> 34 -> 32 -> 30 -> 28 under the guest's blows) and died ~11 s after. The keep-alive fired once per guard, on the dead body. Runs 4-10's "guard waiting 1 m away in 163/323-327 without attacking" matches a dead guard's frozen path (those runs logged no hp/dead: inferred, not shown). |
+
+**Run 12, pre-registered before the run (oracle unchanged, choreography changed):** C2 asks whether the guard the guest
+provoked attacks it natively; runs 4-11's phase S (a pistol shot, then 30 attacks) killed that guard first (run 11). From
+run 12, phase S is the lifehit on the replica (the engagement, as in runs 4-11) and then 27 s passive; phase H (the native
+baseline) is the host's lifehit on its own soldier, then 9 s passive. Builds and flags as run 11. Arm 0 is re-run with the
+new choreography after it (N1 unchanged). Risk named before the run: a passive guest may be killed (run 2's host died after
+7 hits from 3 guards in ~15 s); a death reload would fail L.
+
+| run | time | result | notes |
+|---|---|---|---|
+| 12 | 16:15-16:17 | FAIL (L6) - **C2 PASS** | Passive guest. **V, C1 (+0.04 s), C2, C3, C4, C5 pass.** Guard `0x16` (provoked by the lifehit while a replica) got its own reaction 0.06 s after the post-release stimuli and **hit the guest's player 7 times** (+3.3, +8.5, +10.8, +13.3, +15.5, +18.2, +22.2 s after the hand-over); all 7 hits on the guest came from guards it owns. The 7th hit killed the guest's player; its checkpoint reload (world gen 3 at 199.2 s) left the host 0 presence records for ~5 s (L6). The pre-registered L has no reload exception, so the run is a FAIL. |
+
+**Run 13, pre-registered before the run (oracle unchanged, choreography changed):** phase S is 14 s passive after the
+lifehit (run 12: 4 hits by +13.3 s, death at the 7th, +22.2 s), then the guest teleports back to its start (~68 m from the
+soldiers, past the ~60 m cull), which ends the fight; then 12 s to the mark. Everything else as run 12.
+
+| run | time | result | notes |
+|---|---|---|---|
+| 13 | 16:21-16:23 | **PASS** (L, V, C1-C5) | Passive 14 s, then the guest leaves. Guard `0x16` (provoked by the lifehit while a replica) was the guest's 0.04 s after the engage line; its own reaction 0.05 s after the post-release stimuli; **4 hits on the guest's player** (+4.4, +8.1, +10.5, +13.2 s after the hand-over), all by it. After the guest left (68 m) the guard went back to the host when it unloaded on the guest (role changes 2, C3); 0 keys owned on both copies (C5); S-link PASS. |
+
+**After run 13 (before runs 14-15):** the keep-alive is removed. It never brought a reaction back: its 19 fires in runs
+11-13 were on dead guards (11, 12) or on a guard 68 m away after the guest left (13), where posting the guest's sight
+stimulus is wrong. Run 14 = arm 0 with the run-13 choreography (the pre-registered control, N1 unchanged); run 15 = arm 1
+again on the same build (the build to commit, asi sha256 prefix `0F8BD81BD5C03DCB`).
+
+| run | time | result | notes |
+|---|---|---|---|
+| 14 | 16:26-16:28 | **PASS** (arm 0 control: L, N1) | `OwnCombat=0`, run-13 choreography, the commit-candidate build (`0F8BD81B`). 0 engage lines and **0 hits on the guest's player** in phase S (arm 1 runs 12, 13: 7 and 4, all by the guard the guest owned). S-link PASS, 0 overlapping keys. |
+| 15 | 16:30-16:32 | FAIL (C2: 2) | Arm 1 on the same build as run 14. V, C1 (+0.04 s), C3, C4, C5, L pass. Guard `0x16`: its own reaction 0.08 s after the post-release stimuli, FM status 1 and CLReaction + bit 4 throughout, **2 hits** (+3.6, +12.6 s); between them it spent 6 s in path 377, stage 5, 2.3 m away (377 is the parent state of RagdollGround 380 in `statechart-ground-states.tsv`: down or grabbed, UNVERIFIED which), then attacked again. The 14 s passive window cut C2's 25 s short. |
+
+**Run 16, pre-registered before the run (oracle unchanged, choreography changed):** after the lifehit the guest stays
+passive until its player has taken 4 hits (any attacker; run 12's guest died at the 7th) or 24 s have passed, then goes
+back to its start. The stop rule cannot pass C2 by itself (no attack = 24 s passive). Same build as runs 14-15. Arm 0 is
+re-run with this choreography after it.
+| 16 | 16:36-16:38 | FAIL (C2: 2 by the first guard; 4 by owned guards) | Stop rule. V, C1 (+0.04 s), C3, C4, C5, L pass. Two guards went to the guest (`0x16` by its hit, `0x1B` by its focus 0.7 s later), both fought natively and split the hits 2/2; the stop rule (4 hits) ended the window at 12.9 s. |
+| 17 | 16:40-16:42 | **PASS** (arm 0 control: L, N1) | Run-16 choreography. The guest stayed passive the full 24.2 s (no hit ended it): 0 engage lines, **0 hits on the guest's player**. |
+
+**Runs 18-19, pre-registered before run 18:** arm 1, same build (`0F8BD81B`). Phase S: the lifehit, then passive 25 s (the
+whole C2 window, no stop rule), then the guest leaves. L gains the reload exception that `coop-model.md` 3C wrote into
+this oracle before the first run (`tools/link_l6_reload.py`: a stall passes only inside a copy's left-world -> in-world
+window, -15 s / +10 s; checked on run 12's logs: excused; with the reload lines removed: not excused; run 13: no stalls).
+V and C1-C5 unchanged. Two runs, both reported; no further choreography change after them.
+
+| run | time | result | notes |
+|---|---|---|---|
+| 18 | 16:44-16:46 | FAIL (C2: 2 by the first guard; 7 by owned guards) | Full 25 s window. V, C1 (+0.04 s), C3, C4, C5, L pass. `0x16` hit the guest twice (+0.5, +3.2 s), then spent 7 s in path 377 / stage 5 with focus none (as in run 15), then fought again without landing; guest-owned guard `0x1A` (joined by its focus on the guest) landed the other 5. |
+| 19 | 16:49-16:51 | **PASS** (L, V, C1-C5) | Full 25 s window. `0x16` the guest's 0.04 s after the engage line; **7 hits on the guest's player, all by it** (+0.4 .. +23.1 s). The 7th killed the guest, which reloaded (left world 199.8 s, in world 201.8 s) with no presence stall, so S-link passed on its own. 0 keys owned on both copies. |
+
+## Where 3C stands after runs 9-19 (build `0F8BD81B`, `OwnConflict=1`)
+
+**The aggression question is answered.** The guest-owned guards that "landed few hits" in runs 2-8 had two causes, both
+measured:
+1. **Our seed's stimuli reached a body whose behaviour was still off.** They were posted on the tick of the hand-over,
+   while the replica was still taken. The guard then had no reaction of its own: AI logic slot 4 was empty and there was
+   no FM record. Native fighting guards always read slot 4 = CLReaction with bit 4 set and FM status 1 (run 9, 66 lines).
+   - Posting the stimuli once the released body's behaviour has run 2 updates gives the guard its own native reaction
+     within 0.05-0.08 s, every run (10-19).
+   - The guard then fights with native FM coordination: status 1, its record targets the guest's player, tokens, attacks.
+2. **The rig killed the guards it was measuring** (pistol shot + 30 pad attacks, run 11's hp/dead read). With a passive
+   guest, the provoked guard hits it.
+
+| arm 1, passive guest | 12 | 13 | 15 | 16 | 18 | 19 |
+|---|---|---|---|---|---|---|
+| hits on the guest by guards it owns | 7 | 4 | 2 | 4 | 7 | 7 |
+| of those, by the first engaged guard (C2 >= 3) | 7 | 4 | 2 | 2 | 2 | 7 |
+| verdict | FAIL (L6, before the reload exception) | **PASS** | FAIL | FAIL | FAIL | **PASS** |
+
+**Arm 0** (ownership off, same choreography, runs 14 and 17): **0 hits** on the passive guest. Both PASS.
+
+When C2 failed, the first guard had stepped back after 2 hits: 6-7 s in path 377 / stage 5 with focus none (runs 15,
+18). In run 18 another guest-owned guard took the attacks over. This looks like native group turn-taking: UNVERIFIED, not
+traced. C2 counts one guard, so it depends on how many guards join.
+
+What is not done, and the cheapest next check for each:
+- **The replica side** (S-combat v2 in `coop-model.md`: the host's replica within 3 m and its attack aliases within
+  0.5 s). Not measured here; the cheapest check is the host's `[Own]` replica pose lines in these logs.
+- **Kills reaching both copies.** Not measured; the guest was killed twice (runs 12, 19), and the next check is the
+  host's view of that.
+- **The same with host and guest swapped.**
+- **`OwnCombat` and `OwnConflict` stay default 0:** 2 PASS of 6 passive arm-1 runs.
+
+The bare conflict install (run 9) and the keep-alive (runs 11-13) are removed.

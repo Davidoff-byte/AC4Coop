@@ -12,13 +12,17 @@
 #   C5  one simulator: tools\own_overlap.py finds 0 keys owned on both copies at once
 #  arm 0 (OwnCombat=0, negative control):
 #   N1  no engage lines and 0 hits on the guest's player by a guard it owns in phase S
-#  L   S-link PASS (link, clock, no crash)
+#  L   S-link PASS (link, clock, no crash). From run 18 (2026-11-29, before the run), the reload exception that
+#      coop-model.md 3C wrote into this oracle before the first run and that L lacked (run 12 failed on it): when only L6
+#      fails, L passes if tools\link_l6_reload.py excuses every stall (each inside a copy's left-world -> in-world window,
+#      -15 s / +10 s, host time; checked on run 12: excused; with its reload lines removed: not excused; run 13: no stalls)
 #   tools\scenarios\S-combat-own.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save> -Arm 1
 param(
   [Parameter(Mandatory)][string]$Asi,
   [Parameter(Mandatory)][string]$Ini,
   [Parameter(Mandatory)][string]$SaveFrom,
   [Parameter(Mandatory)][ValidateSet(0, 1)][int]$Arm,
+  [switch]$Conflict,   # Coop.OwnConflict=1 (added 2026-11-29 before run 9; run 10 changed its meaning to the reaction seed; oracle unchanged)
   [int]$Minutes = 9,
   [string]$Out = $(Join-Path $env:TEMP 'scombatown'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
@@ -27,7 +31,7 @@ $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'combat_own_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', "Coop.OwnCombat=$Arm", 'Pilot.KeepFocus=1')   # KeepFocus: the unfocused copy still takes pad input (run 1: the guest's taps did nothing)
+$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', "Coop.OwnCombat=$Arm", "Coop.OwnConflict=$([int]$Conflict.IsPresent)", 'Pilot.KeepFocus=1')   # KeepFocus: the unfocused copy still takes pad input (run 1: the guest's taps did nothing)
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
@@ -44,6 +48,11 @@ $ov | Select-Object -First 3
 $jl = "$($j | Select-Object -Last 1)"
 function Flag($n) { [regex]::Match($jl, "\b$n=(\w+)").Groups[1].Value -eq 'True' }
 $r = [ordered]@{ L = [bool]($link | Select-String '^S-link PASS') }
+$ll = "$($link | Select-String '^S-link L: ' | Select-Object -Last 1)"
+if (-not $r.L -and $ll -match 'L6=False' -and $ll -notmatch 'L[1-5]=False') {
+  $l6r = @(& py -3.14 (Join-Path $tools 'link_l6_reload.py') $lh $lj); $l6r
+  $r.L = "$($l6r | Select-Object -Last 1)" -match '^L6R=True'
+}
 if ($Arm -eq 1) { foreach ($n in 'V', 'C1', 'C2', 'C3', 'C4') { $r[$n] = Flag $n }; $r.C5 = $ovRc -eq 0 } else { $r.N1 = Flag 'N1' }
 "S-combat-own arm $Arm L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
 $verdict = if (-not $r.L) { 'FAIL' } elseif ($Arm -eq 1 -and -not $r.V) { 'INVALID (the provocation reached no guard)' } elseif ($r.Values -contains $false) { 'FAIL' } else { 'PASS' }

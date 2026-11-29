@@ -109,6 +109,10 @@ struct Entry {
     uint32_t    deadPathUpdates = 0;          // its own update: updates with path 0 since the seed
     uint32_t    unstickTries = 0;             // its own update: take-release-reseed tries this engagement
     std::atomic<int> unstickDone{0};          // its own update -> tick: tries made (logged)
+    std::atomic<int> stimDue{0};              // OwnConflict: 1 its own update saw its AI run after the release (the tick posts the stimuli), 2 posted
+    uint32_t    reactWait = 0;                // its own update: updates since the stimuli, waiting for its native reaction
+    std::atomic<uint32_t> ownUpdates{0};      // its own update: calls (S-combat-own diagnostics: does its update still run)
+    uint32_t    ownUpdatesLogged = 0;         // tick: ownUpdates at the last fight line
 };
 Entry g_e[kMax];
 
@@ -120,7 +124,7 @@ int      g_nLoose = 0;
 own::Table* g_tablePtr = nullptr;
 std::atomic<void*> g_myEnt{nullptr};            // our player's entity (tick-published, read by guard own updates)
 uint32_t c_engHit = 0, c_engFocus = 0, c_engTheirs = 0, c_engClaims = 0, c_seeds = 0, c_seedStim = 0, c_seedOk = 0,
-         c_seedFighting = 0, c_seedRefused = 0, c_seedNoFsm = 0, c_hitLogs = 0, c_fmStarts = 0, c_unsticks = 0;
+         c_seedFighting = 0, c_seedRefused = 0, c_seedNoFsm = 0, c_hitLogs = 0, c_fmStarts = 0, c_unsticks = 0, c_seedNative = 0;
 uint32_t g_lastHits = 0;
 uint8_t  g_self = own::kNone;
 uint32_t g_counter = 0, g_gen = 0;
@@ -155,6 +159,7 @@ void Reset(Entry& e) {
     e.dyingUpdates = 0; e.applies = 0; e.noBodyUs = 0; e.unloadAtUs = 0; e.lastBodyHostUs = 0;
     e.engagedUs = 0; e.engagedBy = 0; e.seedPending = false; e.guardFocus.store(nullptr); e.fightSeed.store(0); e.seedResult.store(0);
     e.fmStarted = false; e.fmStartOk.store(0); e.engagedNow.store(0); e.deadPathUpdates = 0; e.unstickTries = 0; e.unstickDone.store(0);
+    e.stimDue.store(0); e.reactWait = 0;
 }
 
 void Attach(Entry& e, const engine::npc::Guard& g, uint8_t pairedBy) {
@@ -595,6 +600,7 @@ void OwnUpdate(void* human) {
     for (Entry& e : g_e) {
         if (e.human.load(std::memory_order_acquire) != human) continue;
         if (e.gen != tick::WorldGen()) return;
+        e.ownUpdates.fetch_add(1, std::memory_order_relaxed);
         if (!engine::npc::StillIs(e.handle, e.ent)) { e.human.store(nullptr, std::memory_order_release); e.lost.store(1, std::memory_order_release); return; }
         const int life = e.life.load(std::memory_order_acquire);
         if (life == 1) {   // the owner's death: back to the engine, then killed (v1 GuestKillMirrorEntity)
@@ -622,13 +628,33 @@ void OwnUpdate(void* human) {
                 void* me = g_myEnt.load(std::memory_order_acquire);
                 if (e.fightSeed.load(std::memory_order_acquire) == 1 && me) {
                     int res = 0;
+                    bool direct = !Cfg().ownConflict;
+                    // OwnConflict, the native reaction (S-combat-own runs 7-9: every native fighting guard reads AI logic slot 4
+                    // = CLReaction with bit 4 set and FM status 1, the FightParams reaction; the seeded guards had none, and the
+                    // stimuli were posted while the body was still taken, its behaviour off). Ask the tick for the stimuli once
+                    // its AI runs again after the release, then give its own reaction ~2 s before the direct entry below.
+                    if (Cfg().ownConflict) {
+                        const int sd = e.stimDue.load(std::memory_order_acquire);
+                        if (sd == 0) {
+                            // its behaviour has run 2 updates (not its path: runs 5, 7, 9 read 0/0 for the provoked guard, run 9
+                            // with an empty logic slot, so the reaction may be what restarts it)
+                            if (e.releasedUpdates >= 2) { e.reactWait = 0; e.stimDue.store(1, std::memory_order_release); }
+                            else if (e.releasedUpdates > 90) res = 4;
+                        } else if (sd == 2) {
+                            engine::fight::LogicInfo li;
+                            if (engine::fight::Logic(e.ent, li) && li.bit4 && li.vt == engine::fight::kVtCLReaction) res = 5;
+                            else if (++e.reactWait > 60) direct = true;
+                        }
+                    }
                     // The FM's own fight start first (S-combat-own runs 2-6: a seeded guard fought on its own state machine
                     // but sat at 0.8 m without attacking; the FM coordinates attacks only around its target record and
                     // gives order 2 only to status 1, neither of which the stimuli + EnterFight set)
-                    if (readable && path[2] != 0 && !e.fmStarted) { e.fmStarted = true; e.fmStartOk.store(engine::fight::StartFightFM(e.ent, me) ? 1 : 2); }
-                    if (fighting) res = 2;
-                    else if (readable && path[2] != 0) res = engine::fight::EnterFight(human, me) ? 1 : 3;
-                    else if (e.releasedUpdates > 90) res = 4;
+                    if (direct && !res) {
+                        if (readable && path[2] != 0 && !e.fmStarted) { e.fmStarted = true; e.fmStartOk.store(engine::fight::StartFightFM(e.ent, me) ? 1 : 2); }
+                        if (fighting) res = 2;
+                        else if (readable && path[2] != 0) res = engine::fight::EnterFight(human, me) ? 1 : 3;
+                        else if (e.releasedUpdates > 90) res = 4;
+                    }
                     if (res) { e.seedResult.store(res, std::memory_order_release); e.fightSeed.store(2, std::memory_order_release); e.deadPathUpdates = 0; }
                 }
                 // Unstick (S-combat-own runs 5, 7: the guard our player hit while it was a taken replica read path 0/0 after the
@@ -639,7 +665,7 @@ void OwnUpdate(void* human) {
                         if (++e.deadPathUpdates > 45 && e.unstickTries < 2) {
                             ++e.unstickTries; e.deadPathUpdates = 0;
                             if (engine::npc::Take(e.ent)) e.taken = true;
-                            e.fmStarted = false;
+                            e.fmStarted = false; e.stimDue.store(0, std::memory_order_release); e.reactWait = 0;
                             e.fightSeed.store(1, std::memory_order_release);
                             e.unstickDone.fetch_add(1, std::memory_order_acq_rel);
                         }
@@ -722,9 +748,9 @@ void LogStats(uint64_t nowUs) {
     {
         const engine::fight::HitCounts hc = engine::fight::Counts(1);
         LOGI("[Stats] owncombat engaged hit/focus/theirs=%u/%u/%u claims=%u held=%llu seeds=%u stim=%u enterOk=%u fighting=%u refused=%u noFsm=%u "
-             "playerFde=%u playerHits=%u attackers=%u\n", c_engHit, c_engFocus, c_engTheirs, c_engClaims,
+             "playerFde=%u playerHits=%u attackers=%u native=%u\n", c_engHit, c_engFocus, c_engTheirs, c_engClaims,
              (unsigned long long)g_table.stats().claimsHeld, c_seeds, c_seedStim, c_seedOk, c_seedFighting, c_seedRefused, c_seedNoFsm, hc.fde, hc.hits,
-             hc.attackers);
+             hc.attackers, c_seedNative);
     }
     if (Cfg().replicaSpawn) {
         const engine::spawnlib::Stats k = engine::spawnlib::Get();
@@ -766,12 +792,28 @@ void CombatTick() {
         if (myEnt && e.role == own::Role::Owner && e.guardFocus.load(std::memory_order_acquire) == myEnt) Engaged(e, 3);
         if (e.seedPending && e.role == own::Role::Owner && myEnt) {
             e.seedPending = false;
-            const bool a = engine::stim::PostStim(myEnt, e.ent, 8), b = engine::stim::PostStim(myEnt, e.ent, 257);
-            if (a || b) ++c_seedStim;
             e.fmStarted = false;
+            e.stimDue.store(0, std::memory_order_release);
+            if (Cfg().ownConflict) {
+                if (s_edges < 800) { ++s_edges; LOGI("[Own] seed %08X: stimuli once its AI runs after the release, then its own reaction\n", e.id); }
+            } else {
+                const bool a = engine::stim::PostStim(myEnt, e.ent, 8), b = engine::stim::PostStim(myEnt, e.ent, 257);
+                if (a || b) ++c_seedStim;
+                if (s_edges < 800) { ++s_edges; LOGI("[Own] seed %08X from our player: stim 8 %d, 257 %d; fight entry on its own update\n", e.id, a ? 1 : 0, b ? 1 : 0); }
+            }
             e.fightSeed.store(1, std::memory_order_release);
             ++c_seeds;
-            if (s_edges < 800) { ++s_edges; LOGI("[Own] seed %08X from our player: stim 8 %d, 257 %d; fight entry on its own update\n", e.id, a ? 1 : 0, b ? 1 : 0); }
+        }
+        if (Cfg().ownConflict && myEnt && e.role == own::Role::Owner && e.stimDue.load(std::memory_order_acquire) == 1) {
+            engine::fight::LogicInfo li;
+            engine::fight::Logic(e.ent, li);
+            const bool a = engine::stim::PostStim(myEnt, e.ent, 8), b = engine::stim::PostStim(myEnt, e.ent, 257);
+            if (a || b) ++c_seedStim;
+            e.stimDue.store(2, std::memory_order_release);
+            if (s_edges < 800) {
+                ++s_edges;
+                LOGI("[Own] seed %08X from our player after the release: stim 8 %d, 257 %d | logic before %08X bit4 %u\n", e.id, a ? 1 : 0, b ? 1 : 0, li.vt, (unsigned)li.bit4);
+            }
         }
         e.engagedNow.store(e.engagedUs && net::HostNowUs() - e.engagedUs < kLatchUs ? 1 : 0, std::memory_order_release);
         if (const int ud = e.unstickDone.exchange(0, std::memory_order_acq_rel)) {
@@ -782,8 +824,12 @@ void CombatTick() {
         if (fs) { if (fs == 1) ++c_fmStarts; if (s_edges < 800) { ++s_edges; LOGI("[Own] seed %08X: FM fight start %s\n", e.id, fs == 1 ? "called" : "refused (no world or FM)"); } }
         const int sr = e.seedResult.exchange(0, std::memory_order_acq_rel);
         if (sr) {
-            if (sr == 1) ++c_seedOk; else if (sr == 2) ++c_seedFighting; else if (sr == 4) ++c_seedNoFsm; else ++c_seedRefused;
-            if (s_edges < 800) { ++s_edges; LOGI("[Own] seed %08X: %s\n", e.id, sr == 1 ? "EnterFight ok" : sr == 2 ? "already fighting" : sr == 4 ? "no fight state machine after ~3 s (path 0)" : "EnterFight refused"); }
+            if (sr == 1) ++c_seedOk; else if (sr == 2) ++c_seedFighting; else if (sr == 4) ++c_seedNoFsm; else if (sr == 5) ++c_seedNative; else ++c_seedRefused;
+            if (s_edges < 800) {
+                ++s_edges;
+                LOGI("[Own] seed %08X: %s\n", e.id, sr == 1 ? "EnterFight ok" : sr == 2 ? "already fighting" : sr == 4 ? "no fight state machine after ~3 s (path 0)" :
+                     sr == 5 ? "its own reaction (logic CLReaction, bit 4)" : "EnterFight refused");
+            }
         }
     }
     // S-combat-own diagnostics (run 2: the handed-over guard focused our player ~1.5 s, 6 attacks, 0 hits): every second,
@@ -799,12 +845,20 @@ void CombatTick() {
             float me3[3]; const bool hm = avatar::LocalPos(me3);
             engine::fight::FmInfo fi;
             engine::fight::FmState(e.ent, myEnt, fi);
+            engine::fight::LogicInfo li;
+            engine::fight::Logic(e.ent, li);
+            const uint32_t updNow = e.ownUpdates.load(std::memory_order_relaxed), upd = updNow - e.ownUpdatesLogged;
+            e.ownUpdatesLogged = updNow;
             LOGI("[Own] fight %08X path %u/%u focus %s (%p) dist %.1f m | fm %08X target %08X%s rec %08X status %u recTarget %08X%s "
-                 "token %u playerRec %08X stage %u host %llu us\n", e.id, pth >> 16, pth & 0xFFFF,
+                 "token %u playerRec %08X stage %u | ai %08X bit4 %u logic %08X %08X (%s) child +%02X %s | upd %u hp %u dead %u host %llu us\n",
+                 e.id, pth >> 16, pth & 0xFFFF,
                  !f ? "none" : f == myEnt ? "our player" : f == pup ? "the other player's body" : ByEnt(f) ? "a guard" : "other", f,
                  hm && e.haveSnap ? sqrtf(Dist2(e.snap.pos, me3)) : -1.0f, fi.fm, fi.fmTarget,
                  fi.fmTarget && fi.fmTarget == fi.otherRec ? " (our player)" : "", fi.rec, fi.status, fi.recTarget,
-                 fi.recTarget && fi.recTarget == fi.otherRec ? " (our player)" : "", fi.token, fi.otherRec, (unsigned)e.snap.stage, (unsigned long long)net::HostNowUs());
+                 fi.recTarget && fi.recTarget == fi.otherRec ? " (our player)" : "", fi.token, fi.otherRec, (unsigned)e.snap.stage,
+                 li.ai, (unsigned)li.bit4, li.slot4, li.vt,
+                 li.vt == engine::fight::kVtCLConflict ? "CLConflict" : li.vt == engine::fight::kVtCLReaction ? "CLReaction" : li.vt ? "other" : "none",
+                 (unsigned)li.childOff, li.childVt ? "CLConflict" : "-", upd, (unsigned)e.snap.hp, (unsigned)e.snap.dead, (unsigned long long)net::HostNowUs());
         }
     }
     const engine::fight::HitCounts hc = engine::fight::Counts(1);   // hits on our player: who

@@ -30,6 +30,7 @@ struct Config {
     int  avatar, guards, combat, aiShips, peerShip, naval, boarding, worldTime;
     int  puppetNav;           // PuppetNav: start the guest's body's CSrvNavigation (v1 PuppetNavService)
     int  ownCombat;           // OwnCombat: Guards=2 hands a guard to the player fighting it and seeds the fight there (R-own-4/5)
+    int  ownConflict;         // OwnConflict: with OwnCombat, the seed's stimuli wait for the released guard's AI and its own reaction starts the fight
     int  replicaSpawn;        // ReplicaSpawn: owned guards (Guards=2) build a replica body for a remote guard with none here (engine/spawnlib)
     int  guardKeyBind;        // GuardKeyBind: guards carry their spawn key and the guest binds keyed copies by key (engine/spawnkey)
     int  guestShipTraffic;    // GuestShipTraffic: 0 = the guest declines its own naval spawns in the shared area

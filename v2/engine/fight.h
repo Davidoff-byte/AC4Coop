@@ -63,4 +63,17 @@ bool StartFightFM(void* a, void* b);
 struct FmInfo { uint32_t fm, fmTarget, rec, status, recTarget, otherRec; uint8_t token; };
 bool FmState(void* fighter, void* other, FmInfo& out);
 
+// ---- the guard's own AI logic (ops/evidence/guard-ai/statechart.md, perception.md) ----------------------------------
+// S-combat-own run 9 (2026-11-29): installing a bare CLConflict the way the engine's fight action sub_1C50970 does
+// (sub_1342F70 package + sub_73C380) left the guard with an empty logic slot 4, bit 4 clear, no FM record and path 0/0
+// for 20 s; every native fighting guard in the same run read slot 4 = CLReaction, bit 4 set, status 1 (FightParams'
+// reaction: sub_1343D30 -> sub_1342F70 -> sub_197D230 wraps the conflict in a CLReaction, sub_1322AA0). Not used.
+// Reads (any thread): CharacterAI = *(*(e+0xE8)+0x1C); bit 4 of *(*(ai+0x40)) = "in conflict" (descriptor 0x27B5860);
+// logic slot 4 = *(*(ai+0x30)+0x10) and its vtable (0x026BA440 CLConflict, 0x026A29E0 CLReaction). A CLReaction made by
+// FightParams wraps a CLConflict (sub_197D230 -> sub_1322AA0); childOff/childVt = the first CLConflict pointer found in
+// its 0x88 bytes (0 = none).
+struct LogicInfo { uint32_t ai, slot4, vt, childVt; uint8_t bit4, childOff; };
+bool Logic(void* e, LogicInfo& out);
+constexpr uint32_t kVtCLConflict = 0x026BA440u, kVtCLReaction = 0x026A29E0u;
+
 }  // namespace v2::engine::fight
