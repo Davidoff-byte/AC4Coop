@@ -14,6 +14,7 @@
 #include "../core/mem.h"
 #include "../core/tick.h"
 #include "../engine/fight.h"
+#include "../engine/npc.h"
 #include "../engine/puppet.h"
 #include "../net/net.h"
 
@@ -49,6 +50,7 @@ struct Remote {
     int                  animHead = 0, animN = 0;
     void*                ent = nullptr;
     uint32_t             gen = 0;             // tick::WorldGen() when ent was spawned (written before human is published)
+    uint32_t             handle = 0;          // ent's own handle once it decodes (engine/npc StillIs), tick only
     uint32_t             forgets = 0;         // bodies the engine freed under us in a reload (tick.h WorldGen)
     uint32_t             poseN = 0, animRx = 0, aliasChanges = 0, lastAlias = 0, spawns = 0, spawnFails = 0, despawns = 0;
     uint32_t             how[6] = {};
@@ -138,18 +140,23 @@ void Despawn(Remote& v, uint8_t id, const char* why) {
 // The world was reloaded after v.ent was spawned: the engine freed that body with every other one in the world (S-combat
 // runs 2-7: its Human never updated again after the host player's reload, and its memory changed), so no engine call on
 // it. The next TickRemote spawns a new one once the peer's stream has been stable again.
-void Forget(Remote& v, uint8_t id, uint64_t hostNow) {
+void Forget(Remote& v, uint8_t id, uint64_t hostNow, bool reload) {
     v.human.store(nullptr, std::memory_order_release);
     g_puppetPub[id].store(nullptr, std::memory_order_release);
     v.fightWant.store(0); v.bhvSeen.store(-1);
-    LOGW("[Avatar] puppet of peer %u forgotten: the world was reloaded (gen %u -> %u), which freed it; a new one follows\n", id,
-         v.gen, tick::WorldGen());
-    v.ent = nullptr; ++v.forgets;
+    if (reload)
+        LOGW("[Avatar] puppet of peer %u forgotten: the world was reloaded (gen %u -> %u), which freed it; a new one follows\n", id,
+             v.gen, tick::WorldGen());
+    else
+        LOGW("[Avatar] puppet of peer %u forgotten: its handle no longer names it (the engine freed it); a new one follows\n", id);
+    v.ent = nullptr; v.handle = 0; ++v.forgets;
     v.firstRxUs = hostNow; v.retryAtUs = hostNow + kSpawnRetryUs;   // let the new world settle (v1: 120 frames)
 }
 
 void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
-    if (v.ent && v.gen != tick::WorldGen()) Forget(v, id, hostNow);
+    if (v.ent && v.gen != tick::WorldGen()) Forget(v, id, hostNow, true);
+    if (v.ent && !v.handle) v.handle = engine::npc::HandleOf(v.ent);   // from the first tick its handle decodes to it
+    if (v.ent && v.handle && !engine::npc::StillIs(v.handle, v.ent)) Forget(v, id, hostNow, false);
     if (!v.have) return;
     const bool live = net::PeerLive(id) && hostNow - v.lastRxUs < kStaleUs;
     if (!live || (g_localWorld && v.worldId != g_localWorld)) {
@@ -173,7 +180,7 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
             return;
         }
         engine::puppet::AddToWorld(ent, p.pos);
-        v.ent = ent; v.gen = tick::WorldGen(); ++v.spawns;
+        v.ent = ent; v.gen = tick::WorldGen(); v.handle = 0; ++v.spawns;
         v.drive = engine::puppet::DriveState{};
         v.human.store(engine::puppet::HumanOf(ent), std::memory_order_release);
         g_puppetPub[id].store(ent, std::memory_order_release);

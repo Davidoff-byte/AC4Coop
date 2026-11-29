@@ -136,7 +136,7 @@ void GuestFightTick() {
 }
 
 // host: the tick resolves the guard, the puppet's own update applies
-struct FiOp { uint8_t op; void* body; uint64_t rxUs; uint32_t gen; };   // gen: body was resolved in that world generation
+struct FiOp { uint8_t op; void* body; uint64_t rxUs; uint32_t gen; uint32_t handle; };   // handle: body's own (npc::StillIs)   // gen: body was resolved in that world generation
 Spsc<FiOp, 32> g_fiq;
 uint32_t g_fiRx[4] = {}, g_fiUnresolved = 0, g_fiDropped = 0;
 std::atomic<uint32_t> g_fiStale{0};   // ops dropped because the world was reloaded after they were resolved
@@ -150,7 +150,7 @@ void OnFightIntent(const net::InEvent& e) {   // game tick
     ++g_fiRx[op];
     void* body = op == kExit ? nullptr : guards::HostBody(e.ev.netId);
     if (op != kExit && !body) { ++g_fiUnresolved; LOGW("[FI] rx %s guard=%08X: no live host guard\n", OpName(op), e.ev.netId); return; }
-    if (!g_fiq.Push(FiOp{ op, body, clock::NowUs(), tick::WorldGen() })) { ++g_fiDropped; return; }
+    if (!g_fiq.Push(FiOp{ op, body, clock::NowUs(), tick::WorldGen(), engine::npc::HandleOf(body) })) { ++g_fiDropped; return; }
     if (op != kExit) ArmEngage(clock::NowUs());
     LOGI("[FI] rx %s guard=%08X body=%p\n", OpName(op), e.ev.netId, body);
 }
@@ -159,6 +159,7 @@ void OnFightIntent(const net::InEvent& e) {   // game tick
 void*    gp_pfsTarget = nullptr;
 uint64_t gp_pfsNextUs = 0, gp_lastInFightUs = 0, gp_enterUs = 0;
 uint32_t gp_gen = 0;   // the world generation gp_pfsTarget belongs to
+uint32_t gp_pfsHandle = 0;   // gp_pfsTarget's own handle (npc::StillIs before every repost)
 
 void Pfs(void* pup, void* guard, const char* why) {   // v1 PfsPost: 257 from the puppet entity to the guard
     g_pfsTries.fetch_add(1, std::memory_order_relaxed);
@@ -175,8 +176,8 @@ void PuppetOwnUpdate(void* human) {
     const uint64_t now = clock::NowUs();
     const uint32_t gen = tick::WorldGen();
     if (gp_gen != gen) { gp_gen = gen; gp_pfsTarget = nullptr; gp_enterUs = gp_lastInFightUs = 0; }   // a reload freed them
-    while (FiOp* f = g_fiq.Front()) {   // ops resolved before a reload name freed bodies
-        if (f->gen == gen) break;
+    while (FiOp* f = g_fiq.Front()) {   // ops resolved before a reload, or whose guard the engine freed since, name freed bodies
+        if (f->gen == gen && (f->op == kExit || engine::npc::StillIs(f->handle, f->body))) break;
         g_fiStale.fetch_add(1, std::memory_order_relaxed);
         g_fiq.Pop();
     }
@@ -197,7 +198,7 @@ void PuppetOwnUpdate(void* human) {
                     LOGW("[FI] enter failed at step %d: hg=%08X vt=%08X/%08X fsm=%08X path=%08X targetHandle=%08X (0 = CanEnterFight "
                          "said no)\n", step, d[0], d[1], d[2], d[3], d[4], d[5]);
                 }
-                if (ok) { gp_pfsTarget = f->body; gp_enterUs = now; Pfs(pup, f->body, "enter"); }
+                if (ok) { gp_pfsTarget = f->body; gp_pfsHandle = f->handle; gp_enterUs = now; Pfs(pup, f->body, "enter"); }
                 g_fiq.Pop();
             } else if (now - f->rxUs > 2000000) {
                 g_fiBhvTimeout.fetch_add(1, std::memory_order_relaxed);
@@ -209,7 +210,7 @@ void PuppetOwnUpdate(void* human) {
                 const uint32_t rd = engine::fight::Combo(human, f->body);
                 g_fiApplied[kAttack].fetch_add(1, std::memory_order_relaxed);
                 LOGI("[FI] apply attack body=%p do=%08X path %u/%u/%u/%u/%u/%u\n", f->body, rd, p[0], p[1], p[2], p[3], p[4], p[5]);
-                gp_pfsTarget = f->body; Pfs(pup, f->body, "attack");
+                gp_pfsTarget = f->body; gp_pfsHandle = f->handle; Pfs(pup, f->body, "attack");
             } else {
                 g_fiFailed[kAttack].fetch_add(1, std::memory_order_relaxed);
             }
@@ -227,6 +228,7 @@ void PuppetOwnUpdate(void* human) {
         avatar::SetPuppetFight(1, false);
         gp_pfsTarget = nullptr;
     }
+    if (gp_pfsTarget && !engine::npc::StillIs(gp_pfsHandle, gp_pfsTarget)) gp_pfsTarget = nullptr;   // freed since
     if (gp_pfsTarget && inFight && now >= gp_pfsNextUs) Pfs(pup, gp_pfsTarget, "repost");   // v1 PFS repost
     static uint64_t s_pathLogUs = 0;   // the puppet's path around a fight, 1/s (run 3: its updates stopped ~15 s after one)
     if (gp_enterUs && now - gp_lastInFightUs < 20000000 && now - s_pathLogUs >= 1000000) {

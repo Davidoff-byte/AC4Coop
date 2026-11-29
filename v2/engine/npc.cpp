@@ -54,6 +54,15 @@ bool IsFighterRole(int role) {
 
 void* HumanOf(void* ent) { return ent ? (void*)AIEntityHelper::GetHuman((Entity*)ent) : nullptr; }
 
+uint32_t HandleOf(void* ent) {
+    uint32_t h = 0;
+    if (!ent || !mem::Read((uintptr_t)ent + 0xC8, &h) || !h || h == 0x04DD5F8Cu) return 0;   // 0x04DD5F8C: the empty container
+    return mem::HandleObject((const void*)(uintptr_t)h) == ent ? h : 0;
+}
+bool StillIs(uint32_t handle, void* ent) {
+    return handle && ent && mem::HandleObject((const void*)(uintptr_t)handle) == ent && HandleOf(ent) == handle;
+}
+
 bool Position(void* ent, float out[3]) { return ent && mem::Read(&((Entity*)ent)->m_GlobalMatrix.M41, out, 12); }
 
 int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap) {

@@ -58,7 +58,8 @@ bool Decode(const net::Record& r, Rx& o) {
 
 // ---- host ----------------------------------------------------------------------------------------------------------
 struct HostGuard { bool used; uint64_t objId; uint32_t netId; uint64_t lastSeenUs; void* ent; uint8_t dead;
-                   uint32_t dmgTotal; int dmgApplied; };   // dmg*: the guest's permille total and the life it cost here
+                   uint32_t dmgTotal; int dmgApplied; uint32_t handle; };   // dmg*: the guest's permille total and the life
+                                                                            // it cost here; handle: ent's own (npc::StillIs)
 HostGuard g_host[kMax];
 uint32_t  g_counter = 0;
 uint64_t  g_lastScanUs = 0;
@@ -117,7 +118,7 @@ void HostTick(uint64_t nowUs) {
             ++h_spawned;
         }
         h->lastSeenUs = nowUs;
-        h->ent = g.ent;
+        h->ent = g.ent; h->handle = engine::npc::HandleOf(g.ent);
         if (g.dead && !h->dead) {   // host death -> every guest's copy dies (v1 PushHostDeath, 17/17)
             net::Event e; e.type = wire::kGuardKilled; e.netId = h->netId; e.len = 0;
             net::PostEvent(net::kAllPeers, e);
@@ -148,7 +149,7 @@ void OnDamage(const net::InEvent& e) {
     for (HostGuard& s : g_host) if (s.used && s.netId == e.ev.netId) { h = &s; break; }
     net::Reader rd(e.ev.data, e.ev.len);
     const uint32_t total = rd.U32(); (void)rd.U32();
-    if (!h || !h->ent || !rd.ok()) { ++h_dmgUnresolved; return; }
+    if (!h || !h->ent || !engine::npc::StillIs(h->handle, h->ent) || !rd.ok()) { ++h_dmgUnresolved; return; }
     if (total <= h->dmgTotal) return;                                   // replayed or older: nothing new
     h->dmgTotal = total;
     const uint32_t svc = engine::npc::HealthService(h->ent);
@@ -200,11 +201,13 @@ struct Copy {
     int                 dyingUpdates = 0;
     uint32_t            svc = 0;              // its health service (the life hook's key)
     uint32_t            dmgTotal = 0;         // permille sent to the host so far
+    uint32_t            handle = 0;           // the bound body's own handle (engine/npc StillIs), tick-written at the bind
+    std::atomic<int>    lost{0};              // its own update saw the body freed: the tick unbinds it
 };
 Copy     g_copy[kMax];
 uint64_t g_lastBindUs = 0, g_lastStatsUs = 0, g_lastPoseLogUs = 0;
 uint32_t c_binds = 0, c_bindFails = 0, c_releases = 0, c_decodeFail = 0, c_unknown = 0, c_killsRx = 0, c_killsOk = 0,
-         c_killsFailed = 0, c_dmgTx = 0;
+         c_killsFailed = 0, c_dmgTx = 0, c_lost = 0;
 std::atomic<uint32_t> c_blocked{0}, c_postDropped{0};
 
 // The life hook's table: bound live copies' health services -> NetId, double-buffered (the hook runs on any thread).
@@ -311,7 +314,9 @@ void Bind(uint64_t nowUs) {
             if (d < bestD) { bestD = d; best = i; }
         }
         if (best < 0) { ++c_bindFails; continue; }
-        c.ent = bodies[best].ent;
+        const uint32_t hd = engine::npc::HandleOf(bodies[best].ent);
+        if (!hd) { ++c_bindFails; continue; }
+        c.ent = bodies[best].ent; c.handle = hd; c.lost.store(0);
         c.taken = false; c.lastAlias = 0; c.applies = c.aliasSet = c.kept = c.keptScored = 0;
         c.svc = engine::npc::HealthService(c.ent); c.life.store(0); c.dyingUpdates = 0;
         c.gen = tick::WorldGen();
@@ -348,6 +353,11 @@ void OwnUpdate(void* human) {
     for (Copy& c : g_copy) {
         if (c.human.load(std::memory_order_acquire) != human) continue;
         if (c.gen != tick::WorldGen()) return;   // bound before a reload: this address may be another body now
+        if (!engine::npc::StillIs(c.handle, c.ent)) {   // the engine freed the bound body (run 14): this is another one
+            c.human.store(nullptr, std::memory_order_release);
+            c.lost.store(1, std::memory_order_release);
+            return;
+        }
         if (c.release.load(std::memory_order_acquire)) {
             if (c.taken) engine::npc::Release(c.ent);
             c.taken = false;
@@ -417,6 +427,17 @@ void CheckGen() {
 void GuestTick(uint64_t nowUs) {
     CheckGen();
     const uint64_t hostNow = net::HostNowUs();
+    // A bound body the engine freed (Havana's population comes and goes; S-combat run 14 crashed driving one): unbind it
+    // with no engine call, so Bind finds the copy a new body. Its own update also checks, for an address reused meanwhile.
+    for (Copy& c : g_copy) {
+        if (!c.used || !c.ent || (!c.lost.load(std::memory_order_acquire) && engine::npc::StillIs(c.handle, c.ent))) continue;
+        c.human.store(nullptr, std::memory_order_release);
+        c.ent = nullptr; c.handle = 0; c.taken = false; c.svc = 0; c.dyingUpdates = 0; c.lost.store(0);
+        ++c_lost;
+        if (c.release.load()) { c.used = false; ++c_releases; continue; }
+        const int life = c.life.load();
+        if (life == 1 || life == 2) c.life.store(3);
+    }
     if (!net::PeerLive(0)) {   // the host is gone: every body goes back to its AI
         for (Copy& c : g_copy) if (c.used && !c.release.load()) StartRelease(c, hostNow);
     } else {
@@ -458,9 +479,9 @@ void LogStats(uint64_t nowUs) {
     }
     LOGI("[Stats] guards guest known=%d bound=%d near40=%d bound40=%d binds=%u bindFails=%u releases=%u applies=%u "
          "aliasSet=%u kept=%u/%u (%.1f%%) unknown=%u decodeFail=%u killsRx=%u killsOk=%u killsFailed=%u blocked=%u dmgTx=%u "
-         "postDropped=%u reloads=%u\n", known, bound, near40, bound40, c_binds, c_bindFails, c_releases, applies, aliasSet, kept, ks,
+         "postDropped=%u reloads=%u lost=%u\n", known, bound, near40, bound40, c_binds, c_bindFails, c_releases, applies, aliasSet, kept, ks,
          ks ? 100.0 * kept / ks : 0.0, c_unknown, c_decodeFail, c_killsRx, c_killsOk, c_killsFailed, c_blocked.load(), c_dmgTx,
-         c_postDropped.load(), g_reloads);
+         c_postDropped.load(), g_reloads, c_lost);
     c_bindFails = 0;
 }
 
@@ -507,7 +528,8 @@ uint32_t NetIdOfBody(void* ent) {
 void* HostBody(uint32_t netId) {
     if (!net::IsHost() || !netId) return nullptr;
     CheckGen();
-    for (const HostGuard& h : g_host) if (h.used && h.netId == netId) return h.dead ? nullptr : h.ent;
+    for (const HostGuard& h : g_host)
+        if (h.used && h.netId == netId) return h.dead || !engine::npc::StillIs(h.handle, h.ent) ? nullptr : h.ent;
     return nullptr;
 }
 

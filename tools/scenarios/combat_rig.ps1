@@ -32,6 +32,35 @@ $hostId = $ps[0].Id; $guestId = $ps[1].Id
 $sm = [regex]::Match("$(P $hostId status)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')
 $havana = $sm.Success -and [math]::Abs([double]$sm.Groups[1].Value) -lt 1500
 "boot: host at ($($sm.Groups[1].Value), $($sm.Groups[2].Value), $($sm.Groups[3].Value)) -> $(if ($havana) { 'Havana' } else { 'sea world' })"
+$saveDir = Join-Path $gd 'save3dmgames'; $save0 = (Get-Item (Join-Path $saveDir '2.save')).LastWriteTime
+function BothInHavana {
+  $hm = [regex]::Match("$(P $hostId status)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')
+  $gm = [regex]::Match("$(P $guestId status)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')
+  $ok = $hm.Success -and $gm.Success -and [math]::Abs([double]$hm.Groups[1].Value) -lt 1500 -and [double]$hm.Groups[1].Value -ne 0 -and
+        [math]::Abs([double]$gm.Groups[1].Value) -lt 1500 -and [double]$gm.Groups[1].Value -ne 0
+  "  host ($($hm.Groups[1].Value), $($hm.Groups[2].Value), $($hm.Groups[3].Value)) guest ($($gm.Groups[1].Value), $($gm.Groups[2].Value), $($gm.Groups[3].Value)) -> $(if ($ok) { 'Havana' } else { 'not both in Havana' })"
+  $script:havana = $ok
+}
+if (-not $havana -and $ToHavana) {
+  # Havana's own gate (BF-RW docs/research/AC4-TELEPORT.md s3, live 2026-11-21): 37 m from GEN_CityGate_FromCarSea_To_City_HAV
+  # (-4351.2, 2166.1) the game opens "Havana - travel to this location?" and pauses; A fades, loads a transition World,
+  # then Havana with Edward at HAV_Portal_CaribbeanSea_to_Havana_Arrival, raw (103.76, -73.82, 2.21). The save boots at
+  # the Jackdaw's helm, so each copy's ship is moved to 30 m from the gate on the side BF-RW approached from (its ship
+  # was at (-4372.5, 2196.2) at 37 m), then A is pressed. Teleporting into the zone (not sailing in) is UNVERIFIED.
+  foreach ($id in @($hostId, $guestId)) { "gate: ship of $id to (-4368.6, 2190.7): $(P $id teleport -4368.6 2190.7 0 --ship | Select-Object -Last 1)" }
+  Start-Sleep 6
+  foreach ($id in @($hostId, $guestId)) { P $id tap A --sec 0.15 | Out-Null }
+  Start-Sleep 20
+  BothInHavana
+  if (-not $havana) {   # the prompt may need the ship to move into the zone: a few seconds of sail, then A again
+    foreach ($id in @($hostId, $guestId)) { P $id stick 0 1 --sec 4 | Out-Null }
+    Start-Sleep 2
+    foreach ($id in @($hostId, $guestId)) { P $id tap A --sec 0.15 | Out-Null }
+    Start-Sleep 20
+    BothInHavana
+  }
+  "gate route: $(if ($havana) { 'both copies in Havana' } else { 'failed; the map fast travel follows' }) at $(Get-Date -Format HH:mm:ss)"
+}
 if (-not $havana) {
   foreach ($id in @($hostId, $guestId)) { P $id tap B --sec 0.15 | Out-Null }; Start-Sleep 6
   foreach ($id in @($hostId, $guestId)) { P $id tap B --sec 0.15 | Out-Null }; Start-Sleep 4
@@ -42,7 +71,6 @@ if (-not $havana) {
     # Map fast travel from the Dry Tortuga dock into Havana: v1 tools/sea_route.ps1's Dry Tortuga moves (cursor starts at
     # map ~(249,789)), which "end at the Havana docks (~(107,-77))" 3 of 3 times on 2026-11-25. Open loop, both copies.
     Start-Sleep 4
-    $saveDir = Join-Path $gd 'save3dmgames'; $save0 = (Get-Item (Join-Path $saveDir '2.save')).LastWriteTime
     foreach ($id in @($hostId, $guestId)) {
       P $id tap BACK --sec 0.15 | Out-Null; Start-Sleep 3          # map
       P $id tap RS --sec 0.15 | Out-Null; Start-Sleep 2            # world zoom
@@ -55,19 +83,16 @@ if (-not $havana) {
       "fast travel sent: $id at $(Get-Date -Format HH:mm:ss)"
     }
     Start-Sleep 45
-    $sm = [regex]::Match("$(P $hostId status)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')
-    $gm = [regex]::Match("$(P $guestId status)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')
-    $havana = $sm.Success -and $gm.Success -and [math]::Abs([double]$sm.Groups[1].Value) -lt 1500 -and [math]::Abs([double]$gm.Groups[1].Value) -lt 1500
-    "after fast travel: host ($($sm.Groups[1].Value), $($sm.Groups[2].Value), $($sm.Groups[3].Value)) guest ($($gm.Groups[1].Value), $($gm.Groups[2].Value), $($gm.Groups[3].Value)) -> $(if ($havana) { 'Havana' } else { 'NOT in Havana' })"
-    if ($havana) {   # keep the Havana checkpoint once the game has written it, as a boot save for later runs (never committed)
-      Start-Sleep 15
-      if ((Get-Item (Join-Path $saveDir '2.save')).LastWriteTime -gt $save0) {
-        $keep = "D:\AC4-RE\saves\havana-checkpoint-$(Get-Date -Format yyyyMMdd-HHmmss)"
-        New-Item -ItemType Directory -Force $keep | Out-Null; Copy-Item (Join-Path $saveDir '*') $keep -Force
-        "havana checkpoint kept: $keep"
-      } else { "havana checkpoint: 2.save not rewritten yet" }
-    }
+    "after fast travel:"; BothInHavana
   }
+}
+if ($ToHavana -and $havana) {   # keep the Havana checkpoint once the game has written it, as a boot save for later runs (never committed)
+  Start-Sleep 15
+  if ((Get-Item (Join-Path $saveDir '2.save')).LastWriteTime -gt $save0) {
+    $keep = "D:\AC4-RE\saves\havana-checkpoint-$(Get-Date -Format yyyyMMdd-HHmmss)"
+    New-Item -ItemType Directory -Force $keep | Out-Null; Copy-Item (Join-Path $saveDir '*') $keep -Force
+    "havana checkpoint kept: $keep"
+  } else { "havana checkpoint: 2.save not rewritten yet" }
 }
 Start-Sleep 5
 
@@ -89,13 +114,23 @@ function Mark($tag) {
   "mark ${tag}: $(if ($l) { $l.Line.Substring($l.Line.IndexOf('[Stats]')) } else { '(no [Stats] combat line)' })"
 }
 function GroundNear($id, $t, $r) {   # a ground point about r m from t at t's height (+-1.5 m), or $null
-  foreach ($d in @(@(1, 0), @(-1, 0), @(0, 1), @(0, -1), @(0.7, 0.7), @(-0.7, -0.7))) {
-    $x = $t.X + $d[0] * $r; $y = $t.Y + $d[1] * $r
-    $g = P $id ground $x $y ($t.Z + 3) | Select-Object -Last 1
-    $m = [regex]::Match("$g", 'ground z=([-\d.]+)')
-    if ($m.Success -and [math]::Abs([double]$m.Groups[1].Value - $t.Z) -lt 1.5) { return @($x, $y, ([double]$m.Groups[1].Value + 0.3)) }
+  # Run 14: the guest found none at 3 m around a Havana soldier (the host did at 10 m), so it now also tries r +- 1 m and
+  # the other diagonals.
+  foreach ($rr in @($r, ($r + 1), [math]::Max(1.5, $r - 1))) {
+    foreach ($d in @(@(1, 0), @(-1, 0), @(0, 1), @(0, -1), @(0.7, 0.7), @(-0.7, -0.7), @(0.7, -0.7), @(-0.7, 0.7))) {
+      $x = $t.X + $d[0] * $rr; $y = $t.Y + $d[1] * $rr
+      $g = P $id ground $x $y ($t.Z + 3) | Select-Object -Last 1
+      $m = [regex]::Match("$g", 'ground z=([-\d.]+)')
+      if ($m.Success -and [math]::Abs([double]$m.Groups[1].Value - $t.Z) -lt 1.5) { return @($x, $y, ([double]$m.Groups[1].Value + 0.3)) }
+    }
   }
   $null
+}
+function GuestTx {   # the guest's "[FI] tx enter" lines so far (its own fight transitions, sync/combat GuestFightTick)
+  @(Get-Content (Join-Path $gd "phase1_log_$guestId.txt") | Select-String -SimpleMatch '[FI] tx enter').Count
+}
+function PadAttack($id, $n) {   # real attacks: X on the Pilot pad (run 14: a DevTools DoEnterFight on a player's Edward lasts one frame)
+  for ($k = 0; $k -lt $n; ++$k) { P $id tap X --sec 0.12 | Out-Null; Start-Sleep -Milliseconds 700 }
 }
 
 # census
@@ -116,7 +151,7 @@ foreach ($t in $templars) { "  target role $($t.Role): $($t.Line)" }
 $only = $null
 if ($templars.Count) {
   $t = $templars[0]
-  $gp = GroundNear $guestId $t 3; $hp = GroundNear $hostId $t 10
+  $gp = GroundNear $guestId $t 2; $hp = GroundNear $hostId $t 10
   if ($gp -and $hp) {
     "move: guest to ($($gp -join ', ')) around role-$($t.Role) $($t.Ent); the host stays put until phase C ($($hp -join ', '))"
     P $guestId teleport $gp[0] $gp[1] $gp[2] | Select-Object -Last 1
@@ -132,9 +167,18 @@ Start-Sleep 25   # the guards around the players get scanned, announced and boun
 $used = @()
 $t = Fighters $guestId $only | Select-Object -First 1
 if ($t) {
-  "guest fi enter $($t.Ent) role $($t.Role) : $(P $guestId fi enter $t.Ent | Select-Object -Last 1)"
-  Start-Sleep 3
-  foreach ($k in 1..3) { "guest fi attack $($t.Ent) : $(P $guestId fi attack $t.Ent | Select-Object -Last 1)"; Start-Sleep 3 }
+  # First the guest's own Edward attacks for real (pad X, 6 presses); its fight transitions send the intents themselves.
+  # Only when it never entered a fight does the rig inject them (the run 4-12 method).
+  $tx0 = GuestTx
+  PadAttack $guestId 6
+  Start-Sleep 2
+  $txReal = (GuestTx) - $tx0
+  "guest real attacks: X x6 near $($t.Ent), own fight enters sent $txReal"
+  if ($txReal -lt 1) {
+    "guest fi enter $($t.Ent) role $($t.Role) : $(P $guestId fi enter $t.Ent | Select-Object -Last 1)"
+    Start-Sleep 3
+    foreach ($k in 1..3) { "guest fi attack $($t.Ent) : $(P $guestId fi attack $t.Ent | Select-Object -Last 1)"; Start-Sleep 3 }
+  } else { PadAttack $guestId 6; Start-Sleep 3 }
   $r = P $guestId lifehit $t.Ent $Dmg | Select-Object -Last 1
   "guest lifehit $($t.Ent) role $($t.Role) : $r"
   if ($r -match 'life before (\d+) after (\d+)' -and $Matches[1] -eq $Matches[2] -and [int]$Matches[1] -gt 0) { $used += $t }   # blocked = a bound copy
@@ -146,23 +190,26 @@ Mark 'S'
 Start-Sleep 3
 
 # phase C
-if ($hp) { "host to ($($hp -join ', ')) for phase C : $(P $hostId teleport $hp[0] $hp[1] $hp[2] | Select-Object -Last 1)"; Start-Sleep 4 }
 $cands = @(Fighters $hostId $only)
+if ($t) { $cands = @(Fighters $guestId $only) }   # the host is still far away; pick from the guest's view, then walk in
 $c = $cands | Where-Object { $h = $_; -not @($used | Where-Object { (Dist $_ $h) -lt 1.5 }).Count } | Select-Object -First 1
 if (-not $c) { $c = $cands | Select-Object -First 1 }
 if ($c) {
-  # Runs 8-11 (both arms): a 5-life DevTools hit plus one fight trigger drew nothing, where runs 2-3 drew a fight. Since
-  # run 12 the host's own Edward also really fights the target (IHumanGround enter 75/76 and 3 combos, 160): on the host
-  # the target has its AI, so the fight is a real one. The oracle (V) is unchanged; only the provocation is stronger.
-  $fr = Join-Path $env:TEMP 'scombat_phaseC.png'
-  "host frame : $(P $hostId frame --out $fr | Select-Object -Last 1)"
-  "host enter fight $($c.Ent) : $(P $hostId hg --can 75 --do 76 --arg "h:0x$($c.Ent)" | Select-Object -Last 1)"
-  Start-Sleep 1
-  foreach ($k in 1..3) { "host combo $($c.Ent) : $(P $hostId hg --do 160 --arg "0x$($c.Ent)" --arg 1 --arg 0 --arg 0 | Select-Object -Last 1)"; Start-Sleep 2 }
-  "host lifehit $($c.Ent) role $($c.Role) : $(P $hostId lifehit $c.Ent $Dmg | Select-Object -Last 1)"
-  "host stim $($c.Ent) : $(P $hostId stim $c.Ent | Select-Object -Last 1)"
+  # Runs 8-12: a 5-life DevTools hit plus one fight trigger drew nothing; runs 12 and 14: a DevTools DoEnterFight on the
+  # host's Edward lasted one frame. Since run 15 the host's Edward attacks for real (pad X) from 2 m. The oracle (V) is
+  # unchanged; only the provocation is the game's own.
+  $hp2 = GroundNear $hostId $c 2
+  if ($hp2) { "host to ($($hp2 -join ', ')) beside $($c.Ent) for phase C : $(P $hostId teleport $hp2[0] $hp2[1] $hp2[2] | Select-Object -Last 1)"; Start-Sleep 3 }
+  elseif ($hp) { "host to ($($hp -join ', ')) for phase C : $(P $hostId teleport $hp[0] $hp[1] $hp[2] | Select-Object -Last 1)"; Start-Sleep 3 }
+  # $c may come from the guest's scan (its own entity pointers): resolve the host's body by position now that it is close
+  $hc = @(Fighters $hostId $only) | Sort-Object { Dist $_ $c } | Select-Object -First 1
+  PadAttack $hostId 8
+  "host real attacks: X x8 near $(if ($hc) { "$($hc.Ent) role $($hc.Role) at $([math]::Round((Dist $hc $c), 1)) m from the pick" } else { 'no host body found' })"
+  if ($hc) {
+    "host lifehit $($hc.Ent) role $($hc.Role) : $(P $hostId lifehit $hc.Ent $Dmg | Select-Object -Last 1)"
+    "host stim $($hc.Ent) : $(P $hostId stim $hc.Ent | Select-Object -Last 1)"
+  }
 } else { "phase C: no host target" }
 Start-Sleep 25
 Mark 'C'
-"host exit fight : $(P $hostId hg --can 112 --do 113 --arg 0 | Select-Object -Last 1)"
 "combat_rig: done, $(Get-Date -Format HH:mm:ss)"

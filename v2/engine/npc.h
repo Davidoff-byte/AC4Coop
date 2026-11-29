@@ -36,6 +36,12 @@ int  Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOn
 // Guest: candidate bodies (BhvGenericNPC with a skeleton) within radius of a point.
 int  Bodies(const float center[3], float radius, Body* out, int cap);
 void* HumanOf(void* ent);
+// Body identity across the engine freeing it (S-combat run 14, Havana: a guest copy's body went away under us and the
+// next drive faulted in SetGlobalMatrixInternal). The entity's own handle (+0xC8, the container fight.cpp OwnHandle reads)
+// decodes to the entity while it lives; the engine's destroy clears that (Scimitar HandleContainer). Pure reads, any
+// thread. HandleOf: 0 when the handle does not decode back to ent.
+uint32_t HandleOf(void* ent);
+bool     StillIs(uint32_t handle, void* ent);
 bool  Position(void* ent, float out[3]);                     // the entity matrix translation (raw read)
 
 // On the body's own update only.
