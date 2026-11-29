@@ -17,6 +17,11 @@ void RegisterOwnUpdate(const char* name, OwnUpdateFn fn);    // init only
 bool Post(CmdFn fn, const void* args, uint32_t size);
 
 bool     InWorld();                // the last tick saw a world with a player (lock-free)
+// Any thread: bumped each time the tick leaves the world (a load, or a checkpoint reload after the player's death). A
+// reload frees every body in the world, ours included (S-combat runs 2-7, 2026-11-29: the host's player killed, a new
+// player Human, and the guest's body never updated again), so a module drops every engine pointer it took in an older
+// generation without calling the engine on it. Own-update handlers do not run while out of the world.
+uint32_t WorldGen();
 void*    PlayerHuman();            // the Human of the last tick (any thread; may be stale)
 uint64_t TickCount();
 

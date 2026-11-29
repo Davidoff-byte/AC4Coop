@@ -27,6 +27,7 @@
 #include "../core/spsc.h"
 #include "../core/tick.h"
 #include "../engine/fight.h"
+#include "../engine/npc.h"
 #include "../engine/sense.h"
 #include "../engine/stim.h"
 #include "../engine/world.h"
@@ -35,12 +36,13 @@
 #include <windows.h>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 
 namespace v2::combat {
 namespace {
 
 // ---- sight (engine threads) ----------------------------------------------------------------------------------------
-struct Slot { uintptr_t obs; int puppet; uint64_t sinceMs, seenMs; };
+struct Slot { uintptr_t obs; int puppet; uint64_t sinceMs, seenMs; uint32_t gen; };   // gen: tick::WorldGen (a reload frees observers)
 constexpr int kSlots = 256;
 Slot    g_tab[kSlots];
 SRWLOCK g_lock = SRWLOCK_INIT;
@@ -55,6 +57,7 @@ void* __cdecl Choose(void* obs, void* player, int mode, void* los) {
     void* pup = avatar::PuppetEntity(1);   // two players: the guest's avatar is peer 1's puppet on the host
     if (!net::IsHost() || !obs || !player || !pup || pup == obs || WorldOf(pup) != WorldOf(player)) return player;
     const uint64_t nowMs = GetTickCount64();
+    const uint32_t gen = tick::WorldGen();
     if (mode == 2 && los) {   // the detection reaction was created for the puppet: detect the puppet
         if (engine::stim::DetectTarget(los) == pup) {
             g_kept.fetch_add(1, std::memory_order_relaxed); g_picks.fetch_add(1, std::memory_order_relaxed);
@@ -66,8 +69,8 @@ void* __cdecl Choose(void* obs, void* player, int mode, void* los) {
     AcquireSRWLockExclusive(&g_lock);
     int slot = -1, freeSlot = -1;
     for (int i = 0; i < kSlots; ++i) {
-        if (g_tab[i].obs == (uintptr_t)obs) { slot = i; break; }
-        if (freeSlot < 0 && (g_tab[i].obs == 0 || nowMs - g_tab[i].seenMs > 60000)) freeSlot = i;
+        if (g_tab[i].obs == (uintptr_t)obs && g_tab[i].gen == gen) { slot = i; break; }
+        if (freeSlot < 0 && (g_tab[i].obs == 0 || g_tab[i].gen != gen || nowMs - g_tab[i].seenMs > 60000)) freeSlot = i;
     }
     int pick = slot >= 0 ? g_tab[slot].puppet : 0;
     if (mode != 2) {
@@ -75,7 +78,7 @@ void* __cdecl Choose(void* obs, void* player, int mode, void* los) {
         if (slot < 0) {
             pick = dq < dp ? 1 : 0;
             slot = freeSlot;
-            if (slot >= 0) { g_tab[slot] = Slot{ (uintptr_t)obs, pick, nowMs, nowMs }; }
+            if (slot >= 0) { g_tab[slot] = Slot{ (uintptr_t)obs, pick, nowMs, nowMs, gen }; }
         } else if (mode == 1 && nowMs - g_tab[slot].sinceMs >= 2000) {
             const float sp = sqrtf(dp), sq = sqrtf(dq);
             const int want = pick ? (sp + 3.0f < sq ? 0 : 1) : (sq + 3.0f < sp ? 1 : 0);
@@ -133,9 +136,10 @@ void GuestFightTick() {
 }
 
 // host: the tick resolves the guard, the puppet's own update applies
-struct FiOp { uint8_t op; void* body; uint64_t rxUs; };
+struct FiOp { uint8_t op; void* body; uint64_t rxUs; uint32_t gen; };   // gen: body was resolved in that world generation
 Spsc<FiOp, 32> g_fiq;
 uint32_t g_fiRx[4] = {}, g_fiUnresolved = 0, g_fiDropped = 0;
+std::atomic<uint32_t> g_fiStale{0};   // ops dropped because the world was reloaded after they were resolved
 std::atomic<uint32_t> g_fiApplied[4], g_fiFailed[4], g_fiBhvTimeout{0}, g_pfsPosted{0}, g_pfsTries{0};
 std::atomic<int> g_pupFight{0};
 
@@ -146,7 +150,7 @@ void OnFightIntent(const net::InEvent& e) {   // game tick
     ++g_fiRx[op];
     void* body = op == kExit ? nullptr : guards::HostBody(e.ev.netId);
     if (op != kExit && !body) { ++g_fiUnresolved; LOGW("[FI] rx %s guard=%08X: no live host guard\n", OpName(op), e.ev.netId); return; }
-    if (!g_fiq.Push(FiOp{ op, body, clock::NowUs() })) { ++g_fiDropped; return; }
+    if (!g_fiq.Push(FiOp{ op, body, clock::NowUs(), tick::WorldGen() })) { ++g_fiDropped; return; }
     if (op != kExit) ArmEngage(clock::NowUs());
     LOGI("[FI] rx %s guard=%08X body=%p\n", OpName(op), e.ev.netId, body);
 }
@@ -154,6 +158,7 @@ void OnFightIntent(const net::InEvent& e) {   // game tick
 // the puppet's own update
 void*    gp_pfsTarget = nullptr;
 uint64_t gp_pfsNextUs = 0, gp_lastInFightUs = 0, gp_enterUs = 0;
+uint32_t gp_gen = 0;   // the world generation gp_pfsTarget belongs to
 
 void Pfs(void* pup, void* guard, const char* why) {   // v1 PfsPost: 257 from the puppet entity to the guard
     g_pfsTries.fetch_add(1, std::memory_order_relaxed);
@@ -168,6 +173,13 @@ void PuppetOwnUpdate(void* human) {
     void* pup = avatar::PuppetEntity(1);
     if (!pup) return;
     const uint64_t now = clock::NowUs();
+    const uint32_t gen = tick::WorldGen();
+    if (gp_gen != gen) { gp_gen = gen; gp_pfsTarget = nullptr; gp_enterUs = gp_lastInFightUs = 0; }   // a reload freed them
+    while (FiOp* f = g_fiq.Front()) {   // ops resolved before a reload name freed bodies
+        if (f->gen == gen) break;
+        g_fiStale.fetch_add(1, std::memory_order_relaxed);
+        g_fiq.Pop();
+    }
     uint16_t p[6] = {};
     const bool inFight = engine::fight::Path(human, p) && p[2] == engine::fight::kPathFight;
     if (inFight) gp_lastInFightUs = now;
@@ -240,6 +252,42 @@ void Tick(void*, uint64_t) {
         ++g_missed; g_pending = false;
         LOGW("[Combat] no guard engaged the guest's body within 15 s of its hit\n");
     }
+    // Whom the guards beside the guest's body fight (S-combat runs 8-9: the puppet fought natively ~40 s, no guard hit it,
+    // and the host's own provocation then drew nothing either). Every 2 s while one of them, or the puppet, is in a fight:
+    // up to 4 bodies within 12 m with their path and fight focus (puppet / host / other / -). Reads only.
+    static uint64_t s_nearUs = 0;
+    static uint32_t s_nearLogs = 0;
+    if (net::IsHost() && Cfg().combat && s_nearLogs < 300 && now - s_nearUs >= 2000000) {
+        s_nearUs = now;
+        void* pup = avatar::PuppetEntity(1);
+        float pq[3];
+        if (pup && engine::stim::EntityPos(pup, pq)) {
+            static engine::npc::Body bodies[64];
+            const int n = engine::npc::Bodies(pq, 12.0f, bodies, 64);
+            void* me = engine::LocalPlayerEntity();
+            char line[640]; int len = 0, shown = 0, fighting = 0;
+            line[0] = 0;
+            for (int i = 0; i < n && shown < 4; ++i) {
+                if (bodies[i].ent == pup) continue;
+                void* hu = engine::npc::HumanOf(bodies[i].ent);
+                uint16_t gp[6] = {};
+                if (!hu || !engine::fight::Path(hu, gp)) continue;
+                void* f = engine::fight::FocusTarget(hu);
+                const char* who = !f ? "-" : f == pup ? "puppet" : f == me ? "host" : "other";
+                if (gp[2] == engine::fight::kPathFight) ++fighting;
+                const float d = sqrtf(D2(bodies[i].pos, pq));
+                const int w = snprintf(line + len, sizeof(line) - len, " %p@%.1fm path %u/%u/%u/%u/%u/%u focus=%s;", bodies[i].ent,
+                                       d, gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], who);
+                if (w > 0 && len + w < (int)sizeof(line)) len += w;
+                ++shown;
+            }
+            if (fighting || g_pupFight.load(std::memory_order_relaxed)) {
+                ++s_nearLogs;
+                LOGI("[Combat] near the puppet (%d bodies within 12 m, %d in a fight, puppet fight %d):%s\n", n, fighting,
+                     g_pupFight.load(std::memory_order_relaxed), line);
+            }
+        }
+    }
     if (now - g_lastStatsUs < 5000000) return;
     g_lastStatsUs = now;
     if (!net::IsHost()) {
@@ -252,13 +300,13 @@ void Tick(void*, uint64_t) {
     LOGI("[Stats] combat on=%d guestHits=%u engages=%u missed=%u engageMsLast=%u engageMsMax=%u fde=%u hits=%u "
          "attackers=%u playerFde=%u playerHits=%u | sight create/retarget/detect=%u/%u/%u puppetPicks=%u switches=%u "
          "detectKept=%u | alerts=%u receivers=%u direct=%u noPuppet=%u | fi rx=%u/%u/%u applied=%u/%u/%u failed=%u/%u/%u "
-         "unresolved=%u dropped=%u bhvTimeout=%u puppetFight=%d pfs=%u/%u | senseSkipped=%u lastBadOwner=%08X\n",
+         "unresolved=%u dropped=%u stale=%u bhvTimeout=%u puppetFight=%d pfs=%u/%u | senseSkipped=%u lastBadOwner=%08X\n",
          Cfg().combat, g_guestHits, g_engages, g_missed,
          g_engLastMs, g_engMaxMs, hc.fde, hc.hits, hc.attackers, pc.fde, pc.hits, g_calls[0].load(), g_calls[1].load(),
          g_calls[2].load(), g_picks.load(), g_switches.load(), g_kept.load(), g_alerts, g_receivers, g_direct, g_noPuppet,
          g_fiRx[kEnter], g_fiRx[kAttack], g_fiRx[kExit], g_fiApplied[kEnter].load(), g_fiApplied[kAttack].load(),
          g_fiApplied[kExit].load(), g_fiFailed[kEnter].load(), g_fiFailed[kAttack].load(), g_fiFailed[kExit].load(),
-         g_fiUnresolved, g_fiDropped, g_fiBhvTimeout.load(), g_pupFight.load(), g_pfsPosted.load(), g_pfsTries.load(),
+         g_fiUnresolved, g_fiDropped, g_fiStale.load(), g_fiBhvTimeout.load(), g_pupFight.load(), g_pfsPosted.load(), g_pfsTries.load(),
          engine::sense::Skipped(), engine::sense::LastBadOwner());
 }
 

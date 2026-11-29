@@ -7,6 +7,7 @@
 #include "avatar.h"
 #include "avatar_wire.h"
 #include "kinds.h"
+#include "../core/clock.h"
 #include "../core/config.h"
 #include "../core/interp.h"
 #include "../core/log.h"
@@ -47,6 +48,8 @@ struct Remote {
     AnimSnap             anims[16] = {};
     int                  animHead = 0, animN = 0;
     void*                ent = nullptr;
+    uint32_t             gen = 0;             // tick::WorldGen() when ent was spawned (written before human is published)
+    uint32_t             forgets = 0;         // bodies the engine freed under us in a reload (tick.h WorldGen)
     uint32_t             poseN = 0, animRx = 0, aliasChanges = 0, lastAlias = 0, spawns = 0, spawnFails = 0, despawns = 0;
     uint32_t             how[6] = {};
     uint32_t             stallApplies = 0;    // own-update stall detector (tick)
@@ -60,6 +63,9 @@ struct Remote {
     std::atomic<int>     bhvSeen{-1};         // the own update -> sync/combat: 1 fight mode on and settled, 0 off, -1 not yet
     // the puppet's own update
     engine::puppet::DriveState drive;
+    uint16_t             lastPath[6] = {};    // its HumanGround path at the last change log (S-combat runs 4/6/7: it read
+    uint64_t             pathLogUs = 0;       // 0/0/0/0/0/0 at every enter; logged on change, <= 2/s, <= 300 lines)
+    uint32_t             pathLogs = 0;
 };
 Remote   g_remote[net::kMaxPeers];
 std::atomic<void*> g_puppetPub[net::kMaxPeers];   // for engine-thread readers (guard sight)
@@ -129,7 +135,21 @@ void Despawn(Remote& v, uint8_t id, const char* why) {
     v.ent = nullptr; ++v.despawns;   // v.drive is reset at the next spawn (an own update may still be inside Drive now)
 }
 
+// The world was reloaded after v.ent was spawned: the engine freed that body with every other one in the world (S-combat
+// runs 2-7: its Human never updated again after the host player's reload, and its memory changed), so no engine call on
+// it. The next TickRemote spawns a new one once the peer's stream has been stable again.
+void Forget(Remote& v, uint8_t id, uint64_t hostNow) {
+    v.human.store(nullptr, std::memory_order_release);
+    g_puppetPub[id].store(nullptr, std::memory_order_release);
+    v.fightWant.store(0); v.bhvSeen.store(-1);
+    LOGW("[Avatar] puppet of peer %u forgotten: the world was reloaded (gen %u -> %u), which freed it; a new one follows\n", id,
+         v.gen, tick::WorldGen());
+    v.ent = nullptr; ++v.forgets;
+    v.firstRxUs = hostNow; v.retryAtUs = hostNow + kSpawnRetryUs;   // let the new world settle (v1: 120 frames)
+}
+
 void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
+    if (v.ent && v.gen != tick::WorldGen()) Forget(v, id, hostNow);
     if (!v.have) return;
     const bool live = net::PeerLive(id) && hostNow - v.lastRxUs < kStaleUs;
     if (!live || (g_localWorld && v.worldId != g_localWorld)) {
@@ -153,7 +173,7 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
             return;
         }
         engine::puppet::AddToWorld(ent, p.pos);
-        v.ent = ent; ++v.spawns;
+        v.ent = ent; v.gen = tick::WorldGen(); ++v.spawns;
         v.drive = engine::puppet::DriveState{};
         v.human.store(engine::puppet::HumanOf(ent), std::memory_order_release);
         g_puppetPub[id].store(ent, std::memory_order_release);
@@ -174,6 +194,7 @@ void OwnUpdate(void* human) {
     for (uint8_t id = 0; id < net::kMaxPeers; ++id) {
         Remote& v = g_remote[id];
         if (!human || v.human.load(std::memory_order_acquire) != human) continue;
+        if (v.gen != tick::WorldGen()) return;   // a reload since the spawn: this address may be another body now
         const uint32_t s1 = v.plan.seq.load(std::memory_order_acquire);
         if (s1 & 1) return;
         HookMath::Transform m = v.plan.m;
@@ -186,6 +207,17 @@ void OwnUpdate(void* human) {
         engine::puppet::Drive(v.ent, human, m, a, ctx, v.drive);
         v.bhvSeen.store(v.drive.fight && v.drive.lastFight && v.drive.switchCd == 0 ? 1 : v.drive.fight ? -1 : 0,
                         std::memory_order_release);
+        uint16_t pp[6] = {};
+        if (v.pathLogs < 300 && engine::fight::Path(human, pp) && memcmp(pp, v.lastPath, sizeof(pp)) != 0) {
+            const uint64_t now = clock::NowUs();
+            if (now - v.pathLogUs >= 500000) {
+                v.pathLogUs = now; ++v.pathLogs;
+                LOGI("[Avatar] puppet path %u/%u/%u/%u/%u/%u (was %u/%u/%u/%u/%u/%u) copied alias %08X ctx %d fight %d\n", pp[0],
+                     pp[1], pp[2], pp[3], pp[4], pp[5], v.lastPath[0], v.lastPath[1], v.lastPath[2], v.lastPath[3],
+                     v.lastPath[4], v.lastPath[5], a.alias, ctx, v.drive.fight ? 1 : 0);
+                memcpy(v.lastPath, pp, sizeof(pp));
+            }
+        }
         return;
     }
 }
@@ -236,9 +268,9 @@ void Tick(void*, uint64_t nowUs) {
         else if (v.stallSinceUs && !v.stallLogged && nowUs - v.stallSinceUs > 2000000) {
             v.stallLogged = true;
             LOGW("[Avatar] puppet of peer %u: its own update is silent for 2 s (applies %u, fightWant %d, bhvState %d, "
-                 "bhvToggles %u, fightFrames %u; flags human %08X behaviour %08X, enabled bit 0x04000000)\n", id, v.drive.applies, v.fightWant.load(), v.drive.bhvState,
+                 "bhvToggles %u, fightFrames %u; human+4 %08X behaviour+4 %08X; world gen %u, spawned in %u)\n", id, v.drive.applies, v.fightWant.load(), v.drive.bhvState,
                  v.drive.bhvToggles, v.drive.fightFrames, mem::ReadOr<uint32_t>((uintptr_t)v.human.load() + 4, 0),
-                 v.drive.bhv ? mem::ReadOr<uint32_t>((uintptr_t)v.drive.bhv + 4, 0) : 0u);
+                 v.drive.bhv ? mem::ReadOr<uint32_t>((uintptr_t)v.drive.bhv + 4, 0) : 0u, tick::WorldGen(), v.gen);
         }
     }
     if (nowUs - g_lastStatsUs < 5000000) return;
@@ -250,16 +282,18 @@ void Tick(void*, uint64_t nowUs) {
         any = true;
         LOGI("[Stats] avatar peer=%u poses=%u anims=%u aliasChanges=%u alias=%08X world=%d puppet=%p spawns=%u spawnFails=%u "
              "despawns=%u applies=%u aliasSet=%u blendFixes=%u keyRejects=%u how hold/lin/spl/step/ext=%u/%u/%u/%u/%u "
-             "tx=%u txFail=%u noCapture=%u decodeFail=%u fightWant=%d bhvToggles=%u fightFrames=%u\n", id, v.poseN, v.animRx,
+             "tx=%u txFail=%u noCapture=%u decodeFail=%u fightWant=%d bhvToggles=%u fightFrames=%u forgets=%u gen=%u\n", id, v.poseN, v.animRx,
              v.aliasChanges, v.lastAlias, g_localWorld && v.worldId == g_localWorld ? 1 : 0, v.ent, v.spawns, v.spawnFails,
              v.despawns, v.drive.applies, v.drive.aliasSet, v.drive.blendFixes, v.drive.keyRejects, v.how[1], v.how[2],
              v.how[3], v.how[4], v.how[5], g_tx, g_txFail, g_noCapture, g_decodeFail, v.fightWant.load(), v.drive.bhvToggles,
-             v.drive.fightFrames);
+             v.drive.fightFrames, v.forgets, v.gen);
         if (v.ent) {   // differential state for the own-update stall (S-combat: ~30 s after the host's fight starts)
             void* hu = v.human.load();
             uint16_t pp[6] = {};
             const bool havePath = hu && engine::fight::Path(hu, pp);
-            LOGI("[Stats] avatar-state peer=%u human=%p flags human %08X entity %08X +8 %08X hg %08X path %s%u/%u/%u/%u/%u/%u "
+            // human+4 is a raw word, not a flag word: it read human - 0xA0 and human + 0x1050 in runs 8-9 (the AI Human is
+            // not a Component); entity+4 is the entity's ManagedObject flags dword.
+            LOGI("[Stats] avatar-state peer=%u human=%p human+4 %08X entity+4 %08X +8 %08X hg %08X path %s%u/%u/%u/%u/%u/%u "
                  "local path %u/%u/%u\n", id, hu, hu ? mem::ReadOr<uint32_t>((uintptr_t)hu + 4, 0) : 0u,
                  mem::ReadOr<uint32_t>((uintptr_t)v.ent + 4, 0), mem::ReadOr<uint32_t>((uintptr_t)v.ent + 8, 0),
                  hu ? mem::ReadOr<uint32_t>((uintptr_t)hu + 0x720, 0) : 0u, havePath ? "" : "(unread) ", pp[0], pp[1], pp[2],

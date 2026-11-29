@@ -34,6 +34,7 @@ std::atomic<int>      g_inTick{0};
 std::atomic<uint64_t> g_lastTickUs{0};
 std::atomic<uint64_t> g_ticks{0};
 std::atomic<int>      g_inWorld{0};
+std::atomic<uint32_t> g_worldGen{1};          // bumped when the world is left (tick.h WorldGen)
 std::atomic<uint64_t> g_lastResolveUs{0};
 std::atomic<int>      g_fallback{0};
 void*                 g_lastValidated = nullptr;   // RunTick only (under g_inTick)
@@ -70,14 +71,21 @@ void RunTick(void* human, bool fallback) {
     // Validate the cached player every 500 ms (respawn / reload replaces the Human). "In world" = the same player Human
     // at two validations in a row (>= 0.5 s): at the title a player Human exists for a moment, and one module tick ran
     // there (S-link 2026-11-28 18:01, both copies at ~4.5 s, before "[Tick] in world" at 97 / 110 s).
-    if (t0 - g_lastResolveUs.load() > 500000) {
+    // Also at the onset of a fallback episode: outside the helm one starts when the player's Human stops updating, which
+    // is how a reload begins (run 7 of S-combat, 2026-11-29: "fallback on" 0.5 s after the player was replaced).
+    const bool fallbackOnset = fallback && !g_fallback.load();
+    if (fallbackOnset || t0 - g_lastResolveUs.load() > 500000) {
         g_lastResolveUs.store(t0);
         void* ph = engine::LocalPlayerHuman();
         g_player.store(ph);
         const int now = (ph && ph == human && ph == g_lastValidated) ? 1 : 0;
         if (ph != g_lastValidated) LOGI("[Tick] validate: player %p (was %p), updating human %p\n", ph, g_lastValidated, human);
         g_lastValidated = ph;
-        if (now != g_inWorld.load()) LOGI("[Tick] %s world (player human %p)\n", now ? "in" : "left", ph);
+        if (now != g_inWorld.load()) {
+            if (!now) g_inWorld.store(0);   // own updates stop first
+            const uint32_t gen = now ? g_worldGen.load() : g_worldGen.fetch_add(1) + 1;
+            LOGI("[Tick] %s world (player human %p, world gen %u)\n", now ? "in" : "left", ph, gen);
+        }
         g_inWorld.store(now);
         if (!ph || ph != human) { g_inTick.store(0); return; }
     }
@@ -132,6 +140,7 @@ void __cdecl OnHumanUpdate(void* human) {
     } else if (!w || now - g_witnessUs.load(std::memory_order_relaxed) > 250000) {   // none yet, or it stopped updating
         if (g_witness.compare_exchange_strong(w, human)) { g_witnessUs.store(now); g_witnessFrames.store(0); }
     }
+    if (!g_inWorld.load(std::memory_order_acquire)) return;   // a load or reload: the handlers' bodies may be freed
     for (int i = 0; i < g_ownN; ++i) g_own[i].fn(human);
 }
 
@@ -189,6 +198,7 @@ bool Post(CmdFn fn, const void* args, uint32_t size) {
 }
 
 bool     InWorld() { return g_inWorld.load() != 0; }
+uint32_t WorldGen() { return g_worldGen.load(std::memory_order_acquire); }
 void*    PlayerHuman() { return g_player.load(); }
 uint64_t TickCount() { return g_ticks.load(); }
 
