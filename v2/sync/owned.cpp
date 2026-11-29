@@ -120,6 +120,7 @@ struct Entry {
     uint32_t    keepFails = 0;                // its own update: tries in a row that did not hold, for the current streamed alias
     bool        keepAsked = false;            // its own update: the last check played the streamed alias again
     uint64_t    trackUntilUs = 0;             // tick: host time until which "[Own] track" lines are logged (S-combat-own C6/C7)
+    uint64_t    detectUs = 0;                 // tick: host time of its last detection start on our player here (OwnNear latch)
 };
 Entry g_e[kMax];
 
@@ -157,6 +158,7 @@ Entry* ByEnt(void* ent) { for (Entry& e : g_e) if (e.used && e.ent == ent) retur
 Entry* NewEntry() { for (Entry& e : g_e) if (!e.used) return &e; ++s_full; return nullptr; }
 uint32_t s_killLines = 0;
 uint32_t s_rebodyPaired = 0;   // OwnRebody: our own NetIds another machine owns that got a body here by pairing
+uint32_t s_detects = 0, s_detectOurs = 0, s_detectNoEntry = 0, s_detectLatched = 0, s_detectDropped = 0;   // detection starts (DetectTick)
 constexpr uint32_t kKillLineCap = 600;   // S-kills-own lines (deaths, damage requests) per session
 const char* RoleName(own::Role r) { return r == own::Role::Owner ? "owner" : r == own::Role::Replica ? "replica" : "unowned"; }
 float Dist2(const float a[3], const float b[3]) { const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2]; return dx * dx + dy * dy + dz * dz; }
@@ -175,6 +177,7 @@ void Reset(Entry& e) {
     e.engagedUs = 0; e.engagedBy = 0; e.seedPending = false; e.guardFocus.store(nullptr); e.fightSeed.store(0); e.seedResult.store(0);
     e.fmStarted = false; e.fmStartOk.store(0); e.engagedNow.store(0); e.deadPathUpdates = 0; e.unstickTries = 0; e.unstickDone.store(0);
     e.stimDue.store(0); e.reactWait = 0; e.trackUntilUs = 0; e.playedAlias.store(0); e.keepMiss = 0; e.keepFails = 0; e.keepAsked = false;
+    e.detectUs = 0;
 }
 
 void Attach(Entry& e, const engine::npc::Guard& g, uint8_t pairedBy) {
@@ -255,17 +258,19 @@ public:
         }
     }
     void OnTransfer(own::Key k, uint8_t to, int why) override {
-        static const char* kWhy[6] = { "claim while not loaded here", "engagement claim", "distance claim", "unloaded here", "owner gone",
-                                       "given by its owner" };
-        if (s_edges < 800) { ++s_edges; LOGI("[Own] transfer %08X -> peer %u (%s) host %llu us\n", (uint32_t)k, to, why >= 0 && why < 6 ? kWhy[why] : "?",
+        static const char* kWhy[7] = { "claim while not loaded here", "engagement claim", "distance claim", "unloaded here", "owner gone",
+                                       "given by its owner", "near claim" };
+        if (s_edges < 800) { ++s_edges; LOGI("[Own] transfer %08X -> peer %u (%s) host %llu us\n", (uint32_t)k, to, why >= 0 && why < 7 ? kWhy[why] : "?",
                                              (unsigned long long)net::HostNowUs()); }
     }
-    // R-own-4 latch: our player fought it within kLatchUs (our hit, our focus, its focus on us): engagement and distance
-    // claims are refused while it holds.
+    // R-own-4 latch: our player fought it within kLatchUs (our hit, our focus, its focus on us), or (OwnNear, 3D) its
+    // detection started on our player within kLatchUs: every claim is refused while it holds.
     bool HoldEngaged(own::Key k) override {
-        if (!Cfg().ownCombat) return false;
         Entry* e = ById((uint32_t)k);
-        return e && e->engagedUs && net::HostNowUs() - e->engagedUs < kLatchUs;
+        if (!e) return false;
+        const uint64_t now = net::HostNowUs();
+        if (Cfg().ownCombat && e->engagedUs && now - e->engagedUs < kLatchUs) return true;
+        return Cfg().ownNear && e->detectUs && now - e->detectUs < kLatchUs;
     }
     int32_t ApplyDamage(own::Key k, int32_t amount, own::Key) override {
         Entry* e = ById((uint32_t)k);
@@ -815,6 +820,10 @@ void LogStats(uint64_t nowUs) {
          (unsigned long long)t.damageDropped, (unsigned long long)t.outcomesSent, (unsigned long long)t.outcomesApplied,
          (unsigned long long)t.deaths, (unsigned long long)t.badEvents, (unsigned long long)t.postFails);
     s_tx = s_rx = s_pairFail = 0;
+    if (Cfg().ownNear || Cfg().logDetect)
+        LOGI("[Stats] ownnear on=%d claims=%llu grants=%llu held=%llu | detect starts=%u ours=%u latched=%u noEntry=%u dropped=%u\n", Cfg().ownNear,
+             (unsigned long long)t.nearClaims, (unsigned long long)t.nearGrants, (unsigned long long)t.claimsHeld, s_detects, s_detectOurs,
+             s_detectLatched, s_detectNoEntry, s_detectDropped);
     LOGI("[Stats] ownedfar owner40=%d replica40=%d aliasKeep=%u keepGaveUp=%u holdWrites=%u\n", farOwner40, farReplica40, g_reasserts.load(std::memory_order_relaxed),
          g_keepGaveUp.load(std::memory_order_relaxed), s_holdWrites);
     {
@@ -1005,6 +1014,53 @@ void AttachBuilt() {
     }
 }
 
+// ---- detection starts (phase 3D, [Coop] OwnNear / [Log] Detect) ------------------------------------------------------
+// The engine's CRLDetect start asks "who is the player?" (stim.h DetectObserver); the observer runs on engine threads and
+// only fills this ring; the tick names the guard (its NetId and role here), logs the start and, for a guard we own whose
+// detection targets our player, sets its latch (no claim moves it for kLatchUs).
+struct DetectRec { std::atomic<uint32_t> seq{0}; void* obs = nullptr; void* target = nullptr; void* stim = nullptr; };
+constexpr uint32_t kDetectRing = 64;
+DetectRec g_det[kDetectRing];
+std::atomic<uint32_t> g_detHead{0};
+uint32_t g_detTail = 0, s_detectLines = 0;
+constexpr uint32_t kDetectLineCap = 400;
+void __cdecl OnDetect(void* obs, void* target, void* los) {   // engine threads
+    const uint32_t i = g_detHead.fetch_add(1, std::memory_order_acq_rel);
+    DetectRec& d = g_det[i % kDetectRing];
+    d.obs = obs; d.target = target; d.stim = engine::stim::DetectTarget(los);   // +0x74 before the engine overwrites it: the stimulus's target
+    d.seq.store(i + 1, std::memory_order_release);
+}
+const char* BodyName(void* b, void* myEnt) {
+    if (!b) return "none";
+    if (b == myEnt) return "our player";
+    for (uint8_t p = 0; p < net::kMaxPeers; ++p) if (p != g_self && b == avatar::PuppetEntity(p)) return "the other player's body";
+    return ByEnt(b) ? "a guard" : "other";
+}
+void DetectTick() {
+    void* myEnt = engine::LocalPlayerEntity();
+    const uint32_t head = g_detHead.load(std::memory_order_acquire);
+    if (head - g_detTail > kDetectRing) { s_detectDropped += head - g_detTail - kDetectRing; g_detTail = head - kDetectRing; }
+    while (g_detTail != head) {
+        DetectRec& d = g_det[g_detTail % kDetectRing];
+        if (d.seq.load(std::memory_order_acquire) != g_detTail + 1) break;   // still being written
+        ++g_detTail; ++s_detects;
+        Entry* e = ByEnt(d.obs);
+        float me[3]; const bool hm = avatar::LocalPos(me);
+        const float dist = e && e->haveSnap && hm ? sqrtf(Dist2(e->snap.pos, me)) : -1.0f;
+        const bool ours = d.target && d.target == myEnt;
+        if (ours) ++s_detectOurs;
+        if (!e) ++s_detectNoEntry;
+        if (e && ours && e->role == own::Role::Owner) { e->detectUs = net::HostNowUs(); ++s_detectLatched; }
+        if (s_detectLines < kDetectLineCap) {
+            ++s_detectLines;
+            if (e) LOGI("[Own] detect %08X start: role %s, target %s, stim target %s, dist %.1f m host %llu us\n", e->id, RoleName(e->role),
+                        BodyName(d.target, myEnt), BodyName(d.stim, myEnt), dist, (unsigned long long)net::HostNowUs());
+            else LOGI("[Own] detect (no entry) body %p start: target %s, stim target %s host %llu us\n", d.obs, BodyName(d.target, myEnt),
+                      BodyName(d.stim, myEnt), (unsigned long long)net::HostNowUs());
+        }
+    }
+}
+
 // S-combat-own C6/C7 (the replica side): every scan (20 Hz), a guard our player engaged (owner side) or that we handed
 // away (watcher side) logs where its body is here and what it plays, in host time. The judge pairs the two copies' lines
 // by NetId and host time. "played" is the alias the replica's own update last asked for (0 on the owner).
@@ -1026,6 +1082,7 @@ void Tick(void*, uint64_t nowUs) {
     engine::spawnkey::Drain();
     if (Cfg().replicaSpawn) { engine::spawnlib::Tick(nowUs); AttachBuilt(); }
     if (g_self != own::kNone) CombatTick();   // the hit count runs in both arms (the S-combat-own control); engagement only with OwnCombat
+    if (Cfg().ownNear || Cfg().logDetect) DetectTick();
     Peers();
     if (g_self == own::kNone || net::LivePeers() == 0) return;
     if (nowUs - g_lastScanUs >= kScanUs) {
@@ -1050,6 +1107,11 @@ void Init() {
     if (!Cfg().guardKeyBind) { LOGE("[Own] Guards=2 needs GuardKeyBind=1 (spawn keys): owned guards off\n"); return; }
     if (!engine::spawnkey::Install()) { LOGE("[Own] spawn-key hooks refused: owned guards off\n"); return; }
     g_tablePtr = &g_table;
+    { own::Policy pol; pol.nearOn = Cfg().ownNear != 0; g_table.SetPolicy(pol); }   // R-own-3b (phase 3D)
+    if (Cfg().ownNear || Cfg().logDetect) {   // observe-only: the engine's own player stays the answer unless [Coop] Combat=1 chooses
+        engine::stim::SetDetectObserver(&OnDetect);
+        if (!engine::stim::InstallSight(nullptr)) LOGE("[Own] sight hooks refused (a call site differs): no detection starts seen, no OwnNear latch\n");
+    }
     net::OnRecordKind(wire::kGuard, &OnGuard);
     net::OnEventType(wire::kGuardSpawned, &OnSpawned);
     net::OnEventType(wire::kGuardRemoved, &OnRemoved);
@@ -1059,7 +1121,8 @@ void Init() {
     if (!engine::fight::InstallHitWatch()) LOGE("[Own] hit watch not installed: S-combat-own cannot count hits\n");
     tick::Register("owned", 250, &Tick);
     tick::RegisterOwnUpdate("owned-body", &OwnUpdate);
-    LOGI("[Own] on (claim 50 m, release 57 m, SyncRadiusM %d, GuardDelayMs %d)\n", Cfg().syncRadiusM, Cfg().guardDelayMs);
+    LOGI("[Own] on (claim 50 m, release 57 m, SyncRadiusM %d, GuardDelayMs %d, near %s)\n", Cfg().syncRadiusM, Cfg().guardDelayMs,
+         Cfg().ownNear ? "30 m / 5 m gap / 1 s / tenure 5 s" : "off");
 }
 
 }  // namespace v2::owned

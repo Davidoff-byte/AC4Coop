@@ -21,7 +21,12 @@ int  Broadcast(void* source, int id, int maxReceivers, bool sourceInBoth = false
 // mode 0 = sight request create, 1 = per-update retarget, 2 = detection start; obs = the observer entity; los = the
 // line-of-sight (1) or CRLDetect (2) object. Runs on engine threads: snapshot reads only (R3).
 using SightChooser = void* (__cdecl*)(void* obs, void* player, int mode, void* los);
-bool InstallSight(SightChooser chooser);
+bool InstallSight(SightChooser chooser);   // chooser may be null (answer the engine's player); a later non-null one replaces it
+// Detection starts (mode 2, 0x0131EFD5 in sub_131EF30, CRLDetect start; IDA 2026-11-30: edx = the guard entity decoded from
+// CRLDetect+0x64, ecx its world +0x5C): called after the chooser with the body the detection will target (the engine
+// writes it to +0x74 right after, 0x0131F014) and the CRLDetect. Engine threads: snapshot writes only (R3).
+using DetectObserver = void (__cdecl*)(void* obs, void* target, void* crlDetect);
+void SetDetectObserver(DetectObserver f);
 // Raw reads for the chooser (engine threads): entity position (m_GlobalMatrix translation), its world (+0x5C), and the
 // body a CRLDetect's reaction was created for (+0x74 handle, v1 DetectKeepTarget).
 bool     EntityPos(const void* ent, float out[3]);

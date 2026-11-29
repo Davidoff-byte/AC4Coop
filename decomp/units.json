@@ -1761,6 +1761,15 @@
    "size": 19,
    "status": "unknown"
   },
+  "0126FAC0": {
+   "addr": "0126FAC0",
+   "claimed_at": null,
+   "name": "NotorietySet",
+   "owner": null,
+   "receipts": [],
+   "size": 159,
+   "status": "unknown"
+  },
   "012DBDB0": {
    "addr": "012DBDB0",
    "claimed_at": null,

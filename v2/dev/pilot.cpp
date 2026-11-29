@@ -13,6 +13,8 @@
 #include "../core/paths.h"
 #include "../engine/Hook.h"
 #include "../engine/stim.h"
+#include "../engine/notoriety.h"
+#include "../net/net.h"
 #include "../sync/combat.h"
 #include "../engine/scimitar/Entity.h"
 #include "../engine/scimitar/World.h"
@@ -627,7 +629,8 @@ void RunCommand(Entity* pl)
                     m.M31 = 0.0f; m.M32 = 0.0f; m.M33 = 1.0f;
                 }
                 pl->SetGlobalMatrixInternal(&m, true);
-                Log("[Pilot] teleport -> (%.2f, %.2f, %.2f) yaw %s\n", c->f[0], c->f[1], c->f[2], (c->f[3] != c->f[3]) ? "kept" : "set");
+                Log("[Pilot] teleport -> (%.2f, %.2f, %.2f) yaw %s host %llu us\n", c->f[0], c->f[1], c->f[2], (c->f[3] != c->f[3]) ? "kept" : "set",
+                    (unsigned long long)v2::net::HostNowUs());   // S-stealth: the arrival time in host time
             } __except (EXCEPTION_EXECUTE_HANDLER) { status = -2; }
         }
     } else if (c->cmd == kCmdFrame) {
@@ -672,6 +675,13 @@ void RunCommand(Entity* pl)
         // our player fought it (sync/combat DevInjectIntent). Isolates the host's replay from the guest's own fight.
         uint32_t u[2]; memcpy(u, c->f, sizeof(u));
         status = v2::combat::DevInjectIntent((uint8_t)u[0], (void*)(uintptr_t)u[1]) ? 0 : -5;
+    } else if (c->cmd == kCmdNotoriety) {
+        uint32_t u = 0; memcpy(&u, c->f, sizeof(u));
+        const v2::engine::notoriety::Info before = v2::engine::notoriety::Get();
+        const bool ok = u ? v2::engine::notoriety::SetLandMax() : v2::engine::notoriety::ClearLand();
+        const v2::engine::notoriety::Info after = v2::engine::notoriety::Get();
+        const int32_t r[4] = { before.level, after.level, after.enabled, after.naval }; memcpy(c->res, r, sizeof(r)); c->rcount = 4;
+        status = ok ? 0 : -1;
     } else if (c->cmd == kCmdStop) {
         g_goto.on = false; g_intentUntil = 0; g_climbUntil = 0; if (c->reserved[0] == 1) c->reserved[0] = 4;
     } else if (c->cmd >= kCmdRay && c->cmd <= kCmdSense) {

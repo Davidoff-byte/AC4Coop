@@ -266,6 +266,51 @@ TEST(owners_engagement_and_latch) {
     CHECK(s.t[1]->stats().engageClaims == 1);
 }
 
+// R-own-3b (phase 3D): a guard goes to the nearer player (5 m gap, within 30 m, held 1 s), never back within 5 s of a
+// hand-over, never while its owner's latch holds; off by policy, the distance rule alone decides (the owner keeps it).
+TEST(owners_near_claim) {
+    Sim s(2);
+    own::Policy pol; pol.nearOn = true;
+    for (auto& t : s.t) t->SetPolicy(pol);
+    s.ConnectAll();
+    s.Move(0, 10); s.Move(1, 40); s.Run(200);
+    const Key G = 0x2001;
+    s.Load(0, G, Vec3{}); s.Run(200); s.Load(1, G, Vec3{}); s.Run(500);
+    CHECK(s.t[1]->OwnerOf(G) == 0);
+    s.Move(1, 4); s.Run(600);                                // the guest 6 m nearer: not yet held 1 s
+    CHECK(s.t[0]->OwnerOf(G) == 0);
+    s.Run(1000);
+    CHECK(s.t[0]->OwnerOf(G) == 1 && s.t[1]->OwnerOf(G) == 1);
+    CHECK(s.t[1]->stats().nearClaims >= 1 && s.t[0]->stats().nearGrants == 1);
+    s.Move(0, 7); s.Run(8000);                               // the host 3 m farther than the guest: inside the gap, no claim
+    CHECK(s.t[0]->OwnerOf(G) == 1);
+    s.Move(0, 1); s.Run(8000);                               // the host 3 m nearer: still inside the gap
+    CHECK(s.t[0]->OwnerOf(G) == 1);
+    s.Move(1, 20); s.Run(2000);                              // the host 19 m nearer: back to the host
+    CHECK(s.t[0]->OwnerOf(G) == 0 && s.t[1]->OwnerOf(G) == 0);
+    s.Move(0, 15); s.Move(1, 2); s.Run(3000);                // swapped at once: tenure (5 s since the last hand-over) holds
+    CHECK(s.t[1]->OwnerOf(G) == 0);
+    s.Run(4000);                                             // past the tenure: the guest's claim wins
+    CHECK(s.t[1]->OwnerOf(G) == 1);
+    s.games[1]->hold[G] = true;                              // the guest's player is detected by it (latched)
+    s.Move(0, 1); s.Move(1, 25); s.Run(10000);
+    CHECK(s.t[0]->OwnerOf(G) == 1 && s.t[1]->stats().claimsHeld >= 1);
+    s.games[1]->hold[G] = false; s.Run(2000);
+    CHECK(s.t[0]->OwnerOf(G) == 0);
+    CHECK(s.doubleOwners == 0);
+}
+
+TEST(owners_near_off) {
+    Sim s(2);
+    s.ConnectAll();
+    s.Move(0, 10); s.Move(1, 40); s.Run(200);
+    const Key G = 0x2002;
+    s.Load(0, G, Vec3{}); s.Run(200); s.Load(1, G, Vec3{}); s.Run(500);
+    s.Move(1, 2); s.Run(5000);                               // policy off: the owner at 10 m keeps it (R-own-3 only)
+    CHECK(s.t[0]->OwnerOf(G) == 0 && s.t[1]->OwnerOf(G) == 0);
+    CHECK(s.t[1]->stats().nearClaims == 0);
+}
+
 // R-own-7: the owner's world reloads (death, fast travel): it unloads everything, which hands each thing to the nearest
 // other player; when it comes back it is a replica, and a dead thing stays dead.
 TEST(owners_reload_hands_over) {

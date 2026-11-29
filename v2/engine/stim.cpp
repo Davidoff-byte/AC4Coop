@@ -84,7 +84,12 @@ int Broadcast(void* source, int id, int maxReceivers, bool sourceInBoth, int fla
 // ---- guard sight ---------------------------------------------------------------------------------------------------
 namespace {
 SightChooser g_choose = nullptr;
-void* __cdecl Choose(void* obs, void* player, int mode, void* los) { return g_choose ? g_choose(obs, player, mode, los) : player; }
+DetectObserver g_detect = nullptr;
+void* __cdecl Choose(void* obs, void* player, int mode, void* los) {
+    void* r = g_choose ? g_choose(obs, player, mode, los) : player;
+    if (mode == 2 && g_detect) g_detect(obs, r, los);
+    return r;
+}
 
 // 0x0103D61D: ecx = World*, observer [edi+78h] (IDA 2026-11-29: mov eax,[edi+78h]; mov ecx,[eax+5Ch]; push ebx; call).
 // [esp+4] belongs to the caller (its pushed ebx): not touched. v1 guard_sight.cpp StubCreate.
@@ -138,10 +143,12 @@ void* DetectTarget(const void* los) {
     return los && mem::Read((uintptr_t)los + 0x74, &h) && h ? mem::HandleObject((const void*)(uintptr_t)h) : nullptr;
 }
 
+void SetDetectObserver(DetectObserver f) { g_detect = f; }
+
 bool InstallSight(SightChooser chooser) {
     static int s_done = -1;
+    if (chooser) g_choose = chooser;
     if (s_done >= 0) return s_done == 1;
-    g_choose = chooser;
     uintptr_t orig = 0;
     // All three or none: v1 checked every site before patching any (guard_sight.cpp:398-411).
     const bool ok = hooks::CallRedirect("sight", "CreateGetPlayer", 0x0103D61D, (void*)&StubCreate, &orig) &&

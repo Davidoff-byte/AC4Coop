@@ -132,11 +132,20 @@ void Table::Tick(uint64_t nowUs) {
             SendGrant(net::kAllPeers, kv.first, r);
             continue;
         }
-        if (!haveMe || Planar(me, at) >= pol_.claimM) continue;
+        if (!haveMe) continue;
+        const float dMe = Planar(me, at);
         Vec3 o;   // an unknown owner position counts as outside the release distance
-        if (game_.PlayerPos(r.owner, o) && Planar(o, at) <= pol_.releaseM) continue;
+        const bool haveO = game_.PlayerPos(r.owner, o);
+        const float dO = haveO ? Planar(o, at) : 1e30f;
+        if (pol_.nearOn) {   // R-own-3b: our player has been the nearer one by nearGapM, within nearM, for nearHoldUs
+            if (dMe < pol_.nearM && dMe + pol_.nearGapM < dO) { if (!r.nearSinceUs) r.nearSinceUs = nowUs_; }
+            else r.nearSinceUs = 0;
+        }
+        if (dMe >= pol_.claimM) continue;
         if (r.claimPending && r.claimEpoch == r.epoch && nowUs_ - r.lastClaimUs < pol_.claimRetryUs) continue;
-        SendClaim(kv.first, r, Why::Distance);
+        if (!haveO || dO > pol_.releaseM) { SendClaim(kv.first, r, Why::Distance); continue; }
+        if (pol_.nearOn && r.nearSinceUs && nowUs_ - r.nearSinceUs >= pol_.nearHoldUs && (!r.handedUs || nowUs_ - r.handedUs >= pol_.nearTenureUs))
+            SendClaim(kv.first, r, Why::Near);
     }
 }
 
@@ -150,7 +159,7 @@ void Table::SendGrant(uint8_t to, Key k, const Rec& r) {
 // The owner gives it to `to`. The old owner becomes a replica before the grant leaves, so two owners never exist; until
 // the grant arrives there is briefly no owner.
 void Table::Transfer(Key k, Rec& r, uint8_t to) {
-    r.owner = to; ++r.epoch;
+    r.owner = to; ++r.epoch; r.handedUs = nowUs_; r.nearSinceUs = 0;
     ++st_.grantsSent;
     if (r.loaded) game_.OnRole(k, Role::Replica, r.state);
     SendGrant(net::kAllPeers, k, r);
@@ -158,7 +167,7 @@ void Table::Transfer(Key k, Rec& r, uint8_t to) {
 
 void Table::SendClaim(Key k, Rec& r, Why why) {
     r.claimPending = true; r.claimEpoch = r.epoch; r.lastClaimUs = nowUs_;
-    ++st_.claimsSent; if (why == Why::Engage) ++st_.engageClaims;
+    ++st_.claimsSent; if (why == Why::Engage) ++st_.engageClaims; else if (why == Why::Near) ++st_.nearClaims;
     Vec3 me; const bool have = game_.PlayerPos(self_, me);
     net::Event e = Make(wire::kOwnClaim);
     net::Writer w(e.data, sizeof(e.data));
@@ -209,7 +218,7 @@ void Table::OnEvent(uint8_t from, const net::Event& e) {
     case wire::kOwnClaim: {
         const Key k = rd.U64(); const uint32_t ep = rd.U32(); const uint8_t why = rd.U8(); const bool hasPos = rd.U8() != 0;
         Vec3 at; at.x = rd.F32(); at.y = rd.F32(); at.z = rd.F32();
-        if (!rd.ok() || !k || why > 1) break;
+        if (!rd.ok() || !k || why > 2) break;
         OnClaim(from, k, ep, (Why)why, hasPos, at);
         return;
     }
@@ -267,6 +276,15 @@ void Table::OnClaim(uint8_t from, Key k, uint32_t ep, Why why, bool hasPos, cons
     if (!r.loaded || !game_.Position(k, at)) { game_.OnTransfer(k, from, 0); Transfer(k, r, from); return; }   // cannot simulate it: whoever asks
     if (game_.HoldEngaged(k)) { ++st_.claimsHeld; ++st_.claimsRefused; return; } // R-own-4 latch: our player fights it
     if (why == Why::Engage) { game_.OnTransfer(k, from, 1); Transfer(k, r, from); return; }   // R-own-4: to the engaged player
+    if (why == Why::Near) {   // R-own-3b: the owner re-checks with its own position of the thing and of its player
+        Vec3 me; const bool haveMe = game_.PlayerPos(self_, me);
+        const float dC = hasPos ? Planar(claimant, at) : 1e30f, dMe = haveMe ? Planar(me, at) : 1e30f;
+        if (!pol_.nearOn || dC >= pol_.nearM || dC + pol_.nearGapM >= dMe || (r.handedUs && nowUs_ - r.handedUs < pol_.nearTenureUs)) { ++st_.claimsRefused; return; }
+        ++st_.nearGrants;
+        game_.OnTransfer(k, from, 6);
+        Transfer(k, r, from);
+        return;
+    }
     // R-own-3: the owner re-checks with its own authoritative position of the thing.
     Vec3 me; const bool haveMe = game_.PlayerPos(self_, me);
     const bool claimantInside = hasPos && Planar(claimant, at) < pol_.claimM;
@@ -283,6 +301,7 @@ void Table::OnGrant(Key k, uint32_t ep, uint8_t owner, const State& s) {
     const bool newer = ep > r.epoch || (ep == r.epoch && (r.owner == kNone || (owner != r.owner && owner < r.owner)));
     if (!newer) { ++st_.grantsStale; return; }
     const Role before = RoleOf(r);
+    if (owner != r.owner) { r.handedUs = nowUs_; r.nearSinceUs = 0; }
     r.owner = owner; r.epoch = ep; r.claimPending = false;
     const bool wasDead = r.state.dead;
     r.state = s; r.state.dead = wasDead || s.dead;   // the death latch: a grant never revives (ACU-RE-0109)

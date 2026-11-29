@@ -7,8 +7,9 @@
 // 0097 / 0103: AC Unity's rules, measured live there). Changes for v2:
 //  - no lane of its own: messages are v2 reliable events (kinds.h kOwn*), ordered and exactly once per sender;
 //  - no PlayerPos message: each player's position comes from the avatar stream (Game::PlayerPos);
-//  - a Claim carries a reason: distance (R-own-3) or engagement (R-own-4); an owner refuses both while Game::HoldEngaged
-//    (the engagement latch AU-RW asked for, cross-session review 2026-11-29);
+//  - a Claim carries a reason: distance (R-own-3), engagement (R-own-4) or nearer player (R-own-3b, phase 3D, Policy::nearOn);
+//    an owner refuses all of them while Game::HoldEngaged (the engagement latch AU-RW asked for, cross-session review
+//    2026-11-29; with 3D also a detection start on the owner's player);
 //  - join resync on the net's peer-joined edge (acoop: Hello);
 //  - times in microseconds.
 // Pure code: no engine, no logging, no threads. The game tick drives it; v2/tests/test_owners.cpp runs it over a
@@ -27,7 +28,7 @@ using Key = uint64_t;
 constexpr uint8_t kNone = 0xFF;   // no owner (= net::kNoPeer)
 
 enum class Role : uint8_t { Unowned = 0, Owner = 1, Replica = 2 };
-enum class Why : uint8_t { Distance = 0, Engage = 1 };   // the claim's reason (R-own-3 / R-own-4)
+enum class Why : uint8_t { Distance = 0, Engage = 1, Near = 2 };   // the claim's reason (R-own-3 / R-own-4 / R-own-3b)
 
 struct Vec3 { float x = 0, y = 0, z = 0; };
 inline float Planar(const Vec3& a, const Vec3& b) {   // ACU measured hand-over in the horizontal plane; AC4: z is up
@@ -49,7 +50,8 @@ public:
     virtual void OnDeath(Key k) = 0;                           // exactly once per thing on every machine
     virtual bool HoldEngaged(Key) { return false; }            // owner: its own player holds a latched fight with it
     // Diagnostics: this machine gives k away (why: 0 claim while not loaded here, 1 engagement claim, 2 distance claim,
-    // 3 unloaded here, handed to the nearest player, 5 given by this owner) or takes it over from a gone owner (why 4).
+    // 3 unloaded here, handed to the nearest player, 5 given by this owner, 6 nearer-player claim) or takes it over from a
+    // gone owner (why 4).
     virtual void OnTransfer(Key, uint8_t /*to*/, int /*why*/) {}
 };
 
@@ -64,12 +66,21 @@ struct Policy {
     float    claimM = 50.0f;           // ACU: claim between 49.83 and 52.56 m (one alarm bell, ACU-RE-0092 obs 19-20); AC4's
     float    releaseM = 57.0f;         // own radius comes from the census (coop-model.md s6). Release between 55.48 and 88.8 m
     uint64_t claimRetryUs = 1000000;   // after a refused or lost claim
+    // R-own-3b (phase 3D, docs/v2/design/coop-model.md): a thing within nearM of a player, nearGapM nearer to that player
+    // than to its owner's player for nearHoldUs, goes to that player's machine, so its own detection runs natively there
+    // (with that player's notoriety and zones). nearTenureUs: no near hand-over within this long of the last hand-over.
+    bool     nearOn = false;
+    float    nearM = 30.0f;
+    float    nearGapM = 5.0f;
+    uint64_t nearHoldUs = 1000000;
+    uint64_t nearTenureUs = 5000000;
 };
 
 struct Stats {
     uint64_t announces = 0, claimsSent = 0, engageClaims = 0, claimsRefused = 0, claimsHeld = 0, grantsSent = 0,
              grantsApplied = 0, grantsStale = 0, takeovers = 0, damageRequests = 0, damageForwarded = 0, damageDropped = 0,
-             outcomesSent = 0, outcomesApplied = 0, outcomesStale = 0, deaths = 0, badEvents = 0, postFails = 0;
+             outcomesSent = 0, outcomesApplied = 0, outcomesStale = 0, deaths = 0, badEvents = 0, postFails = 0,
+             nearClaims = 0, nearGrants = 0;
 };
 
 class Table {
@@ -77,6 +88,7 @@ public:
     Table(Game& g, Out& o, Policy p = {}) : game_(g), out_(o), pol_(p) {}
 
     void Reset(uint8_t self);                  // a new session: self id, every record and peer forgotten
+    void SetPolicy(const Policy& p) { pol_ = p; }
     uint8_t Self() const { return self_; }
 
     // peers (net link edges)
@@ -114,6 +126,8 @@ private:
         uint64_t lastClaimUs = 0;
         bool     claimPending = false;
         uint32_t claimEpoch = 0;
+        uint64_t nearSinceUs = 0;     // R-own-3b: since when our player has been the nearer one (0 = not)
+        uint64_t handedUs = 0;        // when its owner last changed, as seen here (R-own-3b tenure; 0 = never handed)
     };
     Role RoleOf(const Rec& r) const { return r.owner == kNone ? Role::Unowned : r.owner == self_ ? Role::Owner : Role::Replica; }
     void Post(uint8_t p, const net::Event& e) { if (!out_.Post(p, e)) ++st_.postFails; }

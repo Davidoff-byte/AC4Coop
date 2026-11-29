@@ -62,7 +62,11 @@ namespace Pilot
     // `req`; the game sets status and copies req into `done` when finished.
     // 3..8: world queries (src/pilot_world.cpp), results in res[] (rcount items).
     enum { kCmdTeleport = 1, kCmdFpsCap = 2, kCmdRay = 3, kCmdGround = 4, kCmdNavPoint = 5, kCmdNavLine = 6, kCmdEdges = 7, kCmdSense = 8,
-           kCmdIntent = 9, kCmdGoto = 10, kCmdStop = 11, kCmdClimbIntent = 12, kCmdHgCall = 13, kCmdLifeHit = 14, kCmdFrame = 15, kCmdStim = 16, kCmdFightIntent = 17 };
+           kCmdIntent = 9, kCmdGoto = 10, kCmdStop = 11, kCmdClimbIntent = 12, kCmdHgCall = 13, kCmdLifeHit = 14, kCmdFrame = 15, kCmdStim = 16, kCmdFightIntent = 17,
+           kCmdNotoriety = 18 };
+    // kCmdNotoriety (S-stealth, phase 3D): f0 = 1 land max (level 3, type 0) / 0 land clear, on this copy's own player
+    // (engine/notoriety). res[0] land level before, res[1] after, res[2] the manager's enabled byte (+572), res[3] the naval
+    // level, rcount 4 (int32 bits). Before 2026-11-30 (runs B-1, 1, B-2) it set the naval level (type 1) to 4.
     // kCmdLifeHit (S9 test): f0 = entity (u32 bits), f1 = damage (u32 bits). Calls CSrvNPCHealth::SetLife(life - damage) on
     // that entity's health service from the player's frame, unmarked (as a combat hit would). res[0] life before,
     // res[1] life after the call, rcount 2. On a linked copy with [Coop] OwnerDamage the write is blocked and requested.

@@ -34,6 +34,7 @@ struct Config {
     int  replicaAliasKeep;    // ReplicaAliasKeep: a replica guard body that drops the streamed action for 2 updates plays it again
     int  replicaHold;         // ReplicaHold: a replica guard body the scan reads > 0.75 m off its plan gets a physics write
     int  ownRebody;           // OwnRebody: our own NetId another machine owns gets a body here like theirs (pairing, replica spawn)
+    int  ownNear;             // OwnNear: a guard goes to the nearer player's machine (R-own-3b), so detection runs natively there
     int  replicaSpawn;        // ReplicaSpawn: owned guards (Guards=2) build a replica body for a remote guard with none here (engine/spawnlib)
     int  guardKeyBind;        // GuardKeyBind: guards carry their spawn key and the guest binds keyed copies by key (engine/spawnkey)
     int  guestShipTraffic;    // GuestShipTraffic: 0 = the guest declines its own naval spawns in the shared area
@@ -42,6 +43,7 @@ struct Config {
     char alertIds[32];        // AlertIds
     // [Log]
     int  logLevel;            // Level: 0 debug, 1 info, 2 warn, 3 error
+    int  logDetect;           // Detect: log every guard detection start (observe-only hook at 0x0131EFD5)
     // [Pilot] (DevTools build only)
     int  pilot;               // Enabled
     int  pilotKeepFocus;      // KeepFocus
