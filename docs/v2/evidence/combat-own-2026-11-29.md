@@ -160,3 +160,56 @@ What is not done, and the cheapest next check for each:
 - **`OwnCombat` and `OwnConflict` stay default 0:** 2 PASS of 6 passive arm-1 runs.
 
 The bare conflict install (run 9) and the keep-alive (runs 11-13) are removed.
+
+## Replica side (runs 20+), pre-registered 2026-11-29 before run 20
+
+Build `C0D843AE` (DevTools, 383,488 B): build `0F8BD81B` plus the `[Own] track` lines (`sync/owned.cpp` Track: 20 Hz, on
+the owner for 60 s after our player engages a guard, on the watcher for 60 s after it hands one away; position, the
+layer-0 alias its body reads, the alias the replica drive asked for, hp, dead, host time). Same choreography as runs
+18-19, arm 1, `-Conflict`. The oracle gains the two replica-side checks that `coop-model.md` 3C wrote into S-combat v2
+before the first run and that runs 1-19 had no data for (header of `S-combat-own.ps1`):
+- **C6:** on the host, the first engaged guard's replica is within 3 m of the guest's body of it at every paired sample
+  from the hand-over to +25 s (the guest's position interpolated at the host sample's host time, samples <= 0.2 s apart),
+  with >= 100 pairs. Samples from the first one either copy reads dead are cut.
+- **C7:** every guest-side attack is played on the host within 0.5 s. An attack is the alias the guest's body plays at
+  each C2 hit, timed from that alias's first sample; played means the host replica's body reads that alias between
+  -0.1 s and +0.5 s. Needs >= 1 attack, so C7 needs C2's hits.
+- Judge self-test on synthetic logs (`combat_own_judge.py`): the 0.15 s-behind replica passes C6 (max 0.32 m) and C7
+  (+0.107 s); the same with the replica 4 m off fails C6 only; with the alias 0.7 s late fails C7 only.
+- Runs 1-19 stand as judged (C1-C5). Runs from 20 are judged on C1-C7.
+
+| run | time | result | notes |
+|---|---|---|---|
+| 20 | 19:20-19:22 | FAIL (C7: 5 of 7 attacks) | L (one stall excused by the guest's reload), V, C1 (+0.03 s), C2 (**7 hits, all by `0x16`**), C3, C4, C5 pass. **C6 PASS:** 323 pairs, p50 0.10 m, p95 0.62 m, max 0.99 m. C7: 5 attacks on the host +0.05 .. +0.08 s; 2 (both `7E73837E`) asked for by the drive at +0.12 / +0.09 s but the host body showed stand actions instead. Over the window the host body showed the asked alias in 311 of 410 samples (76 %); the rest were `069A1764` (47), `069A28A2` (42), `069A21F8` (9) in 11 episodes of 0.5-1.8 s, while its ground stage read 1 (the guest's body: 4). `069A21F8` is a stationary action in v1's player captures (`ops/evidence/kill-relay-and-combat-aliases.md`); none of the 9 aliases is in the AC4Tweaker dictionary (820,037 CRC names) or `known.py`, so names stay UNVERIFIED. |
+
+**Run 21, pre-registered before the run (oracle unchanged, build changed):** build `FFAFE984` = `C0D843AE` plus
+`[Coop] ReplicaAliasKeep` (`sync/owned.cpp` OwnUpdate: a replica body that shows another layer-0 action than the
+streamed one for 2 own updates gets the streamed one again at the owner's ratio; counted in `[Stats] ownedfar
+aliasKeep=`). `S-combat-own.ps1 -Arm 1 -Conflict -AliasKeep`, run-18 choreography, C1-C7 as pre-registered for run 20.
+
+| run | time | result | notes |
+|---|---|---|---|
+| 21 | 19:29-19:31 | FAIL (C2: 1 by the first guard; 7 by owned guards) | **Replica side passes:** C6 312 pairs, p50 0.17 m, p95 0.47 m, max 1.00 m; C7 1 of 1 attack at +0.126 s. The host body showed the asked alias in 316 of 323 samples (98 %; run 20: 76 %). L, V, C1 (+0.02 s), C3, C4, C5 pass. Guest-owned guard `0x1B` (joined by our focus 2.2 s later) landed the other 6 hits. Its replica, as a diagnostic: 283 pairs, max 0.96 m, its 6 attacks on the host +0.05 .. +0.17 s, but asked alias shown in only 222 of 323 samples: `2E69401E` (the guest's body plays it in ground stage 1 right after the engagement and between attacks) never held on the host body (`05923BDB` stayed, 106 samples), and the keep re-played it every 2 updates (`aliasKeep` 1,921 on the guest copy, 144 on the host). Why the taken body refuses `2E69401E`: UNVERIFIED. |
+
+**Run 22, pre-registered before the run (oracle unchanged, build changed):** build `2C616512` = `FFAFE984` with the keep
+capped: a try that has not held 2 updates later is a failure, and after 3 in a row that alias is left until the stream
+changes it (`[Stats] ownedfar keepGaveUp=`). Same command as run 21.
+
+| run | time | result | notes |
+|---|---|---|---|
+| 22 | 19:36-19:37 | **PASS** (L, V, C1-C7) | `0x16` the guest's +0.02 s after the engage line; **6 hits, all by it**. **C6:** 322 pairs, p50 0.03 m, p95 0.59 m, max 1.00 m. **C7:** 6 of 6 attacks played on the host, +0.05 .. +0.11 s. Asked alias shown in 316 of 321 host samples. Keep: 8 tries on the host, 185 on the guest copy (27 aliases left after 3 failed tries); no crash context. 0 keys owned on both copies; at most 3 role changes per key. |
+
+### Replica side: result (runs 20-22)
+
+- **Position (C6) passed in all 3 runs:** the host's replica of the first engaged guard stays within 1.00 m of the
+  guest's body of it (p95 0.47-0.62 m). The maximum was 0.99 / 1.00 / 1.00 m; whether something caps it at 1 m is
+  UNVERIFIED.
+- **Attacks (C7):** without the keep (run 20), 5 of 7 attacks showed on the host within 0.5 s. The other 2 were
+  covered by local stand actions (asked alias shown in 76 % of samples). With `ReplicaAliasKeep=1` (runs 21-22):
+  1 of 1 and 6 of 6 attacks within +0.05 .. +0.17 s, and 98 % of samples.
+- **Gap left:** the taken body refuses some aliases, e.g. `2E69401E` (played in ground stage 1 around the
+  engagement). The capped keep leaves them after 3 tries, so on the host the guard stands for those moments
+  (run 21: ~5 s of `0x1B`'s 25 s). This is for 3E (visual parity).
+- **S-combat-own arm 1 with the full oracle:** PASS in run 22; FAIL in run 20 (C7) and run 21 (C2, turn-taking).
+  Passive arm-1 runs with `OwnConflict=1`: 3 PASS of 9 (13 and 19 on C1-C5, 22 on C1-C7).
+- **`ReplicaAliasKeep` stays default 0** with `OwnCombat` and `OwnConflict`.

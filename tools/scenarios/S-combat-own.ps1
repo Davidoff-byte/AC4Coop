@@ -10,6 +10,15 @@
 #   C3  latch: that guard's real role changes on the guest in phase S <= 2
 #   C4  watcher: on the host that guard becomes a replica after the engage line (its body driven from the guest's stream)
 #   C5  one simulator: tools\own_overlap.py finds 0 keys owned on both copies at once
+#   From run 20 (2026-11-29, before the run), the replica side that coop-model.md 3C wrote into this oracle before the first
+#   run ("on the host the replica stays within 3 m of the guest's body and plays attack aliases within 0.5 s of the
+#   guest-side attacks") and that runs 1-19 had no data for. Both read the "[Own] track" lines (20 Hz, both copies) of
+#   the first engaged guard from its hand-over to +25 s, cut at the first sample either copy reads dead:
+#   C6  on the host, its replica is within 3 m of the guest's body of it at every paired sample (the guest's position
+#       interpolated at the host sample's host time, samples <= 0.2 s apart), with >= 100 pairs (5 s)
+#   C7  every guest-side attack is played on the host within 0.5 s: an attack = the alias the guest's body of it plays at
+#       each C2 hit, from that alias's first sample; played = the host replica's body reads that alias, -0.1 .. +0.5 s;
+#       >= 1 attack (so C7 needs C2's hits)
 #  arm 0 (OwnCombat=0, negative control):
 #   N1  no engage lines and 0 hits on the guest's player by a guard it owns in phase S
 #  L   S-link PASS (link, clock, no crash). From run 18 (2026-11-29, before the run), the reload exception that
@@ -23,6 +32,7 @@ param(
   [Parameter(Mandatory)][string]$SaveFrom,
   [Parameter(Mandatory)][ValidateSet(0, 1)][int]$Arm,
   [switch]$Conflict,   # Coop.OwnConflict=1 (added 2026-11-29 before run 9; run 10 changed its meaning to the reaction seed; oracle unchanged)
+  [switch]$AliasKeep,  # Coop.ReplicaAliasKeep=1 (added 2026-11-29 before run 21; oracle unchanged)
   [int]$Minutes = 9,
   [string]$Out = $(Join-Path $env:TEMP 'scombatown'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
@@ -31,7 +41,7 @@ $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'combat_own_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', "Coop.OwnCombat=$Arm", "Coop.OwnConflict=$([int]$Conflict.IsPresent)", 'Pilot.KeepFocus=1')   # KeepFocus: the unfocused copy still takes pad input (run 1: the guest's taps did nothing)
+$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', "Coop.OwnCombat=$Arm", "Coop.OwnConflict=$([int]$Conflict.IsPresent)", "Coop.ReplicaAliasKeep=$([int]$AliasKeep.IsPresent)", 'Pilot.KeepFocus=1')   # KeepFocus: the unfocused copy still takes pad input (run 1: the guest's taps did nothing)
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
@@ -53,7 +63,7 @@ if (-not $r.L -and $ll -match 'L6=False' -and $ll -notmatch 'L[1-5]=False') {
   $l6r = @(& py -3.14 (Join-Path $tools 'link_l6_reload.py') $lh $lj); $l6r
   $r.L = "$($l6r | Select-Object -Last 1)" -match '^L6R=True'
 }
-if ($Arm -eq 1) { foreach ($n in 'V', 'C1', 'C2', 'C3', 'C4') { $r[$n] = Flag $n }; $r.C5 = $ovRc -eq 0 } else { $r.N1 = Flag 'N1' }
+if ($Arm -eq 1) { foreach ($n in 'V', 'C1', 'C2', 'C3', 'C4', 'C6', 'C7') { $r[$n] = Flag $n }; $r.C5 = $ovRc -eq 0 } else { $r.N1 = Flag 'N1' }
 "S-combat-own arm $Arm L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
 $verdict = if (-not $r.L) { 'FAIL' } elseif ($Arm -eq 1 -and -not $r.V) { 'INVALID (the provocation reached no guard)' } elseif ($r.Values -contains $false) { 'FAIL' } else { 'PASS' }
 "S-combat-own arm $Arm " + $verdict

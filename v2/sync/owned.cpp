@@ -53,6 +53,8 @@ constexpr float    kAbsorbM = 12.0f;
 constexpr int64_t  kExtrapUs = 100000;
 constexpr float    kSnapM = 5.0f;
 constexpr uint64_t kLatchUs = 12000000;        // R-own-4 engagement latch (= sync/combat kMinFightUs)
+constexpr uint64_t kTrackUs = 60000000;        // S-combat-own C6/C7: "[Own] track" lines for 60 s after an engagement or a hand-away
+constexpr uint32_t kTrackCap = 20000;          // track lines per session
 
 struct Plan { std::atomic<uint32_t> seq{0}; HookMath::Transform m; uint32_t alias; uint16_t channel; int8_t layer; float ratio; uint8_t physics; uint8_t valid; };
 
@@ -113,6 +115,11 @@ struct Entry {
     uint32_t    reactWait = 0;                // its own update: updates since the stimuli, waiting for its native reaction
     std::atomic<uint32_t> ownUpdates{0};      // its own update: calls (S-combat-own diagnostics: does its update still run)
     uint32_t    ownUpdatesLogged = 0;         // tick: ownUpdates at the last fight line
+    std::atomic<uint32_t> playedAlias{0};     // its own update -> tick: the alias the replica drive last played (track lines)
+    uint32_t    keepMiss = 0;                 // its own update: updates its body showed another action than the streamed one (ReplicaAliasKeep)
+    uint32_t    keepFails = 0;                // its own update: tries in a row that did not hold, for the current streamed alias
+    bool        keepAsked = false;            // its own update: the last check played the streamed alias again
+    uint64_t    trackUntilUs = 0;             // tick: host time until which "[Own] track" lines are logged (S-combat-own C6/C7)
 };
 Entry g_e[kMax];
 
@@ -130,6 +137,9 @@ uint8_t  g_self = own::kNone;
 uint32_t g_counter = 0, g_gen = 0;
 bool     g_up[net::kMaxPeers] = {};
 uint64_t g_lastScanUs = 0, g_lastBindUs = 0, g_lastStatsUs = 0;
+std::atomic<uint32_t> g_reasserts{0};   // ReplicaAliasKeep: streamed actions played again on a replica body (own updates)
+std::atomic<uint32_t> g_keepGaveUp{0};  // ReplicaAliasKeep: streamed aliases left after kKeepFails tries that did not hold
+constexpr uint32_t kKeepFails = 3;
 engine::npc::Guard g_scan[kMax];
 int      g_nScan = 0;
 
@@ -159,7 +169,7 @@ void Reset(Entry& e) {
     e.dyingUpdates = 0; e.applies = 0; e.noBodyUs = 0; e.unloadAtUs = 0; e.lastBodyHostUs = 0;
     e.engagedUs = 0; e.engagedBy = 0; e.seedPending = false; e.guardFocus.store(nullptr); e.fightSeed.store(0); e.seedResult.store(0);
     e.fmStarted = false; e.fmStartOk.store(0); e.engagedNow.store(0); e.deadPathUpdates = 0; e.unstickTries = 0; e.unstickDone.store(0);
-    e.stimDue.store(0); e.reactWait = 0;
+    e.stimDue.store(0); e.reactWait = 0; e.trackUntilUs = 0; e.playedAlias.store(0); e.keepMiss = 0; e.keepFails = 0; e.keepAsked = false;
 }
 
 void Attach(Entry& e, const engine::npc::Guard& g, uint8_t pairedBy) {
@@ -230,6 +240,7 @@ public:
             if (Cfg().ownCombat && e->engagedUs && net::HostNowUs() - e->engagedUs < 3000000) e->seedPending = true;
         } else if (r == own::Role::Replica) {
             e->want.store(1, std::memory_order_release);
+            if (Cfg().ownCombat && before == own::Role::Owner) e->trackUntilUs = net::HostNowUs() + kTrackUs;   // handed away: the watcher's side
         }
         if (s.dead && e->life.load() == 0) e->life.store(e->ent && r == own::Role::Replica ? 1 : 3);
         if (before != r && s_edges < 800) {   // a re-attach re-announces the same role: not an edge
@@ -685,7 +696,24 @@ void OwnUpdate(void* human) {
         engine::npc::Drive(e.ent, m, physics);
         float now[3];
         if (engine::npc::Position(e.ent, now)) memcpy(e.actual, now, sizeof(now));
-        if (alias && alias != e.lastAlias) { engine::npc::PlayAlias(human, alias, channel, layer, ratio); e.lastAlias = alias; }
+        if (alias && alias != e.lastAlias) {
+            engine::npc::PlayAlias(human, alias, channel, layer, ratio); e.lastAlias = alias;
+            e.keepMiss = 0; e.keepFails = 0; e.keepAsked = false; e.playedAlias.store(alias, std::memory_order_relaxed);
+        } else if (alias && Cfg().replicaAliasKeep && e.keepFails < kKeepFails) {
+            // ReplicaAliasKeep (S-combat-own run 20): the taken body's own state (ground stage 1 here, 4 on the owner) put stand
+            // actions (069A1764 / 069A28A2 / 069A21F8) over the streamed attack for 0.5-1.8 s, 24 % of samples. The same alias
+            // again, at the owner's ratio, after 2 own updates without it. PlayAlias refuses the alias that is already current.
+            // Run 21: some aliases never hold on the taken body (2E69401E: 05923BDB stays), so a try that did not hold 2 updates
+            // later is a failure, and after 3 in a row this alias is left until the stream changes it.
+            if (engine::npc::CurrentAlias(human) != alias) {
+                if (++e.keepMiss >= 2) {
+                    e.keepMiss = 0;
+                    if (e.keepAsked && ++e.keepFails >= kKeepFails) { e.keepAsked = false; g_keepGaveUp.fetch_add(1, std::memory_order_relaxed); }
+                    else if (engine::npc::PlayAlias(human, alias, channel, layer, ratio)) { e.keepAsked = true; g_reasserts.fetch_add(1, std::memory_order_relaxed); }
+                    else ++e.keepFails;   // refused (bad layer / no action component): counts as a try
+                }
+            } else { e.keepMiss = 0; e.keepFails = 0; e.keepAsked = false; }
+        }
         ++e.applies;
         return;
     }
@@ -744,7 +772,8 @@ void LogStats(uint64_t nowUs) {
          (unsigned long long)t.damageDropped, (unsigned long long)t.outcomesSent, (unsigned long long)t.outcomesApplied,
          (unsigned long long)t.deaths, (unsigned long long)t.badEvents, (unsigned long long)t.postFails);
     s_tx = s_rx = s_pairFail = 0;
-    LOGI("[Stats] ownedfar owner40=%d replica40=%d\n", farOwner40, farReplica40);
+    LOGI("[Stats] ownedfar owner40=%d replica40=%d aliasKeep=%u keepGaveUp=%u\n", farOwner40, farReplica40, g_reasserts.load(std::memory_order_relaxed),
+         g_keepGaveUp.load(std::memory_order_relaxed));
     {
         const engine::fight::HitCounts hc = engine::fight::Counts(1);
         LOGI("[Stats] owncombat engaged hit/focus/theirs=%u/%u/%u claims=%u held=%llu seeds=%u stim=%u enterOk=%u fighting=%u refused=%u noFsm=%u "
@@ -769,6 +798,7 @@ void Engaged(Entry& e, uint8_t by) {
     const bool fresh = !e.engagedUs || net::HostNowUs() - e.engagedUs > kLatchUs;
     if (fresh) e.unstickTries = 0;
     e.engagedUs = net::HostNowUs(); e.engagedBy = by;
+    e.trackUntilUs = e.engagedUs + kTrackUs;   // the owner's side of S-combat-own C6/C7
     if (by == 1) ++c_engHit; else if (by == 2) ++c_engFocus; else ++c_engTheirs;
     if (e.role == own::Role::Replica) { g_table.Engage(e.id); ++c_engClaims; }
     if (fresh && s_edges < 800) {
@@ -932,6 +962,22 @@ void AttachBuilt() {
     }
 }
 
+// S-combat-own C6/C7 (the replica side): every scan (20 Hz), a guard our player engaged (owner side) or that we handed
+// away (watcher side) logs where its body is here and what it plays, in host time. The judge pairs the two copies' lines
+// by NetId and host time. "played" is the alias the replica's own update last asked for (0 on the owner).
+uint32_t s_track = 0;
+void Track() {
+    const uint64_t hostNow = net::HostNowUs();
+    for (Entry& e : g_e) {
+        if (s_track >= kTrackCap) return;
+        if (!e.used || !e.ent || !e.haveSnap || e.lastSeenUs != g_lastScanUs || hostNow >= e.trackUntilUs || e.role == own::Role::Unowned) continue;
+        ++s_track;
+        LOGI("[Own] track %08X %s pos %.2f %.2f %.2f alias %08X played %08X stage %u hp %u dead %u host %llu us\n", e.id, RoleName(e.role),
+             e.snap.pos[0], e.snap.pos[1], e.snap.pos[2], e.snap.alias, e.role == own::Role::Replica ? e.playedAlias.load(std::memory_order_relaxed) : 0u,
+             (unsigned)e.snap.stage, (unsigned)e.snap.hp, (unsigned)e.snap.dead, (unsigned long long)hostNow);
+    }
+}
+
 void Tick(void*, uint64_t nowUs) {
     CheckGen();
     engine::spawnkey::Drain();
@@ -943,6 +989,7 @@ void Tick(void*, uint64_t nowUs) {
         g_lastScanUs = nowUs;
         Scan(nowUs);
         Stream();
+        if (Cfg().ownCombat) Track();
     }
     if (nowUs - g_lastBindUs >= kBindUs) { g_lastBindUs = nowUs; Pair(nowUs); }
     GraceUnloads(nowUs);

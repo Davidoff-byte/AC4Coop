@@ -52,6 +52,7 @@ Key g_keys[] = {
     I("Coop",     "PuppetNav",       puppetNav,         0,    "phase 3c: the guest's body gets a running nav service so guards can path to it (v1 PuppetNavService); on after S-combat passes"),
     I("Coop",     "OwnCombat",       ownCombat,         0,    "phase 3C: Guards=2 hands a guard to the player fighting it (engagement claims, 12 s latch) and seeds the fight there; on after S-combat-own passes"),
     I("Coop",     "OwnConflict",     ownConflict,       0,    "phase 3C: with OwnCombat, the seed waits for the released guard's AI, posts the stimuli then and lets its own reaction (CLReaction, bit 4) start the fight, ~2 s before the direct FM start + EnterFight; on after S-combat-own passes"),
+    I("Coop",     "ReplicaAliasKeep", replicaAliasKeep,  0,    "phase 3C: with Guards=2, a replica guard whose body shows another layer-0 action than the streamed one for 2 own updates plays the streamed one again at the owner's ratio (S-combat-own run 20: the host's replica kept it 76 % of samples, local stand actions took 0.5-1.8 s over attacks)"),
     I("Coop",     "ReplicaSpawn",    replicaSpawn,      0,    "phase 3A: Guards=2 builds replica bodies through the SpawningManager (engine/spawnlib, v1 SpawnLib NPC path); on after S-handover passes"),
     I("Coop",     "GuardKeyBind",    guardKeyBind,      0,    "phase 3A: spawn-key capture (engine/spawnkey, 3 hooks); keyed guards bind by key on the guest; on after S-identity passes"),
     I("Coop",     "AiShips",         aiShips,           0,    "not built in v2 yet (phase 4)"),

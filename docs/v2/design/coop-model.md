@@ -189,9 +189,14 @@ Every step: static first, pre-registered oracle in the scenario header, ~5 min r
   - **Seed (`OwnConflict=1`):** stimuli 8 + 257 once the released body's behaviour runs. The guard then gets its own
     native reaction (CLReaction, bit 4, FM status 1) within 0.08 s.
   - **Hits on a passive guest by guards it owns:** 2-7 per 25 s. Arm 0 gives 0.
-  - **S-combat-own arm 1:** PASS 2 of 6 passive runs. C2 counts the first guard only, and that guard steps back after
-    ~2 hits when others join.
-  - **Not done:** the replica-side checks, kills on both copies, and host/guest swapped.
+  - **S-combat-own arm 1:** PASS 3 of 9 passive runs (run 22 with the replica side). C2 counts the first guard only,
+    and that guard steps back after ~2 hits when others join.
+  - **Replica side (runs 20-22, C6/C7):**
+    - The host's replica stays within 1.00 m of the guest's body (p95 <= 0.62 m).
+    - Without a fix, local stand actions covered 2 of 7 attacks (76 % alias kept).
+    - With `ReplicaAliasKeep=1`, 6 of 6 attacks play within 0.05-0.11 s (98 % kept).
+    - Some aliases never hold on a taken body (`2E69401E`): left for 3E.
+  - **Not done:** kills on both copies, and host/guest swapped.
 
 **3D Stealth and detection (1 session).**
 - The sight redirect becomes the trigger of R-own-4 (detection on a puppet -> hand to that player); restricted areas
