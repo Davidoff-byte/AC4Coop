@@ -129,6 +129,9 @@ function GroundNear($id, $t, $r) {   # a ground point about r m from t at t's he
 function GuestTx {   # the guest's "[FI] tx enter" lines so far (its own fight transitions, sync/combat GuestFightTick)
   @(Get-Content (Join-Path $gd "phase1_log_$guestId.txt") | Select-String -SimpleMatch '[FI] tx enter').Count
 }
+function PadShoot($id, $n) {   # pistol shots: Y on the Pilot pad (owner 2026-11-29: a shot draws the guards nearby)
+  for ($k = 0; $k -lt $n; ++$k) { P $id tap Y --sec 0.15 | Out-Null; Start-Sleep -Milliseconds 1500 }
+}
 function PadAttack($id, $n) {   # real attacks: X on the Pilot pad (run 14: a DevTools DoEnterFight on a player's Edward lasts one frame)
   for ($k = 0; $k -lt $n; ++$k) { P $id tap X --sec 0.12 | Out-Null; Start-Sleep -Milliseconds 700 }
 }
@@ -173,10 +176,11 @@ if ($t) {
   # Run 15: the soldier patrols (12 m from the census spot by phase S), so the guest steps up to where it is now
   $g15 = GroundNear $guestId $t 1.5
   if ($g15) { "guest to ($($g15 -join ', ')) beside $($t.Ent) : $(P $guestId teleport $g15[0] $g15[1] $g15[2] | Select-Object -Last 1)"; Start-Sleep 1 }
+  PadShoot $guestId 3
   PadAttack $guestId 6
   Start-Sleep 2
   $txReal = (GuestTx) - $tx0
-  "guest real attacks: X x6 near $($t.Ent), own fight enters sent $txReal"
+  "guest real attacks: Y x3 then X x6 near $($t.Ent), own fight enters sent $txReal"
   if ($txReal -lt 1) {
     "guest fi enter $($t.Ent) role $($t.Role) : $(P $guestId fi enter $t.Ent | Select-Object -Last 1)"
     Start-Sleep 3
@@ -206,8 +210,9 @@ if ($c) {
   elseif ($hp) { "host to ($($hp -join ', ')) for phase C : $(P $hostId teleport $hp[0] $hp[1] $hp[2] | Select-Object -Last 1)"; Start-Sleep 3 }
   # $c may come from the guest's scan (its own entity pointers): resolve the host's body by position now that it is close
   $hc = @(Fighters $hostId $only) | Sort-Object { Dist $_ $c } | Select-Object -First 1
+  PadShoot $hostId 3
   PadAttack $hostId 8
-  "host real attacks: X x8 near $(if ($hc) { "$($hc.Ent) role $($hc.Role) at $([math]::Round((Dist $hc $c), 1)) m from the pick" } else { 'no host body found' })"
+  "host real attacks: Y x3 then X x8 near $(if ($hc) { "$($hc.Ent) role $($hc.Role) at $([math]::Round((Dist $hc $c), 1)) m from the pick" } else { 'no host body found' })"
   if ($hc) {
     "host lifehit $($hc.Ent) role $($hc.Role) : $(P $hostId lifehit $hc.Ent $Dmg | Select-Object -Last 1)"
     "host stim $($hc.Ent) : $(P $hostId stim $hc.Ent | Select-Object -Last 1)"

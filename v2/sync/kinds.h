@@ -19,5 +19,7 @@ constexpr uint16_t kGuardKilled = 4;    // sync/guards: host -> peers, the guard
 constexpr uint16_t kGuardDamage = 5;    // sync/guards: guest -> host, damage on a copy {total permille u32, last u32}
 constexpr uint16_t kFightIntent = 6;    // sync/combat: guest -> host, the guest's fight enter / attack / exit {op u8}, netId =
                                         // the guard it fights (0 for exit)
+constexpr uint16_t kGuestLoud = 7;      // sync/combat: guest -> host, the guest fired its pistol {count u32}: the host
+                                        // broadcasts 48 + 49 from the guest's body (v1 player-stimuli mode 2)
 
 }  // namespace v2::wire

@@ -16,6 +16,8 @@ struct HitCounts {
     uint32_t hits;       // of those, phase 1 (a hit)
     uint32_t attackers;  // distinct attacker entities among the hits (up to 16 remembered)
     uint64_t firstFdeUs; // clock::NowUs of the first FDE since the last ArmFirst(), 0 = none yet
+    uint32_t loud;       // broadcast templates id 48 posted to the body itself: its own pistol shots (v1 player-stimuli
+                         // 2026-11-13: a shot posts 48 then 49 to the shooter; UNVERIFIED that melee never does)
 };
 
 bool InstallHitWatch();                  // init thread

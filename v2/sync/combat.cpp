@@ -135,6 +135,37 @@ void GuestFightTick() {
     gs_inFight = inFight; gs_attack = attack;
 }
 
+// ---- the guest's pistol shots (owner's tip 2026-11-29: a shot draws the guards nearby) -----------------------------
+// Guest: the hit watch counts the broadcast templates id 48 the engine posts to our own player when it fires (engine/fight
+// HitCounts.loud, slot 1); each new shot becomes kGuestLoud, at most one per 250 ms. Host: the guest's body broadcasts
+// 48 and 49 to the listeners in range, as v1's measured run did (player-stimuli 2026-11-13 mode 2: guards then sent
+// sight 8 and 95 about it and the engine enlisted it in the fight).
+uint32_t gs_loudSeen = 0, g_loudTx = 0, g_loudRx = 0, g_loudRecv = 0;
+uint64_t gs_loudNextUs = 0;
+
+void GuestLoudTick(uint64_t now) {
+    const uint32_t loud = engine::fight::Counts(1).loud;   // slot 1 = our own player (Watch in Tick)
+    if (loud == gs_loudSeen || now < gs_loudNextUs) return;
+    const uint32_t n = loud - gs_loudSeen;
+    gs_loudSeen = loud; gs_loudNextUs = now + 250000;
+    net::Event e; e.type = wire::kGuestLoud; e.netId = 0;
+    net::Writer w(e.data, sizeof(e.data)); w.U32(loud); e.len = (uint8_t)w.size();
+    const bool ok = net::PostEvent(0, e);
+    ++g_loudTx;
+    LOGI("[Loud] tx shots=%u (+%u) ok=%d\n", loud, n, ok ? 1 : 0);
+}
+
+void OnGuestLoud(const net::InEvent& e) {   // game tick
+    if (!net::IsHost() || !Cfg().combat || e.peer != 1) return;
+    ++g_loudRx;
+    void* pup = avatar::PuppetEntity(1);
+    if (!pup) { ++g_noPuppet; return; }
+    const int r48 = engine::stim::Broadcast(pup, 48, 64), r49 = engine::stim::Broadcast(pup, 49, 64);
+    g_loudRecv += (uint32_t)(r48 + r49);
+    ArmEngage(clock::NowUs());
+    if (g_loudRx <= 40) LOGI("[Loud] rx: the guest fired; 48 to %d listeners, 49 to %d\n", r48, r49);
+}
+
 // host: the tick resolves the guard, the puppet's own update applies
 struct FiOp { uint8_t op; void* body; uint64_t rxUs; uint32_t gen; uint32_t handle; };   // handle: body's own (npc::StillIs)   // gen: body was resolved in that world generation
 Spsc<FiOp, 32> g_fiq;
@@ -245,7 +276,7 @@ void PuppetOwnUpdate(void* human) {
 
 void Tick(void*, uint64_t) {
     const uint64_t now = clock::NowUs();
-    if (Cfg().combat && !net::IsHost()) GuestFightTick();
+    if (Cfg().combat && !net::IsHost()) { GuestFightTick(); GuestLoudTick(now); }
     engine::fight::Watch(0, net::IsHost() ? avatar::PuppetEntity(1) : nullptr);
     engine::fight::Watch(1, engine::LocalPlayerEntity());   // the context control: is anyone here fighting at all?
     const engine::fight::HitCounts hc = engine::fight::Counts(0);
@@ -302,22 +333,22 @@ void Tick(void*, uint64_t) {
     g_lastStatsUs = now;
     if (!net::IsHost()) {
         if (Cfg().combat)
-            LOGI("[Stats] combat guest fi tx enter/attack/exit=%u/%u/%u noTargetFrames=%u inFight=%d\n", g_fiTx[kEnter],
-                 g_fiTx[kAttack], g_fiTx[kExit], g_fiNoTarget, gs_inFight ? 1 : 0);
+            LOGI("[Stats] combat guest fi tx enter/attack/exit=%u/%u/%u noTargetFrames=%u inFight=%d loud tx=%u shots=%u\n", g_fiTx[kEnter],
+                 g_fiTx[kAttack], g_fiTx[kExit], g_fiNoTarget, gs_inFight ? 1 : 0, g_loudTx, gs_loudSeen);
         return;
     }
     const engine::fight::HitCounts pc = engine::fight::Counts(1);
     LOGI("[Stats] combat on=%d guestHits=%u engages=%u missed=%u engageMsLast=%u engageMsMax=%u fde=%u hits=%u "
          "attackers=%u playerFde=%u playerHits=%u | sight create/retarget/detect=%u/%u/%u puppetPicks=%u switches=%u "
          "detectKept=%u | alerts=%u receivers=%u direct=%u noPuppet=%u | fi rx=%u/%u/%u applied=%u/%u/%u failed=%u/%u/%u "
-         "unresolved=%u dropped=%u stale=%u bhvTimeout=%u puppetFight=%d pfs=%u/%u | senseSkipped=%u lastBadOwner=%08X navNull=%u\n",
+         "unresolved=%u dropped=%u stale=%u bhvTimeout=%u puppetFight=%d pfs=%u/%u | senseSkipped=%u lastBadOwner=%08X navNull=%u | loud rx=%u receivers=%u\n",
          Cfg().combat, g_guestHits, g_engages, g_missed,
          g_engLastMs, g_engMaxMs, hc.fde, hc.hits, hc.attackers, pc.fde, pc.hits, g_calls[0].load(), g_calls[1].load(),
          g_calls[2].load(), g_picks.load(), g_switches.load(), g_kept.load(), g_alerts, g_receivers, g_direct, g_noPuppet,
          g_fiRx[kEnter], g_fiRx[kAttack], g_fiRx[kExit], g_fiApplied[kEnter].load(), g_fiApplied[kAttack].load(),
          g_fiApplied[kExit].load(), g_fiFailed[kEnter].load(), g_fiFailed[kAttack].load(), g_fiFailed[kExit].load(),
          g_fiUnresolved, g_fiDropped, g_fiStale.load(), g_fiBhvTimeout.load(), g_pupFight.load(), g_pfsPosted.load(), g_pfsTries.load(),
-         engine::sense::Skipped(), engine::sense::LastBadOwner(), engine::sense::NavNullHits());
+         engine::sense::Skipped(), engine::sense::LastBadOwner(), engine::sense::NavNullHits(), g_loudRx, g_loudRecv);
 }
 
 }  // namespace
@@ -362,6 +393,7 @@ void Init() {
     if (!Cfg().combat) { LOGI("[Combat] off ([Coop] Combat=0): hits on the guest's body counted only\n"); return; }
     if (!engine::stim::InstallSight(&Choose)) LOGE("[Combat] guard sight not installed (a call site differs) - guards see only the host\n");
     net::OnEventType(wire::kFightIntent, &OnFightIntent);
+    net::OnEventType(wire::kGuestLoud, &OnGuestLoud);
     if (Cfg().avatar >= 2) tick::RegisterOwnUpdate("combat-puppet", &PuppetOwnUpdate);
     else LOGW("[Combat] [Coop] Avatar < 2: no puppet, so the guest's fights are not replayed here\n");
     LOGI("[Combat] on: guard sight, alert on guest hits, fight intents\n");

@@ -9,10 +9,11 @@ namespace v2::engine::fight {
 namespace {
 
 constexpr uint32_t kVtFde = 0x02700720;   // FightDamageEvent (v1 player_damage_probe.cpp:41)
+constexpr uint32_t kVtTemplate = 0x026E4798;   // broadcast template (sub_FA3300; its vt[9] is 0x0064A080 too, IDA 2026-11-29)
 
 struct Slot {
     std::atomic<uintptr_t> body{0};
-    std::atomic<uint32_t>  fde{0}, hits{0}, nAtt{0};
+    std::atomic<uint32_t>  fde{0}, hits{0}, nAtt{0}, loud{0};
     std::atomic<uint64_t>  firstUs{0};
     std::atomic<uintptr_t> att[16];
 };
@@ -27,7 +28,13 @@ int __fastcall MyVt9(void* ev, void* edx, void* recv) {
     if (!recv) return r;
     for (Slot& s : g_slot) {
         if ((uintptr_t)recv != s.body.load(std::memory_order_relaxed)) continue;
-        if (mem::Vtable(ev) != kVtFde) return r;
+        const uint32_t vt = mem::Vtable(ev);
+        if (vt == kVtTemplate) {   // a pistol shot: templates 48 then 49 posted to the shooter's own entity (v1 player-stimuli)
+            uint32_t id = 0;
+            if (mem::Read((uintptr_t)ev + 0x10, &id) && id == 48) s.loud.fetch_add(1, std::memory_order_relaxed);
+            return r;
+        }
+        if (vt != kVtFde) return r;
         s.fde.fetch_add(1, std::memory_order_relaxed);
         uint64_t zero = 0;
         s.firstUs.compare_exchange_strong(zero, clock::NowUs(), std::memory_order_relaxed);
@@ -62,7 +69,7 @@ void Watch(int slot, void* body) {
 HitCounts Counts(int slot) {
     if (slot < 0 || slot >= kSlots) return HitCounts{};
     const Slot& s = g_slot[slot];
-    return HitCounts{ s.fde.load(), s.hits.load(), s.nAtt.load(), s.firstUs.load() };
+    return HitCounts{ s.fde.load(), s.hits.load(), s.nAtt.load(), s.firstUs.load(), s.loud.load() };
 }
 
 void ArmFirst(int slot) { if (slot >= 0 && slot < kSlots) g_slot[slot].firstUs.store(0, std::memory_order_relaxed); }
