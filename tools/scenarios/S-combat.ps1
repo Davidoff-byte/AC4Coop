@@ -13,6 +13,7 @@ param(
   [Parameter(Mandatory)][string]$Ini,
   [Parameter(Mandatory)][ValidateSet(0, 1)][int]$Arm,
   [int]$Minutes = 8,
+  [string]$SaveFrom = '',   # a folder with *.save to boot from (S-boot copies them in and restores the owner's after)
   [string]$Out = $(Join-Path $env:TEMP 'scombat'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
@@ -20,7 +21,8 @@ $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'combat_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -Set @('Coop.Avatar=2', 'Coop.Guards=1', "Coop.Combat=$Arm")   # Avatar=2: the guest's body (run 1 had none)
+$linkArgs = @{ Asi = $Asi; Ini = $Ini; Minutes = $Minutes; GameDir = $GameDir }; if ($SaveFrom) { $linkArgs.SaveFrom = $SaveFrom }
+$link = & (Join-Path $here 'S-link.ps1') @linkArgs -Set @('Coop.Avatar=2', 'Coop.Guards=1', "Coop.Combat=$Arm")   # Avatar=2: the guest's body (run 1 had none)
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut | Where-Object { $_ -notmatch '^\s{5,}' }   # scan rows are indented 5+; census and results print

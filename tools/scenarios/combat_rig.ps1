@@ -27,11 +27,18 @@ Start-Sleep 15
 function P { param([Parameter(ValueFromRemainingArguments)]$a) & py -3.14 $pilot --pid $a[0] @($a | Select-Object -Skip 1) 2>&1 }
 $hostId = $ps[0].Id; $guestId = $ps[1].Id
 "combat_rig: host $hostId guest $guestId at $(Get-Date -Format HH:mm:ss)"
-foreach ($id in @($hostId, $guestId)) { P $id tap B --sec 0.15 | Out-Null }; Start-Sleep 6
-foreach ($id in @($hostId, $guestId)) { P $id tap B --sec 0.15 | Out-Null }; Start-Sleep 4
-foreach ($id in @($hostId, $guestId)) { P $id tap B --sec 1.5 | Out-Null }; Start-Sleep 4
-P $hostId teleport -4035.4 4087.2 3.0 | Select-Object -Last 1
-P $guestId teleport -4031.4 4087.2 3.0 --yaw 180 | Select-Object -Last 1
+# Where the save booted: Havana's own coordinate frame (|x| < 1500; the Havana save of 2026-11-15, 2.save sha256
+# 6f03807b56..., boots near (78, -75)) or the open sea world (the Dry Tortuga save, (-4035, 4087), at the helm).
+$sm = [regex]::Match("$(P $hostId status)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')
+$havana = $sm.Success -and [math]::Abs([double]$sm.Groups[1].Value) -lt 1500
+"boot: host at ($($sm.Groups[1].Value), $($sm.Groups[2].Value), $($sm.Groups[3].Value)) -> $(if ($havana) { 'Havana' } else { 'sea world' })"
+if (-not $havana) {
+  foreach ($id in @($hostId, $guestId)) { P $id tap B --sec 0.15 | Out-Null }; Start-Sleep 6
+  foreach ($id in @($hostId, $guestId)) { P $id tap B --sec 0.15 | Out-Null }; Start-Sleep 4
+  foreach ($id in @($hostId, $guestId)) { P $id tap B --sec 1.5 | Out-Null }; Start-Sleep 4
+  P $hostId teleport -4035.4 4087.2 3.0 | Select-Object -Last 1
+  P $guestId teleport -4031.4 4087.2 3.0 --yaw 180 | Select-Object -Last 1
+}
 Start-Sleep 5
 
 function Rows($id, $r) {   # scan rows as objects: ent, kind, role, position
@@ -66,15 +73,24 @@ $all = @(Rows $hostId 400)
 "census host: $($all.Count) characters within 400 m"
 $all | Group-Object { "kind=$($_.Kind) role=$($_.Role)($($_.Name))" } | Sort-Object Count -Descending | ForEach-Object { "  census $($_.Count) x $($_.Name)" }
 $templars = @($all | Where-Object { $_.Role -eq 1 })   # scan rows come nearest first
-foreach ($t in $templars) { "  role 1: $($t.Line)" }
+if ($havana) {
+  # v1's Havana soldiers stand around (30..36, -75) and fight once provoked (conflict-gate 2026-11-17). Target the fighter
+  # (not the crew role 23) nearest that point, and only its role in both phases.
+  $anchor = [pscustomobject]@{ X = 33.0; Y = -75.0; Z = 0.0 }
+  $sold = @($all | Where-Object { $_.Kind -in 2, 3 -and $_.Role -in $fighterRoles -and $_.Role -ne 23 } |
+            Sort-Object { ($_.X - $anchor.X) * ($_.X - $anchor.X) + ($_.Y - $anchor.Y) * ($_.Y - $anchor.Y) })
+  foreach ($s in ($sold | Select-Object -First 8)) { "  soldier: $($s.Line)" }
+  $templars = @($sold | Select-Object -First 1 | ForEach-Object { $r0 = $_.Role; $sold | Where-Object { $_.Role -eq $r0 } })
+}
+foreach ($t in $templars) { "  target role $($t.Role): $($t.Line)" }
 $only = $null
 if ($templars.Count) {
   $t = $templars[0]
   $gp = GroundNear $guestId $t 3; $hp = GroundNear $hostId $t 10
   if ($gp -and $hp) {
-    "move: guest to ($($gp -join ', ')) around role-1 $($t.Ent); the host stays on the dock until phase C ($($hp -join ', '))"
+    "move: guest to ($($gp -join ', ')) around role-$($t.Role) $($t.Ent); the host stays put until phase C ($($hp -join ', '))"
     P $guestId teleport $gp[0] $gp[1] $gp[2] | Select-Object -Last 1
-    $only = @(1)
+    $only = @($t.Role)
   } else { "move: no ground found near role-1 $($t.Ent) (guest $([bool]$gp), host $([bool]$hp)); staying at the dock" }
 }
 Start-Sleep 25   # the guards around the players get scanned, announced and bound
