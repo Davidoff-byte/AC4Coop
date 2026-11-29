@@ -29,6 +29,12 @@ void ArmFirst(int slot);                 // game tick: forget firstFdeUs, so the
 // path at *(u16**)(fsm+0x118): path[2] 163 = in a fight, path[4] 173 = attacking. IHumanGround slots (vt read in IDA
 // 2026-11-29): 75 CanEnterFight(const Handle&) 0x01D269F0, 76 DoEnterFight(const Handle&) 0x01D79A50, 112 CanExitFight(
 // type) 0x01D26B10, 113 DoExitFight(type) 0x01D79C30, 160 PerformCombo(Entity*, count, endCondition, 0) 0x01D505E0.
+// CanEnterFight (IDA 2026-11-29): creates the FSM at HG+0xA0 if missing, then sub_1D02DF0(fsm, handle) == 2. That reads
+// path[3] (*(u16*)(*(fsm+0x118)+6)) and goes on only in state 4 (sub_1CEDC90), 88 (sub_11A0470) or 135 (sub_16998E0 /
+// sub_1699BF0); any other path[3] answers 1 = no, so a body whose path reads 0/0/0/0/0/0 can never enter a fight. State 4
+// (the idle path 1/2/3/4/5/6): for a kind-1 body (entity+0x9C & 7, the player avatar kind the puppet carries) no when the
+// target is >= 3 m higher or lower; else yes unless the current action (GetActionComponent 0x5FC110, sub_667230) has
+// bit 0x20 at +20.
 // Calls only on that body's own update (or the game tick for the local player).
 constexpr uint16_t kPathFight = 163, kPathAttack = 173;
 bool     Path(void* human, uint16_t out[6]);     // false = no HumanGround / unreadable

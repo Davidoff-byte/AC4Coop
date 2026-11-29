@@ -38,6 +38,7 @@ std::atomic<uint32_t> g_worldGen{1};          // bumped when the world is left (
 std::atomic<uint64_t> g_lastResolveUs{0};
 std::atomic<int>      g_fallback{0};
 void*                 g_lastValidated = nullptr;   // RunTick only (under g_inTick)
+uint64_t              g_lastValidatedUs = 0;       // RunTick only: when g_lastValidated was read
 
 // Fallback frame clock. At the helm the player's update stops reaching the hook (v1 b52ce83, ctx 25). Wall time alone
 // cannot tell that from a hitch: after a 150 ms stall the first update of any Human looks like "player silent 150 ms"
@@ -78,7 +79,11 @@ void RunTick(void* human, bool fallback) {
         g_lastResolveUs.store(t0);
         void* ph = engine::LocalPlayerHuman();
         g_player.store(ph);
-        const int now = (ph && ph == human && ph == g_lastValidated) ? 1 : 0;
+        int now = (ph && ph == human && ph == g_lastValidated) ? 1 : 0;
+        // The onset check may only take the world away: entering it still needs two validations >= 0.5 s apart (S-reload
+        // 2026-11-29 on 35dd800: "left" at 202.140 and "in" again at 202.172, from the onset check right after).
+        if (fallbackOnset && t0 - g_lastValidatedUs < 500000 && !g_inWorld.load()) now = 0;
+        g_lastValidatedUs = t0;
         if (ph != g_lastValidated) LOGI("[Tick] validate: player %p (was %p), updating human %p\n", ph, g_lastValidated, human);
         g_lastValidated = ph;
         if (now != g_inWorld.load()) {
