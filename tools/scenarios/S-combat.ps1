@@ -20,10 +20,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
+. (Join-Path $here 'old_defaults.ps1')   # keys a run does not set keep their pre-2026-11-29 default
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'combat_rig.ps1')`"", '-Repo', "`"$repo`"") + $(if ($ToHavana) { @('-ToHavana') } else { @() })) -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $linkArgs = @{ Asi = $Asi; Ini = $Ini; Minutes = $Minutes; GameDir = $GameDir }; if ($SaveFrom) { $linkArgs.SaveFrom = $SaveFrom }
-$link = & (Join-Path $here 'S-link.ps1') @linkArgs -Set @('Coop.Avatar=2', 'Coop.Guards=1', "Coop.Combat=$Arm", 'Coop.PuppetNav=1')   # Avatar=2: the guest's body (run 1 had none)
+$link = & (Join-Path $here 'S-link.ps1') @linkArgs -Set (Add-OldDefaults @('Coop.Avatar=2', 'Coop.Guards=1', "Coop.Combat=$Arm", 'Coop.PuppetNav=1'))   # Avatar=2: the guest's body (run 1 had none)
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut | Where-Object { $_ -notmatch '^\s{5,}' }   # scan rows are indented 5+; census and results print

@@ -218,9 +218,10 @@ Every step: static first, pre-registered oracle in the scenario header, ~5 min r
     - With all five flags (`OwnCombat`, `OwnConflict`, `ReplicaAliasKeep`, `ReplicaHold`, `OwnRebody`), S-combat-own
       passes in both directions (runs 25, S5).
     - Run 24 (no `OwnRebody`) failed C7R on a hitter the host had no body for.
-  - **On by default (owner, 2026-11-29):** the five flags are 1 in the code table and the shipped ini. They act only
-    with `Guards=2`, which ships 0 (with `GuardKeyBind`, `ReplicaSpawn` 0 and `Avatar` 1), so the shipped game does not
-    run them yet. Pass rate with all five: 2 of 2 runs, not measured beyond that.
+  - **On by default (owner, 2026-11-29):** the five flags, and the stack they need (`Avatar=2`, `Guards=2`,
+    `GuardKeyBind=1`, `ReplicaSpawn=1`), are the code defaults and the shipped ini. S-shipped (the template as it is,
+    10 min idle in Havana) PASS: `docs/v2/evidence/shipped-2026-11-29.md`. Combat pass rate with all five: 2 of 2 runs,
+    not measured beyond that.
 
 **3D Stealth and detection (1 session).**
 - The sight redirect becomes the trigger of R-own-4 (detection on a puppet -> hand to that player); restricted areas

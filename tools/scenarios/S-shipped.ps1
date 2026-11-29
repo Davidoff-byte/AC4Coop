@@ -1,0 +1,50 @@
+# S-shipped: the shipped template as it is (no -Set beyond S-boot's [Pilot] Enabled=1), two copies idle at a boot save
+# for -Minutes. A smoke soak of the default config, not a feature test. Pre-registered 2026-11-29, before its first run
+# (owner: Avatar=2, Guards=2, GuardKeyBind=1, ReplicaSpawn=1 and the five 3C keys on by default). PASS iff:
+#   L   S-link PASS (link, clock, boot, alive, no crash), with S-combat-own's reload exception for L6
+#       (tools\link_l6_reload.py), since a player the guards kill reloads its checkpoint
+#   D1  both copies' "[Config]" lines read Avatar=2 Guards=2 GuardKeyBind=1 ReplicaSpawn=1 OwnCombat=1 OwnConflict=1
+#       ReplicaAliasKeep=1 ReplicaHold=1 OwnRebody=1
+#   D2  both copies log >= 1 "[Stats] owned" line with entries >= 1 (the ownership module ran with guards in its table)
+#   D3  tools\own_overlap.py finds 0 keys owned on both copies at once
+#   tools\scenarios\S-shipped.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <boot save dir>
+param(
+  [Parameter(Mandatory)][string]$Asi,
+  [Parameter(Mandatory)][string]$Ini,
+  [string]$SaveFrom = '',
+  [int]$Minutes = 10,
+  [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
+)
+$ErrorActionPreference = 'Stop'
+$here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here
+$linkArgs = @{ Asi = $Asi; Ini = $Ini; Minutes = $Minutes; GameDir = $GameDir }
+if ($SaveFrom) { $linkArgs.SaveFrom = $SaveFrom }
+$link = & (Join-Path $here 'S-link.ps1') @linkArgs
+$link | Select-Object -Last 6
+$m = $link | Select-String '^host (\d+) join (\d+)' | Select-Object -First 1
+if (-not $m) { 'S-shipped FAIL (no S-link roles)'; return }
+$lh = Join-Path $GameDir "phase1_log_$($m.Matches[0].Groups[1].Value).txt"; $lj = Join-Path $GameDir "phase1_log_$($m.Matches[0].Groups[2].Value).txt"
+$r = [ordered]@{ L = [bool]($link | Select-String '^S-link PASS') }
+$ll = "$($link | Select-String '^S-link L: ' | Select-Object -Last 1)"
+if (-not $r.L -and $ll -match 'L6=False' -and $ll -notmatch 'L[1-5]=False') {
+  $l6r = @(& py -3.14 (Join-Path $tools 'link_l6_reload.py') $lh $lj); $l6r
+  $r.L = "$($l6r | Select-Object -Last 1)" -match '^L6R=True'
+}
+$want = [ordered]@{ Avatar = 2; Guards = 2; GuardKeyBind = 1; ReplicaSpawn = 1; OwnCombat = 1; OwnConflict = 1; ReplicaAliasKeep = 1; ReplicaHold = 1; OwnRebody = 1 }
+$d1 = $true; $d2 = $true
+foreach ($p in $lh, $lj) {
+  $lines = @(Get-Content $p)
+  foreach ($k in $want.Keys) {
+    $c = $lines | Select-String "\[Config\] . \[Coop\] $k=(-?\d+)" | Select-Object -First 1
+    $v = if ($c) { [int]$c.Matches[0].Groups[1].Value } else { $null }
+    if ($v -ne $want[$k]) { $d1 = $false; "D1 $(Split-Path $p -Leaf): $k=$v (want $($want[$k]))" }
+  }
+  $ent = @($lines | Select-String '\[Stats\] owned self=\d+ entries=(\d+)' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
+  "D2 $(Split-Path $p -Leaf): $($ent.Count) owned stats lines, max entries $(if ($ent) { ($ent | Measure-Object -Maximum).Maximum } else { 0 })"
+  if (-not ($ent | Where-Object { $_ -ge 1 })) { $d2 = $false }
+}
+$ov = @(& py -3.14 (Join-Path $tools 'own_overlap.py') $lh $lj); $ovRc = $LASTEXITCODE
+$ov | Select-Object -First 3
+$r.D1 = $d1; $r.D2 = $d2; $r.D3 = $ovRc -eq 0
+"S-shipped L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
+"S-shipped " + $(if ($r.Values -contains $false) { 'FAIL' } else { 'PASS' })

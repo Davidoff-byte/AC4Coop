@@ -17,6 +17,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here
+. (Join-Path $here 'old_defaults.ps1')   # keys a run does not set keep their pre-2026-11-29 default
 $peerOut = Join-Path $env:TEMP "s_solo_v2peer_$PID.txt"
 # v2peer ends 30 s before S-boot closes the game, so the game sees the peer leave (a drop that never recovers).
 $dur = [math]::Max(60, $Minutes * 60 - 30)
@@ -25,7 +26,7 @@ $peerArgs += if ($Role -eq 'host') { @('--join', '127.0.0.1:47801') } else { @('
 $peer = Start-Process py -ArgumentList $peerArgs -RedirectStandardOutput $peerOut -NoNewWindow -PassThru
 $set = if ($Role -eq 'host') { @('Net.Mode=host', 'Net.LocalPort=47801') } else { @('Net.Mode=join', 'Net.PeerIP=127.0.0.1', 'Net.PeerPort=47801') }
 try {
-  $boot = & (Join-Path $here 'S-boot.ps1') -Asi $Asi -Ini $Ini -Set $set -Copies 1 -Minutes $Minutes -GameDir $GameDir
+  $boot = & (Join-Path $here 'S-boot.ps1') -Asi $Asi -Ini $Ini -Set (Add-OldDefaults $set) -Copies 1 -Minutes $Minutes -GameDir $GameDir
 } finally {
   if (-not $peer.WaitForExit(60000)) { $peer | Stop-Process -Force }
 }
