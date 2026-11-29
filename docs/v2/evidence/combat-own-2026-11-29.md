@@ -213,3 +213,68 @@ changes it (`[Stats] ownedfar keepGaveUp=`). Same command as run 21.
 - **S-combat-own arm 1 with the full oracle:** PASS in run 22; FAIL in run 20 (C7) and run 21 (C2, turn-taking).
   Passive arm-1 runs with `OwnConflict=1`: 3 PASS of 9 (13 and 19 on C1-C5, 22 on C1-C7).
 - **`ReplicaAliasKeep` stays default 0** with `OwnCombat` and `OwnConflict`.
+
+## Host and guest swapped (pre-registered 2026-11-29, before the first swapped run)
+
+`S-combat-own.ps1 -Swap`, build `83C499AB` (run 22's `2C616512` plus the S-kills-own log lines, no behaviour change; `-Conflict -AliasKeep` for arm 1).
+- **Phase A:** the guest goes 4 m from the soldier group while the host stays at its start (~68 m off, past the 57 m
+  release distance), 30 s, so the guest claims the group. Then the host goes 6 m from it, 15 s, so its bodies load
+  and pair.
+- **Phase S:** the host provokes a guest-owned soldier. The lifehit must show in the host's log as "[Own] hit on
+  replica" (a request to the guest); otherwise the next body, up to 3. The host is then passive for 25 s and leaves.
+- **Phase H:** the guest provokes its own soldier (native baseline).
+- **Oracle:** C1-C7, V, L and arm 0's N1 as in the header, with the roles exchanged. The judge reads the host's log
+  where it reads the guest's.
+- Runs are numbered S1, S2, ...
+
+| run | time | result | notes |
+|---|---|---|---|
+| S1 | 20:48-20:49 | FAIL (C2: 0 hits; C6 max 4.17 m; C7: no attacks) | L, V, C1 (+0.02 s), C3, C4, C5 pass. **Host-side fight:** the host's own reaction followed within 0.09 s (CLReaction, bit 4), then FM status 1 and attack path 163/173 at +1 s, then path 377 / stage 5 and FM status 2 at +2 .. +6 s. At +6 s its FM record cleared and it walked off to 17 m (path 3/26), with 0 hits. **C6:** p95 0.38 m, but 4.17 m at the hand-over (+0.04 s). Before the hand-over the host's replica of `0x16` had crept +x at 0.11 m/s for 35 s (46.4 -> 50.4) while the guest's body stood at 46.7; the guard had been AI-run on the host (fighting the guest's body there) until the guest claimed it. The drive's check reads right after its own write (`stepMax` 0.01 m) and never saw the drift. The guest's replica showed the asked alias in 154 of 409 samples. Phase A also had 2 hits on the guest's player from the replica of a host-AI guard that was fighting the guest's body on the host (`Combat=0`, native). |
+
+**Run S2, pre-registered before the run (oracle unchanged, build changed):** build `B6B59B69` = `83C499AB` plus
+`[Coop] ReplicaHold`. When the scan reads a replica body more than 0.75 m off its plan, the drive does a physics write
+(counted as `[Stats] ownedfar holdWrites=`). `-Swap -Arm 1 -Conflict -AliasKeep -Hold`.
+
+| run | time | result | notes |
+|---|---|---|---|
+| S2 | 20:56-20:58 | **PASS** (L, V, C1-C7) | The host provoked guest-owned `0x16`: the host owned it +0.02 s after the engage line; **7 hits on the host's player, all by it**. **C6:** 421 pairs, p50 0.02 m, p95 0.41 m, max 0.85 m (S1: 4.17 m). **C7:** 7 of 7 attacks played on the guest, +0.025 .. +0.091 s. Asked alias shown in 407 of 422 samples. Hold: 5 physics writes on the host, 3 on the guest. Phase H (not judged): the guest found no body of its own near the target. 0 keys owned on both copies. |
+
+**Run S3, pre-registered before the run:** the arm 0 control, `-Swap -Arm 0` (OwnCombat=0, so OwnConflict, AliasKeep
+and Hold have no guard to act on in a fight), N1 on the host's log.
+
+| run | time | result | notes |
+|---|---|---|---|
+| S3 | 21:01-21:03 | **PASS** (arm 0 control: L, N1) | Ownership off: 0 engage lines on the host; 0 hits on the host's player by a guard it owns (1 by a guard it does not own). |
+
+**Run 23, pre-registered before the run (oracle unchanged):** the original direction with the hold, `-Arm 1 -Conflict
+-AliasKeep -Hold` on build `B6B59B69`, as a regression check for `ReplicaHold` (run 22 passed without it).
+
+| run | time | result | notes |
+|---|---|---|---|
+| 23 | 21:06-21:07 | **PASS** (L, V, C1-C7) | Original direction with the hold. `0x16` the guest's +0.02 s after the engage line; **6 hits, all by it**. **C6:** 422 pairs, p50 0.02 m, p95 0.38 m, max 0.84 m (run 22, no hold: 1.00 m). **C7:** 6 of 6 attacks played on the host, +0.023 .. +0.089 s. Asked alias shown in 418 of 422 samples. Hold: 15 physics writes on the guest copy, 0 on the host. No crash context. |
+
+### Swapped and both directions: result (runs S1-S3, 23)
+
+- **Host and guest swapped passes** (S2) with `ReplicaHold=1`. The host provoked a guest-owned guard: the host owned it
+  in 0.02 s, the guard hit the host's player 7 times in 25 s, the guest's replica stayed within 0.85 m, and 7 of 7
+  attacks showed on the guest within 0.09 s. The ownership-off control passes (S3).
+- **S1 (no hold) failed.** The hand-over jumped 4.17 m: a guard that was AI-run until it became a replica drifted
+  0.11 m/s while taken. Its new owner's guard disengaged after 6 s with 0 hits; one sample, and whether the drift
+  caused that is UNVERIFIED.
+- **The hold costs little and does not regress** the original direction: run 23 passes with max 0.84 m and 99 % alias.
+- **3C combat by ownership now stands at:**
+
+| direction | flags | runs |
+|---|---|---|
+| guest provokes | `OwnConflict` | PASS 13, 19 (on C1-C5) |
+| guest provokes | `OwnConflict` + `AliasKeep` | PASS 22 |
+| guest provokes | `OwnConflict` + `AliasKeep` + `Hold` | PASS 23 |
+| host provokes | `OwnConflict` + `AliasKeep` + `Hold` | PASS S2 |
+| controls, ownership off (arm 0) | — | PASS 14, 17, S3 |
+
+  Passive arm-1 runs with `OwnConflict=1`: 5 PASS of 12 (13, 19, 22, 23, S2). The failures:
+  - C2 in 5 runs (15, 16, 18, 21, S1): the first guard stepped back or left; turn-taking is UNVERIFIED;
+  - C7 in run 20 (no keep);
+  - C6 in S1 (no hold);
+  - L in run 12 (before the reload exception).
+- `OwnCombat`, `OwnConflict`, `ReplicaAliasKeep` and `ReplicaHold` stay default 0.

@@ -7,7 +7,12 @@
 #   H  native baseline: the host provokes its own soldier the same way; passive 9 s
 # Marks both copies' "[Stats] owned" / "[Stats] owncombat" lines after each phase ("mark <phase> host|guest: ...",
 # "fight <phase> host|guest: ...") and prints "phase <X> at host-relative times" for the oracle.
-param([Parameter(Mandatory)][string]$Repo)
+# -Swap (2026-11-29, coop-model.md 3C "the same with host and guest swapped"): the guest owns the group and the host
+# provokes. A: the guest goes 4 m from the group while the host stays at its start (~68 m off, past the 57 m release),
+# 30 s, so the guest claims the group; then the host goes 6 m from it, 15 s (its bodies load and pair). S: the host
+# provokes a guest-owned soldier (a lifehit that its log shows as "[Own] hit on replica", up to 3 bodies), passive 25 s,
+# then leaves to its start. H: the guest provokes its own soldier.
+param([Parameter(Mandatory)][string]$Repo, [switch]$Swap)
 $pilot = Join-Path $Repo 'tools\pilot.py'
 $gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
@@ -25,10 +30,11 @@ if ($ps.Count -ne 2) { "combat_own_rig: no two copies in the world"; Set-Content
 Start-Sleep 15
 function P { param([Parameter(ValueFromRemainingArguments)]$a) & py -3.14 $pilot --pid $a[0] @($a | Select-Object -Skip 1) 2>&1 }
 $hostId = $ps[0].Id; $guestId = $ps[1].Id
-"combat_own_rig: host $hostId guest $guestId at $(Get-Date -Format HH:mm:ss)"
+if ($Swap) { $provId = $hostId; $provName = 'host'; $ownId = $guestId; $ownName = 'guest' } else { $provId = $guestId; $provName = 'guest'; $ownId = $hostId; $ownName = 'host' }
+"combat_own_rig: host $hostId guest $guestId at $(Get-Date -Format HH:mm:ss)$(if ($Swap) { ' (swap: the host provokes)' })"
 $sm = [regex]::Match("$(P $hostId status)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')
 $havana = $sm.Success -and [math]::Abs([double]$sm.Groups[1].Value) -lt 1500 -and [double]$sm.Groups[1].Value -ne 0
-$gm = [regex]::Match("$(P $guestId status)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')   # the guest's start, where it leaves to in phase S
+$gm = [regex]::Match("$(P $provId status)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')   # the provoker's start, where it leaves to in phase S
 $g0 = if ($gm.Success) { @([double]$gm.Groups[1].Value, [double]$gm.Groups[2].Value, ([double]$gm.Groups[3].Value + 0.3)) } else { $null }
 if (-not $havana) { "combat_own_rig: ABORT (not in Havana)"; Set-Content $stopFile "combat_own_rig abort: not Havana"; return }
 function Rows($id, $r) {
@@ -50,9 +56,9 @@ function GroundNear($id, $t, $r) {
 }
 $fighterRoles = @(1, 3, 5, 6, 15, 16, 17, 25, 28)
 function Soldiers($id) { @(Rows $id 400 | Where-Object { $_.Kind -in 2, 3 -and $_.Role -in $fighterRoles } | Sort-Object { ($_.X - 33) * ($_.X - 33) + ($_.Y + 75) * ($_.Y + 75) }) }
-$t = Soldiers $hostId | Select-Object -First 1
+$t = Soldiers $ownId | Select-Object -First 1
 if (-not $t) { "combat_own_rig: ABORT (no fighter near Havana's soldier spot)"; Set-Content $stopFile "combat_own_rig abort: no fighter"; return }
-$hp = GroundNear $hostId $t 4; $gp = GroundNear $guestId $t 6
+$hp = GroundNear $ownId $t 4; $gp = GroundNear $provId $t 6   # the first owner 4 m, the provoker 6 m
 if (-not $hp -or -not $gp) { "combat_own_rig: ABORT (no ground near $($t.Ent))"; Set-Content $stopFile "combat_own_rig abort: no ground"; return }
 "group: $($t.Ent) at ($($t.X), $($t.Y), $($t.Z))"
 function Go($id, $p, $who) { "  $who -> ($($p -join ', ')): $(P $id teleport $p[0] $p[1] $p[2] | Select-Object -Last 1)" }
@@ -69,20 +75,34 @@ function PadShoot($id, $n) { for ($k = 0; $k -lt $n; ++$k) { P $id tap Y --sec 0
 function PadAttack($id, $n) { for ($k = 0; $k -lt $n; ++$k) { P $id tap X --sec 0.12 | Out-Null; Start-Sleep -Milliseconds 700 } }
 function LogLines($id) { @(Get-Content (Join-Path $gd "phase1_log_$id.txt")).Count }
 
-"phase A at $(Get-Date -Format HH:mm:ss)"; Go $hostId $hp 'host'; Go $guestId $gp 'guest'; Start-Sleep 30; Mark 'A'
+if ($Swap) {
+  "phase A at $(Get-Date -Format HH:mm:ss)"; Go $ownId $hp $ownName; Start-Sleep 30
+  Go $provId $gp $provName; Start-Sleep 15; Mark 'A'
+} else { "phase A at $(Get-Date -Format HH:mm:ss)"; Go $hostId $hp 'host'; Go $guestId $gp 'guest'; Start-Sleep 30; Mark 'A' }
 # S: the guest at the host's soldier where it is now
-$now = Soldiers $hostId | Sort-Object { ($_.X - $t.X) * ($_.X - $t.X) + ($_.Y - $t.Y) * ($_.Y - $t.Y) } | Select-Object -First 1
+$now = Soldiers $ownId | Sort-Object { ($_.X - $t.X) * ($_.X - $t.X) + ($_.Y - $t.Y) * ($_.Y - $t.Y) } | Select-Object -First 1
 if (-not $now) { $now = $t }
-$g2 = GroundNear $guestId $now 2
+$g2 = GroundNear $provId $now 2
 "phase S at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId): target $($now.Ent) at ($($now.X), $($now.Y), $($now.Z))"
-if ($g2) { Go $guestId $g2 'guest' }
+if ($g2) { Go $provId $g2 $provName }
 Start-Sleep 1
 # Runs 1-3: pad taps near a calm soldier engaged a guard once in three runs. So the guest's player first hits the guest's
 # own body of that guard with the engine's damage call (pilot lifehit, 5 life): the same hit-on-a-replica path a real
 # blow takes (the SetLife hook), within 8 m of the guest's player. Then the pad attacks.
-$gb = @(Rows $guestId 12 | Where-Object { $_.Kind -in 2, 3 -and $_.Role -in $fighterRoles } |
-        Sort-Object { ($_.X - $now.X) * ($_.X - $now.X) + ($_.Y - $now.Y) * ($_.Y - $now.Y) }) | Select-Object -First 1
-if ($gb) { "guest lifehit $($gb.Ent) at ($($gb.X), $($gb.Y), $($gb.Z)): $(P $guestId lifehit $gb.Ent 5 | Select-Object -Last 1)" } else { "guest lifehit: no guest body near the target" }
+$cands = @(Rows $provId 12 | Where-Object { $_.Kind -in 2, 3 -and $_.Role -in $fighterRoles } |
+        Sort-Object { ($_.X - $now.X) * ($_.X - $now.X) + ($_.Y - $now.Y) * ($_.Y - $now.Y) })
+$gb = $cands | Select-Object -First 1
+if ($gb) { "$provName lifehit $($gb.Ent) at ($($gb.X), $($gb.Y), $($gb.Z)): $(P $provId lifehit $gb.Ent 5 | Select-Object -Last 1)" } else { "$provName lifehit: no $provName body near the target" }
+if ($Swap -and $gb) {   # the provocation must land on a replica (a request to the guest): else the next body, up to 3
+  for ($n = 1; $n -lt 3 -and $n -lt $cands.Count; ++$n) {
+    Start-Sleep 1
+    $ok = @(Get-Content (Join-Path $gd "phase1_log_$provId.txt") | Select-Object -Last 400 | Where-Object { $_ -match "\[Own\] hit on replica [0-9A-F]{8}: .* body $($gb.Ent) " }).Count -gt 0
+    "  $provName lifehit on $($gb.Ent): $(if ($ok) { 'a replica (request sent)' } else { 'not a replica here' })"
+    if ($ok) { break }
+    $gb = $cands[$n]
+    "$provName lifehit $($gb.Ent) at ($($gb.X), $($gb.Y), $($gb.Z)): $(P $provId lifehit $gb.Ent 5 | Select-Object -Last 1)"
+  }
+}
 # Runs 4-11 then shot once and attacked 30 times. Run 11's per-second lines (hp/dead added) show that this killed the guards
 # C2 counts: the first engaged guard dead 0.8 s after its hand-over, right after the pistol shot; the next two after 6 and
 # 11 s of pad attacks (hp 36 -> 28 -> dead); run 4's "waiting at 0.8 m in 163/323" matches a dead guard's frozen path.
@@ -98,21 +118,21 @@ if ($gb) { "guest lifehit $($gb.Ent) at ($($gb.X), $($gb.Y), $($gb.Z)): $(P $gue
 # Run 16: two guards engaged and split the attacks 2/2, and the stop rule ended the window at 12.9 s. From run 18 (before
 # the run), with L's reload exception in place (S-combat-own.ps1 header): passive for the whole 25 s C2 window, no stop
 # rule; a guest killed in it reloads, which L allows.
-$sLine = LogLines $guestId
+$sLine = LogLines $provId
 Start-Sleep 25
-$hits = @(Get-Content (Join-Path $gd "phase1_log_$guestId.txt") | Select-Object -Skip $sLine | Select-String -SimpleMatch '[Own] our player hit (').Count
-"  guest passive 25 s, hits on its player $hits"
-if ($g0) { Go $guestId $g0 'guest (leaves)' } else { "  guest (leaves): no start position" }
+$hits = @(Get-Content (Join-Path $gd "phase1_log_$provId.txt") | Select-Object -Skip $sLine | Select-String -SimpleMatch '[Own] our player hit (').Count
+"  $provName passive 25 s, hits on its player $hits"
+if ($g0) { Go $provId $g0 "$provName (leaves)" } else { "  $provName (leaves): no start position" }
 Start-Sleep 12; Mark 'S'
 "phase H at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
-$h2 = GroundNear $hostId $now 2
-if ($h2) { Go $hostId $h2 'host' }
+$h2 = GroundNear $ownId $now 2
+if ($h2) { Go $ownId $h2 $ownName }
 Start-Sleep 1
 # The native baseline, provoked the same way from run 12: the host's own damage call on its own soldier, then passive
 # (runs 1-11: 1 shot + 4 attacks; run 2: 10 attacks + 15 s got the host killed, a reload stalls the link)
-$hb = @(Rows $hostId 12 | Where-Object { $_.Kind -in 2, 3 -and $_.Role -in $fighterRoles } |
+$hb = @(Rows $ownId 12 | Where-Object { $_.Kind -in 2, 3 -and $_.Role -in $fighterRoles } |
         Sort-Object { ($_.X - $now.X) * ($_.X - $now.X) + ($_.Y - $now.Y) * ($_.Y - $now.Y) }) | Select-Object -First 1
-if ($hb) { "host lifehit $($hb.Ent) at ($($hb.X), $($hb.Y), $($hb.Z)): $(P $hostId lifehit $hb.Ent 5 | Select-Object -Last 1)" } else { "host lifehit: no host body near the target" }
+if ($hb) { "$ownName lifehit $($hb.Ent) at ($($hb.X), $($hb.Y), $($hb.Z)): $(P $ownId lifehit $hb.Ent 5 | Select-Object -Last 1)" } else { "$ownName lifehit: no $ownName body near the target" }
 Start-Sleep 9; Mark 'H'
 "combat_own_rig: done, $(Get-Date -Format HH:mm:ss)"
 Start-Sleep 6

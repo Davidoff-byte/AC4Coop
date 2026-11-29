@@ -189,7 +189,7 @@ Every step: static first, pre-registered oracle in the scenario header, ~5 min r
   - **Seed (`OwnConflict=1`):** stimuli 8 + 257 once the released body's behaviour runs. The guard then gets its own
     native reaction (CLReaction, bit 4, FM status 1) within 0.08 s.
   - **Hits on a passive guest by guards it owns:** 2-7 per 25 s. Arm 0 gives 0.
-  - **S-combat-own arm 1:** PASS 3 of 9 passive runs (run 22 with the replica side). C2 counts the first guard only,
+  - **S-combat-own arm 1:** PASS 3 of 9 passive runs by run 22 (run 22 with the replica side). C2 counts the first guard only,
     and that guard steps back after ~2 hits when others join.
   - **Replica side (runs 20-22, C6/C7):**
     - The host's replica stays within 1.00 m of the guest's body (p95 <= 0.62 m).
@@ -201,7 +201,13 @@ Every step: static first, pre-registered oracle in the scenario header, ~5 min r
     - 17 of 17 kills with a body on both copies read dead on both within 0.13 s; requests are applied by the owner in
       <= 0.026 s; no guard came back.
     - One guard (`0x1A`) lost its host body after a host teleport and got none back: an identity gap for 3A/3B.
-  - **Not done:** host and guest swapped.
+  - **Host and guest swapped (S1-S3):**
+    - PASS (S2) with `ReplicaHold=1`: the host owned the guard in 0.02 s, took 7 native hits, the guest's replica
+      stayed within 0.85 m, and 7 of 7 attacks showed within 0.09 s. The control passes (S3).
+    - Without the hold (S1), a replica that had been AI-run drifted 4 m before its hand-over. The hold also passes in
+      the original direction (run 23).
+  - **3C overall:** passive arm-1 runs 5 PASS of 12. C2 (the first guard steps back after ~2 hits) is the open
+    failure mode. All four flags stay default 0.
 
 **3D Stealth and detection (1 session).**
 - The sight redirect becomes the trigger of R-own-4 (detection on a puppet -> hand to that player); restricted areas

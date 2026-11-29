@@ -139,6 +139,8 @@ bool     g_up[net::kMaxPeers] = {};
 uint64_t g_lastScanUs = 0, g_lastBindUs = 0, g_lastStatsUs = 0;
 std::atomic<uint32_t> g_reasserts{0};   // ReplicaAliasKeep: streamed actions played again on a replica body (own updates)
 std::atomic<uint32_t> g_keepGaveUp{0};  // ReplicaAliasKeep: streamed aliases left after kKeepFails tries that did not hold
+uint32_t s_holdWrites = 0;              // ReplicaHold: physics writes because the scanned body was > kHoldM off its plan
+constexpr float kHoldM = 0.75f;
 constexpr uint32_t kKeepFails = 3;
 engine::npc::Guard g_scan[kMax];
 int      g_nScan = 0;
@@ -621,7 +623,11 @@ void PublishPlans(uint64_t hostNow) {
         HookMath::Quaternion q; q.x = p.quat[0]; q.y = p.quat[1]; q.z = p.quat[2]; q.w = p.quat[3];
         HookMath::Transform m; HookMath::ToMatrix(&q, &m);
         m.M41 = p.pos[0]; m.M42 = p.pos[1]; m.M43 = p.pos[2]; m.M44 = 1.0f;
-        const bool snap = !e.applies || Dist2(p.pos, e.actual) > kSnapM * kSnapM;
+        bool snap = !e.applies || Dist2(p.pos, e.actual) > kSnapM * kSnapM;
+        // ReplicaHold (S-combat-own swap S1): a body that was AI-run until it became a replica crept +x at 0.11 m/s for
+        // 35 s (46.4 -> 50.4) while its owner stood still. e.actual is read right after our own write, so it never shows
+        // that; the scan's reading does. Off by more than kHoldM: a physics write, which moves the physics body too.
+        if (!snap && Cfg().replicaHold && e.haveSnap && Dist2(p.pos, e.snap.pos) > kHoldM * kHoldM) { snap = true; ++s_holdWrites; }
         const uint32_t s = e.plan.seq.load(std::memory_order_relaxed);
         e.plan.seq.store(s + 1, std::memory_order_release);
         std::atomic_thread_fence(std::memory_order_release);
@@ -798,8 +804,8 @@ void LogStats(uint64_t nowUs) {
          (unsigned long long)t.damageDropped, (unsigned long long)t.outcomesSent, (unsigned long long)t.outcomesApplied,
          (unsigned long long)t.deaths, (unsigned long long)t.badEvents, (unsigned long long)t.postFails);
     s_tx = s_rx = s_pairFail = 0;
-    LOGI("[Stats] ownedfar owner40=%d replica40=%d aliasKeep=%u keepGaveUp=%u\n", farOwner40, farReplica40, g_reasserts.load(std::memory_order_relaxed),
-         g_keepGaveUp.load(std::memory_order_relaxed));
+    LOGI("[Stats] ownedfar owner40=%d replica40=%d aliasKeep=%u keepGaveUp=%u holdWrites=%u\n", farOwner40, farReplica40, g_reasserts.load(std::memory_order_relaxed),
+         g_keepGaveUp.load(std::memory_order_relaxed), s_holdWrites);
     {
         const engine::fight::HitCounts hc = engine::fight::Counts(1);
         LOGI("[Stats] owncombat engaged hit/focus/theirs=%u/%u/%u claims=%u held=%llu seeds=%u stim=%u enterOk=%u fighting=%u refused=%u noFsm=%u "

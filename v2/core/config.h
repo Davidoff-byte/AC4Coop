@@ -32,6 +32,7 @@ struct Config {
     int  ownCombat;           // OwnCombat: Guards=2 hands a guard to the player fighting it and seeds the fight there (R-own-4/5)
     int  ownConflict;         // OwnConflict: with OwnCombat, the seed's stimuli wait for the released guard's AI and its own reaction starts the fight
     int  replicaAliasKeep;    // ReplicaAliasKeep: a replica guard body that drops the streamed action for 2 updates plays it again
+    int  replicaHold;         // ReplicaHold: a replica guard body the scan reads > 0.75 m off its plan gets a physics write
     int  replicaSpawn;        // ReplicaSpawn: owned guards (Guards=2) build a replica body for a remote guard with none here (engine/spawnlib)
     int  guardKeyBind;        // GuardKeyBind: guards carry their spawn key and the guest binds keyed copies by key (engine/spawnkey)
     int  guestShipTraffic;    // GuestShipTraffic: 0 = the guest declines its own naval spawns in the shared area
