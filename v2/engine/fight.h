@@ -25,6 +25,7 @@ bool InstallHitWatch();                  // init thread
 void Watch(int slot, void* body);        // game tick: the body to count in this slot (nullptr = none)
 HitCounts Counts(int slot);              // any thread
 void ArmFirst(int slot);                 // game tick: forget firstFdeUs, so the next FDE stamps it
+void* LastAttacker(int slot);            // the newest distinct attacker entity among the slot's hits (null = none)
 
 // ---- a body's own fight state machine (v1 FightIntents, phase1.cpp:11277-11320, 12761-12870; live 2026-11-15
 // s7-fight-intents: enter/exit 3/3, one attack) ------------------------------------------------------------------------

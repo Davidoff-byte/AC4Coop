@@ -77,6 +77,11 @@ HitCounts Counts(int slot) {
 }
 
 void ArmFirst(int slot) { if (slot >= 0 && slot < kSlots) g_slot[slot].firstUs.store(0, std::memory_order_relaxed); }
+void* LastAttacker(int slot) {
+    if (slot < 0 || slot >= kSlots) return nullptr;
+    const uint32_t n = g_slot[slot].nAtt.load(std::memory_order_relaxed);
+    return n ? (void*)g_slot[slot].att[(n > 16 ? 16 : n) - 1].load(std::memory_order_relaxed) : nullptr;
+}
 
 // ---- fight state machine -------------------------------------------------------------------------------------------
 namespace {

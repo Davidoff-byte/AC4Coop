@@ -200,6 +200,7 @@ void*    gp_pfsTarget = nullptr;
 uint64_t gp_pfsNextUs = 0, gp_lastInFightUs = 0, gp_enterUs = 0;
 uint32_t gp_gen = 0;   // the world generation gp_pfsTarget belongs to
 uint32_t gp_pfsHandle = 0;   // gp_pfsTarget's own handle (npc::StillIs before every repost)
+constexpr uint64_t kMinFightUs = 12000000;   // a replayed fight lasts at least this long on the puppet (run 19)
 
 void Pfs(void* pup, void* guard, const char* why) {   // v1 PfsPost: 257 from the puppet entity to the guard
     g_pfsTries.fetch_add(1, std::memory_order_relaxed);
@@ -255,6 +256,10 @@ void PuppetOwnUpdate(void* human) {
                 g_fiFailed[kAttack].fetch_add(1, std::memory_order_relaxed);
             }
             g_fiq.Pop();
+        } else if (inFight && gp_enterUs && now - gp_enterUs < kMinFightUs) {
+            // Hold the fight (run 19: the guest's own fight ended 1 s after its enter, since a bound copy never fights
+            // back; v1's pass had its puppet fighting 75 s, and its guard started the conflict on the 2nd 257 post).
+            // The exit waits in the queue; the reposts below go on meanwhile.
         } else {
             const bool ok = inFight && engine::fight::ExitFight(human);
             (ok ? g_fiApplied : g_fiFailed)[kExit].fetch_add(1, std::memory_order_relaxed);
@@ -344,8 +349,14 @@ void Tick(void*, uint64_t) {
     g_lastStatsUs = now;
     if (!net::IsHost()) {
         if (Cfg().combat)
-            LOGI("[Stats] combat guest fi tx enter/attack/exit=%u/%u/%u noTargetFrames=%u inFight=%d loud tx=%u shots=%u\n", g_fiTx[kEnter],
-                 g_fiTx[kAttack], g_fiTx[kExit], g_fiNoTarget, gs_inFight ? 1 : 0, g_loudTx, gs_loudSeen);
+        {   // who hits our own player here (runs 16-19: the guest died twice to local bodies): a bound copy or not
+            const engine::fight::HitCounts me = engine::fight::Counts(1);
+            void* la = engine::fight::LastAttacker(1);
+            LOGI("[Stats] combat guest fi tx enter/attack/exit=%u/%u/%u noTargetFrames=%u inFight=%d loud tx=%u shots=%u | "
+                 "playerFde=%u playerHits=%u attackers=%u last=%p (copy %08X)\n", g_fiTx[kEnter], g_fiTx[kAttack], g_fiTx[kExit],
+                 g_fiNoTarget, gs_inFight ? 1 : 0, g_loudTx, gs_loudSeen, me.fde, me.hits, me.attackers, la,
+                 guards::NetIdOfBody(la));
+        }
         return;
     }
     const engine::fight::HitCounts pc = engine::fight::Counts(1);

@@ -192,7 +192,8 @@ if ($havana -and $only) {
     $g3 = GroundNear $guestId $hs 3
     if ($g3) { "guest to ($($g3 -join ', ')) 3 m from the host's soldier $($hs.Ent) at ($($hs.X), $($hs.Y), $($hs.Z)) : $(P $guestId teleport $g3[0] $g3[1] $g3[2] | Select-Object -Last 1)"; Start-Sleep 1 }
     PadShoot $guestId 4
-    "guest shots: Y x4 near the host's soldier $($hs.Ent), $(Get-Date -Format HH:mm:ss)"
+    PadAttack $guestId 8   # run 19: with the copies bound (40 m) the guest's own Edward entered a real fight; keep it going
+    "guest shots: Y x4 then X x8 near the host's soldier $($hs.Ent), $(Get-Date -Format HH:mm:ss)"
   } else { "phase S: no host soldier of role $($only -join ',') within 150 m of the host" }
 }
 if (-not $hs) { $t = Fighters $guestId $only | Select-Object -First 1 }
