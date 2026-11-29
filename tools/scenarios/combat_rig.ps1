@@ -216,7 +216,10 @@ Start-Sleep 3
 # phase C
 $cands = @(Fighters $hostId $only)
 if ($t) { $cands = @(Fighters $guestId $only) }   # the host is still far away; pick from the guest's view, then walk in
-if ($hs) { $cands = @(HostSoldierNear $hs) }      # Havana: the host's own soldier, where it is now
+if ($hs) {                                        # Havana: the host's own soldier, where it is now (else where it was)
+  $now = HostSoldierNear $hs
+  $cands = if ($now) { @($now) } else { "phase C: the host's soldier not found again; going to its last spot"; @($hs) }
+}
 $c = $cands | Where-Object { $h = $_; -not @($used | Where-Object { (Dist $_ $h) -lt 1.5 }).Count } | Select-Object -First 1
 if (-not $c) { $c = $cands | Select-Object -First 1 }
 if ($c) {
