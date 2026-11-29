@@ -153,6 +153,8 @@ float    s_stepMax = 0; uint32_t s_steps = 0, s_stepsOver1 = 0;
 Entry* ById(uint32_t id) { for (Entry& e : g_e) if (e.used && e.id == id) return &e; return nullptr; }
 Entry* ByEnt(void* ent) { for (Entry& e : g_e) if (e.used && e.ent == ent) return &e; return nullptr; }
 Entry* NewEntry() { for (Entry& e : g_e) if (!e.used) return &e; ++s_full; return nullptr; }
+uint32_t s_killLines = 0;
+constexpr uint32_t kKillLineCap = 600;   // S-kills-own lines (deaths, damage requests) per session
 const char* RoleName(own::Role r) { return r == own::Role::Owner ? "owner" : r == own::Role::Replica ? "replica" : "unowned"; }
 float Dist2(const float a[3], const float b[3]) { const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2]; return dx * dx + dy * dy + dz * dz; }
 
@@ -268,6 +270,11 @@ public:
         const int cur = engine::npc::Life(e->svc);
         if (cur < 0) return -1;
         const int next = cur - amount;
+        if (s_killLines < kKillLineCap) {   // S-kills-own: a damage request applied by its owner (us)
+            ++s_killLines;
+            LOGI("[Own] damage applied to %08X: amount %d, life %d -> %d%s, body %p host %llu us\n", (uint32_t)k, amount, cur, next > 0 ? next : 0,
+                 next <= 0 ? " (kill)" : "", e->ent, (unsigned long long)net::HostNowUs());
+        }
         if (next <= 0) { engine::npc::Kill(e->ent, true); return 0; }
         engine::npc::SetLifeOwned(e->svc, next);
         return next;
@@ -281,6 +288,11 @@ public:
         // A replica's body is killed by its own update; the owner's already died in its own engine (killing a dead body
         // again is the crash AU-RW's health.md H4 warns about), so it only becomes a corpse here.
         Entry* e = ById((uint32_t)k);
+        if (e && s_killLines < kKillLineCap) {
+            ++s_killLines;
+            LOGI("[Own] death of %08X known here: role %s, body %s, life state %d host %llu us\n", (uint32_t)k, RoleName(e->role),
+                 e->ent ? "yes" : "no", e->life.load(), (unsigned long long)net::HostNowUs());
+        }
         if (e && e->life.load() == 0) e->life.store(e->ent && e->role == own::Role::Replica ? 1 : 3, std::memory_order_release);
     }
 };
@@ -338,6 +350,12 @@ void ApplyDamageCmd(const void* args) {
         Entry* e = ById(d.id);
         float me[3];
         if (e && e->ent && e->haveSnap && avatar::LocalPos(me) && Dist2(e->snap.pos, me) <= 64.0f) Engaged(*e, 1);
+    }
+    if (s_killLines < kKillLineCap) {   // S-kills-own: a hit on a replica body, blocked here, as a request to its owner
+        Entry* e = ById(d.id);
+        ++s_killLines;
+        LOGI("[Own] hit on replica %08X: amount %d to owner peer %u, body %p host %llu us\n", d.id, d.amount, (unsigned)g_table.OwnerOf(d.id),
+             e ? e->ent : nullptr, (unsigned long long)net::HostNowUs());
     }
     g_table.LocalHit(d.id, d.amount, 0);
 }
@@ -408,7 +426,15 @@ void Scan(uint64_t nowUs) {
     Loose keep[kMax]; int nk = 0;
     for (int i = 0; i < g_nScan; ++i) {
         const engine::npc::Guard& g = g_scan[i];
-        if (Entry* e = ByEnt(g.ent)) { e->snap = g; e->haveSnap = true; e->lastSeenUs = nowUs; e->lastBodyHostUs = net::HostNowUs(); if (e->alloc == g_self) memcpy(e->annPos, g.pos, sizeof(e->annPos)); continue; }
+        if (Entry* e = ByEnt(g.ent)) {
+            // S-kills-own: a body's dead flag as this machine's scan reads it (both copies; the judge pairs them by NetId)
+            const bool wasDead = e->haveSnap && e->snap.dead != 0;
+            if ((g.dead != 0) != wasDead && e->haveSnap && s_killLines < kKillLineCap) {
+                ++s_killLines;
+                LOGI("[Own] body %08X %s here: role %s, life state %d, body %p, hp %u host %llu us\n", e->id, g.dead ? "dead" : "alive again",
+                     RoleName(e->role), e->life.load(), g.ent, (unsigned)g.hp, (unsigned long long)net::HostNowUs());
+            }
+            e->snap = g; e->haveSnap = true; e->lastSeenUs = nowUs; e->lastBodyHostUs = net::HostNowUs(); if (e->alloc == g_self) memcpy(e->annPos, g.pos, sizeof(e->annPos)); continue; }
         uint64_t first = nowUs;
         for (int j = 0; j < g_nLoose; ++j) if (g_loose[j].ent == g.ent) { first = g_loose[j].firstUs; break; }
         if (nk < kMax) keep[nk++] = Loose{ g.ent, first, nowUs };

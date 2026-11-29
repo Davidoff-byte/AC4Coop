@@ -196,7 +196,12 @@ Every step: static first, pre-registered oracle in the scenario header, ~5 min r
     - Without a fix, local stand actions covered 2 of 7 attacks (76 % alias kept).
     - With `ReplicaAliasKeep=1`, 6 of 6 attacks play within 0.05-0.11 s (98 % kept).
     - Some aliases never hold on a taken body (`2E69401E`): left for 3E.
-  - **Not done:** kills on both copies, and host/guest swapped.
+  - **Kills (S-kills-own, `docs/v2/evidence/kills-own-2026-11-29.md`):**
+    - PASS in run 8: kills by either player reach both copies, whichever copy owns the guard (HH, HG, GH, GG).
+    - 17 of 17 kills with a body on both copies read dead on both within 0.13 s; requests are applied by the owner in
+      <= 0.026 s; no guard came back.
+    - One guard (`0x1A`) lost its host body after a host teleport and got none back: an identity gap for 3A/3B.
+  - **Not done:** host and guest swapped.
 
 **3D Stealth and detection (1 session).**
 - The sight redirect becomes the trigger of R-own-4 (detection on a puppet -> hand to that player); restricted areas
