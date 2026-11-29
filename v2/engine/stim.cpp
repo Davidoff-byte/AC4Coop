@@ -85,9 +85,11 @@ int Broadcast(void* source, int id, int maxReceivers, bool sourceInBoth, int fla
 namespace {
 SightChooser g_choose = nullptr;
 DetectObserver g_detect = nullptr;
+RetargetObserver g_retarget = nullptr;
 void* __cdecl Choose(void* obs, void* player, int mode, void* los) {
     void* r = g_choose ? g_choose(obs, player, mode, los) : player;
     if (mode == 2 && g_detect) g_detect(obs, r, los);
+    else if (mode == 1 && g_retarget) g_retarget(obs, r, los);
     return r;
 }
 
@@ -144,6 +146,12 @@ void* DetectTarget(const void* los) {
 }
 
 void SetDetectObserver(DetectObserver f) { g_detect = f; }
+void SetRetargetObserver(RetargetObserver f) { g_retarget = f; }
+uint32_t SightFlags(const void* los) {
+    uint32_t req = 0, f = 0;
+    if (!los || !mem::Read((uintptr_t)los + 0xF8, &req) || !req || !mem::Read((uintptr_t)req + 0x10, &f)) return 0;
+    return f;
+}
 
 bool InstallSight(SightChooser chooser) {
     static int s_done = -1;

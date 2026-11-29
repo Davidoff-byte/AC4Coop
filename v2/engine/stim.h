@@ -27,6 +27,12 @@ bool InstallSight(SightChooser chooser);   // chooser may be null (answer the en
 // writes it to +0x74 right after, 0x0131F014) and the CRLDetect. Engine threads: snapshot writes only (R3).
 using DetectObserver = void (__cdecl*)(void* obs, void* target, void* crlDetect);
 void SetDetectObserver(DetectObserver f);
+// Per-update sight retargets (mode 1, 0x0103D7A1 in sub_103D760; esi = the CSLineOfSight): called after the chooser with
+// the body the guard's player request will hold. The request (los+0xF8) still carries the previous evaluation's flags
+// at +0x10 (cone 1, visible 2, blocked 4; v1 guard-perceive-puppet-design 2026-11-27 G1). Engine threads (R3).
+using RetargetObserver = void (__cdecl*)(void* obs, void* target, void* los);
+void SetRetargetObserver(RetargetObserver f);
+uint32_t SightFlags(const void* los);   // *(*(los+0xF8)+0x10), 0 when unreadable
 // Raw reads for the chooser (engine threads): entity position (m_GlobalMatrix translation), its world (+0x5C), and the
 // body a CRLDetect's reaction was created for (+0x74 handle, v1 DetectKeepTarget).
 bool     EntityPos(const void* ent, float out[3]);

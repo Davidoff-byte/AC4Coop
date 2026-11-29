@@ -121,6 +121,10 @@ struct Entry {
     bool        keepAsked = false;            // its own update: the last check played the streamed alias again
     uint64_t    trackUntilUs = 0;             // tick: host time until which "[Own] track" lines are logged (S-combat-own C6/C7)
     uint64_t    detectUs = 0;                 // tick: host time of its last detection start on our player here (OwnNear latch)
+    uint32_t    sightN = 0, sightOurs = 0, sightSees = 0;   // tick: sight retargets since the last "[Own] sight" line (Log.Detect)
+    uint64_t    sightLogUs = 0;
+    engine::npc::Aware aware{};               // tick: its last awareness markers here (Log.Detect, "[Own] aware" lines)
+    bool        haveAware = false;
 };
 Entry g_e[kMax];
 
@@ -177,7 +181,7 @@ void Reset(Entry& e) {
     e.engagedUs = 0; e.engagedBy = 0; e.seedPending = false; e.guardFocus.store(nullptr); e.fightSeed.store(0); e.seedResult.store(0);
     e.fmStarted = false; e.fmStartOk.store(0); e.engagedNow.store(0); e.deadPathUpdates = 0; e.unstickTries = 0; e.unstickDone.store(0);
     e.stimDue.store(0); e.reactWait = 0; e.trackUntilUs = 0; e.playedAlias.store(0); e.keepMiss = 0; e.keepFails = 0; e.keepAsked = false;
-    e.detectUs = 0;
+    e.detectUs = 0; e.sightN = e.sightOurs = e.sightSees = 0; e.sightLogUs = 0; e.aware = engine::npc::Aware{}; e.haveAware = false;
 }
 
 void Attach(Entry& e, const engine::npc::Guard& g, uint8_t pairedBy) {
@@ -836,9 +840,9 @@ void LogStats(uint64_t nowUs) {
     if (Cfg().replicaSpawn) {
         const engine::spawnlib::Stats k = engine::spawnlib::Get();
         LOGI("[Stats] replicas wants=%u attached=%u reused=%u orphans=%u reattached=%u graceUnloads=%u rebodyPaired=%u | spawnlib lib=%u libArch=%u wants=%u noSpec=%u throttle=%u fired=%u "
-             "submitFail=%u built=%u timeouts=%u badSpec=%u unarmed=%u busy=%u dying=%u redirected=%u redirectFail=%u reqGone=%u fallback=%u blobSkipped=%u\n",
+             "submitFail=%u built=%u timeouts=%u badSpec=%u unarmed=%u busy=%u dying=%u redirected=%u redirectFail=%u reqGone=%u fallback=%u blobSkipped=%u placeNull=%u\n",
              s_spawnWants, s_spawnAttached, s_spawnReused, s_spawnOrphans, s_reattached, s_graceUnloads, s_rebodyPaired, k.lib, k.libArch, k.wants, k.refusedNoSpec, k.refusedThrottle, k.fired,
-             k.submitFail, k.built, k.timeouts, k.badSpec, k.unarmed, k.busy, k.dying, k.redirected, k.redirectFail, k.reqGone, k.fallback, k.blobSkipped);
+             k.submitFail, k.built, k.timeouts, k.badSpec, k.unarmed, k.busy, k.dying, k.redirected, k.redirectFail, k.reqGone, k.fallback, k.blobSkipped, k.placeNull);
     }
 }
 
@@ -1036,6 +1040,63 @@ const char* BodyName(void* b, void* myEnt) {
     for (uint8_t p = 0; p < net::kMaxPeers; ++p) if (p != g_self && b == avatar::PuppetEntity(p)) return "the other player's body";
     return ByEnt(b) ? "a guard" : "other";
 }
+// Sight retargets (Log.Detect, phase 3D diagnostic): does a guard's own perception run on this copy, and does it see our
+// player? Every 2 s, each guard within 30 m of our player: its retargets, those aimed at our player, and how many of those
+// read the previous evaluation as visible (stim.h SightFlags bit 2).
+struct SightRec { std::atomic<uint32_t> seq{0}; void* obs = nullptr; void* target = nullptr; uint32_t flags = 0; };
+constexpr uint32_t kSightRing = 512;
+SightRec g_sight[kSightRing];
+std::atomic<uint32_t> g_sightHead{0};
+uint32_t g_sightTail = 0, s_sightLines = 0, s_sightDropped = 0;
+constexpr uint32_t kSightLineCap = 1500;
+void __cdecl OnRetarget(void* obs, void* target, void* los) {   // engine threads
+    const uint32_t i = g_sightHead.fetch_add(1, std::memory_order_acq_rel);
+    SightRec& d = g_sight[i % kSightRing];
+    d.obs = obs; d.target = target; d.flags = engine::stim::SightFlags(los);
+    d.seq.store(i + 1, std::memory_order_release);
+}
+void SightTick(void* myEnt) {
+    const uint32_t head = g_sightHead.load(std::memory_order_acquire);
+    if (head - g_sightTail > kSightRing) { s_sightDropped += head - g_sightTail - kSightRing; g_sightTail = head - kSightRing; }
+    while (g_sightTail != head) {
+        SightRec& d = g_sight[g_sightTail % kSightRing];
+        if (d.seq.load(std::memory_order_acquire) != g_sightTail + 1) break;
+        ++g_sightTail;
+        if (Entry* e = ByEnt(d.obs)) { ++e->sightN; if (d.target == myEnt) { ++e->sightOurs; if (d.flags & 2) ++e->sightSees; } }
+    }
+    float me[3];
+    if (!avatar::LocalPos(me)) return;
+    const uint64_t now = net::HostNowUs();
+    // awareness markers (npc.h Aware) of every guard within 30 m of our player, on each change, at most every 50 ms
+    static uint64_t s_awareUs = 0;
+    static uint32_t s_awareLines = 0;
+    if (now - s_awareUs >= 50000) {
+        s_awareUs = now;
+        for (Entry& e : g_e) {
+            if (!e.used || !e.ent || !e.haveSnap || Dist2(e.snap.pos, me) > 900.0f) continue;
+            engine::npc::Aware a;
+            if (!engine::npc::AwarenessOf(e.ent, a)) continue;
+            if (e.haveAware && a.s7c == e.aware.s7c && a.s7e == e.aware.s7e && a.react == e.aware.react) continue;
+            if (s_awareLines < 3000) {
+                ++s_awareLines;
+                LOGI("[Own] aware %08X role %s: 7C %u -> %u, 7E %u -> %u, react %u -> %u, dist %.1f m host %llu us\n", e.id, RoleName(e.role),
+                     e.haveAware ? (unsigned)e.aware.s7c : 0u, (unsigned)a.s7c, e.haveAware ? (unsigned)e.aware.s7e : 0u, (unsigned)a.s7e,
+                     e.haveAware ? (unsigned)e.aware.react : 0u, (unsigned)a.react, sqrtf(Dist2(e.snap.pos, me)), (unsigned long long)now);
+            }
+            e.aware = a; e.haveAware = true;
+        }
+    }
+    for (Entry& e : g_e) {
+        if (!e.used || !e.ent || !e.haveSnap || s_sightLines >= kSightLineCap || now - e.sightLogUs < 2000000) continue;
+        const float d2 = Dist2(e.snap.pos, me);
+        if (d2 > 900.0f) continue;
+        e.sightLogUs = now; ++s_sightLines;
+        LOGI("[Own] sight %08X role %s: checks %u, on our player %u, sees it %u, dist %.1f m, stage %u host %llu us\n", e.id, RoleName(e.role),
+             e.sightN, e.sightOurs, e.sightSees, sqrtf(d2), (unsigned)e.snap.stage, (unsigned long long)now);
+        e.sightN = e.sightOurs = e.sightSees = 0;
+    }
+}
+
 void DetectTick() {
     void* myEnt = engine::LocalPlayerEntity();
     const uint32_t head = g_detHead.load(std::memory_order_acquire);
@@ -1083,6 +1144,7 @@ void Tick(void*, uint64_t nowUs) {
     if (Cfg().replicaSpawn) { engine::spawnlib::Tick(nowUs); AttachBuilt(); }
     if (g_self != own::kNone) CombatTick();   // the hit count runs in both arms (the S-combat-own control); engagement only with OwnCombat
     if (Cfg().ownNear || Cfg().logDetect) DetectTick();
+    if (Cfg().logDetect) SightTick(engine::LocalPlayerEntity());
     Peers();
     if (g_self == own::kNone || net::LivePeers() == 0) return;
     if (nowUs - g_lastScanUs >= kScanUs) {
@@ -1110,6 +1172,7 @@ void Init() {
     { own::Policy pol; pol.nearOn = Cfg().ownNear != 0; g_table.SetPolicy(pol); }   // R-own-3b (phase 3D)
     if (Cfg().ownNear || Cfg().logDetect) {   // observe-only: the engine's own player stays the answer unless [Coop] Combat=1 chooses
         engine::stim::SetDetectObserver(&OnDetect);
+        if (Cfg().logDetect) engine::stim::SetRetargetObserver(&OnRetarget);
         if (!engine::stim::InstallSight(nullptr)) LOGE("[Own] sight hooks refused (a call site differs): no detection starts seen, no OwnNear latch\n");
     }
     net::OnRecordKind(wire::kGuard, &OnGuard);

@@ -27,7 +27,8 @@ bool Pending(uint32_t tag);                      // queued or in flight
 bool TakeBuilt(uint32_t* tag, void** ent);
 
 struct Stats { uint32_t lib, libArch, wants, refusedNoSpec, refusedThrottle, fired, submitFail, built, timeouts, badSpec,
-               unarmed, busy, dying, redirected, redirectFail, reqGone, fallback, blobSkipped; };   // fallback: another fighter class
+               unarmed, busy, dying, redirected, redirectFail, reqGone, fallback, blobSkipped,
+               placeNull; };   // placeNull: PlaceNullGuard refused to place a null entity (would have crashed)   // fallback: another fighter class
 Stats Get();
 
 }  // namespace v2::engine::spawnlib

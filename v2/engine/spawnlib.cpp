@@ -5,6 +5,7 @@
 #include "npc.h"
 #include "spawnkey.h"
 #include "../core/hooks.h"
+#include "../core/log.h"
 #include "../core/mem.h"
 
 #include <windows.h>
@@ -47,6 +48,17 @@ uint32_t s_blobSkipped = 0, s_fallback = 0, s_wants = 0, s_noSpec = 0, s_throttl
 bool g_installed = false;
 void* g_origSpecDt = nullptr;
 void* g_origReqDt = nullptr;
+// PlaceNullGuard (S-stealth arm 0 run 1, 2026-11-30: guest 7132 crashed reading null+8 at 0x00637B43 while one of our
+// replica builds was in flight). IDA: sub_56AD00(matrix, entity) (cdecl, retn) sets the entity's transform through
+// sub_637B40 (mov eax,[ecx+8], ecx = entity) and returns 0 on its own failure path (sub_5220C0 == 0). Its caller there was
+// SpawnPositionStaticParams vt[22] sub_6A92E0 (vtable 0x01E5F428, slot 0x01E5F480), whose entity is
+// spec->vt[21]() = sub_4F70A0: the spec's current request (spec+0x3C) -> request+0x34 handle -> object, 0 when the slot
+// is empty. One spec has one current-request slot, shared by the engine's spawner and our replayed request, so the job can
+// meet it empty; S-handover run 6 met the same read through the blob class vt[23] (sub_19DD110, also a caller here).
+// UNVERIFIED which interleaving empties it. The guard places nothing for a null entity, as the function's own 0 path does.
+void* g_origPlace = nullptr;
+volatile LONG s_placeNull = 0;
+uint32_t s_fireLines = 0;
 
 bool Readable(uintptr_t p, size_t n) { return p >= 0x10000 && mem::Readable((const void*)p, n); }
 
@@ -109,6 +121,10 @@ extern "C" void __cdecl SpecDying(uintptr_t spec) {   // sub_501DF0 entry, ecx =
         break;
     }
     InterlockedIncrement(&s_redirFail);
+}
+extern "C" int __cdecl PlaceGuard(void* matrix, void* ent) {   // sub_56AD00 entry (any thread: the manager job)
+    if (!ent) { InterlockedIncrement(&s_placeNull); return 0; }
+    return ((int(__cdecl*)(void*, void*))g_origPlace)(matrix, ent);
 }
 extern "C" void __cdecl ReqDying(uintptr_t req) {     // sub_79C640 entry, ecx = request
     if (req && g_fly.req == req) { g_fly.req = 0; InterlockedIncrement(&s_reqGone); }
@@ -244,7 +260,9 @@ bool Install() {
     const bool a = spawnkey::Installed() &&
                    hooks::FunctionHook("spawnlib", "SpawningSpecificationDtor", 0x00501DF0, kSpecDt, sizeof(kSpecDt), (void*)&DetSpecDtor, &g_origSpecDt);
     const bool b = a && hooks::FunctionHook("spawnlib", "SpawningRequestDtor", 0x0079C640, kReqDt, sizeof(kReqDt), (void*)&DetReqDtor, &g_origReqDt);
-    g_installed = a && b;
+    static const uint8_t kPlace[7] = { 0x55, 0x8B, 0xEC, 0x56, 0x8B, 0x75, 0x0C };   // push ebp; mov ebp,esp; push esi; mov esi,[ebp+0Ch]
+    const bool c = b && hooks::FunctionHook("spawnlib", "PlaceNullGuard", 0x0056AD00, kPlace, sizeof(kPlace), (void*)&PlaceGuard, &g_origPlace);
+    g_installed = a && b && c;
     s_done = g_installed ? 1 : 0;
     return g_installed;
 }
@@ -277,6 +295,12 @@ void Tick(uint64_t nowUs) {
     spawnkey::SetOurSubmit(false);
     const uintptr_t req = spawnkey::TakeOurRequest();
     ++s_fired;
+    if (s_fireLines < 400) {   // which spec each replay uses (the 0x00637B43 crash: name its spec next time)
+        ++s_fireLines;
+        const uintptr_t pos = mem::ReadOr<uintptr_t>(e.spec + 0x28, 0);
+        LOGI("[Spawn] fire tag %08X spec %08X posVt %08X arch %04X key %016llX ok %d req %08X\n", w.tag, (uint32_t)e.spec,
+             pos ? mem::ReadOr<uint32_t>(pos, 0) : 0u, (unsigned)e.arch, (unsigned long long)e.key, ok ? 1 : 0, (uint32_t)req);
+    }
     if (!ok || !req) { ++s_submitFail; return; }
     g_fly.spec = e.spec; g_fly.tag = w.tag; g_fly.tUs = nowUs; g_fly.goneUs = 0; g_fly.req0 = req; g_fly.ent = 0; g_fly.active = true; g_fly.req = req;
 }
@@ -309,7 +333,8 @@ bool TakeBuilt(uint32_t* tag, void** ent) {
 Stats Get() {
     int withArch = 0; for (int j = 0; j < g_libN; ++j) if (!g_lib[j].bad && g_lib[j].arch) ++withArch;
     return Stats{ (uint32_t)g_libN, (uint32_t)withArch, s_wants, s_noSpec, s_throttle, s_fired, s_submitFail, s_built, s_timeouts,
-                  s_badSpec, s_unarmed, s_busy, (uint32_t)s_dying, (uint32_t)s_redir, (uint32_t)s_redirFail, (uint32_t)s_reqGone, s_fallback, s_blobSkipped };
+                  s_badSpec, s_unarmed, s_busy, (uint32_t)s_dying, (uint32_t)s_redir, (uint32_t)s_redirFail, (uint32_t)s_reqGone, s_fallback, s_blobSkipped,
+                  (uint32_t)s_placeNull };
 }
 
 }  // namespace v2::engine::spawnlib

@@ -512,6 +512,15 @@
    "size": 65,
    "status": "claimed"
   },
+  "0056AD00": {
+   "addr": "0056AD00",
+   "claimed_at": null,
+   "name": "PlaceEntityAtMatrix (cdecl; hooked by v2 engine/spawnlib PlaceNullGuard)",
+   "owner": null,
+   "receipts": [],
+   "size": 42,
+   "status": "unknown"
+  },
   "0059AA90": {
    "addr": "0059AA90",
    "claimed_at": null,

@@ -69,6 +69,16 @@ uint16_t ArchOf(void* ent) {   // pure reads (the component walk Scan / Bodies u
     return (uint16_t)(mem::ReadOr<uint32_t>(bhv + 0x14, 0) & 0xFFFF);
 }
 
+bool AwarenessOf(void* ent, Aware& out) {   // pure reads; v1 ops/tools/guardwatch.py and X2 round 3 (2026-11-10)
+    out = Aware{};
+    bool skel = false; uint32_t bhv = 0;
+    if (!ent || !Components((uint32_t)(uintptr_t)ent, skel, bhv) || !bhv) return false;
+    if (!mem::Read(bhv + 0x7C, &out.s7c) || !mem::Read(bhv + 0x7E, &out.s7e)) return false;
+    const uint32_t ai = mem::ReadOr<uint32_t>(bhv + 0x1C, 0);
+    out.react = ai ? mem::ReadOr<uint32_t>(ai + 0xA0, 0xFFFFFFFFu) : 0xFFFFFFFFu;
+    return true;
+}
+
 bool Position(void* ent, float out[3]) { return ent && mem::Read(&((Entity*)ent)->m_GlobalMatrix.M41, out, 12); }
 
 int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap) {

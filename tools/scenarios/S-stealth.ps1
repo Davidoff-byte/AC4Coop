@@ -42,6 +42,19 @@
 #   starts): "notoriety max" set the naval level. IDA: type 1 is naval (its validator sub_1271A30 checks the player's
 #   ship; the boarding choice sub_130CA30 reads it); type 0 is land, levels 0..3 (sub_191CC80). From B-3 the command
 #   sets the land level to 3 (type 0, points 0, as the engine's own non-naval path sub_1276F20 does); V reads that level.
+#  Context v3 (2026-11-30, after B-4: B1 FAIL with land level 3, 0 reactions in 25 s at 6.9 m; B-3 INVALID; all stand as
+#   judged), before its first run. Static (two read-only IDA passes): no soldier-AI reader of the land level was found and
+#   CanReact sub_1076110 / the CRLDetect start sub_131EF30 call no notoriety code; v1's X2 round 3 (2026-11-10) found
+#   Havana rooftop guards detect a player on their roof on sight. So tools\scenarios\stealth_roof_rig.ps1 replaces
+#   stealth_rig.ps1: both players on the street near the roof at (-137.06, -56.75); target T = the rooftop fighter
+#   (z >= 15 m) nearest it; the host on the street 22-35 m (planar) from T, the guest 33-50 m; the provoker steps onto T's
+#   roof 12-14 m from T (t_step), 4 s, then ~8 m (t_in). No notoriety. Changes to the checks:
+#   V    = the host >= 15 m (planar) from T through S and the provoker's two roof teleports in its window
+#   a native reaction also counts v1's measured awareness markers ("[Own] aware K role owner: 7C a -> 8|12" with a != b,
+#        or "7E x -> 10"; BhvGenericNPC +0x7C / +0x7E, guardwatch X2 round 3: rooftop detection = 7C 4 -> 12, 7E 10)
+#   D2 / N1 count reactions only by guards the provoker did not already own before t_step (one it owned by distance
+#        reacting natively is R-own-3 working, not 3D; such reactions are printed as measures)
+#   D1, D3, L and the baseline's B1 (the host's own reaction <= 5 s after its t_in) unchanged.
 #   tools\scenarios\S-stealth.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save> -Arm 1 [-Baseline]
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -56,7 +69,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
-$rigArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'stealth_rig.ps1')`"", '-Repo', "`"$repo`"")
+$rigArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'stealth_roof_rig.ps1')`"", '-Repo', "`"$repo`"")
 if ($Baseline) { $rigArgs += '-Baseline' }
 $rig = Start-Process powershell -ArgumentList $rigArgs -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $set = @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', 'Coop.OwnCombat=1', 'Coop.OwnConflict=1',

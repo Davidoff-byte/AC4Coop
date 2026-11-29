@@ -43,6 +43,11 @@ void* HumanOf(void* ent);
 uint32_t HandleOf(void* ent);
 bool     StillIs(uint32_t handle, void* ent);
 uint16_t ArchOf(void* ent);                                 // BhvGenericNPC +0x14 & 0xFFFF, 0 = none (pure reads)
+// A guard's awareness markers (v1 guardwatch, X2 round 3 2026-11-10, measured not decoded): BhvGenericNPC u16 +0x7C
+// (4 calm; 12 after a detection from range, 8 for a close detection or a fight; latched) and u16 +0x7E (a pulse, 10 only
+// at a detection), and the reaction-stack top *(bhv+0x1C)+0xA0 (0 calm, 14 in a conflict; 0xFFFFFFFF unreadable).
+struct Aware { uint16_t s7c = 0, s7e = 0; uint32_t react = 0xFFFFFFFFu; };
+bool AwarenessOf(void* ent, Aware& out);                    // pure reads; false = no BhvGenericNPC
 bool  Position(void* ent, float out[3]);                     // the entity matrix translation (raw read)
 
 // On the body's own update only.

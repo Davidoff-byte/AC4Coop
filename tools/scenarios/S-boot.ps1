@@ -112,7 +112,13 @@ try {
 } finally {
   Get-Process AC4BFSP -ErrorAction SilentlyContinue | ForEach-Object { [void]$_.CloseMainWindow() }; Start-Sleep 8
   Get-Process AC4BFSP -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
-  Copy-Item (Join-Path $bk 'AC4Coop.ini') $gameIni -Force; Copy-Item (Join-Path $bk 'AC4Coop.asi') $gameAsi -Force
+  Copy-Item (Join-Path $bk 'AC4Coop.ini') $gameIni -Force
+  # A crashed copy can hold the ASI for a while after Stop-Process (S-stealth arm 0 run 1, 2026-11-30: the restore threw
+  # and left the DevTools ASI and the rig lock in place): retry for up to 30 s.
+  for ($try = 1; ; ++$try) {
+    try { Copy-Item (Join-Path $bk 'AC4Coop.asi') $gameAsi -Force -ErrorAction Stop; break }
+    catch { if ($try -ge 15) { "restore: the ASI is still in use after 30 s: $($_.Exception.Message)"; break }; Start-Sleep 2 }
+  }
   if (Test-Path (Join-Path $bk 'save3dmgames')) { Copy-Item (Join-Path $bk 'save3dmgames\*') $saves -Recurse -Force }
   Remove-Item $lock -ErrorAction SilentlyContinue
   if ($awake) { $awake | Stop-Process -Force -ErrorAction SilentlyContinue }

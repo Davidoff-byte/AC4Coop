@@ -9,6 +9,8 @@ A native reaction on the provoker's copy = a guard it owns there whose detection
 start: role owner, target our player") or whose fight focuses its player ("[Own] engage K by its focus on us, role
 owner"), or (from arm 1 run 1, after baseline B-1) that hits its player ("[Own] our player hit (n) by X = K (owner)").
 t_in = the provoker's first "[Pilot] teleport ... host T us" line in the window (its arrival 6 m from the target).
+Context v3 (rooftops, S-stealth header): no notoriety; a reaction also counts "[Own] aware K role owner: 7C a -> 8|12"
+(a != b) or "7E x -> 10"; reactions by guards the provoker already owned before t_step are measures only.
 """
 import re
 import sys
@@ -18,6 +20,8 @@ DETECT = re.compile(r"\[Own\] detect ([0-9A-F]{8}) start: role (\w+), target (.+
 DETECT_NE = re.compile(r"\[Own\] detect \(no entry\) body \S+ start: target (.+?), stim target (.+?) host (\d+) us")
 ENGAGE = re.compile(r"\[Own\] engage ([0-9A-F]{8}) by ([a-z ]+), role (\w+), host (\d+) us")
 HIT = re.compile(r"\[Own\] our player hit \((\d+)\) by \S+ = ([0-9A-F]{8}) \((\w[\w ]*)\) host (\d+) us")
+AWARE = re.compile(r"\[Own\] aware ([0-9A-F]{8}) role (\w+): 7C (\d+) -> (\d+), 7E (\d+) -> (\d+), react (\d+) -> (\d+), dist ([-\d.]+) m host (\d+) us")
+EDGE = re.compile(r"\[Own\] key ([0-9A-F]{16}) (\w+) -> (\w+) epoch \d+ host (\d+) us")
 TRANSFER = re.compile(r"\[Own\] transfer ([0-9A-F]{8}) -> peer (\d+) \(([^)]+)\) host (\d+) us")
 D2_US, N1_US = 5000000, 20000000
 
@@ -36,7 +40,7 @@ def main():
     # V: the provoker is wanted (level >= 1 after the call), the host stood >= 15 m from the target (not in the baseline),
     # and the provoker arrived (a teleport line in its window)
     nm = next((re.search(r"notoriety max: .*level (-?\d+) -> (-?\d+)", l) for l in rigl if "notoriety max:" in l), None)
-    wanted = bool(nm) and int(nm.group(2)) >= 1
+    wanted = (bool(nm) and int(nm.group(2)) >= 1) or not nm   # context v3 sets no notoriety
     hd = [float(m.group(1)) for m in (re.search(r"host stands ([-\d.]+) m from the target", l) for l in rigl) if m]
     host_far = prov == "host" or (bool(hd) and min(hd) >= 15.0)
     tele = [int(m.group(1)) for m in (TELE.search(l) for l in pw) if m]
@@ -58,11 +62,27 @@ def main():
         print(f"  our player hit by {k} ({role}), {(t - t_in) / 1e6 if t_in else t / 1e6:+.3f} s")
     for t, k, by, role in eng[:8]:
         print(f"  engage {k} by {by} role {role}, {(t - t_in) / 1e6 if t_in else t / 1e6:+.3f} s")
+    aw = [(int(m.group(10)), m.group(1), m.group(2), int(m.group(3)), int(m.group(4)), int(m.group(5)), int(m.group(6)), float(m.group(9)))
+          for m in (AWARE.search(l) for l in pw) if m]
+    for t, k, role, a, b, c, d, dist in aw[:16]:
+        print(f"  aware {k} role {role}: 7C {a}->{b} 7E {c}->{d} at {dist:.1f} m, {(t - t_in) / 1e6 if t_in else t / 1e6:+.3f} s")
     reacts = sorted([(t, k, "detect") for t, k, role, tgt, _, _ in det if role == "owner" and tgt == "our player"] +
                     [(t, k, "fight focus") for t, k, by, role in eng if by == "its focus on us" and role == "owner"] +
-                    [(t, k, "hit") for t, k, role in hits if role == "owner"])
+                    [(t, k, "hit") for t, k, role in hits if role == "owner"] +
+                    [(t, k, "awareness") for t, k, role, a, b, c, d, _ in aw if role == "owner" and ((b in (8, 12) and a != b) or d == 10)])
     if t_step is not None:
         reacts = [r for r in reacts if r[0] >= t_step]
+        # guards the provoker already owned before t_step (by distance): measures only (context v3)
+        full = open(hl if prov == 'host' else gl, encoding='utf-8', errors='replace').read().splitlines()
+        last = {}
+        for m in (EDGE.search(l) for l in full):
+            if m and int(m.group(4)) < t_step: last[m.group(1)[8:]] = m.group(3)
+        pre = {k for k, r in last.items() if r == 'owner'}
+        if pre: print(f"  owned by the provoker before t_step: {sorted(pre)[:12]}")
+        measured = [r for r in reacts if r[1] in pre] if prov != "host" else []
+        if measured: print(f"  reactions by those (measures only): {[(r[1], r[2], round((r[0] - t_in) / 1e6, 3)) for r in measured][:8]}")
+        if prov != "host":   # D2 / N1 only (header, context v3); the baseline's B1 counts the host's own guards (B-5 fix)
+            reacts = [r for r in reacts if r[1] not in pre]
         print(f"  t_step {t_step / 1e6:.3f} s, t_in {t_in / 1e6:.3f} s ({(t_in - t_step) / 1e6:+.3f} s)")
     first = reacts[0] if reacts else None
     if first:
