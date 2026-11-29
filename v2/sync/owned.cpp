@@ -26,6 +26,9 @@
 #include "../engine/npc.h"
 #include "../engine/spawnkey.h"
 #include "../engine/spawnlib.h"
+#include "../engine/fight.h"
+#include "../engine/stim.h"
+#include "../engine/world.h"
 #include "../net/net.h"
 
 #include <atomic>
@@ -49,6 +52,7 @@ constexpr float    kKeyPairM = 80.0f, kPosPairM = 40.0f;
 constexpr float    kAbsorbM = 12.0f;
 constexpr int64_t  kExtrapUs = 100000;
 constexpr float    kSnapM = 5.0f;
+constexpr uint64_t kLatchUs = 12000000;        // R-own-4 engagement latch (= sync/combat kMinFightUs)
 
 struct Plan { std::atomic<uint32_t> seq{0}; HookMath::Transform m; uint32_t alias; uint16_t channel; int8_t layer; float ratio; uint8_t physics; uint8_t valid; };
 
@@ -87,8 +91,17 @@ struct Entry {
     uint32_t    applies = 0;
     // replica spawn (tick)
     uint64_t    noBodyUs = 0;                 // since when this remote guard is near our player with no body here
-    uint64_t    unloadAtUs = 0;
-    uint64_t    lastBodyHostUs = 0;           // host time this machine last saw its body               // body freed: the table hears "unloaded" only at this time (a replacement may pair first)
+    uint64_t    unloadAtUs = 0;               // body freed: the table hears "unloaded" only at this time (a replacement may pair first)
+    uint64_t    lastBodyHostUs = 0;           // host time this machine last saw its body
+    // combat by ownership ([Coop] OwnCombat, coop-model.md R-own-4/5)
+    uint64_t    engagedUs = 0;                // host time our player last fought it (our hit, our focus, its focus on us)
+    uint8_t     engagedBy = 0;                // 1 our hit, 2 our fight focus, 3 its focus on our player
+    bool        seedPending = false;          // tick: post the seeding stimuli from our player (R-own-5)
+    std::atomic<void*> guardFocus{nullptr};   // its own update: its fight's focus body while it fights
+    std::atomic<int>   fightSeed{0};          // 1 = its own update enters a fight with our player once; 2 done
+    std::atomic<int>   seedResult{0};         // 1 EnterFight ok, 2 already fighting, 3 refused
+    std::atomic<uint32_t> guardPath{0};       // its own update: path[2] << 16 | path[4] (163 fight, 173 attack)
+    uint64_t    fightLogUs = 0;               // tick: last S-combat-own diagnostic line for it
 };
 Entry g_e[kMax];
 
@@ -98,6 +111,10 @@ Loose    g_loose[kMax];
 int      g_nLoose = 0;
 
 own::Table* g_tablePtr = nullptr;
+std::atomic<void*> g_myEnt{nullptr};            // our player's entity (tick-published, read by guard own updates)
+uint32_t c_engHit = 0, c_engFocus = 0, c_engTheirs = 0, c_engClaims = 0, c_seeds = 0, c_seedStim = 0, c_seedOk = 0,
+         c_seedFighting = 0, c_seedRefused = 0, c_hitLogs = 0;
+uint32_t g_lastHits = 0;
 uint8_t  g_self = own::kNone;
 uint32_t g_counter = 0, g_gen = 0;
 bool     g_up[net::kMaxPeers] = {};
@@ -129,6 +146,7 @@ void Reset(Entry& e) {
     e.role = own::Role::Unowned; e.haveSnap = false; e.reportedHp = 0xFFFF; e.buf.Clear(); e.haveRx = false;
     e.human.store(nullptr); e.want.store(0); e.life.store(0); e.lost.store(0); e.taken = false; e.lastAlias = 0;
     e.dyingUpdates = 0; e.applies = 0; e.noBodyUs = 0; e.unloadAtUs = 0; e.lastBodyHostUs = 0;
+    e.engagedUs = 0; e.engagedBy = 0; e.seedPending = false; e.guardFocus.store(nullptr); e.fightSeed.store(0); e.seedResult.store(0);
 }
 
 void Attach(Entry& e, const engine::npc::Guard& g, uint8_t pairedBy) {
@@ -195,6 +213,8 @@ public:
             }
             e->want.store(2, std::memory_order_release);
             e->buf.Clear(); e->haveRx = false; e->reportedHp = 0xFFFF;
+            // R-own-5: a guard we got because our player fights it picks the fight up natively, from our player
+            if (Cfg().ownCombat && e->engagedUs && net::HostNowUs() - e->engagedUs < 3000000) e->seedPending = true;
         } else if (r == own::Role::Replica) {
             e->want.store(1, std::memory_order_release);
         }
@@ -206,8 +226,17 @@ public:
         }
     }
     void OnTransfer(own::Key k, uint8_t to, int why) override {
-        static const char* kWhy[5] = { "claim while not loaded here", "engagement claim", "distance claim", "unloaded here", "owner gone" };
-        if (s_edges < 800) { ++s_edges; LOGI("[Own] transfer %08X -> peer %u (%s)\n", (uint32_t)k, to, why >= 0 && why < 5 ? kWhy[why] : "?"); }
+        static const char* kWhy[6] = { "claim while not loaded here", "engagement claim", "distance claim", "unloaded here", "owner gone",
+                                       "given by its owner" };
+        if (s_edges < 800) { ++s_edges; LOGI("[Own] transfer %08X -> peer %u (%s) host %llu us\n", (uint32_t)k, to, why >= 0 && why < 6 ? kWhy[why] : "?",
+                                             (unsigned long long)net::HostNowUs()); }
+    }
+    // R-own-4 latch: our player fought it within kLatchUs (our hit, our focus, its focus on us): engagement and distance
+    // claims are refused while it holds.
+    bool HoldEngaged(own::Key k) override {
+        if (!Cfg().ownCombat) return false;
+        Entry* e = ById((uint32_t)k);
+        return e && e->engagedUs && net::HostNowUs() - e->engagedUs < kLatchUs;
     }
     int32_t ApplyDamage(own::Key k, int32_t amount, own::Key) override {
         Entry* e = ById((uint32_t)k);
@@ -277,7 +306,17 @@ struct SvcMap { uint32_t svc[kMax]; uint32_t id[kMax]; int n; };
 SvcMap g_svcMap[2];
 std::atomic<int> g_svcIdx{0};
 struct DamageCmd { uint32_t id; int32_t amount; };
-void ApplyDamageCmd(const void* args) { DamageCmd d; memcpy(&d, args, sizeof(d)); ++s_dmgReq; g_table.LocalHit(d.id, d.amount, 0); }
+void Engaged(Entry& e, uint8_t by);   // below
+void ApplyDamageCmd(const void* args) {
+    DamageCmd d; memcpy(&d, args, sizeof(d)); ++s_dmgReq;
+    // R-own-4: a hit on a replica within 8 m of our player is our player's (pistol range aside: a shot also focuses)
+    if (Cfg().ownCombat) {
+        Entry* e = ById(d.id);
+        float me[3];
+        if (e && e->ent && e->haveSnap && avatar::LocalPos(me) && Dist2(e->snap.pos, me) <= 64.0f) Engaged(*e, 1);
+    }
+    g_table.LocalHit(d.id, d.amount, 0);
+}
 bool LifeFilter(uint32_t svc, int newLife) {
     const SvcMap& m = g_svcMap[g_svcIdx.load(std::memory_order_acquire)];
     uint32_t id = 0;
@@ -562,6 +601,18 @@ void OwnUpdate(void* human) {
         if (life == 3) return;
         if (e.want.load(std::memory_order_acquire) != 1) {   // owner, unowned or leaving: its own AI
             if (e.taken) { engine::npc::Release(e.ent); e.taken = false; }
+            if (Cfg().ownCombat) {
+                uint16_t path[6];
+                const bool fighting = engine::fight::Path(human, path) && path[2] == engine::fight::kPathFight;
+                e.guardFocus.store(fighting ? engine::fight::FocusTarget(human) : nullptr, std::memory_order_release);
+                e.guardPath.store(fighting || path[2] ? ((uint32_t)path[2] << 16) | path[4] : 0u, std::memory_order_release);
+                // R-own-5 seed: once, after the stimuli, a guard not yet fighting enters a fight with our player
+                void* me = g_myEnt.load(std::memory_order_acquire);
+                if (e.fightSeed.load(std::memory_order_acquire) == 1 && me) {
+                    e.seedResult.store(fighting ? 2 : engine::fight::EnterFight(human, me) ? 1 : 3, std::memory_order_release);
+                    e.fightSeed.store(2, std::memory_order_release);
+                }
+            }
             return;
         }
         const uint32_t s1 = e.plan.seq.load(std::memory_order_acquire);
@@ -635,12 +686,89 @@ void LogStats(uint64_t nowUs) {
          (unsigned long long)t.deaths, (unsigned long long)t.badEvents, (unsigned long long)t.postFails);
     s_tx = s_rx = s_pairFail = 0;
     LOGI("[Stats] ownedfar owner40=%d replica40=%d\n", farOwner40, farReplica40);
+    {
+        const engine::fight::HitCounts hc = engine::fight::Counts(1);
+        LOGI("[Stats] owncombat engaged hit/focus/theirs=%u/%u/%u claims=%u held=%llu seeds=%u stim=%u enterOk=%u fighting=%u refused=%u "
+             "playerFde=%u playerHits=%u attackers=%u\n", c_engHit, c_engFocus, c_engTheirs, c_engClaims,
+             (unsigned long long)g_table.stats().claimsHeld, c_seeds, c_seedStim, c_seedOk, c_seedFighting, c_seedRefused, hc.fde, hc.hits,
+             hc.attackers);
+    }
     if (Cfg().replicaSpawn) {
         const engine::spawnlib::Stats k = engine::spawnlib::Get();
         LOGI("[Stats] replicas wants=%u attached=%u reused=%u orphans=%u reattached=%u graceUnloads=%u | spawnlib lib=%u libArch=%u wants=%u noSpec=%u throttle=%u fired=%u "
              "submitFail=%u built=%u timeouts=%u badSpec=%u unarmed=%u busy=%u dying=%u redirected=%u redirectFail=%u reqGone=%u fallback=%u blobSkipped=%u\n",
              s_spawnWants, s_spawnAttached, s_spawnReused, s_spawnOrphans, s_reattached, s_graceUnloads, k.lib, k.libArch, k.wants, k.refusedNoSpec, k.refusedThrottle, k.fired,
              k.submitFail, k.built, k.timeouts, k.badSpec, k.unarmed, k.busy, k.dying, k.redirected, k.redirectFail, k.reqGone, k.fallback, k.blobSkipped);
+    }
+}
+
+// ---- combat by ownership ([Coop] OwnCombat; coop-model.md R-own-4/5) ------------------------------------------------
+// Our player fights a guard: a replica is claimed for us (an engagement claim, granted unless the owner's latch holds),
+// an owned one is latched. A guard we get that way is seeded from our player (stimuli 8 sight + 257 fight trigger, then
+// EnterFight on its own update), so its own AI fights our player natively here.
+void Engaged(Entry& e, uint8_t by) {
+    const bool fresh = !e.engagedUs || net::HostNowUs() - e.engagedUs > kLatchUs;
+    e.engagedUs = net::HostNowUs(); e.engagedBy = by;
+    if (by == 1) ++c_engHit; else if (by == 2) ++c_engFocus; else ++c_engTheirs;
+    if (e.role == own::Role::Replica) { g_table.Engage(e.id); ++c_engClaims; }
+    if (fresh && s_edges < 800) {
+        ++s_edges;
+        LOGI("[Own] engage %08X by %s, role %s, host %llu us\n", e.id, by == 1 ? "our hit" : by == 2 ? "our focus" : "its focus on us",
+             RoleName(e.role), (unsigned long long)net::HostNowUs());
+    }
+}
+
+void CombatTick() {
+    void* myEnt = engine::LocalPlayerEntity();
+    g_myEnt.store(myEnt, std::memory_order_release);
+    engine::fight::Watch(1, myEnt);
+    void* me = tick::PlayerHuman();
+    uint16_t path[6];
+    if (Cfg().ownCombat && me && engine::fight::Path(me, path) && path[2] == engine::fight::kPathFight) {   // our fight's focus
+        if (Entry* e = ByEnt(engine::fight::FocusTarget(me))) Engaged(*e, 2);
+    }
+    for (Entry& e : g_e) {
+        if (!e.used || !e.ent || !Cfg().ownCombat) continue;
+        if (myEnt && e.role == own::Role::Owner && e.guardFocus.load(std::memory_order_acquire) == myEnt) Engaged(e, 3);
+        if (e.seedPending && e.role == own::Role::Owner && myEnt) {
+            e.seedPending = false;
+            const bool a = engine::stim::PostStim(myEnt, e.ent, 8), b = engine::stim::PostStim(myEnt, e.ent, 257);
+            if (a || b) ++c_seedStim;
+            e.fightSeed.store(1, std::memory_order_release);
+            ++c_seeds;
+            if (s_edges < 800) { ++s_edges; LOGI("[Own] seed %08X from our player: stim 8 %d, 257 %d; fight entry on its own update\n", e.id, a ? 1 : 0, b ? 1 : 0); }
+        }
+        const int sr = e.seedResult.exchange(0, std::memory_order_acq_rel);
+        if (sr) {
+            if (sr == 1) ++c_seedOk; else if (sr == 2) ++c_seedFighting; else ++c_seedRefused;
+            if (s_edges < 800) { ++s_edges; LOGI("[Own] seed %08X: %s\n", e.id, sr == 1 ? "EnterFight ok" : sr == 2 ? "already fighting" : "EnterFight refused"); }
+        }
+    }
+    // S-combat-own diagnostics (run 2: the handed-over guard focused our player ~1.5 s, 6 attacks, 0 hits): every second,
+    // each owned guard our player fought in the last 20 s - its fight path and whom its fight focuses
+    if (Cfg().ownCombat) {
+        for (Entry& e : g_e) {
+            if (!e.used || !e.ent || e.role != own::Role::Owner || !e.engagedUs || net::HostNowUs() - e.engagedUs > 20000000) continue;
+            if (net::HostNowUs() - e.fightLogUs < 1000000) continue;
+            e.fightLogUs = net::HostNowUs();
+            void* f = e.guardFocus.load(std::memory_order_acquire);
+            const uint32_t pth = e.guardPath.load(std::memory_order_acquire);
+            void* pup = net::kMaxPeers > 1 ? avatar::PuppetEntity(g_self == 0 ? 1 : 0) : nullptr;
+            float me3[3]; const bool hm = avatar::LocalPos(me3);
+            LOGI("[Own] fight %08X path %u/%u focus %s (%p) dist %.1f m host %llu us\n", e.id, pth >> 16, pth & 0xFFFF,
+                 !f ? "none" : f == myEnt ? "our player" : f == pup ? "the other player's body" : ByEnt(f) ? "a guard" : "other", f,
+                 hm && e.haveSnap ? sqrtf(Dist2(e.snap.pos, me3)) : -1.0f, (unsigned long long)net::HostNowUs());
+        }
+    }
+    const engine::fight::HitCounts hc = engine::fight::Counts(1);   // hits on our player: who
+    if (hc.hits != g_lastHits) {
+        g_lastHits = hc.hits;
+        Entry* a = ByEnt(engine::fight::LastAttacker(1));
+        if (c_hitLogs < 200) {
+            ++c_hitLogs;
+            LOGI("[Own] our player hit (%u) by %p = %08X (%s) host %llu us\n", hc.hits, engine::fight::LastAttacker(1), a ? a->id : 0u,
+                 a ? RoleName(a->role) : "no entry", (unsigned long long)net::HostNowUs());
+        }
     }
 }
 
@@ -707,6 +835,7 @@ void Tick(void*, uint64_t nowUs) {
     CheckGen();
     engine::spawnkey::Drain();
     if (Cfg().replicaSpawn) { engine::spawnlib::Tick(nowUs); AttachBuilt(); }
+    if (g_self != own::kNone) CombatTick();   // the hit count runs in both arms (the S-combat-own control); engagement only with OwnCombat
     Peers();
     if (g_self == own::kNone || net::LivePeers() == 0) return;
     if (nowUs - g_lastScanUs >= kScanUs) {
@@ -736,6 +865,7 @@ void Init() {
     for (uint16_t t = wire::kOwnAnnounce; t <= wire::kOwnOutcome; ++t) net::OnEventType(t, &OnOwnEvent);
     if (!engine::npc::InstallLifeHook(&LifeFilter)) LOGE("[Own] SetLife hook refused: hits on replicas stay local\n");
     if (Cfg().replicaSpawn && !engine::spawnlib::Install()) LOGE("[Own] spawnlib hooks refused: no replica spawns\n");
+    if (!engine::fight::InstallHitWatch()) LOGE("[Own] hit watch not installed: S-combat-own cannot count hits\n");
     tick::Register("owned", 250, &Tick);
     tick::RegisterOwnUpdate("owned-body", &OwnUpdate);
     LOGI("[Own] on (claim 50 m, release 57 m, SyncRadiusM %d, GuardDelayMs %d)\n", Cfg().syncRadiusM, Cfg().guardDelayMs);

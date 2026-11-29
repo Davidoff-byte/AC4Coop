@@ -84,6 +84,16 @@ void Table::Engage(Key k) {
     SendClaim(k, r, Why::Engage);
 }
 
+bool Table::GiveTo(Key k, uint8_t peer) {
+    auto it = recs_.find(k);
+    if (it == recs_.end() || peer >= net::kMaxPeers || peer == self_ || !up_[peer]) return false;
+    Rec& r = it->second;
+    if (r.owner != self_ || r.state.dead) return false;
+    game_.OnTransfer(k, peer, 5);
+    Transfer(k, r, peer);
+    return true;
+}
+
 void Table::LocalHit(Key k, int32_t amount, Key attacker) {
     auto it = recs_.find(k);
     if (it == recs_.end() || it->second.state.dead || amount <= 0) { ++st_.damageDropped; return; }

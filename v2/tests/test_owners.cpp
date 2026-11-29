@@ -315,6 +315,26 @@ TEST(owners_death_latch) {
     CHECK(s.t[1]->stats().damageDropped >= 1);   // a dead thing takes no more damage
 }
 
+// The owner gives a guard away on its own decision (3D: its guard detects the other player): only the owner can, the
+// receiver becomes owner, the giver a replica, and the latch of the receiver then keeps it.
+TEST(owners_give_to) {
+    Sim s(2);
+    s.ConnectAll(); s.Move(0, 5); s.Move(1, 8); s.Run(200);
+    const Key G = 0x2002;
+    s.Load(0, G, Vec3{}); s.Run(200); s.Load(1, G, Vec3{}); s.Run(500);
+    CHECK(s.t[0]->OwnerOf(G) == 0);
+    CHECK(!s.t[1]->GiveTo(G, 0));                // not the owner: refused
+    CHECK(s.t[0]->GiveTo(G, 1));
+    s.Run(500);
+    CHECK(s.t[0]->OwnerOf(G) == 1 && s.t[1]->OwnerOf(G) == 1);
+    CHECK(s.games[1]->ents[G].role == Role::Owner && s.games[0]->ents[G].role == Role::Replica);
+    s.games[1]->hold[G] = true;
+    s.t[0]->Engage(G); s.Run(1500);
+    CHECK(s.t[0]->OwnerOf(G) == 1);              // the receiver's latch holds it
+    CHECK(!s.t[0]->GiveTo(G, 1));                // a replica cannot give
+    CHECK(s.doubleOwners == 0);
+}
+
 TEST(owners_bad_events) {
     Sim s(2);
     s.ConnectAll();
