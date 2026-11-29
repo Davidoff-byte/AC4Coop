@@ -54,8 +54,11 @@ $portal = @(103.76, -73.82, 2.4)
 function Go($id, $p, $who) { "  $who -> ($($p -join ', ')): $(P $id teleport $p[0] $p[1] $p[2] | Select-Object -Last 1)" }
 function Mark($tag) {
   foreach ($r in @(@('host', $hostId), @('guest', $guestId))) {
-    $l = Get-Content (Join-Path $gd "phase1_log_$($r[1]).txt") | Select-String '\[Stats\] owned ' | Select-Object -Last 1
+    $log = Get-Content (Join-Path $gd "phase1_log_$($r[1]).txt")
+    $l = $log | Select-String '\[Stats\] owned ' | Select-Object -Last 1
+    $f = $log | Select-String '\[Stats\] ownedfar ' | Select-Object -Last 1
     "mark $tag $($r[0]): $(if ($l) { $l.Line.Substring($l.Line.IndexOf('[Stats]')) } else { '(none)' })"
+    "far $tag $($r[0]): $(if ($f) { $f.Line.Substring($f.Line.IndexOf('[Stats]')) } else { '(none)' })"
   }
 }
 "phase A at $(Get-Date -Format HH:mm:ss)"; Go $hostId $hp 'host'; Go $guestId $gp 'guest'; Start-Sleep ($Settle + 10); Mark 'A'

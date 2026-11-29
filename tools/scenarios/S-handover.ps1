@@ -82,3 +82,19 @@ $r3.H8 = $rep.Count -eq 2 -and $att -ge 1 -and -not ($rep | Where-Object { (Fiel
 "S-handover missing40 A host,guest $(Field (Mk 'A' 'host') 'missing40'),$(Field (Mk 'A' 'guest') 'missing40') D $(Field (Mk 'D' 'host') 'missing40'),$(Field (Mk 'D' 'guest') 'missing40'); replicas attached $att"
 "S-handover v3 L: " + (($r3.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
 "S-handover v3 " + $(if (-not $r3.L) { 'FAIL' } elseif (-not $r3.V) { 'INVALID (no keyed guards around the group)' } elseif ($r3.Values -contains $false) { 'FAIL' } else { 'PASS' })
+# v4 (pre-registered before run 10, 2026-11-29; runs 1-9 recorded as failed). Run 9 passed H3, H4, H7', H8 and failed:
+#   H1 3/4 at mark B: the guard left with the host stood within 40 m of the guest but inside the host's 57 m release
+#      radius, where R-own-3 keeps it with its owner. H1/H2 counted the wrong set. Replaced by H1'/H2': of the guards
+#      within 40 m of the claimant that are beyond 57 m from every other player ("[Stats] ownedfar"), >= 80 % owned.
+#   H6 needed steps >= 1 on each copy; the host had no replica-to-owner change in that run (it owned its new bodies
+#      directly). Replaced by H6': over both copies' last marks, steps >= 1 and stepsOver1m <= 5 % of steps.
+function FarShare($phase, $who) { $f = $rigOut | Where-Object { $_ -like "far $phase ${who}:*" } | Select-Object -Last 1
+  $o = Field $f 'owner40'; $p = Field $f 'replica40'; if ($o + $p -gt 0) { $o / ($o + $p) } else { -1 } }
+$r4 = [ordered]@{ L = $r.L; V = $r.V; H3 = $r.H3; H4 = $r.H4; "H7'" = $r3["H7'"]; H8 = $r3.H8 }
+$r4["H1'"] = (FarShare 'B' 'guest') -ge 0.8
+$r4["H2'"] = (FarShare 'C' 'host') -ge 0.8
+$st = 0; $ov1 = 0; foreach ($w in 'host', 'guest') { $l = Mk 'D' $w; $st += [math]::Max(0, (Field $l 'steps')); $ov1 += [math]::Max(0, (Field $l 'stepsOver1m')) }
+$r4["H6'"] = $st -ge 1 -and $ov1 -le [math]::Floor(0.05 * $st)
+"S-handover far shares: B guest $([math]::Round((FarShare 'B' 'guest'), 2)), C host $([math]::Round((FarShare 'C' 'host'), 2)); steps $st, over 1 m $ov1"
+"S-handover v4 L: " + (($r4.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
+"S-handover v4 " + $(if (-not $r4.L) { 'FAIL' } elseif (-not $r4.V) { 'INVALID (no keyed guards around the group)' } elseif ($r4.Values -contains $false) { 'FAIL' } else { 'PASS' })

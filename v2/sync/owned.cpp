@@ -39,6 +39,7 @@ constexpr int      kMax = 192;
 constexpr uint64_t kScanUs = 50000, kBindUs = 250000, kStatsUs = 5000000;
 constexpr uint64_t kUnseenUs = 10000000;       // a body this machine's scan has not seen for 10 s is gone here
 constexpr uint64_t kGraceHostUs = 500000, kGraceUs = 2000000;   // an unannounced local fighter gets our NetId after this
+constexpr uint64_t kGraceNearLowUs = 4000000;   // ... a higher peer's, within 60 m of a lower peer's player
 constexpr uint64_t kForgetUs = 30000000;       // an entry with no body here and no stream for 30 s is dropped
 constexpr uint64_t kGhostUs = 5000000;         // ... 5 s when it is our own NetId (we announced it, we remove it)
 constexpr float    kKeyPairM = 80.0f, kPosPairM = 40.0f;
@@ -86,6 +87,8 @@ struct Entry {
     uint32_t    applies = 0;
     // replica spawn (tick)
     uint64_t    noBodyUs = 0;                 // since when this remote guard is near our player with no body here
+    uint64_t    unloadAtUs = 0;
+    uint64_t    lastBodyHostUs = 0;           // host time this machine last saw its body               // body freed: the table hears "unloaded" only at this time (a replacement may pair first)
 };
 Entry g_e[kMax];
 
@@ -125,7 +128,7 @@ void Reset(Entry& e) {
     e.handle = e.svc = 0; e.lastSeenUs = e.lastRxUs = e.createdUs = 0; e.loaded = false; e.pairedBy = 0;
     e.role = own::Role::Unowned; e.haveSnap = false; e.reportedHp = 0xFFFF; e.buf.Clear(); e.haveRx = false;
     e.human.store(nullptr); e.want.store(0); e.life.store(0); e.lost.store(0); e.taken = false; e.lastAlias = 0;
-    e.dyingUpdates = 0; e.applies = 0;
+    e.dyingUpdates = 0; e.applies = 0; e.noBodyUs = 0; e.unloadAtUs = 0; e.lastBodyHostUs = 0;
 }
 
 void Attach(Entry& e, const engine::npc::Guard& g, uint8_t pairedBy) {
@@ -135,11 +138,17 @@ void Attach(Entry& e, const engine::npc::Guard& g, uint8_t pairedBy) {
     e.snap = g; e.haveSnap = true; e.lastSeenUs = g_lastScanUs;
     e.want.store(e.role == own::Role::Replica ? 1 : 2, std::memory_order_release);
     e.human.store(engine::npc::HumanOf(g.ent), std::memory_order_release);
+    e.unloadAtUs = 0; e.lastBodyHostUs = net::HostNowUs();
     if (!e.loaded) { e.loaded = true; g_tablePtr->Loaded(e.id); }
 }
 
-uint32_t s_detachLog = 0;
-void Detach(Entry& e, const char* why) {   // the body is gone here (unseen, freed, reload): no engine call on it
+// A body the engine freed is often replaced by a new one of the same guard within a moment (S-handover runs 2-8: every
+// body loss was "freed (scan)", and each one handed the guard to the other machine at once, then back). So a freed body
+// keeps its NetId loaded for kUnloadGraceUs: a replacement pairs (remote NetIds) or re-attaches (ours) without any hand-over;
+// only after the grace does the table hear "unloaded". A reload, a merge or a removal unloads at once.
+constexpr uint64_t kUnloadGraceUs = 2000000;
+uint32_t s_detachLog = 0, s_reattached = 0, s_graceUnloads = 0;
+void Detach(Entry& e, const char* why, bool now = true) {   // the body is gone here: no engine call on it
     if (s_detachLog < 300) {
         ++s_detachLog;
         LOGI("[Own] detach %08X (%s): role %s, body %p, last seen %llu ms ago\n", e.id, why,
@@ -148,7 +157,15 @@ void Detach(Entry& e, const char* why) {   // the body is gone here (unseen, fre
     }
     e.human.store(nullptr, std::memory_order_release);
     e.ent = nullptr; e.handle = 0; e.svc = 0; e.taken = false; e.haveSnap = false; e.lost.store(0);
-    if (e.loaded) { e.loaded = false; ++s_unloads; g_tablePtr->Unloaded(e.id); }
+    if (!e.loaded) return;
+    if (!now) { e.unloadAtUs = g_lastScanUs + kUnloadGraceUs; return; }
+    e.loaded = false; e.unloadAtUs = 0; ++s_unloads; g_tablePtr->Unloaded(e.id);
+}
+void GraceUnloads(uint64_t nowUs) {
+    for (Entry& e : g_e)
+        if (e.used && !e.ent && e.loaded && e.unloadAtUs && nowUs >= e.unloadAtUs) {
+            e.loaded = false; e.unloadAtUs = 0; ++s_unloads; ++s_graceUnloads; g_tablePtr->Unloaded(e.id);
+        }
 }
 
 class Game final : public own::Game {
@@ -328,7 +345,7 @@ void Scan(uint64_t nowUs) {
     Loose keep[kMax]; int nk = 0;
     for (int i = 0; i < g_nScan; ++i) {
         const engine::npc::Guard& g = g_scan[i];
-        if (Entry* e = ByEnt(g.ent)) { e->snap = g; e->haveSnap = true; e->lastSeenUs = nowUs; continue; }
+        if (Entry* e = ByEnt(g.ent)) { e->snap = g; e->haveSnap = true; e->lastSeenUs = nowUs; e->lastBodyHostUs = net::HostNowUs(); if (e->alloc == g_self) memcpy(e->annPos, g.pos, sizeof(e->annPos)); continue; }
         uint64_t first = nowUs;
         for (int j = 0; j < g_nLoose; ++j) if (g_loose[j].ent == g.ent) { first = g_loose[j].firstUs; break; }
         if (nk < kMax) keep[nk++] = Loose{ g.ent, first, nowUs };
@@ -336,8 +353,8 @@ void Scan(uint64_t nowUs) {
     memcpy(g_loose, keep, sizeof(Loose) * nk); g_nLoose = nk;
     for (Entry& e : g_e) {
         if (!e.used || !e.ent) continue;
-        if (e.lost.load(std::memory_order_acquire)) Detach(e, "freed (own update)");
-        else if (!engine::npc::StillIs(e.handle, e.ent)) Detach(e, "freed (scan)");
+        if (e.lost.load(std::memory_order_acquire)) Detach(e, "freed (own update)", false);
+        else if (!engine::npc::StillIs(e.handle, e.ent)) Detach(e, "freed (scan)", false);
         else if (nowUs - e.lastSeenUs > kUnseenUs) Detach(e, "unseen 10 s");
     }
 }
@@ -411,9 +428,22 @@ void Pair(uint64_t nowUs) {
         if (s_edges < 800) { ++s_edges; LOGI("[Own] merge: our %08X gives its body to %08X (tier %d, %.1f m)\n", retired, e.id, bestTier, sqrtf(bestD)); }
     }
     // Loose bodies past the grace: our own NetId, announced.
-    const uint64_t grace = g_self == 0 ? kGraceHostUs : kGraceUs;
+    // A higher peer waits longer next to a lower peer's player (S-handover run 7: the guest's quick NetIds for bodies that
+    // were the host's guards merged a moment later, and the host's replica builds for them were orphaned, 15 of 18).
+    float lowPlayer[3]; bool haveLow = false;
+    for (uint8_t p = 0; p < g_self && !haveLow; ++p) haveLow = net::PeerLive(p) && avatar::PeerPos(p, lowPlayer);
     for (int j = 0; j < g_nLoose;) {
         const engine::npc::Guard* g = ScanRow(g_loose[j].ent);
+        if (g && !g->dead) {   // a replacement for one of our NetIds whose body was just freed (same class within 12 m)
+            Entry* best = nullptr; float bestD = 12.0f * 12.0f;
+            for (Entry& m : g_e) {
+                if (!m.used || m.ent || m.alloc != g_self || !m.loaded || !m.unloadAtUs || m.arch != g->arch || m.life.load() != 0) continue;
+                const float d = Dist2(m.annPos, g->pos);
+                if (d <= bestD) { bestD = d; best = &m; }
+            }
+            if (best) { Attach(*best, *g, 0); memcpy(best->annPos, g->pos, sizeof(best->annPos)); ++s_reattached; g_loose[j] = g_loose[--g_nLoose]; continue; }
+        }
+        const uint64_t grace = g_self == 0 ? kGraceHostUs : (g && haveLow && Dist2(g->pos, lowPlayer) <= 3600.0f) ? kGraceNearLowUs : kGraceUs;
         if (!g || g->dead || nowUs - g_loose[j].firstUs < grace) { ++j; continue; }
         Entry* e = NewEntry();
         if (!e) break;
@@ -439,7 +469,7 @@ void Pair(uint64_t nowUs) {
                               e.life.load() == 0 && hostNow - e.lastRxUs < 1000000 && Dist2(e.last.pos, me) <= 1600.0f;
             if (!want) { e.noBodyUs = 0; continue; }
             if (!e.noBodyUs) { e.noBodyUs = hostNow; continue; }
-            if (hostNow - e.noBodyUs < 3000000 || engine::spawnlib::Pending(e.id)) continue;
+            if (hostNow - e.noBodyUs < 3000000 || hostNow - e.createdUs < 6000000 || engine::spawnlib::Pending(e.id)) continue;   // young NetIds may merge
             if (engine::spawnlib::Want(e.arch, e.key, e.id)) ++s_spawnWants;
         }
     }
@@ -448,7 +478,9 @@ void Pair(uint64_t nowUs) {
     // had 22 such ghosts on the host at mark D, owned by nobody's body and counted as missing guards on the guest.
     for (Entry& e : g_e) {
         if (!e.used || e.ent) continue;
-        const uint64_t lastHost = e.lastRxUs > e.createdUs ? e.lastRxUs : e.createdUs;
+        if (e.loaded && e.unloadAtUs) continue;   // a freed body's grace: a replacement may still re-attach
+        uint64_t lastHost = e.lastRxUs > e.createdUs ? e.lastRxUs : e.createdUs;
+        if (e.lastBodyHostUs > lastHost) lastHost = e.lastBodyHostUs;   // ours: when it last had a body here
         const uint64_t limit = e.alloc == g_self ? kGhostUs : kForgetUs;
         if (net::HostNowUs() - lastHost > limit) {
             if (e.alloc == g_self) { net::Event ev; ev.type = wire::kGuardRemoved; ev.netId = e.id; ev.len = 0; net::PostEvent(net::kAllPeers, ev); }
@@ -553,7 +585,7 @@ void LogStats(uint64_t nowUs) {
     if (nowUs - g_lastStatsUs < kStatsUs) return;
     g_lastStatsUs = nowUs;
     int used = 0, mine = 0, bodies = 0, owner = 0, replica = 0, unowned = 0, driven = 0, untaken = 0, noBody = 0, owner40 = 0,
-        replica40 = 0, loose40 = 0, remoteNoBody40 = 0, missing40 = 0;
+        replica40 = 0, loose40 = 0, remoteNoBody40 = 0, missing40 = 0, farOwner40 = 0, farReplica40 = 0;
     uint32_t applies = 0;
     float me[3]; const bool haveMe = avatar::LocalPos(me);
     for (Entry& e : g_e) {
@@ -570,6 +602,15 @@ void LogStats(uint64_t nowUs) {
             if (Dist2(at, me) <= 1600.0f) {
                 if (e.ent && e.role == own::Role::Owner) ++owner40;
                 else if (e.ent && e.role == own::Role::Replica) ++replica40;
+                // far: also beyond the release radius (57 m) from every other player, where R-own-3 gives it to us
+                if (e.ent && e.role != own::Role::Unowned) {
+                    bool isFar = true;
+                    for (uint8_t p = 0; p < net::kMaxPeers && isFar; ++p) {
+                        float pp[3];
+                        if (p != g_self && net::PeerLive(p) && avatar::PeerPos(p, pp) && Dist2(at, pp) <= 57.0f * 57.0f) isFar = false;
+                    }
+                    if (isFar) { if (e.role == own::Role::Owner) ++farOwner40; else ++farReplica40; }
+                }
                 else if (!e.ent && e.life.load() == 0 && (!e.haveRx || !e.last.dead)) ++remoteNoBody40;
                 // missing40: another machine's live guard (its owner streams it now) with no body here
                 if (!e.ent && e.life.load() == 0 && e.haveRx && !e.last.dead && net::HostNowUs() - e.lastRxUs < 1000000) ++missing40;
@@ -593,11 +634,12 @@ void LogStats(uint64_t nowUs) {
          (unsigned long long)t.damageDropped, (unsigned long long)t.outcomesSent, (unsigned long long)t.outcomesApplied,
          (unsigned long long)t.deaths, (unsigned long long)t.badEvents, (unsigned long long)t.postFails);
     s_tx = s_rx = s_pairFail = 0;
+    LOGI("[Stats] ownedfar owner40=%d replica40=%d\n", farOwner40, farReplica40);
     if (Cfg().replicaSpawn) {
         const engine::spawnlib::Stats k = engine::spawnlib::Get();
-        LOGI("[Stats] replicas wants=%u attached=%u reused=%u orphans=%u | spawnlib lib=%u libArch=%u wants=%u noSpec=%u throttle=%u fired=%u "
+        LOGI("[Stats] replicas wants=%u attached=%u reused=%u orphans=%u reattached=%u graceUnloads=%u | spawnlib lib=%u libArch=%u wants=%u noSpec=%u throttle=%u fired=%u "
              "submitFail=%u built=%u timeouts=%u badSpec=%u unarmed=%u busy=%u dying=%u redirected=%u redirectFail=%u reqGone=%u fallback=%u blobSkipped=%u\n",
-             s_spawnWants, s_spawnAttached, s_spawnReused, s_spawnOrphans, k.lib, k.libArch, k.wants, k.refusedNoSpec, k.refusedThrottle, k.fired,
+             s_spawnWants, s_spawnAttached, s_spawnReused, s_spawnOrphans, s_reattached, s_graceUnloads, k.lib, k.libArch, k.wants, k.refusedNoSpec, k.refusedThrottle, k.fired,
              k.submitFail, k.built, k.timeouts, k.badSpec, k.unarmed, k.busy, k.dying, k.redirected, k.redirectFail, k.reqGone, k.fallback, k.blobSkipped);
     }
 }
@@ -673,6 +715,7 @@ void Tick(void*, uint64_t nowUs) {
         Stream();
     }
     if (nowUs - g_lastBindUs >= kBindUs) { g_lastBindUs = nowUs; Pair(nowUs); }
+    GraceUnloads(nowUs);
     g_table.Tick(net::HostNowUs());
     SyncRoles();
     PublishPlans(net::HostNowUs());
