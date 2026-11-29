@@ -21,5 +21,11 @@ constexpr uint16_t kFightIntent = 6;    // sync/combat: guest -> host, the guest
                                         // the guard it fights (0 for exit)
 constexpr uint16_t kGuestLoud = 7;      // sync/combat: guest -> host, the guest fired its pistol {count u32}: the host
                                         // broadcasts 48 + 49 from the guest's body (v1 player-stimuli mode 2)
+// sync/owners (ownership core, coop-model.md R-own-1..7); netId unused (0), the u64 Key is in the payload
+constexpr uint16_t kOwnAnnounce = 8;    // key u64: "I loaded it, nobody owns it as far as I know, I take it" (epoch 0)
+constexpr uint16_t kOwnClaim = 9;       // to the owner: key u64 | epoch u32 | why u8 | hasPos u8 | my player f32x3
+constexpr uint16_t kOwnGrant = 10;      // key u64 | epoch u32 | owner u8 | life i32 | flags u8 (1 life known, 2 dead)
+constexpr uint16_t kOwnDamage = 11;     // to the owner: key u64 | amount i32 | attacker u64 | hops u8
+constexpr uint16_t kOwnOutcome = 12;    // from the owner: key u64 | epoch u32 | life i32 | flags u8
 
 }  // namespace v2::wire

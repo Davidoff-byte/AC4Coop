@@ -52,11 +52,13 @@
     <ClCompile Include="test_session.cpp" />
     <ClCompile Include="test_hookmath.cpp" />
     <ClCompile Include="test_avatar_wire.cpp" />
+    <ClCompile Include="test_owners.cpp" />
     <ClCompile Include="..\net\codec.cpp" />
     <ClCompile Include="..\net\reliable.cpp" />
     <ClCompile Include="..\net\registry.cpp" />
     <ClCompile Include="..\net\peerclock.cpp" />
     <ClCompile Include="..\net\session.cpp" />
+    <ClCompile Include="..\sync\owners.cpp" />
     <ClCompile Include="..\engine\HookMath.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
