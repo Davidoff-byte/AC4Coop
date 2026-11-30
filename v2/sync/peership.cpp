@@ -2,6 +2,7 @@
 #include "peership.h"
 #include "avatar.h"
 #include "kinds.h"
+#include "shiphit.h"
 #include "../core/clock.h"
 #include "../core/config.h"
 #include "../core/interp.h"
@@ -437,7 +438,7 @@ void Sails(uint8_t peer, Ghost& g, const FSnap* fs, uint64_t nowUs) {
     g.ghostSail = engine::ship::RequestedRaw(g.ent, &g.raw) ? (int)g.raw.sail : -1;
     if (void* gcl = GhostGcl(g, nowUs)) {
         g.ghostCapt = engine::ship::CaptainAtWheel(gcl);
-        if (Cfg().pvpShips) {   // the ghost takes no local damage (engine/pvp) and shows its owner's hull
+        if (Cfg().pvpShips || Cfg().naval) {   // the ghost takes no local damage (engine/pvp) and shows its owner's hull
             engine::pvp::SetGhost((int)peer, gcl);
             if (g.hull >= 0.0f) engine::pvp::SetHull(gcl, g.hull);
         }
@@ -578,10 +579,7 @@ uint64_t g_pvpTestUs = 0;
 void SendHit(uint8_t peer, const engine::pvp::Hit& h, const char* what, uint64_t nowUs) {
     net::Event e; e.type = wire::kPvpHit; e.netId = 0;
     net::Writer w(e.data, sizeof(e.data));
-    for (float f : h.pos) w.F32(f);
-    for (float f : h.dir) w.F32(f);
-    for (float f : h.normal) w.F32(f);
-    w.U8(h.collided); w.U8(h.ammo); w.U8((uint8_t)h.crewSide); w.U8(h.flags); w.F32(h.modifier); w.F32(h.damage); w.U32(h.volley);
+    shiphit::Write(w, h);
     e.len = (uint8_t)w.size();
     const bool ok = net::PostEvent(peer, e);
     if (ok) ++s_pvpTx; else ++s_pvpTxFail;
@@ -593,12 +591,7 @@ void OnPvpHit(const net::InEvent& in) {
     if (in.ev.type != wire::kPvpHit || in.peer >= net::kMaxPeers || !Cfg().pvpShips) return;
     net::Reader r(in.ev.data, in.ev.len);
     engine::pvp::Hit h{};
-    for (float& f : h.pos) f = r.F32();
-    for (float& f : h.dir) f = r.F32();
-    for (float& f : h.normal) f = r.F32();
-    h.collided = r.U8(); h.ammo = r.U8(); h.crewSide = (int8_t)r.U8(); h.flags = r.U8(); h.modifier = r.F32(); h.damage = r.F32();
-    h.volley = r.U32();
-    if (!r.ok()) return;
+    if (!shiphit::Read(r, h)) return;
     ++s_pvpRx;
     if (g_pinN < 16) g_pin[g_pinN++] = PvpIn{ in.peer, h };
 }
@@ -725,6 +718,19 @@ void Tick(void*, uint64_t nowUs) {
 
 }  // namespace
 
+void* GhostEntity(unsigned char peer) {
+    if (peer >= net::kMaxPeers || peer == net::SelfId()) return nullptr;
+    const Ghost& g = g_g[peer];
+    return g.used && g.ent && g.gen == tick::WorldGen() && engine::ship::IsShip(g.ent) ? g.ent : nullptr;
+}
+
+bool GhostHull(unsigned char peer, float* hull, float* maxHull) {
+    if (peer >= net::kMaxPeers || !g_g[peer].used || g_g[peer].maxHull <= 0.0f) return false;
+    if (hull) *hull = g_g[peer].hull;
+    if (maxHull) *maxHull = g_g[peer].maxHull;
+    return true;
+}
+
 bool DeckPlan(unsigned char peer, HookMath::Transform* puppet, void** ghost, HookMath::Transform* ghostM, uint64_t* planUs) {
     if (peer >= net::kMaxPeers || !Cfg().peerShip || !Cfg().peerShipDeck) return false;
     Ghost& g = g_g[peer];
@@ -744,10 +750,12 @@ void Init() {
         LOGE("[PeerShip] SetRequestedState slot refused: the ghost's sails stay its own\n");
     if (engine::ship::InstallRemoveProbe()) LOGI("[PeerShip] world-remove probe on (DevTools)\n");
     if (Cfg().peerShipKeepFar && !engine::ship::InstallKeepFar()) LOGE("[PeerShip] keep-far detour refused: the engine unspawns the ghost ~1.3 km out\n");
-    if (Cfg().pvpShips) {
-        if (engine::pvp::Install()) LOGI("[Pvp] on: hits on a partner's ghost go to its owner (ship damage handler 0x012295A0)\n");
-        else LOGE("[Pvp] ship damage handler detour refused: no PvP\n");
-        net::OnEventType(wire::kPvpHit, &OnPvpHit);
+    if (Cfg().pvpShips || Cfg().naval) {   // either: the ghost's hull is its owner's (engine/pvp detour)
+        engine::pvp::SetPvp(Cfg().pvpShips != 0);
+        if (engine::pvp::InstallOnce()) LOGI("[Pvp] on (pvp %d naval %d): hits on a partner's ghost go to its owner (ship damage handler 0x012295A0)\n",
+                                             Cfg().pvpShips, Cfg().naval);
+        else LOGE("[Pvp] ship damage handler detour refused: no PvP, no naval hits\n");
+        if (Cfg().pvpShips) net::OnEventType(wire::kPvpHit, &OnPvpHit);
     }
     net::OnRecordKind(wire::kPeerShip, &OnRec);
     tick::Register("peership", 245, &Tick);

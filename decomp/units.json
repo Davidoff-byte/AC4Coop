@@ -1860,6 +1860,15 @@
    "size": 0,
    "status": "unknown"
   },
+  "012279B0": {
+   "addr": "012279B0",
+   "claimed_at": null,
+   "name": "GcLShip vtable 0x026A34E8 slot +0x12C: hull setter thunk -> sub_1225A10 (clamps, cripple floor +0x7C0, sink event); engine/pvp SetHullEngine",
+   "owner": null,
+   "receipts": [],
+   "size": 23,
+   "status": "unknown"
+  },
   "012295A0": {
    "addr": "012295A0",
    "claimed_at": null,

@@ -21,4 +21,7 @@ void Init();
 // Game tick, after this module's tick (sync/avatar, order 300): the partner's body pose on its ghost's deck this tick, and
 // the ghost pose its own update must write first (*ghost null: this tick wrote the ghost itself), with the plan's time.
 bool DeckPlan(unsigned char peer, HookMath::Transform* puppet, void** ghost, HookMath::Transform* ghostM, unsigned long long* planUs);
+// [Coop] Naval (sync/ships): our ghost of a partner's Jackdaw (null: none in this world), and the hull its owner streams.
+void* GhostEntity(unsigned char peer);
+bool  GhostHull(unsigned char peer, float* hull, float* maxHull);
 }

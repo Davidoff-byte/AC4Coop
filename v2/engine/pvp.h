@@ -44,5 +44,30 @@ Stats GetStats();
 bool  Apply(void* ownShipEnt, void* attackerEnt, const Hit& h);   // game tick: queue the engine's own event on our ship
 float Hull(void* gcl, float* maxHull);           // -1 when unread
 void  SetHull(void* gcl, float hp);              // raw +0xD0 / +0x520, no events (the ghost mirror)
+void  SetPvp(bool on);                           // our hits on a ghost are captured for TakeHit ([Coop] PvpShips)
+
+// ---- [Coop] Naval (sync/ships): the host owns its AI ships' hulls; the guest's bound hulls are their replicas --------
+// The same detour: an event on a bound hull (guest) runs nothing locally; our own hit on one goes to the host (kind 1).
+// An AI ship's hit on a ghost (host) runs nothing locally and goes to the ghost's owner (kind 2). With HostCovers set
+// (guest: the host has our ghost), a bound hull's local hit on our own Jackdaw is dropped: the host's AI ship hits our
+// ghost there and that hit comes back as kind 2. Any thread: atomics only.
+constexpr int kSlots = 96;
+void SetAi(int slot, void* ent, uint32_t netId);                    // host: a streamed AI ship (null clears)
+void SetReplica(int slot, void* gcl, void* ent, uint32_t netId);    // guest: a bound hull (null clears)
+void SetSelfGcl(void* gcl);                                         // our own Jackdaw's GcLShip
+void SetHostCovers(bool on);
+bool InstallOnce();                                                 // Install() once for either feature
+struct NavalHit { uint8_t kind; int slot; uint32_t netId; Hit h; };  // kind 1: slot unused, netId = the bound hull's ship;
+                                                                     // kind 2: slot = the ghost's peer, netId = the AI ship
+bool TakeNaval(NavalHit* out);
+struct NavalStats { uint32_t replicaEvents, replicaOther, toHost, aiOnGhost, ownDropped, dropped; };
+NavalStats GetNavalStats();
+// A ship's hull through its own setter: GcLShip vtable 0x026A34E8 slot +0x12C = sub_12279B0 -> sub_1225A10 (thiscall, one
+// float): clamps, the invulnerable bit (+0x160 & 1) and, on an AI ship, the cripple floor (+0x7C0 set, graph event
+// *0x04DEAD5C) at max x settings+0x58 and the sink event (*0x04DEADE0) at <= 0; then +0xD0, sub_1220B60, hull event 6.
+// Checked: vtable and +0xA4 == ent. Game tick only.
+bool SetHullEngine(void* gcl, void* ent, float hp);
+// Hull, max and the cripple flag (+0x7C0, set by sub_1225A10 at 0x1225C21; UNVERIFIED name) of a checked GcLShip.
+bool ShipHull(void* gcl, void* ent, float* hp, float* maxHull, int* crippled);
 
 }  // namespace v2::engine::pvp

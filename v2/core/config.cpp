@@ -70,7 +70,7 @@ Key g_keys[] = {
     I("Coop",     "PeerShipWater",   peerShipWater,     0,    "phase 4b-2: with PeerShip, the ghost keeps the partner's x, y and heading; its height is the local water plane under it plus our own Jackdaw's measured draft (same class; S-sea-aboard run 1: the copies' waves are out of phase, an EMA of the partner's height chased +-2.5 m), its tilt the plane normal (v1 ShipLocalWater, never run live there); S-sea-aboard PASS run 6"),
     I("Coop",     "PeerShipSails",   peerShipSails,     0,    "phase 4b-2: with PeerShip, the partner's ShipPhysicComponent RequestedState (SailState +0x314, which SailManager+0xBC copies each update; SteeringRatio +0x318; SpeedRatio +0x320) is written into its ghost's every frame, never into our own ship (the owner's 'sails tied' report on v1); GcLShip+0xCC read 0 on sailing player ships (S-sea-aboard run 1); S-sea-aboard PASS run 6"),
     I("Coop",     "WorldWeather",    worldWeather,      0,    "the guest's weather follows the host's: its random roll off (WorldAmbianceManager+0xB1), the host's season goal preset posted through the mission action's request (sub_434A90 on 0x027485B8); not run yet"),
-    I("Coop",     "Naval",           naval,             0,    "not built in v2 yet (phase 5)"),
+    I("Coop",     "Naval",           naval,             0,    "phase 5a (2026-12-01): the host owns its AI ships' hulls; a guest hit on a bound hull is applied on the host's copy (the engine's own ShipDamageEvent, the guest's ghost as attacker), the hull, max and cripple flag ride the AI ship stream, and the guest's hull takes them through its own setter (cripple and sink transitions); an AI ship's hit on a partner's ghost goes to that partner; needs AiShips and PeerShip; not run yet"),
     I("Coop",     "Boarding",        boarding,          0,    "not built in v2 yet (phase 5)"),
     I("Coop",     "WorldTime",       worldTime,         0,    "not built in v2 yet (phase 6)"),
     I("Coop",     "GuestShipTraffic", guestShipTraffic, 0,    "v1 owner-issues 2026-11-28 T1 PASS"),
@@ -91,6 +91,8 @@ Key g_keys[] = {
     I("Pilot",    "PadIndex",         pilotPadIndex,    0,    "DevTools only"),
     I("Dev",      "WeatherCycleSec",  devWeatherCycleSec, 0,  "DevTools only: with WorldWeather, the host requests its next season preset every N s (the guest must follow: S-sea-soak W)"),
     I("Dev",      "PvpTestHitSec",    devPvpTestHitSec, 0,    "DevTools only: with PvpShips, the host sends a synthetic round-shot hit on the partner's ghost every N s (S-sea-pvp)"),
+    I("Dev",      "NavalTestHitSec",  devNavalTestHitSec, 0,  "DevTools only: with Naval, the guest sends a synthetic hit (8 % of max) on one bound AI hull to the host every N s (S-naval)"),
+    I("Dev",      "NavalAiHitSec",    devNavalAiHitSec, 0,    "DevTools only: with Naval, the host sends a synthetic hit (3 % of max) by its nearest AI ship on each partner's ghost every N s (S-naval)"),
     I("Dev",      "PeerShipTest",     devPeerShipTest,  0,    "DevTools only: phase 4b-E, two engine-built Jackdaws on the guest at sea (build, check, RemoveEntity, build, keep)"),
     I("Dev",      "PuppetStress",     devPuppetStress,  0,    "DevTools only: phase 2 spawn-fault test"),
 };

@@ -32,34 +32,74 @@ uint32_t Deref(uintptr_t cellField) {   // a handle cell's object: c[0] & (c[2] 
 
 void Vec3(uintptr_t at, float out[3]) { float v[4] = {}; mem::Read((const void*)at, v, sizeof(v)); out[0] = v[0]; out[1] = v[1]; out[2] = v[2]; }
 
+std::atomic<uint32_t> g_pvpOn{0}, g_selfGcl{0}, g_hostCovers{0};
+// naval registries (slot = the sync module's table index): host AI ships by entity, guest bound hulls by GcLShip/entity
+std::atomic<uint32_t> g_aiEnt[kSlots], g_aiId[kSlots], g_repGcl[kSlots], g_repEnt[kSlots], g_repId[kSlots];
+std::atomic<uint32_t> s_repEvents{0}, s_repOther{0}, s_toHost{0}, s_aiOnGhost{0}, s_ownDropped{0}, s_navDropped{0};
+NavalHit g_nring[32];
+int      g_nhead = 0, g_nn = 0;
+
+void ReadHit(uint8_t* evt, Hit& h) {
+    Vec3((uintptr_t)evt + 0x10, h.pos); Vec3((uintptr_t)evt + 0x20, h.dir); Vec3((uintptr_t)evt + 0x30, h.normal);
+    h.collided = (uint8_t)mem::ReadOr<uint32_t>((uintptr_t)evt + 0x4C, 0);
+    h.ammo = (uint8_t)mem::ReadOr<uint32_t>((uintptr_t)evt + 0x50, 0);
+    h.modifier = mem::ReadOr<float>((uintptr_t)evt + 0x54, 1.0f);
+    h.crewSide = (int8_t)mem::ReadOr<int32_t>((uintptr_t)evt + 0x58, -1);
+    h.volley = mem::ReadOr<uint32_t>((uintptr_t)evt + 0x5C, 0);
+    h.flags = (uint8_t)((mem::ReadOr<uint8_t>((uintptr_t)evt + 0x155, 0) ? 1 : 0) | (mem::ReadOr<uint8_t>((uintptr_t)evt + 0x157, 0) ? 2 : 0));
+    if (mem::ReadOr<uint8_t>((uintptr_t)evt + 0x154, 0)) {                    // override: +0x40
+        h.flags |= 4; h.damage = mem::ReadOr<float>((uintptr_t)evt + 0x40, 0.0f);
+    } else if (mem::ReadOr<uint8_t>((uintptr_t)evt + 0x156, 0)) {             // own block: base at +0x70+0x48
+        h.flags |= 4; h.damage = mem::ReadOr<float>((uintptr_t)evt + 0xB8, 0.0f);
+    }
+}
+
+void PushNaval(const NavalHit& n) {
+    Lock();
+    if (g_nn < 32) { g_nring[(g_nhead + g_nn) % 32] = n; ++g_nn; } else s_navDropped.fetch_add(1, std::memory_order_relaxed);
+    Unlock();
+}
+
+int Find(std::atomic<uint32_t>* tab, uint32_t v) {
+    if (!v) return -1;
+    for (int i = 0; i < kSlots; ++i) if (tab[i].load(std::memory_order_acquire) == v) return i;
+    return -1;
+}
+
 int __fastcall MyHit(void* ctx, void*, uint8_t* evt) {
     const uint32_t ship = ctx ? mem::ReadOr<uint32_t>((uintptr_t)ctx + 0xC, 0) : 0;
-    if (ship && evt)
-        for (int k = 0; k < 4; ++k) {
-            if (g_ghost[k].load(std::memory_order_acquire) != ship) continue;
-            s_ghostEvents.fetch_add(1, std::memory_order_relaxed);
-            const uint32_t att = Deref((uintptr_t)evt + 0x68);
-            if (att && att == g_self.load(std::memory_order_acquire)) {
-                Slot s{}; s.slot = k;
-                Vec3((uintptr_t)evt + 0x10, s.h.pos); Vec3((uintptr_t)evt + 0x20, s.h.dir); Vec3((uintptr_t)evt + 0x30, s.h.normal);
-                s.h.collided = (uint8_t)mem::ReadOr<uint32_t>((uintptr_t)evt + 0x4C, 0);
-                s.h.ammo = (uint8_t)mem::ReadOr<uint32_t>((uintptr_t)evt + 0x50, 0);
-                s.h.modifier = mem::ReadOr<float>((uintptr_t)evt + 0x54, 1.0f);
-                s.h.crewSide = (int8_t)mem::ReadOr<int32_t>((uintptr_t)evt + 0x58, -1);
-                s.h.volley = mem::ReadOr<uint32_t>((uintptr_t)evt + 0x5C, 0);
-                s.h.flags = (uint8_t)((mem::ReadOr<uint8_t>((uintptr_t)evt + 0x155, 0) ? 1 : 0) | (mem::ReadOr<uint8_t>((uintptr_t)evt + 0x157, 0) ? 2 : 0));
-                if (mem::ReadOr<uint8_t>((uintptr_t)evt + 0x154, 0)) {                    // override: +0x40
-                    s.h.flags |= 4; s.h.damage = mem::ReadOr<float>((uintptr_t)evt + 0x40, 0.0f);
-                } else if (mem::ReadOr<uint8_t>((uintptr_t)evt + 0x156, 0)) {             // own block: base at +0x70+0x48
-                    s.h.flags |= 4; s.h.damage = mem::ReadOr<float>((uintptr_t)evt + 0xB8, 0.0f);
-                }
+    if (!ship || !evt) return g_orig(ctx, evt);
+    for (int k = 0; k < 4; ++k) {
+        if (g_ghost[k].load(std::memory_order_acquire) != ship) continue;
+        s_ghostEvents.fetch_add(1, std::memory_order_relaxed);
+        const uint32_t att = Deref((uintptr_t)evt + 0x68);
+        if (att && att == g_self.load(std::memory_order_acquire)) {
+            if (g_pvpOn.load(std::memory_order_acquire)) {
+                Slot s{}; s.slot = k; ReadHit(evt, s.h);
                 Lock();
                 if (g_n < 16) { g_ring[(g_head + g_n) % 16] = s; ++g_n; s_captured.fetch_add(1, std::memory_order_relaxed); }
                 else s_dropped.fetch_add(1, std::memory_order_relaxed);
                 Unlock();
             }
-            return 0;   // the ghost's hull is its owner's: nothing applied here (no damage, no ally message)
+        } else if (const int a = Find(g_aiEnt, att); a >= 0) {   // host: our AI ship hit the partner's ghost
+            NavalHit n{}; n.kind = 2; n.slot = k; n.netId = g_aiId[a].load(std::memory_order_acquire); ReadHit(evt, n.h);
+            if (n.netId) { PushNaval(n); s_aiOnGhost.fetch_add(1, std::memory_order_relaxed); }
         }
+        return 0;   // the ghost's hull is its owner's: nothing applied here (no damage, no ally message)
+    }
+    if (const int r = Find(g_repGcl, ship); r >= 0) {   // guest: a bound hull is the host's ship
+        s_repEvents.fetch_add(1, std::memory_order_relaxed);
+        const uint32_t att = Deref((uintptr_t)evt + 0x68);
+        if (att && att == g_self.load(std::memory_order_acquire)) {
+            NavalHit n{}; n.kind = 1; n.slot = r; n.netId = g_repId[r].load(std::memory_order_acquire); ReadHit(evt, n.h);
+            if (n.netId) { PushNaval(n); s_toHost.fetch_add(1, std::memory_order_relaxed); }
+        } else s_repOther.fetch_add(1, std::memory_order_relaxed);
+        return 0;
+    }
+    if (ship == g_selfGcl.load(std::memory_order_acquire) && g_hostCovers.load(std::memory_order_acquire)) {
+        const uint32_t att = Deref((uintptr_t)evt + 0x68);
+        if (Find(g_repEnt, att) >= 0) { s_ownDropped.fetch_add(1, std::memory_order_relaxed); return 0; }   // the host's copy decides
+    }
     return g_orig(ctx, evt);
 }
 
@@ -116,6 +156,69 @@ void SetHull(void* gcl, float hp) {
     if (!gcl || !mem::Readable((void*)((uintptr_t)gcl + 0x520), 4) || mem::ReadOr<uint32_t>((uintptr_t)gcl, 0) != 0x026A34E8u) return;
     *(volatile float*)((uintptr_t)gcl + 0xD0) = hp;
     *(volatile float*)((uintptr_t)gcl + 0x520) = hp;
+}
+
+void SetPvp(bool on) { g_pvpOn.store(on ? 1u : 0u, std::memory_order_release); }
+
+bool InstallOnce() {
+    static int s_state = 0;   // 0 not tried, 1 on, 2 refused (init only, one thread)
+    if (!s_state) s_state = Install() ? 1 : 2;
+    return s_state == 1;
+}
+
+void SetAi(int slot, void* ent, uint32_t netId) {
+    if (slot < 0 || slot >= kSlots) return;
+    if (!ent) { g_aiEnt[slot].store(0, std::memory_order_release); g_aiId[slot].store(0, std::memory_order_release); return; }
+    g_aiId[slot].store(netId, std::memory_order_release); g_aiEnt[slot].store((uint32_t)(uintptr_t)ent, std::memory_order_release);
+}
+
+void SetReplica(int slot, void* gcl, void* ent, uint32_t netId) {
+    if (slot < 0 || slot >= kSlots) return;
+    if (!gcl || !ent) {
+        g_repGcl[slot].store(0, std::memory_order_release); g_repEnt[slot].store(0, std::memory_order_release); g_repId[slot].store(0, std::memory_order_release);
+        return;
+    }
+    g_repId[slot].store(netId, std::memory_order_release); g_repEnt[slot].store((uint32_t)(uintptr_t)ent, std::memory_order_release);
+    g_repGcl[slot].store((uint32_t)(uintptr_t)gcl, std::memory_order_release);
+}
+
+void SetSelfGcl(void* gcl) { g_selfGcl.store((uint32_t)(uintptr_t)gcl, std::memory_order_release); }
+void SetHostCovers(bool on) { g_hostCovers.store(on ? 1u : 0u, std::memory_order_release); }
+
+bool TakeNaval(NavalHit* out) {
+    Lock();
+    const bool have = g_nn > 0;
+    if (have) { *out = g_nring[g_nhead]; g_nhead = (g_nhead + 1) % 32; --g_nn; }
+    Unlock();
+    return have;
+}
+
+NavalStats GetNavalStats() {
+    return NavalStats{ s_repEvents.load(), s_repOther.load(), s_toHost.load(), s_aiOnGhost.load(), s_ownDropped.load(), s_navDropped.load() };
+}
+
+bool Checked(void* gcl, void* ent) {
+    return gcl && ent && mem::Readable(gcl, 0x7C4) && mem::ReadOr<uint32_t>((uintptr_t)gcl, 0) == 0x026A34E8u &&
+           mem::ReadOr<uint32_t>((uintptr_t)gcl + 0xA4, 0) == (uint32_t)(uintptr_t)ent;
+}
+
+bool SetHullEngine(void* gcl, void* ent, float hp) {
+    if (!Checked(gcl, ent)) return false;
+    using SetHullFn = void(__thiscall*)(void*, float);
+    const uint32_t fn = mem::ReadOr<uint32_t>(0x026A34E8u + 0x12C, 0);   // slot +0x12C: sub_12279B0 (-> sub_1225A10)
+    if (fn != 0x012279B0u) return false;
+    ((SetHullFn)0x012279B0u)(gcl, hp);
+    return true;
+}
+
+bool ShipHull(void* gcl, void* ent, float* hp, float* maxHull, int* crippled) {
+    if (!Checked(gcl, ent)) return false;
+    float h = -1.0f, m = -1.0f;
+    if (!mem::Read((uintptr_t)gcl + 0xD0, &h) || !mem::Read((uintptr_t)gcl + 0xB4, &m) || !(h > -1.0e7f && h < 1.0e7f)) return false;
+    if (hp) *hp = h;
+    if (maxHull) *maxHull = m;
+    if (crippled) *crippled = mem::ReadOr<uint8_t>((uintptr_t)gcl + 0x7C0, 0) ? 1 : 0;
+    return true;
 }
 
 }  // namespace v2::engine::pvp
