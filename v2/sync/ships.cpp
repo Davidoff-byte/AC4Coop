@@ -384,10 +384,10 @@ void Stats(uint64_t nowUs) {
          g_oldFrames, g_oldOver, g_oldFrames ? 100.0 * g_oldOver / g_oldFrames : 0.0);
     if (Cfg().shipReplay) {
         const engine::spawnlib::ShipStats s = engine::spawnlib::GetShips();
-        LOGI("[Stats] shipreplay removed=%u settleWaits=%u nearSpawn=%u lib=%u libCls=%u wants=%u asked=%u noSpec=%u throttle=%u gaveUp=%u fired=%u submitFail=%u built=%u classMiss=%u "
+        LOGI("[Stats] shipreplay removed=%u settleWaits=%u nearSpawn=%u cloneFail=%u lib=%u libCls=%u wants=%u asked=%u noSpec=%u throttle=%u gaveUp=%u fired=%u submitFail=%u built=%u classMiss=%u "
              "timeouts=%u badSpec=%u unarmed=%u busy=%u (st1 %u st2 %u bad %u other %u) declSlot=%u | res got=%u given=%u orphan=%u bound=%u lost=%u | ownerSwap=%u miss=%u late=%u "
              "bw restored=%u decl=%u kept=%u early=%u | redir=%u fail=%u owned=%u | inf live=%u dead=%u reqDtor=%u | fo4=%u fo10=%u fo19=%u\n",
-             g_removed, g_settleWaits, s.nearSpawn, s.lib, s.libCls, s.wants, g_wantsAsked, s.noSpec, s.throttle, s.gaveUp, s.fired, s.submitFail, s.built, s.classMiss, s.timeouts,
+             g_removed, g_settleWaits, s.nearSpawn, s.cloneFail, s.lib, s.libCls, s.wants, g_wantsAsked, s.noSpec, s.throttle, s.gaveUp, s.fired, s.submitFail, s.built, s.classMiss, s.timeouts,
              s.badSpec, s.unarmed, s.busy, s.busy1, s.busy2, s.busyBad, s.busyOther, s.declSlot, g_resGot, g_resGiven, g_resOrphan, g_resBound, g_resLost, s.ownerSwap, s.ownerSwapMiss,
              s.lateRestore, s.bwRestored, s.bwRestoredDecl, s.bwKept, s.bwEarly, s.redir, s.redirFail, s.redirOwned, s.infLive, s.infDead, s.reqDtor,
              s.adopt4, s.adopt10, s.released19);

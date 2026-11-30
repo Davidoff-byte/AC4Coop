@@ -261,6 +261,15 @@
    "size": 967,
    "status": "unknown"
   },
+  "004FECD0": {
+   "addr": "004FECD0",
+   "claimed_at": null,
+   "name": "SpawningSpecification::Clone (vt[3])",
+   "owner": null,
+   "receipts": [],
+   "size": 154,
+   "status": "unknown"
+  },
   "00501DF0": {
    "addr": "00501DF0",
    "claimed_at": null,
@@ -956,6 +965,15 @@
    ],
    "size": 693,
    "status": "claimed"
+  },
+  "006B0570": {
+   "addr": "006B0570",
+   "claimed_at": null,
+   "name": "SpawnContainer::Register (spec+0x1C, children, anchor listener)",
+   "owner": null,
+   "receipts": [],
+   "size": 187,
+   "status": "unknown"
   },
   "006BC040": {
    "addr": "006BC040",

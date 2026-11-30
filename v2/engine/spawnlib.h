@@ -57,7 +57,8 @@ struct ShipStats { uint32_t lib, libCls, wants, noSpec, throttle, gaveUp, fired,
                    declSlot,                              // picks of a spec whose slot holds a request we declined (idle)
                    busy1, busy2, busyBad, busyOther,
                    bwRestoredDecl,                        // late restores of a request we declined (state 1)
-                   nearSpawn; };                          // picks whose learned spawn point was inside the avoid radius (no far one)   // refused busy picks by the slot request's state (1, 2, not ours, other)
+                   nearSpawn,
+                   cloneFail; };                          // private spec clones refused (source/container/clone checks)                          // picks whose learned spawn point was inside the avoid radius (no far one)   // refused busy picks by the slot request's state (1, 2, not ours, other)
 ShipStats GetShips();
 
 }  // namespace v2::engine::spawnlib

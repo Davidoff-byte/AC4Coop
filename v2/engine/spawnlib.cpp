@@ -5,6 +5,7 @@
 #include "npc.h"
 #include "ship.h"
 #include "spawnkey.h"
+#include "scimitar/DuplicationManager.h"
 #include "../core/hooks.h"
 #include "../core/log.h"
 #include "../core/mem.h"
@@ -121,7 +122,7 @@ struct ShipLibE { uintptr_t spec, specVt, owner, ownerVt, ctx; uint32_t cls; uin
 // 900-1000 m from the guest showed it there as a guest-only ship (A3). Each spec's spawn point is learned from its builds;
 // specs that spawn farther than the avoid radius from the guest go first.
 float g_avoid[3] = {}; float g_avoidR2 = 0; bool g_haveAvoid = false;
-uint32_t s_sNearSpawn = 0;
+uint32_t s_sNearSpawn = 0, s_sCloneFail = 0;
 ShipLibE g_shipLib[kShipLib]; int g_shipLibN = 0;
 bool ShipSpecValid(const ShipLibE& e) {
     if (!Readable(e.spec, 0x40) || mem::ReadOr<uint32_t>(e.spec, 0) != e.specVt) return false;
@@ -197,7 +198,7 @@ struct InfGuard { InfGuard() { while (InterlockedCompareExchange(&g_infLock, 1, 
 struct PendShip { bool on; uintptr_t spec, old, real; uint32_t cls; uint64_t tUs; bool oldDeclined; };
 PendShip g_pendShip = {};
 // Our ship build in flight (tick), the request dtor clears req.
-struct ShipFly { volatile uintptr_t req; uintptr_t req0, spec, ent; uint32_t tag, cls; uint64_t tUs, goneUs; bool active; };
+struct ShipFly { volatile uintptr_t req; uintptr_t req0, spec, src, ent; uint32_t tag, cls; uint64_t tUs, goneUs; bool active; };   // spec: our clone of src
 ShipFly g_sfly = {};
 struct ShipWant { uint32_t cls, tag; uint64_t tUs; };
 ShipWant g_sq[kShipQ]; int g_sqN = 0;
@@ -217,7 +218,7 @@ bool ShipGaveUp(uint32_t cls, uint64_t nowUs) { return cls < 64 && g_sfail[cls].
 void OnOurRequest(uintptr_t req) {   // spawnkey factory detour, our submitting thread
     if (!g_pendShip.on || !req) return;
     g_pendShip.on = false;
-    for (Borrow& b : g_bw) if (!b.req) { b.spec = g_pendShip.spec; b.old = g_pendShip.old; b.tUs = g_pendShip.tUs; b.oldDeclined = g_pendShip.oldDeclined; MemoryBarrier(); b.req = req; break; }
+    if (g_pendShip.old) for (Borrow& b : g_bw) if (!b.req) { b.spec = g_pendShip.spec; b.old = g_pendShip.old; b.tUs = g_pendShip.tUs; b.oldDeclined = g_pendShip.oldDeclined; MemoryBarrier(); b.req = req; break; }
     InfGuard gd;
     for (Inf& f : g_inf) if (!f.req) { f.spec = g_pendShip.spec; f.cls = g_pendShip.cls; f.tUs = g_pendShip.tUs; f.realOwner = g_pendShip.real; f.built = 0; MemoryBarrier(); f.req = req; return; }
 }
@@ -352,7 +353,8 @@ void Learn(uint64_t nowUs) {
                 if (g_sfly.active && b.req && b.req == g_sfly.req0) g_sfly.ent = b.ent;
                 const uint32_t cls = ship::ClassOf((void*)b.ent);
                 float sp[3], sq[4]; const bool havePos = ship::Pose((void*)b.ent, sp, sq);
-                if (b.spec) for (int j = 0; j < g_shipLibN; ++j) if (g_shipLib[j].spec == b.spec) {
+                const uintptr_t libSpec = (g_sfly.active && b.req && b.req == g_sfly.req0) ? g_sfly.src : b.spec;   // our builds: learn on the source
+                if (libSpec) for (int j = 0; j < g_shipLibN; ++j) if (g_shipLib[j].spec == libSpec) {
                     if (cls) g_shipLib[j].cls = cls;
                     if (havePos) { memcpy(g_shipLib[j].spawn, sp, sizeof(sp)); g_shipLib[j].haveSpawn = true; }
                 }
@@ -460,14 +462,8 @@ bool ShipPick(uint32_t cls, ShipLibE* out) {
             ShipLibE& e = g_shipLib[best];
             lim = e.tUs;
             if (!ShipSpecValid(e)) { e.bad = true; ++s_sBadSpec; continue; }
-            if (!SpecArmed(e.spec)) { ++s_sUnarmed; continue; }   // not marked bad: may re-arm
-            const int st = SpecState(e.spec);
-            if (!Usable(st)) {
-                // S-sea-ai run 8 (2026-11-30): all 9 library specs of the declining guest were busy, 84 of 84 picks. A
-                // request we declined stays in its spec's slot at state 1, inert (spawnkey WasDeclined): that spec is idle.
-                if (st == 1 && spawnkey::WasDeclined(mem::ReadOr<uintptr_t>(e.spec + 0x3C, 0))) ++s_sDeclSlot;
-                else { ++s_sBusy; ++s_sBusySt[st == 1 ? 0 : st == 2 ? 1 : st == -2 ? 2 : 3]; continue; }
-            }
+            // The source is only cloned (ShipTick): its own slot, arming and request state are never touched, so a spec
+            // the engine's requester is waiting on is as good a source as an idle one (runs 9, 11, 15 crashed borrowing one).
             if (SpawnsNear(e)) ++s_sNearSpawn;
             *out = e; return true;
         }
@@ -513,24 +509,48 @@ void ShipTick(uint64_t nowUs) {
     const uintptr_t po = PrivateOwner();
     if (!po) { ++s_sSubmitFail; return; }
     g_lastShipFireUs = nowUs;
-    {
-        const uintptr_t old = mem::ReadOr<uintptr_t>(e.spec + 0x3C, 0);
-        g_pendShip = PendShip{ true, e.spec, old, e.owner, w.cls, nowUs, spawnkey::WasDeclined(old) };
+    // A private spec per replay, the engine's own naval model (docs/v2/evidence/ghost-lifecycle-2026-11-30.md section D):
+    //  - clone: the naval manager clones its specs inside a duplication scope (0x01978A5F..0x01978A77: A2D5A0(0,1),
+    //    spec->vt[3](0,0), A2F320); spec vt[3] (slot 0x01E4A284) is sub_4FECD0, a deep copy of +0x24 / +0x28 / params;
+    //  - register: its spawner then calls sub_6B0570(ecx = mgr+0x30, spec) (0x01978C2D), which sets spec+0x1C (the build
+    //    dereferences it unchecked, 0x00698755 / 0x0046D770), parents the children and subscribes the anchor listener.
+    //    The owner interface is mgr+8 (vt 0x02708E80, ctor 0x01977AA8) and the container mgr+0x30 (vt 0x02708E60,
+    //    0x01977AAF), so the container is the captured owner + 0x28;
+    //  - submit: the request owns its spec (req+0x31 = 1, 0x01978C8A), so the spec dies with the request.
+    // No engine requester holds the clone's slot, so there is no slot borrow and nothing to restore.
+    const uintptr_t container = e.owner + 0x28;
+    if (mem::ReadOr<uint32_t>(e.spec, 0) != kSpecVt || mem::ReadOr<uintptr_t>(kSpecVt + 0x0C, 0) != 0x004FECD0u ||
+        mem::ReadOr<uint32_t>(container, 0) != 0x02708E60u) { ++s_sCloneFail; NoteShipFail(w.cls, nowUs); return; }
+    DuplicationManager::Begin(0, 1);
+    const uintptr_t clone = ((uintptr_t(__thiscall*)(uintptr_t, uint32_t, uint32_t))0x004FECD0)(e.spec, 0, 0);
+    DuplicationManager::End();
+    if (!clone || !Readable(clone, 0x60) || mem::ReadOr<uint32_t>(clone, 0) != kSpecVt || !IsShipSpec(clone) ||
+        mem::ReadOr<uintptr_t>(clone + 0x1C, 1) != 0 || mem::ReadOr<uintptr_t>(clone + 0x3C, 1) != 0) {
+        ++s_sCloneFail; NoteShipFail(w.cls, nowUs);   // leaked, never submitted
+        LOGW("[Spawn] ship clone of %08X refused: %08X (+1C %08X +3C %08X)\n", (uint32_t)e.spec, (uint32_t)clone,
+             (uint32_t)mem::ReadOr<uintptr_t>(clone + 0x1C, 0), (uint32_t)mem::ReadOr<uintptr_t>(clone + 0x3C, 0));
+        return;
     }
+    ((void(__thiscall*)(uintptr_t, uintptr_t))0x006B0570)(container, clone);
+    if (!SpecArmed(clone)) { ++s_sCloneFail; NoteShipFail(w.cls, nowUs); LOGW("[Spawn] ship clone %08X not armed after registration\n", (uint32_t)clone); return; }
+    g_pendShip = PendShip{ true, clone, 0, e.owner, w.cls, nowUs, false };
     // Submit with the PRIVATE owner (sub_79B8D0 appends the request to [req+0Ch]+4, so it never sits in the engine
     // owner's container); then the real owner goes into req+0x0C for the build (OnBuiltJob swaps it back).
     spawnkey::SetOurSubmit(true);
-    const char ok = ((char(__cdecl*)(uintptr_t, uintptr_t, uintptr_t, uint32_t, uint32_t))0x00569560)(e.spec, po, e.ctx, 0, 0);
+    const char ok = ((char(__cdecl*)(uintptr_t, uintptr_t, uintptr_t, uint32_t, uint32_t))0x00569560)(clone, po, e.ctx, 0, 0);
     spawnkey::SetOurSubmit(false);
     g_pendShip.on = false;
     const uintptr_t req = spawnkey::TakeOurRequest();
-    if (req && Readable(req, 0x14)) InterlockedCompareExchange((volatile LONG*)(req + 0x0C), (LONG)e.owner, (LONG)po);
+    if (req && Readable(req, 0x34)) {
+        InterlockedCompareExchange((volatile LONG*)(req + 0x0C), (LONG)e.owner, (LONG)po);
+        *(volatile uint8_t*)(req + 0x31) = 1;   // the request owns its clone, as the engine's naval requests do
+    }
     ++s_sFired;
-    LOGI("[Spawn] ship fire tag %08X cls %u spec %08X libCls %u owner %08X ok %d req %08X old3C %08X\n", w.tag, w.cls, (uint32_t)e.spec, e.cls,
-         (uint32_t)e.owner, ok ? 1 : 0, (uint32_t)req, (uint32_t)g_pendShip.old);
+    LOGI("[Spawn] ship fire tag %08X cls %u src %08X clone %08X libCls %u owner %08X ok %d req %08X\n", w.tag, w.cls, (uint32_t)e.spec,
+         (uint32_t)clone, e.cls, (uint32_t)e.owner, ok ? 1 : 0, (uint32_t)req);
     if (!ok || !req) { ++s_sSubmitFail; NoteShipFail(w.cls, nowUs); return; }
-    g_sfly.spec = e.spec; g_sfly.tag = w.tag; g_sfly.cls = w.cls; g_sfly.tUs = nowUs; g_sfly.goneUs = 0; g_sfly.req0 = req; g_sfly.ent = 0;
-    g_sfly.active = true; g_sfly.req = req;
+    g_sfly.spec = clone; g_sfly.src = e.spec; g_sfly.tag = w.tag; g_sfly.cls = w.cls; g_sfly.tUs = nowUs; g_sfly.goneUs = 0; g_sfly.req0 = req;
+    g_sfly.ent = 0; g_sfly.active = true; g_sfly.req = req;
 }
 
 }  // namespace
@@ -662,7 +682,7 @@ ShipStats GetShips() {
                       s_sClassMiss, s_sTimeouts, s_sBadSpec, s_sUnarmed, s_sBusy, (uint32_t)s_ownerSwap, (uint32_t)s_ownerSwapMiss,
                       (uint32_t)s_lateRestore, (uint32_t)s_bwRestored, (uint32_t)s_bwKept, s_bwEarly, (uint32_t)s_sRedir, (uint32_t)s_sRedirFail,
                       (uint32_t)s_sRedirOwned, (uint32_t)live, s_infDead, (uint32_t)s_sReqDtor, (uint32_t)s_fo[4], (uint32_t)s_fo[10],
-                      (uint32_t)s_fo[19], s_sDeclSlot, s_sBusySt[0], s_sBusySt[1], s_sBusySt[2], s_sBusySt[3], (uint32_t)s_bwRestoredDecl, s_sNearSpawn };
+                      (uint32_t)s_fo[19], s_sDeclSlot, s_sBusySt[0], s_sBusySt[1], s_sBusySt[2], s_sBusySt[3], (uint32_t)s_bwRestoredDecl, s_sNearSpawn, s_sCloneFail };
 }
 
 }  // namespace v2::engine::spawnlib

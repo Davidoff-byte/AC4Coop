@@ -137,3 +137,25 @@ while the source is alive, for each `0x01E4B160` component in the clone's `+0x60
 
 **AC4BFMP:** the string "GuidanceSystem" is at `0x014286AC`. Five SP byte patterns (the `sub_517270` prologue,
 `sub_75DCC0` tail and variants) gave no match. UNPROVEN in MP.
+
+## D. A private spawn spec: the engine's copy path `sub_12DAB00` (static, re-read 2026-11-30)
+
+Needed by the ship replay (S-sea-ai runs 9, 11 and 15 crashed while we were borrowing a spec the engine's naval requester
+still waited on) and by 4b-E. Calls in order (disassembly `0x012DAB00`..`0x012DAC35`):
+
+| step | VA | call (convention) | what it does |
+|---|---|---|---|
+| 1 | `0x012DAB36` | `sub_4F33C0` (ecx = source spec) | source params |
+| 2 | `0x012DAB41`..`0x012DAB5B` | `sub_A2D5A0(0,1)` cdecl; `params->vt[3](0,0)` thiscall; `sub_A2F320()` | params copy (the scope `sub_527BA0` also uses) |
+| 3 | `0x012DAB72`..`0x012DAB8A` | `sub_A085B0(0x60,4,dword_4DD5EE0)`, `sub_4061F0(0x60,4,…)` cdecl; `sub_501D70` (ecx = mem) | new spec; the ctor leaves `+0x28`, `+0x34`, `+0x38`, `+0x3C` at 0 |
+| 4 | `0x012DABA1` | `sub_F87FF0(spec, owner+0x17F8, 3)` (ecx = owner) | appends the spec to the owner's array, then `sub_648ED0` -> `sub_6B0570(spec)` |
+| 5 | `0x012DABC3` | `sub_507370(ctx+0x54, 0xDC0748AE, counter+4, spec)` cdecl | registers the spec under a key (`0xDC0748AE` not in the AC4Tweaker dictionary) |
+| 6 | `0x012DABCF`, `0x012DABD8`, `0x012DABE5` | `sub_4FED70(spec,3)`, `sub_4FB170(spec,1)`, `sub_4FEE80(spec,2,copy)` thiscall | spawn mode; position params `spec+0x28` = `dword_2AC3748->vt[0](1, kind)` (`sub_4FB170`); attaches the params copy (`sub_4FEE80`: count `+0x32`, array `+0x2C`) |
+| 7 | `0x012DABF3` | `sub_4EEAE0(spec, *(src+0x38))` thiscall | `spec+0x38` = the source's object; `sub_6B3CF0` re-parents it (child+4 = new spec) |
+| 8 | `0x012DABFA`..`0x012DAC04` | `sub_E10E50(spec)` = `spec+0x28`; `+0x38 \|= 1` | a position-params flag |
+| 9 | `0x012DAC1D` | `sub_FCDB00(requester, spec, 0, 0)` | the submit (`sub_569560`) |
+
+- Step 7 shares or steals the source's `+0x38` object (the source's own dtor frees it with `sub_A1E800`). A private
+  replay must not copy it that way. UNVERIFIED what the object is.
+- Steps 4-5 belong to the statechart owner that runs `sub_12DAB00`. Whether a spec needs `sub_6B0570` to be built is
+  UNVERIFIED (being read).
