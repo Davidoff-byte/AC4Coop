@@ -31,4 +31,28 @@ struct Stats { uint32_t lib, libArch, wants, refusedNoSpec, refusedThrottle, fir
                placeNull; };   // placeNull: PlaceNullGuard refused to place a null entity (would have crashed)   // fallback: another fighter class
 Stats Get();
 
+// ---- ship replay (phase 4a; v1 src/ship_spawn_replay.cpp + the ship path of src/spawn_lib.cpp, evidence
+// docs/evidence/spawn-lib-2026-11-28.md: T8 7/7, T15 at sea, late restore A/B old-ship jumps 4/4 -> 0/4) ------------------
+// Library: the engine's AI ship submits (params AI SpawnShipParams 0x0270A538, owner the naval owner 0x02708E80), the
+// guest's declined ones included (spawnkey records a submit before the decline), with the class learned from their
+// builds (entity +0x9C; 0 = not built here yet). A build replays one: newest valid, armed, not-in-flight spec of the
+// class, else of unknown class (v1 SpawnLibPickShip). The class is not fixed per spec, so the built class may differ.
+// v1's fixes, all kept:
+//   - a PRIVATE naval owner (a copy of vtable 0x02708E80 with the adoption / loss notices [4]-[8] [10] [11] and the dtor
+//     [17] as no-ops and [19] = 1): the engine's owner never adopts our ships (v1 T3 AV 0x1C27B25) and never lists our
+//     requests (AV 0x1425954); the request carries the real owner only between the submit and its build, because the
+//     naval builder builds at once only for it (sub_199D1F0), and the build observer swaps it back before any callback;
+//   - the slot borrow: the spec's single current-request slot (+0x3C) gets its old request back in the private owner's
+//     adoption callbacks [4] / [10] (late restore: else the old request's ship jumps to the spawn point, ~775 m), or 3 s
+//     after an unbuilt submit;
+//   - our requests (queued and built: [19] = 1 hands built ones back to the client, which reads req -> spec) are re-pointed
+//     to a live armed ship spec when theirs dies (v1 AV 0x69D0A5 / 0x198F274), unless the request owns its spec (+0x31).
+bool WantShip(uint32_t cls, uint32_t tag);       // game tick: one AI ship of class cls for tag (a host ship NetId)
+bool ShipPending(uint32_t tag);
+bool TakeBuiltShip(uint32_t* tag, uint32_t* cls, void** ent);   // game tick: one of our ship builds (cls = built class)
+struct ShipStats { uint32_t lib, libCls, wants, noSpec, throttle, gaveUp, fired, submitFail, built, classMiss, timeouts, badSpec, unarmed, busy,
+                   ownerSwap, ownerSwapMiss, lateRestore, bwRestored, bwKept, bwEarly, redir, redirFail, redirOwned, infLive,
+                   infDead, reqDtor, adopt4, adopt10, released19; };
+ShipStats GetShips();
+
 }  // namespace v2::engine::spawnlib

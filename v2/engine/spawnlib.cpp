@@ -3,6 +3,7 @@
 // read memory and touch only the in-flight record and a ring.
 #include "spawnlib.h"
 #include "npc.h"
+#include "ship.h"
 #include "spawnkey.h"
 #include "../core/hooks.h"
 #include "../core/log.h"
@@ -101,10 +102,150 @@ int SpecState(uintptr_t spec) {    // v1 SpecState: -1 idle, -2 the slot is no l
 }
 bool Usable(int st) { return st == -1 || (st != 1 && st != 2 && st != -2); }   // v1 SpawnLibBusy=1
 
+// ---- ships (spawnlib.h "ship replay"; v1 src/spawn_lib.cpp 144-305 private owner + borrow + submit, 420-480 build /
+// spec-dtor / request-dtor notes, 588-597 upkeep; src/ship_spawn_replay.cpp queue, class gate, give-up) --------------------
+constexpr uint32_t kShipParamsVt = 0x0270A538u, kOwnerNavalVt = 0x02708E80u;
+constexpr int      kShipLib = 128, kInf = 256, kBw = 32, kShipQ = 32, kShipDone = 16, kShipSnap = 32;
+constexpr uint64_t kShipGapUs = 2000000, kShipTimeoutUs = 10000000, kBorrowEarlyUs = 3000000, kInfDeadUs = 15000000;
+
+bool IsShipSpec(uintptr_t spec) {
+    if (mem::ReadOr<uint32_t>(spec, 0) != kSpecVt || mem::ReadOr<uint16_t>(spec + 0x32, 0) == 0) return false;
+    const uintptr_t arr = mem::ReadOr<uintptr_t>(spec + 0x2C, 0);
+    const uintptr_t p0 = arr ? mem::ReadOr<uintptr_t>(arr, 0) : 0;
+    return p0 && mem::ReadOr<uint32_t>(p0, 0) == kShipParamsVt;   // AI ships only (never SpawnPlayerShipParams 0x026A20C8)
+}
+bool Replayable(uint32_t cls) { return cls != 0 && cls != 7 && !(cls >= 8 && cls <= 16) && cls < 64; }   // v1 design s7 step 2
+
+struct ShipLibE { uintptr_t spec, specVt, owner, ownerVt, ctx; uint32_t cls; uint64_t tUs; bool bad; };
+ShipLibE g_shipLib[kShipLib]; int g_shipLibN = 0;
+bool ShipSpecValid(const ShipLibE& e) {
+    if (!Readable(e.spec, 0x40) || mem::ReadOr<uint32_t>(e.spec, 0) != e.specVt) return false;
+    if (!Readable(e.owner, 4) || mem::ReadOr<uint32_t>(e.owner, 0) != e.ownerVt || e.ownerVt != kOwnerNavalVt) return false;
+    const uintptr_t arr = mem::ReadOr<uintptr_t>(e.spec + 0x2C, 0);
+    return Readable(arr, 4) && Readable(mem::ReadOr<uintptr_t>(arr, 0), 0x50) && IsShipSpec(e.spec);
+}
+
+// Live armed ship specs for the spec-dtor redirect, published by the tick (double buffer).
+struct ShipSnap { uintptr_t spec[kShipSnap]; uint32_t cls[kShipSnap]; int n; };
+ShipSnap g_shipSnap[2];
+std::atomic<int> g_shipSnapIdx{0};
+
+volatile LONG s_ownerSwap = 0, s_ownerSwapMiss = 0, s_lateRestore = 0, s_bwRestored = 0, s_bwKept = 0, s_sRedir = 0, s_sRedirFail = 0,
+              s_sRedirOwned = 0, s_sReqDtor = 0, s_fo[24] = {};
+uint32_t s_sWants = 0, s_sNoSpec = 0, s_sThrottle = 0, s_sGaveUp = 0, s_sFired = 0, s_sSubmitFail = 0, s_sBuilt = 0, s_sClassMiss = 0,
+         s_sTimeouts = 0, s_sBadSpec = 0, s_sUnarmed = 0, s_sBusy = 0, s_bwEarly = 0, s_infDead = 0;
+
+// Slot borrow: our submit makes our request the spec's current one (+0x3C). The old one goes back at our build's adoption
+// callback (late restore) if it is still a live built request of the spec (vt, +0x10 == spec, +0x20 == 4).
+struct Borrow { volatile uintptr_t req; uintptr_t spec, old; uint64_t tUs; };
+Borrow g_bw[kBw];
+void BorrowRestore(uintptr_t req) {   // any thread (adoption callback on the job, or the tick's 3 s fallback)
+    if (!req) return;
+    for (Borrow& b : g_bw) {
+        if (b.req != req || (uintptr_t)InterlockedCompareExchange((volatile LONG*)&b.req, 0, (LONG)req) != req) continue;
+        const uintptr_t o = b.old, s = b.spec;
+        if (o && Readable(o, 0x24) && mem::ReadOr<uint32_t>(o, 0) == kReqVt && mem::ReadOr<uintptr_t>(o + 0x10, 0) == s &&
+            mem::ReadOr<uint32_t>(o + 0x20, 0) == 4 && Readable(s, 0x40) &&
+            (uintptr_t)InterlockedCompareExchange((volatile LONG*)(s + 0x3C), (LONG)o, (LONG)req) == req) InterlockedIncrement(&s_bwRestored);
+        else InterlockedIncrement(&s_bwKept);
+        return;
+    }
+}
+
+// The private owner (v1 PrivateOwnerFor). Slot conventions from IDA (v1 :149-153): [4]-[8] [10] [11] thiscall 2 args
+// retn 8 ([4] sub_5C58E0 0x5C59BE and [10] sub_5C5FC0 0x5C60DA push (request, entity): the adoption calls); [17] the
+// deleting-dtor thunk (char) retn 4; [19] no args, plain retn. Every other slot is the engine's own and ignores this.
+uintptr_t __fastcall FoS4(uintptr_t, uintptr_t, uintptr_t req, uintptr_t) { InterlockedIncrement(&s_fo[4]); BorrowRestore(req); InterlockedIncrement(&s_lateRestore); return 0; }
+uintptr_t __fastcall FoS10(uintptr_t, uintptr_t, uintptr_t req, uintptr_t) { InterlockedIncrement(&s_fo[10]); BorrowRestore(req); InterlockedIncrement(&s_lateRestore); return 0; }
+#define FO_STUB2(i) uintptr_t __fastcall FoS##i(uintptr_t, uintptr_t, uintptr_t, uintptr_t) { InterlockedIncrement(&s_fo[i]); return 0; }
+FO_STUB2(5) FO_STUB2(6) FO_STUB2(7) FO_STUB2(8) FO_STUB2(11)
+#undef FO_STUB2
+uintptr_t __fastcall FoS17(uintptr_t self, uintptr_t, uint32_t) { InterlockedIncrement(&s_fo[17]); return self; }
+uint8_t __fastcall FoS19(uintptr_t, uintptr_t) { InterlockedIncrement(&s_fo[19]); return 1; }   // built requests go back to the client
+uintptr_t g_foVt[24] = {};
+alignas(16) uint8_t g_foObj[0x400] = {};   // zeroed, lives forever (built ships keep the owner pointer); interface = +8
+uintptr_t PrivateOwner() {   // game tick
+    if (!g_foVt[0]) {
+        if (!mem::Read((const void*)(uintptr_t)kOwnerNavalVt, g_foVt, sizeof(g_foVt))) { memset(g_foVt, 0, sizeof(g_foVt)); return 0; }
+        g_foVt[4] = (uintptr_t)&FoS4; g_foVt[5] = (uintptr_t)&FoS5; g_foVt[6] = (uintptr_t)&FoS6; g_foVt[7] = (uintptr_t)&FoS7;
+        g_foVt[8] = (uintptr_t)&FoS8; g_foVt[10] = (uintptr_t)&FoS10; g_foVt[11] = (uintptr_t)&FoS11; g_foVt[17] = (uintptr_t)&FoS17;
+        g_foVt[19] = (uintptr_t)&FoS19;
+        for (int i = 0; i < 3; ++i) *(uintptr_t*)(g_foObj + 4 * i) = (uintptr_t)g_foVt;
+    }
+    return (uintptr_t)(g_foObj + 8);
+}
+
+// Our ship requests, queued and built, until their request dtor (no expiry: v1 T7 AV 0x69D0A5 after an expired entry).
+struct Inf { volatile uintptr_t req; volatile uintptr_t spec; uint32_t cls; uint64_t tUs; uintptr_t realOwner; volatile LONG built; };
+Inf g_inf[kInf];
+volatile LONG g_infLock = 0;
+struct InfGuard { InfGuard() { while (InterlockedCompareExchange(&g_infLock, 1, 0) != 0) YieldProcessor(); } ~InfGuard() { InterlockedExchange(&g_infLock, 0); } };
+
+// Set around our ship submit on the game thread; the factory observer (same thread, inside the submit) consumes them.
+struct PendShip { bool on; uintptr_t spec, old, real; uint32_t cls; uint64_t tUs; };
+PendShip g_pendShip = {};
+// Our ship build in flight (tick), the request dtor clears req.
+struct ShipFly { volatile uintptr_t req; uintptr_t req0, spec, ent; uint32_t tag, cls; uint64_t tUs, goneUs; bool active; };
+ShipFly g_sfly = {};
+struct ShipWant { uint32_t cls, tag; uint64_t tUs; };
+ShipWant g_sq[kShipQ]; int g_sqN = 0;
+struct ShipDone { uint32_t tag, cls; void* ent; };
+ShipDone g_sdone[kShipDone]; int g_sdoneN = 0;
+struct Fail { uint64_t t0; int n; };
+Fail g_sfail[64];
+uint64_t g_lastShipFireUs = 0, g_lastShipMaintUs = 0;
+void NoteShipFail(uint32_t cls, uint64_t nowUs) {   // v1 NoteFail / GaveUp: 3 failures of a class in 60 s -> skip it
+    if (cls >= 64) return;
+    Fail& f = g_sfail[cls];
+    if (nowUs - f.t0 > 60000000) { f.t0 = nowUs; f.n = 0; }
+    ++f.n;
+}
+bool ShipGaveUp(uint32_t cls, uint64_t nowUs) { return cls < 64 && g_sfail[cls].n >= 3 && nowUs - g_sfail[cls].t0 <= 60000000; }
+
+void OnOurRequest(uintptr_t req) {   // spawnkey factory detour, our submitting thread
+    if (!g_pendShip.on || !req) return;
+    g_pendShip.on = false;
+    for (Borrow& b : g_bw) if (!b.req) { b.spec = g_pendShip.spec; b.old = g_pendShip.old; b.tUs = g_pendShip.tUs; MemoryBarrier(); b.req = req; break; }
+    InfGuard gd;
+    for (Inf& f : g_inf) if (!f.req) { f.spec = g_pendShip.spec; f.cls = g_pendShip.cls; f.tUs = g_pendShip.tUs; f.realOwner = g_pendShip.real; f.built = 0; MemoryBarrier(); f.req = req; return; }
+}
+void OnBuiltJob(uintptr_t req, uintptr_t) {   // spawnkey DetSet entry, manager job thread, before the owner callbacks
+    InfGuard gd;
+    for (Inf& f : g_inf) {
+        if (f.req != req) continue;
+        const uintptr_t po = (uintptr_t)(g_foObj + 8);
+        if ((uintptr_t)InterlockedCompareExchange((volatile LONG*)(req + 0x0C), (LONG)po, (LONG)f.realOwner) == f.realOwner) InterlockedIncrement(&s_ownerSwap);
+        else InterlockedIncrement(&s_ownerSwapMiss);
+        f.built = 1;
+        return;
+    }
+}
+void ShipSpecDying(uintptr_t spec) {   // spec dtor, any thread
+    InfGuard gd;   // vs the request dtor: never write into a request being destroyed
+    for (Inf& f : g_inf) {
+        const uintptr_t req = f.req;
+        if (!req || f.spec != spec) continue;
+        for (Borrow& b : g_bw) if (b.req == req) b.req = 0;   // nothing is ever written into the freed spec
+        if (Readable(req, 0x34) && mem::ReadOr<uint8_t>(req + 0x31, 0)) { InterlockedIncrement(&s_sRedirOwned); continue; }   // owns its spec
+        const ShipSnap& s = g_shipSnap[g_shipSnapIdx.load(std::memory_order_acquire)];
+        uintptr_t sub = 0;
+        for (int pass = 0; pass < 2 && !sub; ++pass)
+            for (int i = 0; i < s.n; ++i) {
+                const uintptr_t c = s.spec[i];
+                if (c == spec || (pass == 0 && (!f.cls || s.cls[i] != f.cls))) continue;
+                if (Readable(c, 0x40) && IsShipSpec(c) && SpecArmed(c)) { sub = c; break; }
+            }
+        if (sub && Readable(req, 0x14) && mem::ReadOr<uint32_t>(req, 0) == kReqVt &&
+            (uintptr_t)InterlockedCompareExchange((volatile LONG*)(req + 0x10), (LONG)sub, (LONG)spec) == spec) { f.spec = sub; InterlockedIncrement(&s_sRedir); }
+        else InterlockedIncrement(&s_sRedirFail);
+    }
+}
+
 // ---- detours (any thread) ----------------------------------------------------------------------------------------------
 extern "C" void __cdecl SpecDying(uintptr_t spec) {   // sub_501DF0 entry, ecx = spec
     if (!spec) return;
     g_dying[(InterlockedIncrement(&g_dyingPos) - 1) & 255] = spec;
+    ShipSpecDying(spec);
     const uintptr_t req = g_fly.req;
     if (!req || g_fly.spec != spec) return;
     InterlockedIncrement(&s_dying);
@@ -128,6 +269,11 @@ extern "C" int __cdecl PlaceGuard(void* matrix, void* ent) {   // sub_56AD00 ent
 }
 extern "C" void __cdecl ReqDying(uintptr_t req) {     // sub_79C640 entry, ecx = request
     if (req && g_fly.req == req) { g_fly.req = 0; InterlockedIncrement(&s_reqGone); }
+    if (!req) return;
+    if (g_sfly.req == req) g_sfly.req = 0;
+    for (Borrow& b : g_bw) if (b.req == req) b.req = 0;   // the address may be reused by a later request
+    InfGuard gd;
+    for (Inf& f : g_inf) if (f.req == req) { f.req = 0; InterlockedIncrement(&s_sReqDtor); }
 }
 __declspec(naked) void DetSpecDtor() {
     __asm { pushad
@@ -158,6 +304,18 @@ void Learn(uint64_t nowUs) {
     while ((n = spawnkey::ReadSubmits(&g_subCur, subs, 128)) > 0) {
         for (int i = 0; i < n; ++i) {
             const spawnkey::SubmitRec& r = subs[i];
+            if (!r.ours && r.spec && r.owner && mem::ReadOr<uint32_t>(r.owner, 0) == kOwnerNavalVt && IsShipSpec(r.spec)) {
+                ShipLibE* e = nullptr;
+                for (int j = 0; j < g_shipLibN; ++j) if (g_shipLib[j].spec == r.spec && g_shipLib[j].owner == r.owner) { e = &g_shipLib[j]; break; }
+                if (!e) {
+                    int slot = g_shipLibN < kShipLib ? g_shipLibN++ : 0;
+                    if (g_shipLibN == kShipLib && slot == 0) for (int j = 1; j < kShipLib; ++j) if (g_shipLib[j].tUs < g_shipLib[slot].tUs) slot = j;
+                    e = &g_shipLib[slot];
+                    *e = ShipLibE{ r.spec, 0, r.owner, 0, 0, 0, 0, false };
+                }
+                e->specVt = mem::ReadOr<uint32_t>(r.spec, 0); e->ownerVt = kOwnerNavalVt; e->ctx = r.ctx; e->tUs = nowUs; e->bad = false;
+                continue;
+            }
             if (r.ours || !r.spec || !r.owner || !IsNpcSpec(r.spec)) continue;
             if (IsBlobSpec(r.spec)) { ++s_blobSkipped; continue; }
             LibE* e = LibFind(r.spec, r.owner);
@@ -178,6 +336,12 @@ void Learn(uint64_t nowUs) {
         for (int i = 0; i < n; ++i) {
             const spawnkey::BuiltRec& b = built[i];
             if (g_fly.active && b.req && b.req == g_fly.req0) { g_fly.ent = b.ent; }
+            if (ship::IsShip((void*)b.ent)) {
+                if (g_sfly.active && b.req && b.req == g_sfly.req0) g_sfly.ent = b.ent;
+                const uint32_t cls = ship::ClassOf((void*)b.ent);
+                if (b.spec && cls) for (int j = 0; j < g_shipLibN; ++j) if (g_shipLib[j].spec == b.spec) g_shipLib[j].cls = cls;
+                continue;
+            }
             if (!b.spec) continue;
             const uint16_t arch = npc::ArchOf((void*)b.ent);
             if (!arch) continue;
@@ -190,6 +354,14 @@ void Learn(uint64_t nowUs) {
     for (const LONG pos = g_dyingPos; g_dyingRead < pos; ++g_dyingRead) {
         const uintptr_t sp = g_dying[g_dyingRead & 255];
         for (int j = 0; j < g_libN; ++j) if (g_lib[j].spec == sp) g_lib[j].bad = true;
+        for (int j = 0; j < g_shipLibN; ++j) if (g_shipLib[j].spec == sp) g_shipLib[j].bad = true;
+    }
+    {   // the ship redirect snapshot: library ship specs not known dead, newest first is not needed (any armed one will do)
+        const int nx = 1 - g_shipSnapIdx.load(std::memory_order_relaxed);
+        ShipSnap& ss = g_shipSnap[nx];
+        ss.n = 0;
+        for (int j = 0; j < g_shipLibN && ss.n < kShipSnap; ++j) if (!g_shipLib[j].bad) { ss.spec[ss.n] = g_shipLib[j].spec; ss.cls[ss.n] = g_shipLib[j].cls; ++ss.n; }
+        g_shipSnapIdx.store(nx, std::memory_order_release);
     }
     // the redirect snapshot: valid armed specs, newest first
     const int next = 1 - g_snapIdx.load(std::memory_order_relaxed);
@@ -250,6 +422,84 @@ bool TryAllowed(uint32_t tag, uint64_t nowUs) {   // v1: at most 2 tries per id 
 
 uint64_t g_nowUs = 0;
 
+// v1 SpawnLibPickShip: the newest valid, armed, usable spec of the class, else of unknown class (never another known one).
+bool ShipPick(uint32_t cls, ShipLibE* out) {
+    for (int pass = 0; pass < 2; ++pass) {
+        const uint32_t want = pass == 0 ? cls : 0;
+        uint64_t lim = ~0ull;
+        for (;;) {
+            int best = -1;
+            for (int j = 0; j < g_shipLibN; ++j) {
+                const ShipLibE& e = g_shipLib[j];
+                if (e.bad || e.cls != want || e.tUs >= lim) continue;
+                if (best < 0 || e.tUs > g_shipLib[best].tUs) best = j;
+            }
+            if (best < 0) break;
+            ShipLibE& e = g_shipLib[best];
+            lim = e.tUs;
+            if (!ShipSpecValid(e)) { e.bad = true; ++s_sBadSpec; continue; }
+            if (!SpecArmed(e.spec)) { ++s_sUnarmed; continue; }   // not marked bad: may re-arm
+            if (!Usable(SpecState(e.spec))) { ++s_sBusy; continue; }
+            *out = e; return true;
+        }
+    }
+    return false;
+}
+
+void ShipTick(uint64_t nowUs) {
+    if (g_sfly.active) {
+        if (g_sfly.ent) {
+            const uint32_t got = ship::ClassOf((void*)g_sfly.ent);
+            if (got != g_sfly.cls) { ++s_sClassMiss; NoteShipFail(g_sfly.cls, nowUs); }   // v1: a miss counts toward give-up
+            if (g_sdoneN < kShipDone) g_sdone[g_sdoneN++] = ShipDone{ g_sfly.tag, got, (void*)g_sfly.ent };
+            ++s_sBuilt; g_sfly.active = false; g_sfly.req = 0;
+            LOGI("[Spawn] ship built tag %08X want %u got %u ent %08X dt %llu ms\n", g_sfly.tag, g_sfly.cls, got, (uint32_t)g_sfly.ent,
+                 (unsigned long long)((nowUs - g_sfly.tUs) / 1000));
+        } else if (nowUs - g_sfly.tUs > kShipTimeoutUs) {
+            ++s_sTimeouts; NoteShipFail(g_sfly.cls, nowUs); g_sfly.active = false; g_sfly.req = 0;
+        } else if (!g_sfly.req) {   // the request ended: its built record may still be in the ring
+            if (!g_sfly.goneUs) g_sfly.goneUs = nowUs;
+            else if (nowUs - g_sfly.goneUs > 1000000) { ++s_sTimeouts; NoteShipFail(g_sfly.cls, nowUs); g_sfly.active = false; }
+        }
+    }
+    if (nowUs - g_lastShipMaintUs >= 1000000) {   // v1 SpawnLibFire 2b: early slot return, dead entries (fallback to the dtor hook)
+        g_lastShipMaintUs = nowUs;
+        for (Borrow& b : g_bw) { const uintptr_t r = b.req; if (r && nowUs - b.tUs >= kBorrowEarlyUs) { BorrowRestore(r); ++s_bwEarly; } }
+        InfGuard gd;
+        for (Inf& f : g_inf) {
+            const uintptr_t r = f.req;
+            if (r && nowUs - f.tUs > kInfDeadUs &&
+                !(Readable(r, 0x14) && mem::ReadOr<uint32_t>(r, 0) == kReqVt && mem::ReadOr<uintptr_t>(r + 0x10, 0) == f.spec)) { f.req = 0; ++s_infDead; }
+        }
+    }
+    if (g_sfly.active || !g_sqN || nowUs - g_lastShipFireUs < kShipGapUs) return;
+    int pick = -1;
+    for (int i = 0; i < g_sqN; ++i) if (!ShipGaveUp(g_sq[i].cls, nowUs) && (pick < 0 || g_sq[i].tUs < g_sq[pick].tUs)) pick = i;
+    if (pick < 0) { ++s_sGaveUp; g_sqN = 0; return; }
+    const ShipWant w = g_sq[pick];
+    g_sq[pick] = g_sq[--g_sqN];
+    ShipLibE e;
+    if (!ShipPick(w.cls, &e)) { ++s_sNoSpec; return; }
+    const uintptr_t po = PrivateOwner();
+    if (!po) { ++s_sSubmitFail; return; }
+    g_lastShipFireUs = nowUs;
+    g_pendShip = PendShip{ true, e.spec, mem::ReadOr<uintptr_t>(e.spec + 0x3C, 0), e.owner, w.cls, nowUs };
+    // Submit with the PRIVATE owner (sub_79B8D0 appends the request to [req+0Ch]+4, so it never sits in the engine
+    // owner's container); then the real owner goes into req+0x0C for the build (OnBuiltJob swaps it back).
+    spawnkey::SetOurSubmit(true);
+    const char ok = ((char(__cdecl*)(uintptr_t, uintptr_t, uintptr_t, uint32_t, uint32_t))0x00569560)(e.spec, po, e.ctx, 0, 0);
+    spawnkey::SetOurSubmit(false);
+    g_pendShip.on = false;
+    const uintptr_t req = spawnkey::TakeOurRequest();
+    if (req && Readable(req, 0x14)) InterlockedCompareExchange((volatile LONG*)(req + 0x0C), (LONG)e.owner, (LONG)po);
+    ++s_sFired;
+    LOGI("[Spawn] ship fire tag %08X cls %u spec %08X libCls %u owner %08X ok %d req %08X old3C %08X\n", w.tag, w.cls, (uint32_t)e.spec, e.cls,
+         (uint32_t)e.owner, ok ? 1 : 0, (uint32_t)req, (uint32_t)g_pendShip.old);
+    if (!ok || !req) { ++s_sSubmitFail; NoteShipFail(w.cls, nowUs); return; }
+    g_sfly.spec = e.spec; g_sfly.tag = w.tag; g_sfly.cls = w.cls; g_sfly.tUs = nowUs; g_sfly.goneUs = 0; g_sfly.req0 = req; g_sfly.ent = 0;
+    g_sfly.active = true; g_sfly.req = req;
+}
+
 }  // namespace
 
 bool Install() {
@@ -263,6 +513,7 @@ bool Install() {
     static const uint8_t kPlace[7] = { 0x55, 0x8B, 0xEC, 0x56, 0x8B, 0x75, 0x0C };   // push ebp; mov ebp,esp; push esi; mov esi,[ebp+0Ch]
     const bool c = b && hooks::FunctionHook("spawnlib", "PlaceNullGuard", 0x0056AD00, kPlace, sizeof(kPlace), (void*)&PlaceGuard, &g_origPlace);
     g_installed = a && b && c;
+    if (g_installed) spawnkey::SetObservers(&OnOurRequest, &OnBuiltJob);
     s_done = g_installed ? 1 : 0;
     return g_installed;
 }
@@ -271,8 +522,12 @@ bool Installed() { return g_installed; }
 
 void Tick(uint64_t nowUs) {
     if (!g_installed) return;
+    static bool s_ticked = false;   // sync/owned (replica spawns) and sync/ships (ship replay) both tick it: once per frame
+    if (s_ticked && nowUs == g_nowUs) return;
+    s_ticked = true;
     g_nowUs = nowUs;
     Learn(nowUs);
+    ShipTick(nowUs);
     if (g_fly.active) {
         if (g_fly.ent) {
             if (g_doneN < 16) g_done[g_doneN++] = Done{ g_fly.tag, (void*)g_fly.ent };
@@ -335,6 +590,42 @@ Stats Get() {
     return Stats{ (uint32_t)g_libN, (uint32_t)withArch, s_wants, s_noSpec, s_throttle, s_fired, s_submitFail, s_built, s_timeouts,
                   s_badSpec, s_unarmed, s_busy, (uint32_t)s_dying, (uint32_t)s_redir, (uint32_t)s_redirFail, (uint32_t)s_reqGone, s_fallback, s_blobSkipped,
                   (uint32_t)s_placeNull };
+}
+
+bool WantShip(uint32_t cls, uint32_t tag) {
+    if (!g_installed || !tag || !Replayable(cls)) return false;
+    if (ShipPending(tag)) return true;
+    bool known = false;
+    for (int j = 0; j < g_shipLibN; ++j) if (!g_shipLib[j].bad && (g_shipLib[j].cls == cls || !g_shipLib[j].cls)) { known = true; break; }
+    if (!known) { ++s_sNoSpec; return false; }
+    if (ShipGaveUp(cls, g_nowUs)) { ++s_sGaveUp; return false; }
+    if (g_sqN >= kShipQ || !TryAllowed(tag, g_nowUs)) { ++s_sThrottle; return false; }
+    g_sq[g_sqN++] = ShipWant{ cls, tag, g_nowUs };
+    ++s_sWants;
+    return true;
+}
+
+bool ShipPending(uint32_t tag) {
+    if (g_sfly.active && g_sfly.tag == tag) return true;
+    for (int i = 0; i < g_sqN; ++i) if (g_sq[i].tag == tag) return true;
+    return false;
+}
+
+bool TakeBuiltShip(uint32_t* tag, uint32_t* cls, void** ent) {
+    if (!g_sdoneN) return false;
+    *tag = g_sdone[0].tag; *cls = g_sdone[0].cls; *ent = g_sdone[0].ent;
+    memmove(g_sdone, g_sdone + 1, sizeof(ShipDone) * (size_t)(--g_sdoneN));
+    return true;
+}
+
+ShipStats GetShips() {
+    int withCls = 0; for (int j = 0; j < g_shipLibN; ++j) if (!g_shipLib[j].bad && g_shipLib[j].cls) ++withCls;
+    int live = 0; for (const Inf& f : g_inf) if (f.req) ++live;
+    return ShipStats{ (uint32_t)g_shipLibN, (uint32_t)withCls, s_sWants, s_sNoSpec, s_sThrottle, s_sGaveUp, s_sFired, s_sSubmitFail, s_sBuilt,
+                      s_sClassMiss, s_sTimeouts, s_sBadSpec, s_sUnarmed, s_sBusy, (uint32_t)s_ownerSwap, (uint32_t)s_ownerSwapMiss,
+                      (uint32_t)s_lateRestore, (uint32_t)s_bwRestored, (uint32_t)s_bwKept, s_bwEarly, (uint32_t)s_sRedir, (uint32_t)s_sRedirFail,
+                      (uint32_t)s_sRedirOwned, (uint32_t)live, s_infDead, (uint32_t)s_sReqDtor, (uint32_t)s_fo[4], (uint32_t)s_fo[10],
+                      (uint32_t)s_fo[19] };
 }
 
 }  // namespace v2::engine::spawnlib

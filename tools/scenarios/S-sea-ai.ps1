@@ -18,12 +18,17 @@
 #  Choreography v3 (2026-11-30, after run 3, INVALID: the host was the one in the water and tracked 0 ships, so naval
 #   traffic needs the host at its helm): the guest's window is activated before the route; only the guest may go into
 #   the water; V also needs the host at the helm (the route's AT SEA, not the fallback). Every other check unchanged.
-#   tools\scenarios\S-sea-ai.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save> [-Traffic]
+#  Arm v2 (2026-11-30, after run 4, INVALID: the guest declined its 14 naval spawns and had 0 hulls to bind, so A2 cannot
+#   pass under the decline without the ship replay v1 shipped with it): arm 1 also sets Coop.ShipReplay=1 (engine/spawnlib
+#   ship path). Every check unchanged. -NoReplay runs the earlier arm. Recorded, not judged: the guest's last
+#   "[Stats] shipreplay" line (fired, built, classMiss, ownerSwap miss, redirFail, timeouts).
+#   tools\scenarios\S-sea-ai.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save> [-Traffic] [-NoReplay]
 param(
   [Parameter(Mandatory)][string]$Asi,
   [Parameter(Mandatory)][string]$Ini,
   [Parameter(Mandatory)][string]$SaveFrom,
   [switch]$Traffic,
+  [switch]$NoReplay,
   [int]$Minutes = 12,
   [string]$Out = $(Join-Path $env:TEMP 'sseaai'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
@@ -32,7 +37,7 @@ $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_ai_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$set = @('Coop.AiShips=1', "Coop.GuestShipTraffic=$([int]$Traffic.IsPresent)", 'Pilot.KeepFocus=1')
+$set = @('Coop.AiShips=1', "Coop.GuestShipTraffic=$([int]$Traffic.IsPresent)", "Coop.ShipReplay=$([int](-not $NoReplay -and -not $Traffic))", 'Pilot.KeepFocus=1')
 $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
@@ -45,6 +50,7 @@ $e = [regex]::Match("$($rigOut | Where-Object { $_ -like 'phase E at*' })", 'gue
 if (-not $s.Success -or -not $e.Success) { 'S-sea-ai INVALID (the rig did not reach phases S and E)'; return }
 $j = @(& py -3.14 (Join-Path $tools 'ship_judge.py') $lh $lj $s.Groups[2].Value $e.Groups[2].Value $s.Groups[1].Value $e.Groups[1].Value 400 $rigLog)
 $j
+"replay (recorded): $(Select-String -Path $lj -SimpleMatch '[Stats] shipreplay' | Select-Object -Last 1 | ForEach-Object { $_.Line })"
 $jl = "$($j | Select-Object -Last 1)"
 function Flag($n) { [regex]::Match($jl, "\b$n=(\w+)").Groups[1].Value -eq 'True' }
 $r = [ordered]@{ L = [bool]($link | Select-String '^S-link PASS') }

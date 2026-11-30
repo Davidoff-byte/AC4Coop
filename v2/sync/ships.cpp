@@ -8,6 +8,7 @@
 #include "../core/tick.h"
 #include "../engine/ship.h"
 #include "../engine/spawnkey.h"
+#include "../engine/spawnlib.h"
 #include "../engine/world.h"
 #include "../net/net.h"
 #include "../net/registry.h"
@@ -95,6 +96,7 @@ struct Bound {
     void* ent = nullptr; uint32_t gen = 0;
     void* comp = nullptr; bool saved = false, driveOff = false;
     float p0[3] = {}, p1[3] = {}; uint64_t t0 = 0, t1 = 0; int hist = 0;   // jitter: the last two actual positions
+    void* res = nullptr; uint32_t resGen = 0;   // ShipReplay: the hull our spawner built for this record (bound to no other)
 };
 Bound g_b[kMax];
 uint32_t g_gen = 0;
@@ -132,23 +134,60 @@ void OnGone(const net::InEvent& e) {
     if (Bound* b = ById(e.ev.netId)) { Unbind(*b); b->used = false; }
 }
 
+uint32_t g_resGot = 0, g_resGiven = 0, g_resOrphan = 0, g_resBound = 0, g_resLost = 0, g_wantsAsked = 0;
+
+// ShipReplay: our spawner's finished builds become reservations (v1 ShipSpawnReplayFrame step 2: the record asked for it
+// if the class matches, else a pending record of the class built, else a free hull).
+void TakeBuilt() {
+    uint32_t tag = 0, cls = 0; void* ent = nullptr;
+    while (engine::spawnlib::TakeBuiltShip(&tag, &cls, &ent)) {
+        ++g_resGot;
+        Bound* to = ById(tag);
+        if (!to || to->ent || to->res || to->cls != cls) {
+            to = nullptr;
+            for (Bound& x : g_b) if (x.used && !x.ent && !x.res && x.cls == cls) { to = &x; break; }
+            if (to) ++g_resGiven;
+        }
+        if (!to) { ++g_resOrphan; LOGI("[Ship] replay hull %p class %u for %08X: no record of that class wants it\n", ent, cls, tag); continue; }
+        to->res = ent; to->resGen = tick::WorldGen();
+    }
+}
+
+bool IsResOther(void* ent, const Bound* self) {
+    for (const Bound& o : g_b) if (&o != self && o.used && o.res == ent) return true;
+    return false;
+}
+
 void Bind() {
     void* mine = engine::ship::PlayerShip();
     const int n = engine::ship::List(g_list, kMax);
+    if (Cfg().shipReplay) TakeBuilt();
     for (Bound& b : g_b) {
         if (!b.used || b.ent || net::HostNowUs() - b.lastRxUs > 1000000) continue;
         if (!b.cls) { ++g_noClass; continue; }
         int best = -1; float bestD = kBindM * kBindM;
-        for (int i = 0; i < n; ++i) {
+        if (b.res) {   // the hull built for this record, wherever it spawned
+            for (int i = 0; i < n && b.resGen == tick::WorldGen(); ++i) if (g_list[i].ent == b.res) { best = i; bestD = Planar2(g_list[i].pos, b.last); break; }
+            if (best < 0) {   // not (yet) on the naval list: kept while it is still a ship of this world
+                if (b.resGen != tick::WorldGen() || !engine::ship::IsShip(b.res)) { b.res = nullptr; ++g_resLost; }
+                continue;
+            }
+            ++g_resBound;
+        }
+        if (best < 0) for (int i = 0; i < n; ++i) {   // no reservation: the nearest free hull of the class
             const engine::ship::Hull& h = g_list[i];
-            if (h.ent == mine || h.cls != b.cls || h.cls == engine::ship::kJackdaw) continue;
+            if (h.ent == mine || h.cls != b.cls || h.cls == engine::ship::kJackdaw || IsResOther(h.ent, &b)) continue;
             bool taken = false;
             for (const Bound& o : g_b) if (o.used && o.ent == h.ent) { taken = true; break; }
             if (taken) continue;
             const float d = Planar2(h.pos, b.last);
             if (d < bestD) { bestD = d; best = i; }
         }
-        if (best < 0) continue;
+        if (best < 0) {
+            if (Cfg().shipReplay && engine::spawnlib::WantShip(b.cls, b.netId)) ++g_wantsAsked;
+            continue;
+        }
+        b.res = nullptr;
         b.ent = g_list[best].ent; b.gen = tick::WorldGen(); b.hist = 0; ++g_binds;
         b.driveOff = engine::ship::DriveOff(b.ent, &b.comp, &b.saved);
         if (b.driveOff) ++g_driveOff; else ++g_noDrive;
@@ -249,13 +288,24 @@ void Stats(uint64_t nowUs) {
          entries, bound, bound1k, unbound1k, local1k, guestOnly1k, g_rx, g_binds, g_unbinds, g_noClass, g_writes, g_ext, g_driveOff, g_noDrive,
          g_frames, g_accFrames, g_accJit, g_accFrames ? 100.0 * g_accJit / g_accFrames : 0.0, g_pops, engine::spawnkey::NavalDeclined());
     g_rx = 0; g_noClass = 0;
+    if (Cfg().shipReplay) {
+        const engine::spawnlib::ShipStats s = engine::spawnlib::GetShips();
+        LOGI("[Stats] shipreplay lib=%u libCls=%u wants=%u asked=%u noSpec=%u throttle=%u gaveUp=%u fired=%u submitFail=%u built=%u classMiss=%u "
+             "timeouts=%u badSpec=%u unarmed=%u busy=%u | res got=%u given=%u orphan=%u bound=%u lost=%u | ownerSwap=%u miss=%u late=%u "
+             "bw restored=%u kept=%u early=%u | redir=%u fail=%u owned=%u | inf live=%u dead=%u reqDtor=%u | fo4=%u fo10=%u fo19=%u\n",
+             s.lib, s.libCls, s.wants, g_wantsAsked, s.noSpec, s.throttle, s.gaveUp, s.fired, s.submitFail, s.built, s.classMiss, s.timeouts,
+             s.badSpec, s.unarmed, s.busy, g_resGot, g_resGiven, g_resOrphan, g_resBound, g_resLost, s.ownerSwap, s.ownerSwapMiss,
+             s.lateRestore, s.bwRestored, s.bwKept, s.bwEarly, s.redir, s.redirFail, s.redirOwned, s.infLive, s.infDead, s.reqDtor,
+             s.adopt4, s.adopt10, s.released19);
+    }
 }
 
 uint64_t g_lastStreamUs = 0, g_lastBindUs = 0;
 
 void Tick(void*, uint64_t nowUs) {
     const uint32_t gen = tick::WorldGen();
-    if (gen != g_gen) { g_gen = gen; for (Bound& b : g_b) { b.ent = nullptr; b.driveOff = false; b.buf.Clear(); } }   // a reload freed every hull
+    if (gen != g_gen) { g_gen = gen; for (Bound& b : g_b) { b.ent = nullptr; b.res = nullptr; b.driveOff = false; b.buf.Clear(); } }   // a reload freed every hull
+    if (Cfg().shipReplay && !net::IsHost()) engine::spawnlib::Tick(nowUs);   // once per frame (also ticked by sync/owned)
     // the guest declines its own naval spawns only while it is linked and in world (engine threads read this)
     g_declineOn.store(!net::IsHost() && !Cfg().guestShipTraffic && net::LivePeers() > 0 && tick::InWorld() ? 1 : 0, std::memory_order_release);
     if (net::LivePeers() == 0 || !engine::CurrentWorld()) return;
@@ -277,8 +327,10 @@ void Init() {
     net::OnEventType(wire::kShipGone, &OnGone);
     if (!engine::spawnkey::Install()) LOGW("[Ship] spawn hooks refused: the guest cannot decline its own naval traffic\n");
     engine::spawnkey::SetNavalDecline(&g_declineOn);
+    if (Cfg().shipReplay && !engine::spawnlib::Install()) LOGE("[Ship] spawnlib hooks refused: no ship replay\n");
     tick::Register("ships", 240, &Tick);
-    LOGI("[Ship] on (AiShipDelayMs %d, ShipSyncRadiusM %d, GuestShipTraffic %d)\n", Cfg().aiShipDelayMs, Cfg().shipSyncRadiusM, Cfg().guestShipTraffic);
+    LOGI("[Ship] on (AiShipDelayMs %d, ShipSyncRadiusM %d, GuestShipTraffic %d, ShipReplay %d)\n", Cfg().aiShipDelayMs, Cfg().shipSyncRadiusM,
+         Cfg().guestShipTraffic, Cfg().shipReplay);
 }
 
 }  // namespace v2::ships

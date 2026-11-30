@@ -53,6 +53,14 @@ void      SetOurSubmit(bool on);
 void      SetNavalDecline(std::atomic<int>* on);
 uint32_t  NavalDeclined();
 uintptr_t TakeOurRequest();
+// Phase 4a ship replay (engine/spawnlib), set once at init. Both run inside the detours, so they may only read memory,
+// write their own lock-free or spin-guarded tables, and never call the engine, log or read config:
+//   ours:  our own submit's request, from the factory detour on the submitting thread, before SpawningRequest::Spawn
+//          queues it (so before any build of it);
+//   built: every built body, from the entry of sub_5BC470 on the manager job thread, before the owner callbacks.
+using OurReqFn = void(*)(uintptr_t req);
+using BuiltFn  = void(*)(uintptr_t req, uintptr_t ent);
+void      SetObservers(OurReqFn ours, BuiltFn built);
 
 struct Stats { uint32_t fac, req, reqKeyed, reqOther, built, builtNoReq, table, overwrites, clears;
                uint32_t cls[6];      // requests by position class: static, volume, blob, navtarget, base, none/unknown

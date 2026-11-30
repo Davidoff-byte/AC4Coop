@@ -33,6 +33,8 @@ SubmitFn g_origSubmit = nullptr;
 SrcFn    g_origSrc = nullptr;
 __declspec(thread) int t_ours = 0;                // engine/spawnlib's own submit is running on this thread
 volatile uintptr_t g_ourReq = 0;
+OurReqFn volatile g_obsOurs = nullptr;            // SetObservers (init only)
+BuiltFn  volatile g_obsBuilt = nullptr;
 void*    g_origSet = nullptr;
 bool     g_installed = false;
 
@@ -84,7 +86,7 @@ uintptr_t __fastcall DetFac(void* self, void*, uintptr_t ctx, uintptr_t item) {
     if (req) {
         Cap& c = g_cap[(InterlockedIncrement(&g_capPos) - 1) & (kCap - 1)];
         c.req = 0; c.item = item; c.ctx = ctx; c.owner = 0; c.ours = t_ours ? 1 : 0; c.req = req;
-        if (t_ours) g_ourReq = req;
+        if (t_ours) { g_ourReq = req; if (OurReqFn f = g_obsOurs) f(req); }
     }
     return req;
 }
@@ -126,6 +128,7 @@ char __fastcall DetSubmit(void* reqv, void*) {
 extern "C" void __cdecl NoteBuilt(const uint32_t* esp) {   // esp[1] = request, esp[2] = the built entity (v1 DetSet)
     const uintptr_t req = esp[1], ent = esp[2];
     if (!req || !ent) return;
+    if (BuiltFn f = g_obsBuilt) f(req, ent);   // before the owner callbacks (engine/spawnlib's owner swap)
     InterlockedIncrement(&s_built);
     const LONG pos = g_rkPos;
     for (int i = 0; i < kRK; ++i) {
@@ -191,6 +194,8 @@ bool Installed() { return g_installed; }
 
 void SetNavalDecline(std::atomic<int>* on) { g_navalDecline = on; }
 uint32_t NavalDeclined() { return (uint32_t)s_navalDeclined; }
+
+void SetObservers(OurReqFn ours, BuiltFn built) { g_obsOurs = ours; g_obsBuilt = built; }
 
 void SetOurSubmit(bool on) { t_ours = on ? 1 : 0; if (on) g_ourReq = 0; }
 uintptr_t TakeOurRequest() { const uintptr_t r = g_ourReq; g_ourReq = 0; return r; }

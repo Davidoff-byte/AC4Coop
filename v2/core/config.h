@@ -39,6 +39,7 @@ struct Config {
     int  replicaSpawn;        // ReplicaSpawn: owned guards (Guards=2) build a replica body for a remote guard with none here (engine/spawnlib)
     int  guardKeyBind;        // GuardKeyBind: guards carry their spawn key and the guest binds keyed copies by key (engine/spawnkey)
     int  guestShipTraffic;    // GuestShipTraffic: 0 = the guest declines its own naval spawns in the shared area
+    int  shipReplay;          // ShipReplay: the guest builds missing host ships (engine/spawnlib ship path)
     int  puppetDelayMs, guardDelayMs, aiShipDelayMs, peerShipDelayMs;
     int  syncRadiusM, shipSyncRadiusM;
     char alertIds[32];        // AlertIds
