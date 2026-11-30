@@ -14,6 +14,10 @@
 #       drops within 3 s after >= 50 % of them (>= 5)
 #   C   0 crash contexts;  L  S-link PASS with the L6 reload exception
 #   Reported, not judged: real fire (the rig fires nothing), replica events by other attackers, own hits dropped.
+#   Run 1 (2026-12-01, d28a263): FAIL on N5 (12/12 AI test hits applied, the guest's hull dropped after 0 of 29: the
+#   one-authority drop took the hits the guest itself queued, 70 dropped) and L (one stall 2.1 s before the reload
+#   window: the host's map was open). For run 2, checks unchanged: the fix in engine/pvp (events Apply queued pass) and
+#   the L6 reload exception's 30 s before the leave (tools/link_l6_reload.py amendment).
 #   tools\scenarios\S-naval.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

@@ -66,9 +66,24 @@ int Find(std::atomic<uint32_t>* tab, uint32_t v) {
     return -1;
 }
 
+// The events Apply queued: they are the owner's own replay and run as they are (S-naval run 1: the one-authority drop
+// below took the relayed AI hits we queued on our own Jackdaw with a bound hull as the attacker: 70 dropped). The pool
+// slot of a queued event stays ours until its handler ran, so its address identifies it until that first call.
+std::atomic<uint32_t> g_mine[32];
+std::atomic<uint32_t> g_mineHead{0};
+
+bool TakeMine(uint32_t evt) {
+    for (auto& m : g_mine) {
+        uint32_t v = evt;
+        if (m.load(std::memory_order_acquire) == evt && m.compare_exchange_strong(v, 0u)) return true;
+    }
+    return false;
+}
+
 int __fastcall MyHit(void* ctx, void*, uint8_t* evt) {
     const uint32_t ship = ctx ? mem::ReadOr<uint32_t>((uintptr_t)ctx + 0xC, 0) : 0;
     if (!ship || !evt) return g_orig(ctx, evt);
+    if (TakeMine((uint32_t)(uintptr_t)evt)) return g_orig(ctx, evt);
     for (int k = 0; k < 4; ++k) {
         if (g_ghost[k].load(std::memory_order_acquire) != ship) continue;
         s_ghostEvents.fetch_add(1, std::memory_order_relaxed);
@@ -141,6 +156,7 @@ bool Apply(void* own, void* attacker, const Hit& h) {
     memcpy(e + 0x5C, &h.volley, 4);
     if (h.flags & 4) { memcpy(e + 0x40, &h.damage, 4); e[0x154] = 1; }
     e[0x155] = (h.flags & 1) ? 1 : 0; e[0x157] = (h.flags & 2) ? 1 : 0;
+    g_mine[g_mineHead.fetch_add(1, std::memory_order_relaxed) % 32].store((uint32_t)(uintptr_t)e, std::memory_order_release);
     ((SetFn)0x0064A020u)(e, own);                         // queued: the owner's handler applies it with its own gates
     return true;
 }

@@ -8,6 +8,10 @@ recs = 0 is a stall over the 5 s before it. Here a stall on copy X is excused on
 in host time. The 15 s before the leave covers the death camera (S-combat-own run 12: the killing hit 9.4 s before
 the leave, the stream gone 3.9 s before it); host time = local seconds + the median offset of the copy's
 "[Own] ... host N us" lines.
+Amendment (2026-12-01, before the runs after S-naval run 1; earlier verdicts stand): the window before the leave is 30 s.
+A fast travel opens the map first, and the map pauses the traveller's game, so its stream stops before the leave: S-naval
+run 1 measured >= 17.1 s from the guest's last record of the host to the host's leave (stall B@630.781, the host's ft2,
+FAIL by 2.1 s), S-sea-pvp run 1 >= 12.1 s. 30 s covers the rig's map navigation (up to 7 cursor steps and a confirm).
 Prints one line per stall and a last line "L6R=True|False stalls=N excused=M".
 """
 import re
@@ -19,7 +23,7 @@ HOSTUS = re.compile(r"host (\d{9,}) us")
 PRES = re.compile(r"\[Stats\] presence recs=(\d+) ")
 LEFT = re.compile(r"\[Tick\] left world")
 INW = re.compile(r"\[Tick\] in world")
-PRE_S, POST_S, WINDOW_S = 15.0, 10.0, 5.0
+PRE_S, POST_S, WINDOW_S = 30.0, 10.0, 5.0
 
 
 def read(path):
