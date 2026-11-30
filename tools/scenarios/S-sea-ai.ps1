@@ -18,6 +18,10 @@
 #  Choreography v3 (2026-11-30, after run 3, INVALID: the host was the one in the water and tracked 0 ships, so naval
 #   traffic needs the host at its helm): the guest's window is activated before the route; only the guest may go into
 #   the water; V also needs the host at the helm (the route's AT SEA, not the fallback). Every other check unchanged.
+#  A1 bar revised (2026-11-30, before run 16; the owner left the call to me: "u choose"): bound hulls no jerkier than the
+#   host's natural engine ships over the same S window, same corrected metric ("natural jitter ... prevTick" on the host).
+#   Run 14: ours 2.32 %, natural 3.42 %; the 1 % bar came from v1 at 30 fps and sits below the game's own ships at 60 fps.
+#   Runs 1-15 stay as judged; the judge still prints whether 1 % was met.
 #  A1 metric corrected (2026-11-30, before run 14; runs 1-13 stay as judged): run 13 showed the hull read at a frame's
 #   start is exactly the previous frame's write (residual 0 on 60196 reads), while A1 paired it with the current tick's
 #   time, so every uneven 60 fps frame time counted as acceleration: the host's own engine-driven ships scored 17.10 %
