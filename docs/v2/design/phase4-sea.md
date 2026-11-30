@@ -30,7 +30,7 @@ Sources: the v2 rewrite plan (each player sails their own Jackdaw), `coop-model.
 
 ## Order (each slice: flags default 0, a pre-registered scenario, then a decision on the default)
 
-**4a AI ships** (`[Coop] AiShips`):
+**4a AI ships** (`[Coop] AiShips` + `[Coop] ShipReplay`; S-sea-ai PASS run 18, 2026-11-30; crash-context regression G1 pending):
 - Authority: the host owns world simulation, so AI ships are host-owned, not handed over by distance.
 - Identity: a NetId per host ship. The guest binds a local hull of the same class (the v1 mode-2 rule, no steal) or
   builds one by ship replay.
