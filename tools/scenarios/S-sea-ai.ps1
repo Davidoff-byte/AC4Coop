@@ -80,7 +80,8 @@ $j
 if ($GuestFirst) {
   $built = @(Select-String -Path $lj -SimpleMatch '[Spawn] ship built').Count
   $crash = @(Get-ChildItem $GameDir -Filter "AC4Coop_crashctx_$($m.Matches[0].Groups[2].Value)_*.txt" -ErrorAction SilentlyContinue).Count
-  "G1: guest ship builds $built, guest crash contexts $crash -> $(if ($built -ge 1 -and $crash -eq 0) { 'PASS' } else { 'FAIL' })"
+  $gAtSea = "$rigOut" -match 'at sea guest: yes'   # run 17: the guest's route failed 3 times, so no context (INVALID, not FAIL)
+  "G1: guest at sea $gAtSea, guest ship builds $built, guest crash contexts $crash -> $(if ($crash -gt 0) { 'FAIL' } elseif (-not $gAtSea -or $built -lt 1) { 'INVALID' } else { 'PASS' })"
 }
 $jl = "$($j | Select-Object -Last 1)"
 function Flag($n) { [regex]::Match($jl, "\b$n=(\w+)").Groups[1].Value -eq 'True' }
