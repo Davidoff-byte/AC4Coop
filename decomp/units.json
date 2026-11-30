@@ -135,6 +135,15 @@
    "size": 315,
    "status": "unknown"
   },
+  "0048C770": {
+   "addr": "0048C770",
+   "claimed_at": null,
+   "name": "spawning manager: the request of an entity (thiscall this=*(*(ent+0xE8)+0x60), arg ent; retn 4); engine/naval Despawn (BoardingOver route 0x0122E2A5)",
+   "owner": null,
+   "receipts": [],
+   "size": 99,
+   "status": "unknown"
+  },
   "0049DA40": {
    "addr": "0049DA40",
    "claimed_at": null,
@@ -1350,6 +1359,15 @@
    "size": 117,
    "status": "unknown"
   },
+  "0079BA20": {
+   "addr": "0079BA20",
+   "claimed_at": null,
+   "name": "SpawningRequest: release / unspawn (thiscall; state 4); engine/naval Despawn (BoardingOver route 0x0122E2B0)",
+   "owner": null,
+   "receipts": [],
+   "size": 92,
+   "status": "unknown"
+  },
   "0079C640": {
    "addr": "0079C640",
    "claimed_at": null,
@@ -1831,6 +1849,15 @@
    "owner": null,
    "receipts": [],
    "size": 0,
+   "status": "unknown"
+  },
+  "01205280": {
+   "addr": "01205280",
+   "claimed_at": null,
+   "name": "GcLShip state 95 (Incapacitated) handler: sinks a crippled ship > 1000 m from the local player ship (call at 0x01205379, redirected by engine/naval KeepCrippled)",
+   "owner": null,
+   "receipts": [],
+   "size": 263,
    "status": "unknown"
   },
   "01207960": {

@@ -11,6 +11,7 @@
 #include "../core/mem.h"
 #include "../core/tick.h"
 #include "../engine/avatar.h"
+#include "../engine/naval.h"
 #include "../engine/pvp.h"
 #include "../engine/ship.h"
 #include "../engine/spawnlib.h"
@@ -326,6 +327,7 @@ void Drop(Ghost& g, bool remove) {
     { ReqSlot& s = SlotOf(g); s.on.store(0, std::memory_order_release); s.comp.store(0, std::memory_order_release); }
     engine::ship::KeepFarSet((int)(&g - g_g), nullptr);   // before our own removal: the engine may unspawn it again
     engine::pvp::SetGhost((int)(&g - g_g), nullptr);
+    engine::naval::SetPartnerShip((int)(&g - g_g), nullptr);
     if (g.ent && g.gen == tick::WorldGen() && engine::ship::IsShip(g.ent) && remove) { engine::ship::Remove(g.ent); ++s_removes; }
     g.ent = nullptr; g.comp = nullptr; g.driveOff = false; g.aj = Jit{}; g.ajxy = Jit{}; g.haveW = false; g.lastWUs = 0;
     g.deckReady = false; g.deckTaken = false; g.deckTick = 0; g.ownerWrote = false;
@@ -440,6 +442,7 @@ void Sails(uint8_t peer, Ghost& g, const FSnap* fs, uint64_t nowUs) {
         g.ghostCapt = engine::ship::CaptainAtWheel(gcl);
         if (Cfg().pvpShips || Cfg().naval) {   // the ghost takes no local damage (engine/pvp) and shows its owner's hull
             engine::pvp::SetGhost((int)peer, gcl);
+            if (Cfg().naval) engine::naval::SetPartnerShip((int)peer, g.ent);   // crippled ships near it are kept
             if (g.hull >= 0.0f) engine::pvp::SetHull(gcl, g.hull);
         }
     }

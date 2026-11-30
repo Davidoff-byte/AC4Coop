@@ -64,6 +64,8 @@ struct Config {
     int  devPvpTestHitSec;    // PvpTestHitSec: DevTools, the host sends a synthetic hit on the partner's ghost every N s  // WeatherCycleSec: DevTools, the host requests its next weather preset every N s (S-sea-soak W)
     int  devWorldTimeJumpSec; // WorldTimeJumpSec: DevTools, the host's clock jumps 3 h every N s
     int  devNavalTestHitSec;  // NavalTestHitSec: DevTools, the guest hits one bound AI hull through the host every N s
+    int  devNavalTestHitPct;  // NavalTestHitPct: DevTools, the test hit's damage in % of max (0 = 8)
+    int  devBoardTestSec;     // BoardTestSec: DevTools, the guest fakes a boarding of a crippled bound hull N s after it reads crippled
     int  devNavalAiHitSec;    // NavalAiHitSec: DevTools, the host's nearest AI ship hits each partner's ghost every N s
     int  devPeerShipTest;     // PeerShipTest: phase 4b-E first-build test on the guest (dev/peership_test)
     int  devPuppetStress;     // PuppetStress: N build/add/remove cycles of a puppet body (0 = off)

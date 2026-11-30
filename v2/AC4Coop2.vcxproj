@@ -88,6 +88,7 @@
     <ClCompile Include="sync\worldtime.cpp" />
     <ClCompile Include="engine\weather.cpp" />
     <ClCompile Include="engine\pvp.cpp" />
+    <ClCompile Include="engine\naval.cpp" />
     <ClCompile Include="engine\stim.cpp" />
     <ClCompile Include="engine\notoriety.cpp" />
     <ClCompile Include="engine\fight.cpp" />

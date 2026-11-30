@@ -34,6 +34,7 @@ constexpr uint16_t kOwnOutcome = 12;    // from the owner: key u64 | epoch u32 |
 constexpr uint16_t kPvpHit = 14;      // sync/peership ([Coop] PvpShips): to the hit ship's owner: pos/dir/normal f32x3 each | collided u8 | ammo u8 | crewSide u8 | flags u8 | modifier f32 | volley u32
 constexpr uint16_t kShipGone = 13;      // sync/ships: host -> peers, the ship left sync (netId)
 constexpr uint16_t kNavalHit = 15;      // sync/ships ([Coop] Naval): guest -> host, our hit on the host's AI ship netId (sync/shiphit)
+constexpr uint16_t kBoard = 17;         // sync/ships ([Coop] Boarding): either way, ship netId | phase u8 (1 start, 2 over) | outcome u8 (4 sink, 1 gone, 0 none)
 constexpr uint16_t kNavalAiHit = 16;    // sync/ships ([Coop] Naval): host -> the ghost's owner, AI ship netId hit it (sync/shiphit)
 
 }  // namespace v2::wire

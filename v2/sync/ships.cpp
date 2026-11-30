@@ -11,6 +11,7 @@
 #include "../core/crash_ctx.h"
 #include "peership.h"
 #include "shiphit.h"
+#include "../engine/naval.h"
 #include "../engine/pvp.h"
 #include "../engine/ship.h"
 #include "../engine/spawnkey.h"
@@ -68,6 +69,8 @@ struct HostShip {
     bool used; void* ent; uint32_t netId; uint8_t cls; uint64_t lastSeenUs, lastSentUs; bool cycleSeen, cycleNear; Jit nat, natP;
     // [Coop] Naval (zero defaults: the table stays zero-initialized data)
     void* gcl = nullptr; uint64_t gclTryUs = 0; float hull = 0.0f, mx = 0.0f; int crip = 0; bool known = false;
+    // [Coop] Boarding: a boarding of this ship on our copy (localBoard) or on a guest's (boardPeer = its id + 1)
+    uint32_t st = 0; bool localBoard = false, overPending = false; uint64_t overUs = 0; uint8_t boardPeer = 0;
 };
 // A1 control (2026-11-30, after run 12): the same metric every frame on the host's own engine-driven ships it streams.
 uint32_t h_natFrames = 0, h_natOver = 0, h_natPFrames = 0, h_natPOver = 0;   // P: the read paired with the previous tick's time
@@ -161,6 +164,12 @@ void HostTick(uint64_t nowUs) {
         if (!h.used) continue;
         const bool outOfRange = h.cycleSeen && !h.cycleNear;   // on the list, past the radius + hysteresis: gone now
         if (!outOfRange && nowUs - h.lastSeenUs < kUnseenUs) continue;
+        if (h.localBoard) {   // [Coop] Boarding: our boarding of it ended with the ship gone (its request released)
+            net::Event be; be.type = wire::kBoard; be.netId = h.netId; be.len = 2; be.data[0] = 2; be.data[1] = 1;
+            net::PostEvent(net::kAllPeers, be);
+            LOGI("[Board] host boarding of %08X over: ship gone (outcome 1) host %llu us\n", h.netId, (unsigned long long)net::HostNowUs());
+            h.localBoard = false;
+        }
         net::Event e; e.type = wire::kShipGone; e.netId = h.netId; e.len = 0;
         net::PostEvent(net::kAllPeers, e);
         engine::pvp::SetAi((int)(&h - g_host), nullptr, 0);
@@ -188,6 +197,8 @@ struct Bound {
     // (zero defaults: g_b stays zero-initialized data; hostMax > 0 = the host's hull is known)
     void* gcl = nullptr; float hostHull = 0.0f, hostMax = 0.0f; int hostCrip = 0, localCrip = 0; bool localKnown = false;
     float lastTried = 0.0f; bool tried = false;
+    // [Coop] Boarding: we board this hull on our copy (boarding: no drive, no mirror, its hits local until the outcome)
+    uint32_t st = 0; bool boarding = false, overPending = false; uint64_t overUs = 0;
 };
 Bound g_b[kMax];
 uint32_t g_navMirrors = 0, g_navMirrorFail = 0;
@@ -351,6 +362,7 @@ void Drive(uint64_t nowUs) {
             engine::pvp::SetReplica((int)(&b - g_b), nullptr, nullptr, 0);
             b.ent = nullptr; b.driveOff = false; b.ours = false; b.gcl = nullptr; ++g_unbinds; continue;
         }
+        if (b.boarding) continue;   // [Coop] Boarding: our copy runs this ship's boarding; the host's pose and hull wait
         if (Cfg().naval && b.gcl && b.hostMax > 0.0f) {   // the host's hull, through our hull's own setter (cripple, sink)
             float lh = -1.0f, lm = -1.0f; int lc = -1;
             if (engine::pvp::ShipHull(b.gcl, b.ent, &lh, &lm, &lc)) {
@@ -570,12 +582,14 @@ void NavalTick(uint64_t nowUs) {
         if (!g_navTestUs) g_navTestUs = nowUs;
         if (nowUs - g_navTestUs >= (uint64_t)sec * 1000000) {
             g_navTestUs = nowUs;
+            // with Dev.BoardTestSec, a crippled target is left for the boarding test (another hit would sink it)
+            auto spent = [](const Bound& b) { return b.hostHull <= 0.0f || (Cfg().devBoardTestSec > 0 && b.hostCrip) || b.boarding; };
             Bound* t = ById(g_navTarget);
-            if (!t || !t->ent || t->hostMax <= 0.0f || t->hostHull <= 0.0f) {
+            if (!t || !t->ent || t->hostMax <= 0.0f || spent(*t)) {
                 t = nullptr; float best = 1000.0f * 1000.0f;
                 for (Bound& b : g_b) {
                     float p[3], bq[4];
-                    if (!b.used || !b.ent || b.hostMax <= 0.0f || b.hostHull <= 0.0f || !engine::ship::Pose(b.ent, p, bq)) continue;
+                    if (!b.used || !b.ent || b.hostMax <= 0.0f || spent(b) || !engine::ship::Pose(b.ent, p, bq)) continue;
                     const float d = Planar2(p, me);
                     if (d < best) { best = d; t = &b; }
                 }
@@ -583,7 +597,8 @@ void NavalTick(uint64_t nowUs) {
             float p[3], bq[4];
             if (t && engine::ship::Pose(t->ent, p, bq)) {
                 g_navTarget = t->netId;
-                SendNaval(0, wire::kNavalHit, t->netId, TestHit(p, me, 0.08f * t->hostMax, 0x7E5A0000u + (++n_test)), "test hit sent to the host", nowUs);
+                const float pct = Cfg().devNavalTestHitPct > 0 ? 0.01f * (float)Cfg().devNavalTestHitPct : 0.08f;
+                SendNaval(0, wire::kNavalHit, t->netId, TestHit(p, me, pct * t->hostMax, 0x7E5A0000u + (++n_test)), "test hit sent to the host", nowUs);
             }
         }
     }
@@ -620,6 +635,125 @@ void NavalStatsLine() {
          n_applyFail, n_noShip, n_noAttacker, n_test, n_aiTest, g_navMirrors, g_navMirrorFail, sh, sm);
 }
 
+// ---- [Coop] Boarding (phase 5b; docs/v2/design/phase5-naval.md) --------------------------------------------------------
+// The boarding player's copy runs the boarding (the engine's start is client-local). Each copy reads the boarded state
+// (statechart idx 49) of the ships it syncs: a boarding of a bound hull on the guest stops its drive and hull mirror and
+// tells the host, which keeps its crippled ship (engine/naval KeepCrippled) until the outcome; the outcome (4 sink, 1 the
+// ship gone, 0 none) goes to the other copy, which applies it through the engine's own routes (the sink event, the
+// spawning request's release). A boarding on the host goes the same way to the guest.
+uint32_t b_tx = 0, b_rx = 0, b_starts = 0, b_overs = 0, b_applied = 0, b_test = 0;
+uint64_t g_boardTestUs = 0, g_boardTestOffUs = 0; uint32_t g_boardTestId = 0;
+
+void SendBoard(uint8_t peer, uint32_t netId, uint8_t phase, uint8_t outcome, const char* what) {
+    net::Event e; e.type = wire::kBoard; e.netId = netId; e.len = 2; e.data[0] = phase; e.data[1] = outcome;
+    const bool ok = net::PostEvent(peer, e);
+    if (ok) ++b_tx;
+    LOGI("[Board] %s %08X phase %u outcome %u ok %d host %llu us\n", what, netId, phase, outcome, ok ? 1 : 0, (unsigned long long)net::HostNowUs());
+}
+
+void OnBoard(const net::InEvent& in) {
+    if (in.ev.type != wire::kBoard || in.ev.len < 2 || !Cfg().boarding) return;
+    const uint8_t phase = in.ev.data[0], outcome = in.ev.data[1];
+    ++b_rx;
+    if (net::IsHost()) {
+        HostShip* h = nullptr;
+        for (HostShip& x : g_host) if (x.used && x.netId == in.ev.netId) { h = &x; break; }
+        if (!h) { LOGW("[Board] guest boarding message for %08X: no such ship here\n", in.ev.netId); return; }
+        if (phase == 1) { h->boardPeer = (uint8_t)(in.peer + 1); ++b_starts; }
+        bool ok = true;
+        if (phase == 2) {
+            h->boardPeer = 0; ++b_overs;
+            if (outcome == 4) ok = engine::naval::PostSink(h->gcl, h->ent);
+            else if (outcome == 1) ok = engine::naval::Despawn(h->ent);
+            if (outcome) ++b_applied;
+        }
+        LOGI("[Board] guest %u boarding of host ship %08X: phase %u outcome %u applied %d state %02X host %llu us\n", in.peer, in.ev.netId, phase, outcome,
+             ok ? 1 : 0, engine::naval::States(h->gcl, h->ent), (unsigned long long)net::HostNowUs());
+    } else {
+        Bound* b = ById(in.ev.netId);
+        bool ok = true;
+        if (phase == 2 && b && b->ent && !b->boarding) {
+            if (outcome == 4) ok = engine::naval::PostSink(b->gcl, b->ent);
+            else if (outcome == 1) ok = b->ours ? (engine::ship::Remove(b->ent), true) : engine::naval::Despawn(b->ent);
+            if (outcome) ++b_applied;
+        }
+        if (phase == 1) ++b_starts; else ++b_overs;
+        LOGI("[Board] host boarding of %08X: phase %u outcome %u applied %d (bound %p) host %llu us\n", in.ev.netId, phase, outcome, ok ? 1 : 0,
+             b ? b->ent : nullptr, (unsigned long long)net::HostNowUs());
+    }
+}
+
+uint8_t Outcome(uint32_t st, bool gone) { return gone ? 1 : (st & (engine::naval::kSinking | engine::naval::kSunk)) ? 4 : 0; }
+
+void BoardTick(uint64_t nowUs) {
+    if (net::IsHost()) {
+        for (HostShip& h : g_host) {
+            if (!h.used || !h.gcl) continue;
+            const uint32_t st = engine::naval::States(h.gcl, h.ent);
+            if (st != h.st) LOGI("[Board] host ship %08X state %02X -> %02X host %llu us\n", h.netId, h.st, st, (unsigned long long)net::HostNowUs());
+            h.st = st;
+            if ((st & engine::naval::kBoarded) && !h.localBoard && !h.boardPeer) { h.localBoard = true; h.overPending = false; SendBoard(net::kAllPeers, h.netId, 1, 0, "host boards"); }
+            if (h.localBoard && !(st & engine::naval::kBoarded) && !h.overPending) { h.overPending = true; h.overUs = nowUs; }
+            if (h.localBoard && h.overPending && nowUs - h.overUs >= 2000000) {
+                h.localBoard = false; h.overPending = false;
+                SendBoard(net::kAllPeers, h.netId, 2, Outcome(st, !engine::ship::IsShip(h.ent)), "host boarding over");
+            }
+        }
+        return;
+    }
+    for (Bound& b : g_b) {
+        if (!b.used) continue;
+        if (b.boarding && (!b.ent || !engine::ship::IsShip(b.ent))) {   // the ship left our world while we boarded it
+            b.boarding = false; b.overPending = false;
+            SendBoard(0, b.netId, 2, 1, "guest boarding over");
+            continue;
+        }
+        if (!b.ent || !b.gcl) continue;
+        const uint32_t st = engine::naval::States(b.gcl, b.ent);
+        if (st != b.st) LOGI("[Board] bound ship %08X state %02X -> %02X host %llu us\n", b.netId, b.st, st, (unsigned long long)net::HostNowUs());
+        b.st = st;
+        if ((st & engine::naval::kBoarded) && !b.boarding) {   // we board it: our copy runs it until the outcome
+            b.boarding = true; b.overPending = false;
+            if (b.driveOff) { engine::ship::DriveRestore(b.ent, b.comp, b.saved); b.driveOff = false; }
+            engine::pvp::SetReplica((int)(&b - g_b), nullptr, nullptr, 0);
+            SendBoard(0, b.netId, 1, 0, "guest boards");
+        }
+        if (b.boarding && !(st & engine::naval::kBoarded) && !b.overPending) { b.overPending = true; b.overUs = nowUs; }
+        if (b.boarding && b.overPending && nowUs - b.overUs >= 2000000) {
+            b.boarding = false; b.overPending = false;
+            SendBoard(0, b.netId, 2, Outcome(st, false), "guest boarding over");
+            if (!(st & (engine::naval::kSinking | engine::naval::kSunk))) {   // nothing decided: the host's ship again
+                b.driveOff = engine::ship::DriveOff(b.ent, &b.comp, &b.saved);
+                if (b.gcl) engine::pvp::SetReplica((int)(&b - g_b), b.gcl, b.ent, b.netId);
+            }
+        }
+    }
+#ifdef AC4COOP_DEVTOOLS
+    // [Dev] BoardTestSec (guest): N s after a bound hull reads crippled, post the boarding sub-chart's 48 -> 49 on it (the
+    // BoardingPhase event, no battle), 20 s later 49 -> 48 and the sink event (a sink outcome): the plumbing, not a fight
+    if (const int sec = Cfg().devBoardTestSec; sec > 0) {
+        if (!g_boardTestId) {
+            for (Bound& b : g_b) if (b.used && b.ent && b.gcl && (b.st & engine::naval::kCrippled)) {
+                if (!g_boardTestUs) g_boardTestUs = nowUs;
+                if (nowUs - g_boardTestUs >= (uint64_t)sec * 1000000) {
+                    g_boardTestId = b.netId; g_boardTestOffUs = nowUs + 20000000; ++b_test;
+                    LOGI("[Board] dev test: boarding %08X (state %02X) on: %d host %llu us\n", b.netId, b.st, engine::naval::PostBoard(b.gcl, b.ent, true) ? 1 : 0,
+                         (unsigned long long)net::HostNowUs());
+                }
+                break;
+            }
+        } else if (g_boardTestOffUs && nowUs >= g_boardTestOffUs) {
+            g_boardTestOffUs = 0;
+            Bound* b = ById(g_boardTestId);
+            if (b && b->ent && b->gcl) {
+                const bool off = engine::naval::PostBoard(b->gcl, b->ent, false), sink = engine::naval::PostSink(b->gcl, b->ent);
+                LOGI("[Board] dev test: boarding %08X off %d sink %d host %llu us\n", b->netId, off ? 1 : 0, sink ? 1 : 0, (unsigned long long)net::HostNowUs());
+            }
+        }
+    }
+#endif
+}
+
 uint64_t g_lastStreamUs = 0, g_lastBindUs = 0;
 
 void HostJitter(uint64_t nowUs) {   // A1 control, every frame
@@ -654,6 +788,7 @@ void Tick(void*, uint64_t nowUs) {
         if (nowUs - g_lastBindUs >= kBindUs) { g_lastBindUs = nowUs; Bind(); Expire(); }
         Drive(nowUs);
     }
+    if (Cfg().naval && Cfg().boarding) BoardTick(nowUs);
     if (Cfg().naval) {
         NavalTick(nowUs);
         static uint64_t s_navStatsUs = 0;
@@ -675,10 +810,19 @@ void Init() {
     if (Cfg().shipReplay && engine::ship::InstallDtorProbe()) LOGI("[Ship] dtor probe on (DevTools)\n");
     if (Cfg().naval) {
         if (!Cfg().peerShip) LOGW("[Naval] needs PeerShip=1 (the partner's ghost is the attacker on the host's copy): hits on AI ships will not apply\n");
+        if (engine::naval::InstallKeepCrippled()) LOGI("[Naval] crippled ships within 1000 m of a partner's ship are kept (0x01205379)\n");
+        else LOGE("[Naval] crippled-ship sink call refused: a ship crippled far from us sinks here\n");
         if (engine::pvp::InstallOnce()) LOGI("[Naval] on: the host owns its AI ships' hulls (ship damage handler 0x012295A0, hull setter 0x012279B0)\n");
         else LOGE("[Naval] ship damage handler detour refused: no naval hits\n");
         net::OnEventType(wire::kNavalHit, &OnNaval);
         net::OnEventType(wire::kNavalAiHit, &OnNaval);
+        if (Cfg().boarding) {
+            if (engine::naval::InitStates()) LOGI("[Board] on: boardings and their outcomes cross copies (statechart idx 49 / 93 / 94 / 95)\n");
+            else LOGE("[Board] the ship statechart descriptors do not match: no boarding sync\n");
+            net::OnEventType(wire::kBoard, &OnBoard);
+        }
+    } else if (Cfg().boarding) {
+        LOGW("[Board] needs Naval=1: off\n");
     }
     tick::Register("ships", 240, &Tick);
     LOGI("[Ship] on (AiShipDelayMs %d, ShipSyncRadiusM %d, GuestShipTraffic %d, ShipReplay %d)\n", Cfg().aiShipDelayMs, Cfg().shipSyncRadiusM,
