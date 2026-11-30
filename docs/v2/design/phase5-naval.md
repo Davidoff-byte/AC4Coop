@@ -35,8 +35,30 @@ evidence (`docs/v2/evidence/pvp-2026-12-01.md`, the ship damage path), and IDA (
   S-naval N4 checks it).
 - Oracle: S-naval (`tools/scenarios/S-naval.ps1`), N1-N5.
 
-## 5b: boarding (to map)
-See the open section below; the plan is the coop-model rule "the boarding player owns the target ship and its crew".
+## 5b: boarding (`[Coop] Boarding`, default 0; built 2026-12-01, commit d1f3687)
+Static map (v1 code and docs read by an agent, re-checked in IDA):
+- The ship statechart: GcLShip+0x40 points to the active-state bitmap; a state's idx is its descriptor's u16 at +0x42
+  (static): 91 Normal (0x028E9568), 92 repair wait, 93 Sunk (0x028E95B8), 94 Sinking (0x028E9618), 95 Incapacitated /
+  boardable (0x028E96D0); the boarding sub-chart 50 (0x028EA528) with children 48 idle (0x028EA4C8) and 49 boarded
+  (0x028EA470). vt slot +0x198 `sub_121F3B0` tests 95 through the pointer at 0x028E9720.
+- Events (ids assigned at run time by `sub_11F20D0`; read the dword at the global): 0x04DEAD5C 91 -> 95, 0x04DEADE0 -> 94,
+  0x04DEAD7C 94 -> 93, 0x04DEAE0C 48 -> 49 (target), 0x04DEAE04 49 -> 48, 0x04DEAE08 (posted on the attacker).
+- `sub_122DF00` (NavalOrderEvent on a GcLShip, order at +0x34): BoardingPhase (7) posts 4DEAE08 on the attacker and
+  4DEAE0C on the target; BoardingOver (12) posts 4DEAE04 and, on the target, by outcome (+0x98): 4 the sink event
+  (0x122E1DA), 1 / 2 / 8 the spawning request's release (`sub_48C770(*(*(ent+0xE8)+0x60), ent)` -> `sub_79BA20`,
+  0x122E28B..0x122E2B0).
+- The start is client-local (prompt `sub_1961790`, ShipBoardingEvent `sub_1960430`, GcLBoardingBattle `sub_12FD2E0`);
+  six objectives on GcLBoardingBattle (+0x60..+0x74, State at +0x04); outcome dispatch `sub_12FEB00` (Free / Seize /
+  Sink).
+- The crippled-ship handler `sub_1205280` sinks a ship > 1000 m from the local player's ship (0x01205379).
+Built:
+- KeepCrippled (with Naval): that sink is skipped while a partner's ship is within 1000 m.
+- A boarding (idx 49) on either copy crosses (wire kBoard = 17): the boarding copy runs it alone (the guest stops
+  driving and mirroring that hull, the host holds its crippled ship); the outcome (4 sink, 1 gone) is applied on the
+  other copy through the same engine routes.
+- Not synced: the battle itself (crew, objectives) on the other copy; the boarding player's partner sees the ship
+  grappled from the stream. Oracle: S-board (plumbing with the sub-chart's own events); a real boarding is the owner's
+  test.
 
 ## 5c: forts (not started)
 Owner by distance; capture state host-authoritative (coop-model section 4).
