@@ -27,7 +27,7 @@ struct Config {
     char joinCode[32];        // JoinCode
     // [Coop]
     int  players;             // Players
-    int  avatar, guards, combat, aiShips, peerShip, naval, boarding, worldTime;
+    int  avatar, guards, combat, aiShips, peerShip, naval, boarding, worldTime, forts;
     int  puppetNav;           // PuppetNav: start the guest's body's CSrvNavigation (v1 PuppetNavService)
     int  ownCombat;           // OwnCombat: Guards=2 hands a guard to the player fighting it and seeds the fight there (R-own-4/5)
     int  ownConflict;         // OwnConflict: with OwnCombat, the seed's stimuli wait for the released guard's AI and its own reaction starts the fight
@@ -64,6 +64,7 @@ struct Config {
     int  devPvpTestHitSec;    // PvpTestHitSec: DevTools, the host sends a synthetic hit on the partner's ghost every N s  // WeatherCycleSec: DevTools, the host requests its next weather preset every N s (S-sea-soak W)
     int  devWorldTimeJumpSec; // WorldTimeJumpSec: DevTools, the host's clock jumps 3 h every N s
     int  devNavalTestHitSec;  // NavalTestHitSec: DevTools, the guest hits one bound AI hull through the host every N s
+    int  devFortTestHitSec;   // FortTestHitSec: DevTools, the host hits the newest tower it saw every N s
     int  devNavalTestHitPct;  // NavalTestHitPct: DevTools, the test hit's damage in % of max (0 = 8)
     int  devBoardTestSec;     // BoardTestSec: DevTools, the guest fakes a boarding of a crippled bound hull N s after it reads crippled
     int  devNavalAiHitSec;    // NavalAiHitSec: DevTools, the host's nearest AI ship hits each partner's ghost every N s

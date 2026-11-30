@@ -788,6 +788,15 @@
    "size": 6,
    "status": "unknown"
   },
+  "00649FE0": {
+   "addr": "00649FE0",
+   "claimed_at": null,
+   "name": "event post to a bus (thiscall ev, bus; retn 4)",
+   "owner": null,
+   "receipts": [],
+   "size": 23,
+   "status": "unknown"
+  },
   "0064A020": {
    "addr": "0064A020",
    "claimed_at": null,
@@ -1791,6 +1800,24 @@
    "size": 155,
    "status": "claimed"
   },
+  "01082950": {
+   "addr": "01082950",
+   "claimed_at": null,
+   "name": "NavalFortEvent pool alloc (cdecl, no args; vt 0x026B52AC)",
+   "owner": null,
+   "receipts": [],
+   "size": 152,
+   "status": "unknown"
+  },
+  "01092CD0": {
+   "addr": "01092CD0",
+   "claimed_at": null,
+   "name": "the GcLNavalTowerACGA (or weapon) behind an entity (cdecl ent, flag): sub_122B2C0 tower lookup",
+   "owner": null,
+   "receipts": [],
+   "size": 338,
+   "status": "unknown"
+  },
   "010EF8C0": {
    "addr": "010EF8C0",
    "claimed_at": "2026-11-08T15:31:23Z",
@@ -1822,6 +1849,15 @@
    "owner": null,
    "receipts": [],
    "size": 175,
+   "status": "unknown"
+  },
+  "011AFCF0": {
+   "addr": "011AFCF0",
+   "claimed_at": null,
+   "name": "NavalFortEvent +0x34 Attacker setter (thiscall, handle cell; retn 4)",
+   "owner": null,
+   "receipts": [],
+   "size": 64,
    "status": "unknown"
   },
   "011D0E00": {
@@ -1914,6 +1950,15 @@
    "size": 19,
    "status": "unknown"
   },
+  "01250230": {
+   "addr": "01250230",
+   "claimed_at": null,
+   "name": "NavalFortEvent +0x38 TowerEntity setter (thiscall, handle cell; retn 4)",
+   "owner": null,
+   "receipts": [],
+   "size": 64,
+   "status": "unknown"
+  },
   "0126FAC0": {
    "addr": "0126FAC0",
    "claimed_at": null,
@@ -1921,6 +1966,15 @@
    "owner": null,
    "receipts": [],
    "size": 159,
+   "status": "unknown"
+  },
+  "0128C890": {
+   "addr": "0128C890",
+   "claimed_at": null,
+   "name": "the event bus for sub_649FE0 posts (cdecl, no args)",
+   "owner": null,
+   "receipts": [],
+   "size": 88,
    "status": "unknown"
   },
   "012DBDB0": {
@@ -2272,6 +2326,15 @@
    "owner": null,
    "receipts": [],
    "size": 0,
+   "status": "unknown"
+  },
+  "017FA3D0": {
+   "addr": "017FA3D0",
+   "claimed_at": null,
+   "name": "GcLNavalTowerACGA NavalFortEvent handler (thiscall ctx+0xC = tower, event): DamageTower (3) / DestroyTowers (4); detoured by engine/fort",
+   "owner": null,
+   "receipts": [],
+   "size": 1156,
    "status": "unknown"
   },
   "017FFDD0": {

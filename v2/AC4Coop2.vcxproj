@@ -89,6 +89,8 @@
     <ClCompile Include="engine\weather.cpp" />
     <ClCompile Include="engine\pvp.cpp" />
     <ClCompile Include="engine\naval.cpp" />
+    <ClCompile Include="engine\fort.cpp" />
+    <ClCompile Include="sync\forts.cpp" />
     <ClCompile Include="engine\stim.cpp" />
     <ClCompile Include="engine\notoriety.cpp" />
     <ClCompile Include="engine\fight.cpp" />

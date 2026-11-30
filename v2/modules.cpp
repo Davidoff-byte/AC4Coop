@@ -12,6 +12,7 @@
 #include "sync/peership.h"
 #include "sync/weather.h"
 #include "sync/worldtime.h"
+#include "sync/forts.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
 #include "dev/peership_test.h"
@@ -42,6 +43,7 @@ void Init() {
         peership::Init();   // phase 4b: the partner's Jackdaw ([Coop] PeerShip=1)
         weather::Init();    // the guest's weather follows the host's ([Coop] WorldWeather=1)
         worldtime::Init();  // the guest's time of day follows the host's ([Coop] WorldTime=1)
+        forts::Init();      // fort tower hits cross copies ([Coop] Forts=1)
     }
 #ifdef AC4COOP_DEVTOOLS
     if (Cfg().pilot) {
