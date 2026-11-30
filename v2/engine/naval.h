@@ -43,4 +43,12 @@ bool Despawn(void* ent);
 void RemoveHull(void* ent, bool byRequest, const char* why, uint64_t nowUs);
 void ProbeTick(uint64_t nowUs);
 
+// ---- crash 0x01A64ADA (S-sea-aboard run 1, S-ship-remove arm 0, 3 v1 records): a ship's navigation graph signal
+// handler 0x01A64AD0 (thiscall, no stack args, returns 0: push esi; mov esi,ecx; push edi; mov edi,[esi+0ECh]; mov
+// eax,[edi] faults) runs from the GcLShip activation (sub_122D7E0 -> vfunc +0x148) before the SSrvNavigation's +0xEC is
+// set (a ship activated without its navigation step; both v2 cases on the guest right after its ship replay fired).
+// [Coop] NavNullGuard: a detour returns 0 there when +0xEC is null (the handler's own skip result). Any thread.
+bool     InstallNavNullGuard();
+uint32_t NavNullTaken();
+
 }  // namespace v2::engine::naval

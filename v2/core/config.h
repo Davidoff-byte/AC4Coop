@@ -50,6 +50,8 @@ struct Config {
     int  peerShipSails;
     int  peerShipRangeM;
     int  peerShipKeepFar;
+    int  navNullGuard;        // NavNullGuard: crash 0x01A64ADA guard (engine/naval)
+    int  partnerMarker;       // PartnerMarker: the partner on the minimap and world map (sync/marker)
     int  shipRemoveByRequest; // ShipRemoveByRequest: remove the ships we built through their spawning request (crash 0x00539D6E)
     int  pvpShips;            // PvpShips: the players' Jackdaws can damage each other (engine/pvp; the owner applies)     // PeerShipKeepFar: the engine's request unspawn (sub_79B920 mode 4) is refused for the ghost      // PeerShipRangeM: the ghost is kept within this distance of our ship, built within 150 m less       // PeerShipSails: with PeerShip, the partner's SailState goes to its ghost through the engine setter
     int  puppetDelayMs, guardDelayMs, aiShipDelayMs, peerShipDelayMs;

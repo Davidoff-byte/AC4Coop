@@ -466,6 +466,11 @@ void Track(uint64_t nowUs) {
 void Stats(uint64_t nowUs) {
     if (nowUs - g_lastStatsUs < kStatsUs) return;
     g_lastStatsUs = nowUs;
+    if (Cfg().navNullGuard) {
+        static uint32_t s_lastTaken = 0;
+        const uint32_t t = engine::naval::NavNullTaken();
+        if (t != s_lastTaken) { LOGW("[Ship] nav null guard took the null exit %u time(s) (crash 0x01A64ADA avoided)\n", t); s_lastTaken = t; }
+    }
     if (net::IsHost()) {
         LOGI("[Stats] ships host tracked=%d sent=%u removed=%u full=%u | natural jitter frames=%u over15=%u (%.2f%%) prevTick frames=%u over15=%u (%.2f%%)\n",
              h_tracked, h_sent, h_removed, h_full, h_natFrames, h_natOver, h_natFrames ? 100.0 * h_natOver / h_natFrames : 0.0,
@@ -845,6 +850,10 @@ void Init() {
     engine::spawnkey::SetNavalDecline(&g_declineOn);
     if (Cfg().shipReplay && !engine::spawnlib::Install()) LOGE("[Ship] spawnlib hooks refused: no ship replay\n");
     if (Cfg().shipReplay && engine::ship::InstallDtorProbe()) LOGI("[Ship] dtor probe on (DevTools)\n");
+    if (Cfg().navNullGuard) {
+        if (engine::naval::InstallNavNullGuard()) LOGI("[Ship] nav null guard on (0x01A64AD0: returns 0 while SSrvNavigation +0xEC is null)\n");
+        else LOGE("[Ship] nav null guard refused\n");
+    }
     if (Cfg().naval) {
         if (!Cfg().peerShip) LOGW("[Naval] needs PeerShip=1 (the partner's ghost is the attacker on the host's copy): hits on AI ships will not apply\n");
         if (engine::naval::InstallKeepCrippled()) LOGI("[Naval] crippled ships within 1000 m of a partner's ship are kept (0x01205379)\n");

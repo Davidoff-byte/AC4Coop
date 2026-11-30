@@ -2199,6 +2199,15 @@
    "size": 351,
    "status": "unknown"
   },
+  "016A8F70": {
+   "addr": "016A8F70",
+   "claimed_at": null,
+   "name": "handle cell release (thiscall &cellVar: ref-- at +4, free at 0)",
+   "owner": null,
+   "receipts": [],
+   "size": 43,
+   "status": "unknown"
+  },
   "016F19E0": {
    "addr": "016F19E0",
    "claimed_at": null,
@@ -2355,6 +2364,15 @@
    "size": 49,
    "status": "unknown"
   },
+  "0181A6A0": {
+   "addr": "0181A6A0",
+   "claimed_at": null,
+   "name": "MapIconManager settings handle by type (cdecl &outCell, type; +1 ref); engine/mapicon",
+   "owner": null,
+   "receipts": [],
+   "size": 206,
+   "status": "unknown"
+  },
   "018480F0": {
    "addr": "018480F0",
    "claimed_at": "2026-11-27T14:40:15Z",
@@ -2369,6 +2387,24 @@
    ],
    "size": 152,
    "status": "claimed"
+  },
+  "018600E0": {
+   "addr": "018600E0",
+   "claimed_at": null,
+   "name": "map icon remove for a MapMarkerKey (cdecl delay, &key; legacy marker branch inside); engine/mapicon",
+   "owner": null,
+   "receipts": [],
+   "size": 146,
+   "status": "unknown"
+  },
+  "018661B0": {
+   "addr": "018661B0",
+   "claimed_at": null,
+   "name": "map icon activate for a MapMarkerKey (cdecl delay, &key, settingsCell, blink, known, unused, priority); engine/mapicon",
+   "owner": null,
+   "receipts": [],
+   "size": 149,
+   "status": "unknown"
   },
   "018B9EA0": {
    "addr": "018B9EA0",
@@ -2426,6 +2462,15 @@
    ],
    "size": 50,
    "status": "claimed"
+  },
+  "01A64AD0": {
+   "addr": "01A64AD0",
+   "claimed_at": null,
+   "name": "ship navigation graph signal handler (thiscall, no args, returns 0; reads SSrvNavigation +0xEC); detoured by engine/naval NavNullGuard (crash 0x01A64ADA)",
+   "owner": null,
+   "receipts": [],
+   "size": 96,
+   "status": "unknown"
   },
   "01A90920": {
    "addr": "01A90920",

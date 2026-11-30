@@ -13,6 +13,7 @@
 #include "sync/weather.h"
 #include "sync/worldtime.h"
 #include "sync/forts.h"
+#include "sync/marker.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
 #include "dev/peership_test.h"
@@ -44,6 +45,7 @@ void Init() {
         weather::Init();    // the guest's weather follows the host's ([Coop] WorldWeather=1)
         worldtime::Init();  // the guest's time of day follows the host's ([Coop] WorldTime=1)
         forts::Init();      // fort tower hits cross copies ([Coop] Forts=1)
+        marker::Init();     // the partner on the minimap ([Coop] PartnerMarker=1)
     }
 #ifdef AC4COOP_DEVTOOLS
     if (Cfg().pilot) {

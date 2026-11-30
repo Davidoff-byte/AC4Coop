@@ -99,6 +99,23 @@ bool PostSink(void* gcl, void* ent) { return CheckedShip(gcl, ent) && Post(gcl, 
 bool PostBoard(void* gcl, void* ent, bool on) { return CheckedShip(gcl, ent) && Post(gcl, on ? 0x04DEAE0Cu : 0x04DEAE04u); }
 
 namespace {
+using NavFn = int(__thiscall*)(void*);
+NavFn g_origNav = nullptr;
+std::atomic<uint32_t> s_navNull{0};
+int __fastcall MyNav(void* self, void*) {
+    if (!self || !mem::ReadOr<uint32_t>((uintptr_t)self + 0xEC, 0)) { s_navNull.fetch_add(1, std::memory_order_relaxed); return 0; }
+    return g_origNav(self);
+}
+}  // namespace
+
+bool InstallNavNullGuard() {
+    static const uint8_t kPro[10] = { 0x56, 0x8B, 0xF1, 0x57, 0x8B, 0xBE, 0xEC, 0x00, 0x00, 0x00 };   // push esi; mov esi,ecx; push edi; mov edi,[esi+0ECh]
+    return hooks::FunctionHook("naval", "navigation signal handler 1A64AD0 (null +0xEC guard)", 0x01A64AD0, kPro, sizeof(kPro), (void*)&MyNav, (void**)&g_origNav);
+}
+
+uint32_t NavNullTaken() { return s_navNull.load(std::memory_order_relaxed); }
+
+namespace {
 struct Rem { float p[3]; uint64_t tUs; int before; bool viaReq; uint32_t ent; };
 Rem g_rem[16]; int g_remN = 0;
 int Bodies30(const float p[3]) { npc::Body b[64]; return npc::Bodies(p, 30.0f, b, 64); }
