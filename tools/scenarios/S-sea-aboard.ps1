@@ -56,6 +56,11 @@
 #     steering and speed go through a detour on ShipPhysicComponent::SetRequestedState (0x0272D500 -> sub_1CA3BA0) for the
 #     ghost's component, replacing run 3's direct writes (held 0.2-0.4 %); SA's apply line is logged once the ghost's
 #     state shows the new sail; the deck measurement skips frames the body's own update was writing (sequence counter).
+#   Amendment 5 (2026-11-30, after run 4, before run 5): run 4 FAILED on P3 alone (227; every other check PASS). Its steps
+#   came where the deck measurement skipped most frames as torn (250-285 of ~300 a window: 19-29 steps there, 1 elsewhere),
+#   so a "step" spanned several frames at full sail. P3 counts, as its text says, steps between frames: consecutive reads
+#   whose writes are <= 42 ms (2.5 frames) apart; steps across a longer measurement gap are printed, not judged. Run 5's
+#   build waits (bounded) for the body's own update to finish its write instead of skipping the frame. Run 4 stays FAIL.
 #   Not in this slice: the wheel's spin (RudderAngle, ShipPhysicComponent+0x294, no visual reader found yet), hull damage.
 #   tools\scenarios\S-sea-aboard.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(

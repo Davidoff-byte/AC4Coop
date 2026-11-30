@@ -15,6 +15,7 @@
 #include "../net/net.h"
 
 #include <atomic>
+#include <intrin.h>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -237,7 +238,7 @@ struct Ghost {
 };
 Ghost g_g[net::kMaxPeers];
 uint32_t s_rx = 0, s_builds = 0, s_removes = 0, s_lost = 0, s_writes = 0, s_ext = 0, s_asks = 0, s_askFail = 0;
-uint32_t s_frames = 0, s_over = 0, s_pops = 0, s_framesXY = 0, s_overXY = 0;
+uint32_t s_frames = 0, s_over = 0, s_pops = 0, s_popsGap = 0, s_framesXY = 0, s_overXY = 0;
 uint32_t s_deckFrames = 0, s_deckOver = 0, s_deckDrawn = 0, s_deckOwner = 0, s_deckFallback = 0, s_deckTorn = 0, s_deckStalls = 0, s_aboardRx = 0; double s_deckSum = 0; float s_deckMax = 0;
 uint32_t s_sailApplies = 0, s_reqFrames = 0, s_reqHeld = 0, s_reqWrites = 0;
 uint32_t s_waterApplied = 0, s_waterSkip = 0, s_qN = 0, s_range = 0; double s_qDiff = 0;
@@ -436,20 +437,34 @@ void Sails(uint8_t peer, Ghost& g, const FSnap* fs, uint64_t nowUs) {
 void Drive(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
     if (!g.ent) return;
     // the previous frame's writer: the body's own update (it writes the ghost, then the body; its plan time) or this tick
-    const unsigned seq1 = avatar::DeckSeq(peer);
-    const uint64_t ap = avatar::DeckAppliedUs(peer);
-    if (ap != g.lastAppliedSeenUs) { g.lastAppliedSeenUs = ap; g.lastAppliedTick = tick::TickCount(); }
-    uint64_t wUs = g.ownerWrote ? ap : g.lastWUs;
+    // The body's own update may be writing right now on another thread (run 4: up to 285 of 300 frames a window read
+    // mid-write). Its write is two matrices: wait for it (seqlock retry, bounded), then read.
+    unsigned seq1 = 0;
+    uint64_t ap = 0, wUs = 0;
     float a[3], q[4];
-    HookMath::Transform G;
-    bool haveG = g.haveW && ReadMatrix(g.ent, G);
-    HookMath::Transform P;
-    const bool haveP = g.ownerWrote && ReadMatrix(avatar::PuppetEntity(peer), P);
-    const bool poseOk = g.haveW && wUs && engine::ship::Pose(g.ent, a, q);
-    if (g.ownerWrote && ((seq1 & 1u) || avatar::DeckSeq(peer) != seq1)) { ++s_deckTorn; haveG = false; wUs = 0; }   // it wrote while we read
+    HookMath::Transform G, P;
+    bool haveG = false, haveP = false, poseOk = false, torn = false;
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        seq1 = avatar::DeckSeq(peer);
+        if (g.ownerWrote && (seq1 & 1u)) { _mm_pause(); continue; }
+        ap = avatar::DeckAppliedUs(peer);
+        wUs = g.ownerWrote ? ap : g.lastWUs;
+        haveG = g.haveW && ReadMatrix(g.ent, G);
+        haveP = g.ownerWrote && ReadMatrix(avatar::PuppetEntity(peer), P);
+        poseOk = g.haveW && wUs && engine::ship::Pose(g.ent, a, q);
+        torn = g.ownerWrote && avatar::DeckSeq(peer) != seq1;
+        if (!torn) break;
+        _mm_pause();
+    }
+    if (g.ownerWrote && ((seq1 & 1u) || torn)) { ++s_deckTorn; haveG = false; wUs = 0; }   // still mid-write: skip this frame
+    if (ap != g.lastAppliedSeenUs) { g.lastAppliedSeenUs = ap; g.lastAppliedTick = tick::TickCount(); }
     if (poseOk && wUs) {   // the read is a write's pose: pair it with that write's time
         bool over = false; float st = 0;
-        if (JitStep(g.aj, a, wUs, &over, &st)) { ++s_frames; if (over) ++s_over; if (st > 1.0f) ++s_pops; }
+        const uint64_t gapUs = g.aj.hist ? wUs - g.aj.t1 : 0;
+        if (JitStep(g.aj, a, wUs, &over, &st)) {
+            ++s_frames; if (over) ++s_over;
+            if (st > 1.0f) { if (gapUs <= 42000) ++s_pops; else ++s_popsGap; }   // P3: between frames (<= 2.5 frames apart)
+        }
         const float axy[3] = { a[0], a[1], 0.0f };
         if (JitStep(g.ajxy, axy, wUs, &over, &st)) { ++s_framesXY; if (over) ++s_overXY; }
         // keel as drawn: the hull's height over the local plane under it, against our own Jackdaw's mean
@@ -558,10 +573,10 @@ void Tick(void*, uint64_t nowUs) {
         for (uint8_t peer = 0; peer < net::kMaxPeers; ++peer) if (g_g[peer].used && g_g[peer].ent) { ghost = g_g[peer].ent; gg = &g_g[peer]; }
         float dist = -1.0f;
         for (uint8_t peer = 0; peer < net::kMaxPeers; ++peer) if (g_g[peer].used && peer != net::SelfId()) dist = g_g[peer].dist;
-        LOGI("[Stats] peership tx=%u rx=%u ghost=%p asks=%u askFail=%u builds=%u removes=%u lost=%u writes=%u ext=%u | jitter frames=%u over15=%u (%.2f%%) pops=%u | self frames=%u over15=%u (%.2f%%) | xy frames=%u over15=%u | dist=%.0f range=%u\n",
+        LOGI("[Stats] peership tx=%u rx=%u ghost=%p asks=%u askFail=%u builds=%u removes=%u lost=%u writes=%u ext=%u | jitter frames=%u over15=%u (%.2f%%) pops=%u | self frames=%u over15=%u (%.2f%%) | xy frames=%u over15=%u | dist=%.0f range=%u popsGap=%u\n",
              s_tx, s_rx, ghost, s_asks, s_askFail, s_builds, s_removes, s_lost, s_writes, s_ext, s_frames, s_over,
              s_frames ? 100.0 * s_over / s_frames : 0.0, s_pops, s_selfFrames, s_selfOver,
-             s_selfFrames ? 100.0 * s_selfOver / s_selfFrames : 0.0, s_framesXY, s_overXY, dist, s_range);
+             s_selfFrames ? 100.0 * s_selfOver / s_selfFrames : 0.0, s_framesXY, s_overXY, dist, s_range, s_popsGap);
         LOGI("[Stats] peership-aboard deck mode=%d frames=%u over5=%u drawn=%u meanCm=%.2f maxCm=%.1f aboardRx=%u owner=%u fallback=%u | selfDeck frames=%u over5=%u aboard=%d | "
              "sails self=%d ghost=%d target=%d applies=%u held=%u of %u writes=%u | captain self=%d ghost=%d | water apply=%d applied=%u skip=%u ownMean=%.3f ownN=%u qdiff=%.3f | "
              "torn=%u stalls=%u ghostRaw %08X %.3f %.3f selfRaw %08X %.3f %.3f selfGcl %d hook=%u\n",

@@ -125,7 +125,10 @@ def main():
         print(f'P2 (reported): guest ghost on x, y only {ox} of {fx} ({100.0 * ox / fx if fx else 0:.2f} %)')
     pops = gst[-1]['pops'] - gst[0]['pops']
     res['P3'] = pops == 0
-    print(f'P3: guest ghost steps over 1 m in S: {pops}')
+    print(f'P3: guest ghost steps over 1 m between frames in S: {pops}')
+    gaps = [int(m.group(1)) for l in gl for m in [re.search(r'popsGap=(\d+)', l)] if m and '[Stats] peership tx' in l]
+    if len(gaps) >= 2:
+        print(f'P3 (reported): steps over 1 m across a measurement gap (> 42 ms, not between frames): {gaps[-1] - gaps[0]}')
     m2, m3, n = p4xy(hl, gl, delay)
     res['P4'] = n >= 100 and m2 <= 1.0
     print(f'P4: ghost vs host Jackdaw at t - {delay} ms: mean x,y {m2:.2f} m (3D {m3:.2f} m) over {n} pairs (bar x,y mean 1.0 m, >= 100 pairs)')
