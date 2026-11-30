@@ -15,6 +15,9 @@
 #   N1 N2 N3 N5  as S-naval (relay, damage, mirror, AI -> guest)
 #   T2 time of day: the guest within 0.05 h of the host's last value on >= 95 % of >= 20 stats lines
 #   Reported, not judged: P3 (ghost steps), N4 (cripple / sink events), T1 (no jumps in this run).
+#   Amendment 1 (2026-12-01, before run 1; checks unchanged): the rig waits 120 s (-EWaitSec) between the last travel and
+#   phase E. S-sea-soak run 2's R: after the guest's last travel the host had no live AI ship spec to build a ghost from
+#   for 90+ s (spawnlib noSpec, found from its logs); a rebuild needs the game's naval traffic to spawn one.
 #   tools\scenarios\S-sea-defaults.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -27,7 +30,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
-$rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', '1800') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
+$rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', '1800', '-EWaitSec', '120') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.Naval=1', 'Coop.Boarding=1', 'Coop.WorldTime=1', 'Coop.WorldWeather=1',
          'Dev.WeatherCycleSec=600', 'Dev.NavalTestHitSec=60', 'Dev.NavalAiHitSec=60', 'Pilot.KeepFocus=1')
 $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set

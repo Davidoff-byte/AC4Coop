@@ -14,7 +14,7 @@
 #   E  60 s after F3 (both rebuild their ghost)
 # Prints "at sea host|guest: yes|no", "phase S|F|E at ... guestLogLine N hostLogLine M", "ft<k> <who>: ...".
 # -Pvp (S-sea-pvp): S has no inputs at all - both stay at their helms, no sail change, no turn; the mod's test hits act.
-param([Parameter(Mandatory)][string]$Repo, [string]$FrameDir = $(Join-Path $env:TEMP 'sseaaboard_frames'), [int]$SoakSec = 600, [switch]$Far, [switch]$Pvp)
+param([Parameter(Mandatory)][string]$Repo, [string]$FrameDir = $(Join-Path $env:TEMP 'sseaaboard_frames'), [int]$SoakSec = 600, [switch]$Far, [switch]$Pvp, [int]$EWaitSec = 5)
 $tools = Join-Path $Repo 'tools'
 $gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
@@ -112,7 +112,7 @@ foreach ($who in $fts) {
   "ft$n $($who[0]): fast travel confirmed $travelled, world reloads $before -> $(Reloads $who[1]), both alive $alive at $(Get-Date -Format HH:mm:ss)"
   if (-not $alive) { break }
 }
-Start-Sleep 5
+Start-Sleep $EWaitSec   # S-sea-defaults: 120 (each copy needs a live AI ship spec to rebuild its ghost after a travel)
 "phase E at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
 Start-Sleep 3
 "sea_aboard_rig done at $(Get-Date -Format HH:mm:ss)"

@@ -380,6 +380,15 @@ void Keep(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
     if (!g.asked && mine && g.buf.Size() >= 2 && nowUs - g.askUs > kAskGapUs && g.dist >= 0.0f && g.dist <= AskM()) {   // at sea ourselves, in range
         g.askUs = nowUs;
         if (engine::spawnlib::WantJackdaw(TagOf(peer))) { g.asked = true; ++s_asks; }
+        else {   // soak run 2: no rebuild for 90+ s after a travel, silently (no live AI ship spec to build from)
+            static uint64_t s_refuseLogUs = 0;
+            if (nowUs - s_refuseLogUs > 30000000) {
+                s_refuseLogUs = nowUs;
+                const engine::spawnlib::ShipStats ss = engine::spawnlib::GetShips();
+                LOGW("[PeerShip] ghost of peer %u: no build asked (spawnlib refused: lib %u libCls %u noSpec %u throttle %u) dist %.0f\n", peer, ss.lib,
+                     ss.libCls, ss.noSpec, ss.throttle, g.dist);
+            }
+        }
     }
 }
 
