@@ -22,6 +22,11 @@
 #   happened in S. An AI ship's max hull is 10 and its armour takes an override hit to ~1/8 (run 1: 0.8 -> 0.1), so
 #   16 hits of 8 % remove ~1.6. Amendment 2 (before run 3, checks unchanged): Dev.NavalTestHitPct=100 (~1.25 a hit:
 #   a cripple at <= 10 % after ~8 hits, a sink on the next hits, inside S).
+#   Run 3 (5c2bf4d build line dfa0a4b): FAIL on N3 (390 of 446) and N4 (1 of 2). A host schooner rammed 900 -> -400 sank
+#   there, while the guest's setter floored the same value at 1 and crippled its copy (no attacker on the guest, so the
+#   cripple rule held), and the mirror did not retry the same value: the two copies split (sunk / crippled), which is
+#   also most of N3's misses. For run 4, checks unchanged: the host sends its ship's Sinking / Sunk with the hull; the
+#   guest then posts the engine's sink event once and follows the hull raw.
 #   tools\scenarios\S-naval.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

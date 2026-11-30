@@ -71,6 +71,7 @@ struct HostShip {
     void* gcl = nullptr; uint64_t gclTryUs = 0; float hull = 0.0f, mx = 0.0f; int crip = 0; bool known = false;
     // [Coop] Boarding: a boarding of this ship on our copy (localBoard) or on a guest's (boardPeer = its id + 1)
     uint32_t st = 0; bool localBoard = false, overPending = false; uint64_t overUs = 0; uint8_t boardPeer = 0;
+    bool sinking = false;   // [Coop] Naval: statechart Sinking or Sunk (sent with the hull)
 };
 // A1 control (2026-11-30, after run 12): the same metric every frame on the host's own engine-driven ships it streams.
 uint32_t h_natFrames = 0, h_natOver = 0, h_natPFrames = 0, h_natPOver = 0;   // P: the read paired with the previous tick's time
@@ -103,7 +104,7 @@ bool NearAnyPlayer(const float p[3], float r) {
 void Encode(const engine::ship::Hull& h, const HostShip* hs, net::Record& r) {
     net::Writer w(r.data, sizeof(r.data));
     w.U8(h.cls); for (float f : h.pos) w.F32(f); for (float f : h.quat) w.F32(f);
-    if (hs) { w.F32(hs->hull); w.F32(hs->mx); w.U8(hs->crip > 0 ? 1 : 0); }
+    if (hs) { w.F32(hs->hull); w.F32(hs->mx); w.U8((uint8_t)((hs->crip > 0 ? 1 : 0) | (hs->sinking ? 2 : 0))); }
     r.kind = wire::kShip; r.mask = 0; r.len = (uint8_t)w.size();
 }
 
@@ -121,6 +122,7 @@ void HostHull(HostShip& h, uint64_t nowUs) {
     if (h.known && hp <= 0.0f && h.hull > 0.0f)
         LOGI("[Naval] host ship %08X hull %.1f -> %.1f (sinking) host %llu us\n", h.netId, h.hull, hp, (unsigned long long)net::HostNowUs());
     h.hull = hp; h.mx = mx; h.crip = c; h.known = true;
+    h.sinking = (engine::naval::States(h.gcl, h.ent) & (engine::naval::kSinking | engine::naval::kSunk)) != 0 || hp <= 0.0f;
 }
 
 engine::ship::Hull g_list[kMax];
@@ -197,6 +199,7 @@ struct Bound {
     // (zero defaults: g_b stays zero-initialized data; hostMax > 0 = the host's hull is known)
     void* gcl = nullptr; float hostHull = 0.0f, hostMax = 0.0f; int hostCrip = 0, localCrip = 0; bool localKnown = false;
     float lastTried = 0.0f; bool tried = false;
+    bool hostSink = false, sinkPosted = false;   // the host's ship is sinking: ours gets the engine's sink event, once
     // [Coop] Boarding: we board this hull on our copy (boarding: no drive, no mirror, its hits local until the outcome)
     uint32_t st = 0; bool boarding = false, overPending = false; uint64_t overUs = 0;
 };
@@ -221,7 +224,7 @@ void Unbind(Bound& b) {
     if (b.ent) ++g_unbinds;
     engine::pvp::SetReplica((int)(&b - g_b), nullptr, nullptr, 0);
     b.ent = nullptr; b.comp = nullptr; b.driveOff = false; b.hist = 0; b.ours = false; b.wj = Jit{}; b.aj = Jit{}; b.oj = Jit{}; b.haveW = false; b.lastWUs = 0;
-    b.gcl = nullptr; b.localKnown = false; b.tried = false;
+    b.gcl = nullptr; b.localKnown = false; b.tried = false; b.sinkPosted = false;
 }
 
 void OnShip(const net::InRecord& r) {
@@ -231,7 +234,8 @@ void OnShip(const net::InRecord& r) {
     for (float& f : p.pos) f = rd.F32();
     for (float& f : p.quat) f = rd.F32();
     float hull = -1.0f, mx = -1.0f; int crip = -1;
-    if (r.rec.len == kRecLenNaval) { hull = rd.F32(); mx = rd.F32(); crip = rd.U8() & 1; }
+    bool sink = false;
+    if (r.rec.len == kRecLenNaval) { hull = rd.F32(); mx = rd.F32(); const uint8_t f = rd.U8(); crip = f & 1; sink = (f & 2) != 0; }
     if (!rd.ok()) return;
     Bound* b = ById(r.rec.netId);
     if (!b) {
@@ -240,7 +244,7 @@ void OnShip(const net::InRecord& r) {
         *b = Bound{}; b->used = true; b->netId = r.rec.netId;
     }
     b->cls = cls; memcpy(b->last, p.pos, sizeof(b->last)); b->lastRxUs = net::HostNowUs();
-    if (mx > 0.0f) { b->hostHull = hull; b->hostMax = mx; b->hostCrip = crip; }
+    if (mx > 0.0f) { b->hostHull = hull; b->hostMax = mx; b->hostCrip = crip; b->hostSink = sink; }
     b->buf.Push((int64_t)r.stampUs, p);
     ++g_rx;
 }
@@ -365,7 +369,24 @@ void Drive(uint64_t nowUs) {
         if (b.boarding) continue;   // [Coop] Boarding: our copy runs this ship's boarding; the host's pose and hull wait
         if (Cfg().naval && b.gcl && b.hostMax > 0.0f) {   // the host's hull, through our hull's own setter (cripple, sink)
             float lh = -1.0f, lm = -1.0f; int lc = -1;
-            if (engine::pvp::ShipHull(b.gcl, b.ent, &lh, &lm, &lc)) {
+            if (b.hostSink && engine::pvp::ShipHull(b.gcl, b.ent, &lh, &lm, &lc)) {
+                // S-naval run 3: a host ship rammed from 900 to -400 sank there, while our setter floored the same value at
+                // 1 and crippled ours (its cripple rule saw no attacker here): the host's sink is the engine's sink event
+                // here, and the hull follows raw (no setter transitions)
+                if (!b.sinkPosted) {
+                    b.sinkPosted = true;
+                    const uint32_t st = engine::naval::States(b.gcl, b.ent);
+                    const bool posted = !(st & (engine::naval::kSinking | engine::naval::kSunk)) && engine::naval::PostSink(b.gcl, b.ent);
+                    LOGI("[Naval] bound ship %08X: the host's is sinking, sink event posted %d (state %02X) host %llu us\n", b.netId, posted ? 1 : 0, st,
+                         (unsigned long long)HostAtTick(nowUs));
+                }
+                if (fabsf(lh - b.hostHull) > 0.01f) {
+                    engine::pvp::SetHull(b.gcl, b.hostHull);
+                    float nh = -1.0f; engine::pvp::ShipHull(b.gcl, b.ent, &nh, nullptr, nullptr);
+                    LOGI("[Naval] mirror %08X hull %.1f -> %.1f (host %.1f/%.1f crip %d) local crip %d -> %d ok 1 host %llu us\n", b.netId, lh, nh,
+                         b.hostHull, b.hostMax, b.hostCrip, lc, lc, (unsigned long long)HostAtTick(nowUs));
+                }
+            } else if (engine::pvp::ShipHull(b.gcl, b.ent, &lh, &lm, &lc)) {
                 if (fabsf(lh - b.hostHull) > 0.01f && (!b.tried || b.hostHull != b.lastTried)) {
                     b.lastTried = b.hostHull; b.tried = true;
                     const bool ok = engine::pvp::SetHullEngine(b.gcl, b.ent, b.hostHull);
