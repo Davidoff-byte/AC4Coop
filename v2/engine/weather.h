@@ -31,4 +31,11 @@ void StopRandom(bool on);
 bool Request(int index, bool smooth);       // the mission action's route; false when the index is not in the list
 float Beaufort(void* shipEnt);              // -1 when unread
 
+// Time of day (sync/worldtime, [Coop] WorldTime; v1 src/world_sync.cpp, applied live in v1): TimeOfDayManager =
+// *(World+0x8F0) with vtable 0x01E3F878 (cached there by sub_71C160); the hours = *(float*)*(mgr+0xB4) (sub_409AC0:
+// mov eax,[ecx+0B4h]; fld [eax]); the setter = vtable slot +0x6C = sub_40D0C0 (thiscall, one float, retn 4: fmod 24,
+// sub_45ED50 stores it, then the dawn/dusk event index at +0x178 is reset when it changes).
+bool TimeOfDay(float* hours);               // [0, 24)
+bool SetTimeOfDay(float hours);             // checked: the vtable and its slot
+
 }  // namespace v2::engine::weather

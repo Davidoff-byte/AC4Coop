@@ -54,6 +54,31 @@ bool Request(int index, bool smooth) {
     return true;
 }
 
+namespace {
+uintptr_t Tod() {
+    void* w = CurrentWorld();
+    uint32_t m = 0;
+    return w && mem::Read((uintptr_t)w + 0x8F0, &m) && m && mem::Readable((void*)(uintptr_t)m, 0xB8) &&
+           mem::ReadOr<uint32_t>(m, 0) == 0x01E3F878u ? m : 0;
+}
+}  // namespace
+
+bool TimeOfDay(float* hours) {
+    const uintptr_t m = Tod();
+    uint32_t clk = 0; float h = -1.0f;
+    if (!m || !mem::Read(m + 0xB4, &clk) || !clk || !mem::Read(clk, &h) || !(h >= 0.0f && h < 24.0f)) return false;
+    *hours = h;
+    return true;
+}
+
+bool SetTimeOfDay(float hours) {
+    const uintptr_t m = Tod();
+    if (!m || !(hours >= 0.0f && hours < 24.0f) || mem::ReadOr<uint32_t>(0x01E3F878u + 0x6C, 0) != 0x0040D0C0u) return false;
+    using Fn = int(__thiscall*)(void*, float);
+    ((Fn)0x0040D0C0u)((void*)m, hours);
+    return true;
+}
+
 float Beaufort(void* shipEnt) {
     uint32_t c[96];
     const int n = ship::ComponentPtrs(shipEnt, c, 96);
