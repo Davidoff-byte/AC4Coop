@@ -13,7 +13,8 @@
 
 namespace v2::net {
 
-bool Start();     // init thread; false = no socket (logged); the game runs on without co-op
+bool Start();     // init thread; false = no socket (logged); the game runs on without co-op. Mode=host also starts the
+                  // lobby host thread (net/lobby.h: UPnP, STUN, the codes)
 void Stop();
 
 bool     IsHost();
@@ -34,5 +35,12 @@ using EventFn  = void (*)(const InEvent&);
 void OnRecordKind(uint8_t kind, RecordFn fn);                // init only: who handles each record kind / event type
 void OnEventType(uint16_t type, EventFn fn);
 void TickDrain();                                            // the net tick module: dispatch everything received
+
+// ---- lobby host thread only (net/lobby.cpp): one STUN Binding request through the game socket ----------------------
+// The net thread sends it from the game socket (so the mapping the server reports is the one a guest must reach) and
+// routes the answer off the shared socket by its STUN header. One request at a time; a new post replaces the old one.
+bool StunPost(uint32_t serverIp, uint16_t serverPort, const uint8_t tid[12]);   // false = no socket / net thread
+bool StunAnswer(uint32_t* ip, uint16_t* port);                                  // true once (then the slot is free)
+void StunCancel();
 
 }  // namespace v2::net

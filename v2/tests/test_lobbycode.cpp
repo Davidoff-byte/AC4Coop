@@ -130,3 +130,61 @@ TEST(lobbycode_selftest) {
     CHECK(strncmp(msg, "[Lobby] code selftest: PASS n=12 ", 33) == 0);
     std::printf("  %s\n", msg);
 }
+
+TEST(lobbycode_address_class) {
+    CHECK(lobbycode::AddressClass(0x08080808u) == 0);                                                // 8.8.8.8
+    CHECK(lobbycode::AddressClass(0x0A000001u) == 1 && lobbycode::AddressClass(0xC0A80114u) == 1);   // 10/8, 192.168/16
+    CHECK(lobbycode::AddressClass(0xAC100001u) == 1 && lobbycode::AddressClass(0xAC1FFFFFu) == 1);   // 172.16/12 ends
+    CHECK(lobbycode::AddressClass(0xAC0F0001u) == 0 && lobbycode::AddressClass(0xAC200001u) == 0);   // just outside
+    CHECK(lobbycode::AddressClass(0x64400001u) == 2 && lobbycode::AddressClass(0x647FFFFFu) == 2);   // 100.64/10 ends
+    CHECK(lobbycode::AddressClass(0x643F0001u) == 0 && lobbycode::AddressClass(0x64800001u) == 0);   // just outside
+    CHECK(lobbycode::AddressClass(0x7F000001u) == 3 && lobbycode::AddressClass(0xA9FE0001u) == 3);   // 127/8, 169.254/16
+    CHECK(lobbycode::AddressClass(0x00000000u) == 3);
+}
+
+TEST(lobbycode_host_verdicts) {
+    // The host situations of docs/design/lobby-code.md ("Where it can fail") and the address each code carries.
+    const uint32_t lan = 0xC0A80114u, pub = 0xCB007107u;   // 192.168.1.20, 203.0.113.7
+    lobbycode::HostFacts base; base.haveLan = true; base.lanIp = lan; base.localPort = 47801;
+    using V = lobbycode::Verdict;
+    {   // STUN off or unanswered: no internet code
+        lobbycode::HostFacts f = base; f.mapped = true; f.extPort = 47801; f.haveExt = true; f.extIp = pub;
+        const auto h = lobbycode::PickHostCode(f);
+        CHECK(h.verdict == V::kNoStun && h.ip == 0);
+    }
+    {   // the PC itself has the public address
+        lobbycode::HostFacts f = base; f.lanIp = pub; f.stun = true; f.stunIp = pub; f.stunPort = 47801;
+        const auto h = lobbycode::PickHostCode(f);
+        CHECK(h.verdict == V::kPublic && h.ip == pub && h.port == 47801);
+    }
+    {   // one router, UPnP mapped 47802 -> 47801 (718 conflict skipped), router external == STUN: the mapped port
+        lobbycode::HostFacts f = base; f.mapped = true; f.extPort = 47802; f.haveExt = true; f.extIp = pub;
+        f.stun = true; f.stunIp = pub; f.stunPort = 51000;
+        const auto h = lobbycode::PickHostCode(f);
+        CHECK(h.verdict == V::kOk && h.ip == pub && h.port == 47802);
+    }
+    {   // ISP carrier-grade NAT: the router's external address in 100.64/10
+        lobbycode::HostFacts f = base; f.mapped = true; f.extPort = 47801; f.haveExt = true; f.extIp = 0x64400007u;
+        f.stun = true; f.stunIp = pub; f.stunPort = 51000;
+        const auto h = lobbycode::PickHostCode(f);
+        CHECK(h.verdict == V::kCgnat && h.ip == pub && h.port == 51000);
+    }
+    {   // a router behind another router: the external address is private
+        lobbycode::HostFacts f = base; f.mapped = true; f.extPort = 47801; f.haveExt = true; f.extIp = 0x0A000002u;
+        f.stun = true; f.stunIp = pub; f.stunPort = 51000;
+        const auto h = lobbycode::PickHostCode(f);
+        CHECK(h.verdict == V::kDoubleNat && h.ip == pub && h.port == 51000);
+    }
+    {   // no UPnP gateway (or Upnp=0): the STUN mapping, with the forward-a-port advice
+        lobbycode::HostFacts f = base; f.stun = true; f.stunIp = pub; f.stunPort = 51000;
+        const auto h = lobbycode::PickHostCode(f);
+        CHECK(h.verdict == V::kNoUpnp && h.ip == pub && h.port == 51000);
+    }
+    {   // negative control: mapped, external public but not the STUN address (a second line / VPN) is not OK
+        lobbycode::HostFacts f = base; f.mapped = true; f.extPort = 47801; f.haveExt = true; f.extIp = 0xC6336401u;
+        f.stun = true; f.stunIp = pub; f.stunPort = 51000;
+        CHECK(lobbycode::PickHostCode(f).verdict == V::kNoUpnp);
+    }
+    CHECK(strcmp(lobbycode::VerdictName(V::kDoubleNat), "DOUBLE_NAT") == 0 && strcmp(lobbycode::VerdictName(V::kOk), "OK") == 0);
+    for (int v = 0; v <= (int)V::kNoUpnp; ++v) CHECK(lobbycode::VerdictAdvice((V)v)[0] != 0);
+}

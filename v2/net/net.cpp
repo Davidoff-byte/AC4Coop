@@ -9,8 +9,10 @@
 #endif
 
 #include "net.h"
+#include "lobby.h"
 #include "lobbycode.h"
 #include "session.h"
+#include "stun.h"
 #include "../core/clock.h"
 #include "../core/config.h"
 #include "../core/log.h"
@@ -55,6 +57,42 @@ std::atomic<int> g_stop{0};
 // Heap, not a static: its non-zero member initializers would put ~170 KB of image into the ASI's .data.
 Session* g_session = nullptr;
 HANDLE   g_slotMutex = nullptr;
+
+// ---- lobby host thread <-> net thread: one STUN Binding request through the game socket ------------------------------
+// net/lobby.cpp fills the slot and posts it; the net thread sends it and takes the answer off the shared socket by its
+// header (stun::LooksLikeStun: byte 0 top bits 00 + the cookie; a v2 datagram starts with 'A' = 0x41 and cannot pass).
+// Touched a few times a minute, so a plain lock; the net thread takes it only when something was posted or arrived.
+enum StunState : int { kStunIdle, kStunPosted, kStunSent, kStunDone };
+struct StunSlot { int state = kStunIdle; uint32_t srvIp = 0; uint16_t srvPort = 0; uint8_t tid[12] = {}; uint32_t ip = 0; uint16_t port = 0; };
+SRWLOCK               g_stunLock = SRWLOCK_INIT;
+StunSlot              g_stun;
+std::atomic<int>      g_stunPosted{0};
+std::atomic<uint32_t> g_stunStray{0};    // STUN-shaped datagrams that answered nothing outstanding
+
+void StunSendPosted() {   // net thread
+    if (!g_stunPosted.exchange(0)) return;
+    uint8_t req[stun::kRequestBytes]; sockaddr_in to{}; bool send = false;
+    AcquireSRWLockExclusive(&g_stunLock);
+    if (g_stun.state == kStunPosted) {
+        stun::BuildRequest(req, g_stun.tid);
+        to.sin_family = AF_INET; to.sin_port = htons(g_stun.srvPort); to.sin_addr.S_un.S_addr = htonl(g_stun.srvIp);
+        g_stun.state = kStunSent; send = true;
+    }
+    ReleaseSRWLockExclusive(&g_stunLock);
+    if (send && sendto(g_sock, (const char*)req, (int)sizeof(req), 0, (const sockaddr*)&to, sizeof(to)) == SOCKET_ERROR)
+        LOGW("[Lobby] STUN request not sent: error %d\n", WSAGetLastError());
+}
+
+void StunReceive(const sockaddr_in& from, const uint8_t* p, size_t n) {   // net thread
+    const uint32_t ip = ntohl(from.sin_addr.S_un.S_addr); const uint16_t port = ntohs(from.sin_port);
+    bool taken = false;
+    AcquireSRWLockExclusive(&g_stunLock);
+    if (g_stun.state == kStunSent && ip == g_stun.srvIp && port == g_stun.srvPort &&
+        stun::ParseResponse(p, n, g_stun.tid, &g_stun.ip, &g_stun.port)) { g_stun.state = kStunDone; taken = true; }
+    ReleaseSRWLockExclusive(&g_stunLock);
+    if (!taken) LOGD("[Lobby] STUN-shaped datagram from %u.%u.%u.%u:%u answered nothing outstanding (%u so far)\n",
+                     ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255, port, g_stunStray.fetch_add(1) + 1);
+}
 
 // The instance slot on this PC (v1 net.cpp:160-205 DetectInstanceSlot): the creator of the named mutex is slot 1, a
 // later copy takes the first of _s2.._s4 it creates. The handles stay open for the process: they are the markers.
@@ -176,10 +214,12 @@ unsigned __stdcall NetThread(void*) {
             sockaddr_in from{}; int fl = sizeof(from);
             const int n = recvfrom(g_sock, (char*)buf, sizeof(buf), 0, (sockaddr*)&from, &fl);
             if (n == SOCKET_ERROR) break;   // WSAEWOULDBLOCK: drained (WSAECONNRESET is off, see Start)
+            if (stun::LooksLikeStun(buf, (size_t)n)) { StunReceive(from, buf, (size_t)n); continue; }   // lobby host
             if (n < (int)kHeaderBytes) continue;
             Addr a; a.ip = ntohl(from.sin_addr.S_un.S_addr); a.port = ntohs(from.sin_port);
             g_session->OnDatagram(clock::NowUs(), a, buf, (size_t)n);
         }
+        StunSendPosted();
         const uint64_t now = clock::NowUs();
         while (OutEvent* e = g_outEvents.Front()) {
             if (!g_session->PostEvent(e->peer, e->ev)) { /* a full window: keep it queued */ break; }
@@ -265,10 +305,17 @@ bool Start() {
               ntohs(got.sin_port), IpText(peerIp, ipb, sizeof(ipb)), sc.hostAddr.port,
               target == JoinTarget::kCode ? " from JoinCode" : "", kProto);
     g_thread = (HANDLE)_beginthreadex(nullptr, 0, NetThread, nullptr, 0, nullptr);
-    return g_thread != nullptr;
+    if (!g_thread) return false;
+    if (host && _stricmp(c.netMode, "host") == 0) {   // lobby host mode: UPnP + STUN + the codes, on their own thread
+        char m[160];
+        if (stun::SelfTest(m, sizeof(m))) LOGI("%s\n", m); else LOGE("%s\n", m);
+        lobby::StartHost(ntohs(got.sin_port));
+    }
+    return true;
 }
 
 void Stop() {
+    lobby::Stop();    // first: it may still remove the UPnP mapping (bounded wait)
     if (!g_thread) return;
     g_stop.store(1); SetEvent(g_wake);
     WaitForSingleObject(g_thread, 500);
@@ -303,6 +350,30 @@ bool SendState(const uint8_t* body, size_t n) {
     s->n = (uint16_t)n; memcpy(s->body, body, n); g_outState.Commit();
     SetEvent(g_wake);
     return true;
+}
+
+bool StunPost(uint32_t serverIp, uint16_t serverPort, const uint8_t tid[12]) {
+    if (g_sock == INVALID_SOCKET || !g_thread || g_stop.load()) return false;
+    AcquireSRWLockExclusive(&g_stunLock);
+    g_stun.state = kStunPosted; g_stun.srvIp = serverIp; g_stun.srvPort = serverPort; memcpy(g_stun.tid, tid, 12);
+    ReleaseSRWLockExclusive(&g_stunLock);
+    g_stunPosted.store(1);
+    SetEvent(g_wake);
+    return true;
+}
+
+bool StunAnswer(uint32_t* ip, uint16_t* port) {
+    AcquireSRWLockExclusive(&g_stunLock);
+    const bool done = g_stun.state == kStunDone;
+    if (done) { *ip = g_stun.ip; *port = g_stun.port; g_stun.state = kStunIdle; }
+    ReleaseSRWLockExclusive(&g_stunLock);
+    return done;
+}
+
+void StunCancel() {
+    AcquireSRWLockExclusive(&g_stunLock);
+    g_stun.state = kStunIdle;
+    ReleaseSRWLockExclusive(&g_stunLock);
 }
 
 void OnRecordKind(uint8_t kind, RecordFn fn) { g_recordFn[kind] = fn; }

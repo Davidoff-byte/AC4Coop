@@ -137,4 +137,46 @@ bool SelfTest(char* msg, size_t msgSize) {
     return why[0] == 0;
 }
 
+int AddressClass(uint32_t ip) {
+    const uint32_t a = ip >> 24, b = (ip >> 16) & 0xFF;
+    if (a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168)) return 1;
+    if (a == 100 && b >= 64 && b <= 127) return 2;
+    if (a == 0 || a == 127 || (a == 169 && b == 254)) return 3;
+    return 0;
+}
+
+HostChoice PickHostCode(const HostFacts& f) {
+    if (!f.stun) return { Verdict::kNoStun, 0, 0 };
+    if (f.haveLan && f.lanIp == f.stunIp) return { Verdict::kPublic, f.stunIp, f.localPort };
+    if (f.mapped && f.haveExt && f.extIp == f.stunIp) return { Verdict::kOk, f.stunIp, f.extPort };
+    if (f.haveExt && AddressClass(f.extIp) == 2) return { Verdict::kCgnat, f.stunIp, f.stunPort };
+    if (f.haveExt && AddressClass(f.extIp) == 1) return { Verdict::kDoubleNat, f.stunIp, f.stunPort };
+    return { Verdict::kNoUpnp, f.stunIp, f.stunPort };
+}
+
+const char* VerdictName(Verdict v) {
+    switch (v) {
+    case Verdict::kNoStun:    return "NO_STUN";
+    case Verdict::kPublic:    return "PUBLIC";
+    case Verdict::kOk:        return "OK";
+    case Verdict::kCgnat:     return "CGNAT";
+    case Verdict::kDoubleNat: return "DOUBLE_NAT";
+    case Verdict::kNoUpnp:    return "NO_UPNP";
+    }
+    return "?";
+}
+
+const char* VerdictAdvice(Verdict v) {
+    switch (v) {
+    case Verdict::kNoStun:    return "internet address unknown; only the LAN code is known to work";
+    case Verdict::kPublic:    return "this PC is directly on the internet; friends can join with the code";
+    case Verdict::kOk:        return "single router, UPnP opened the port; friends can join with the code";
+    case Verdict::kCgnat:     return "carrier-grade NAT at the ISP: friends outside cannot reach this PC; let a friend host";
+    case Verdict::kDoubleNat: return "this router sits behind another one: friends outside probably cannot join; let a friend "
+                                     "with a simple router host, or forward UDP on the outer router";
+    case Verdict::kNoUpnp:    return "the router did not open the port: forward UDP to this PC by hand, or let a friend host";
+    }
+    return "";
+}
+
 }  // namespace v2::net::lobbycode

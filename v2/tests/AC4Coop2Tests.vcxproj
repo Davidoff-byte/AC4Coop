@@ -54,8 +54,10 @@
     <ClCompile Include="test_avatar_wire.cpp" />
     <ClCompile Include="test_owners.cpp" />
     <ClCompile Include="test_lobbycode.cpp" />
+    <ClCompile Include="test_stun.cpp" />
     <ClCompile Include="..\net\codec.cpp" />
     <ClCompile Include="..\net\lobbycode.cpp" />
+    <ClCompile Include="..\net\stun.cpp" />
     <ClCompile Include="..\net\reliable.cpp" />
     <ClCompile Include="..\net\registry.cpp" />
     <ClCompile Include="..\net\peerclock.cpp" />
