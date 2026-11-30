@@ -51,6 +51,8 @@ PASS runs 26 and 28: crash `0x0134E162` was the puppet build's stale EntityBuild
   build takes the engine's own registry path and teardown order, like every AI ship (section C of the evidence).
 - The clone stays the fallback: only with its GuidanceSystem `+0x30` detached and its own (the section C fixup), no
   `+0x5C` pre-write, and S-sea-fast-travel passed.
+- Drive (`sync/peership`, `[Coop] PeerShip`): S-sea-ghost PASS run 1 (2026-11-30): ghost 0.12 % jerky frames vs 2.91 % on
+  the engine-driven original, 0 pops, 0.02 m mean error, 100 % present on both copies.
 - First build: S-ghost-build PASS (run 2, 2026-11-30): class 7, 0 shared components, RemoveEntity and a fast travel with
   it alive, no crash context. The spec's tag array must be cleared before the template is set (run 1).
 - Order: the ship replay (4a) first, since 4b-E reuses its request owner and spec hooks; then one DevTools build of

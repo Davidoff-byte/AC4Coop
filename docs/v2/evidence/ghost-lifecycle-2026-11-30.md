@@ -83,6 +83,17 @@ and torn down by the engine without the clone's two crashes. Not yet: its custom
 is dropped), its AI (built from an AI ship spec's AIDataParams; whether it acts on its own is UNVERIFIED), and the
 drive from the partner's stream (S-sea-ghost).
 
+**The drive (`sync/peership`, `[Coop] PeerShip`, default 0): S-sea-ghost run 1 PASS** (asi 3FF591EA, afd4266; oracle in
+`tools/scenarios/S-sea-ghost.ps1`, pre-registered before the run; the host sailed 374 m in S with turns, about 1.6 m/s):
+- P1: each copy had its partner's Jackdaw on 100 % of its S stats lines (1 build each, class 7, drive off).
+- P2: the guest's ghost of the host's sailing Jackdaw had 0.12 % of frames over 15 m/s^2, against 2.91 % on the host's
+  own engine-driven Jackdaw.
+- P3: 0 steps over 1 m.
+- P4: 0.02 m mean, 0.05 m p95 from the host's Jackdaw at t - 250 ms, over 475 pairs.
+- L (4 stalls, 4 excused), no crash context.
+- Not covered: full-sail speed (UNVERIFIED above ~2 m/s), the deck puppet, keel in the water, sails and helm state, a
+  10 min soak, and a fast travel with the drive running (S-ghost-build covered the fast travel without the drive).
+
 ## C. What the clone shares with its source: VERIFIED static (the earlier "shared children" reading is refuted)
 
 **`+0x100..+0x13F` is a 4x4 float matrix, not child pointers.**
