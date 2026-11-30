@@ -6,6 +6,7 @@
 #include "ship.h"
 #include "spawnkey.h"
 #include "scimitar/DuplicationManager.h"
+#include "../core/crash_ctx.h"
 #include "../core/hooks.h"
 #include "../core/log.h"
 #include "../core/mem.h"
@@ -478,6 +479,8 @@ void ShipTick(uint64_t nowUs) {
             if (got != g_sfly.cls) { ++s_sClassMiss; NoteShipFail(g_sfly.cls, nowUs); }   // v1: a miss counts toward give-up
             if (g_sdoneN < kShipDone) g_sdone[g_sdoneN++] = ShipDone{ g_sfly.tag, got, (void*)g_sfly.ent };
             ++s_sBuilt; g_sfly.active = false; g_sfly.req = 0;
+            ship::WatchShip((void*)g_sfly.ent);
+            CrashCtx::Crumb("ship built", (uint32_t)g_sfly.ent, g_sfly.tag);
             LOGI("[Spawn] ship built tag %08X want %u got %u ent %08X dt %llu ms | ownerSwap %ld miss %ld fo4 %ld fo10 %ld fo19 %ld bw restored %ld decl %ld kept %ld slot %08X\n",
                  g_sfly.tag, g_sfly.cls, got, (uint32_t)g_sfly.ent, (unsigned long long)((nowUs - g_sfly.tUs) / 1000), s_ownerSwap, s_ownerSwapMiss,
                  s_fo[4], s_fo[10], s_fo[19], s_bwRestored, s_bwRestoredDecl, s_bwKept, (uint32_t)mem::ReadOr<uintptr_t>(g_sfly.spec + 0x3C, 0));

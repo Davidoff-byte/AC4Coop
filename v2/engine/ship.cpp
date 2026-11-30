@@ -1,11 +1,14 @@
 #include "ship.h"
 #include "world.h"
+#include "../core/crash_ctx.h"
+#include "../core/hooks.h"
 #include "../core/mem.h"
 #include "scimitar/Entity.h"
 #include "scimitar/World.h"
 #include "scimitar/AI/Human.h"
 #include "scimitar/Components/PhysicComponent.h"
 
+#include <atomic>
 #include <cmath>
 
 namespace v2::engine::ship {
@@ -122,7 +125,34 @@ bool HasActionComponent(void* ent) {
     return ((Fn)0x005200C0u)(ent, ci) != nullptr;
 }
 
+#ifdef AC4COOP_DEVTOOLS
+namespace {
+std::atomic<uintptr_t> g_watch[32];
+std::atomic<uint32_t>  g_watchN{0};
+typedef void*(__fastcall* Dtor_t)(void* self, void* edx, int flags);
+Dtor_t g_origDtor = nullptr;
+void* __fastcall MyShipDtor(void* self, void* edx, int flags) {   // any thread: atomics and a crumb only
+    for (std::atomic<uintptr_t>& w : g_watch) {
+        uintptr_t v = (uintptr_t)self;
+        if (w.load(std::memory_order_relaxed) == v && w.compare_exchange_strong(v, 0)) {
+            CrashCtx::Crumb("ship dtor", (uint32_t)(uintptr_t)self, (uint32_t)flags, true);
+            break;
+        }
+    }
+    return g_origDtor(self, edx, flags);
+}
+}  // namespace
+bool InstallDtorProbe() {
+    return hooks::PointerSlot("ship", "dtor probe", (void**)0x01E4A128u, (void*)&MyShipDtor, (void**)&g_origDtor, 0x00503480u);
+}
+void WatchShip(void* ent) { g_watch[g_watchN.fetch_add(1) & 31].store((uintptr_t)ent); }
+#else
+bool InstallDtorProbe() { return false; }
+void WatchShip(void*) {}
+#endif
+
 void Remove(void* ent) {
+    CrashCtx::Crumb("ship::Remove", (uint32_t)(uintptr_t)ent, 0, true);
     if (!IsShip(ent)) return;
     uint32_t w = 0;
     if (!mem::Read((uintptr_t)ent + 0x5C, &w) || !w || (void*)(uintptr_t)w != CurrentWorld()) return;   // added to this world only

@@ -8,6 +8,7 @@
 #include "../core/interp.h"
 #include "../core/log.h"
 #include "../core/tick.h"
+#include "../core/crash_ctx.h"
 #include "../engine/ship.h"
 #include "../engine/spawnkey.h"
 #include "../engine/spawnlib.h"
@@ -295,6 +296,7 @@ void Bind() {
         if (s_lines++ < 200) LOGI("[Ship] bind %08X class %u -> hull %p at %.0f m from its host ship, drive off %d host %llu us\n", b.netId,
                                   (unsigned)b.cls, b.ent, sqrtf(bestD), b.driveOff ? 1 : 0, (unsigned long long)net::HostNowUs());
         LogComps("guest", b.ent, b.cls, b.ours);
+        CrashCtx::Crumb("ship bind", (uint32_t)(uintptr_t)b.ent, b.netId);
     }
 }
 
@@ -302,7 +304,7 @@ void Drive(uint64_t nowUs) {
     const int64_t T = (int64_t)HostAtTick(nowUs) - (int64_t)Cfg().aiShipDelayMs * 1000;
     for (Bound& b : g_b) {
         if (!b.used || !b.ent) continue;
-        if (!engine::ship::IsShip(b.ent) || b.gen != tick::WorldGen()) { b.ent = nullptr; b.driveOff = false; b.ours = false; ++g_unbinds; continue; }   // freed: no restore
+        if (!engine::ship::IsShip(b.ent) || b.gen != tick::WorldGen()) { CrashCtx::Crumb("hull lost", (uint32_t)(uintptr_t)b.ent, b.netId); b.ent = nullptr; b.driveOff = false; b.ours = false; ++g_unbinds; continue; }   // freed: no restore
         // jitter on what the hull actually did since the last write (v1 [ShipSmooth]: frames over 15 m/s^2, steps over 1 m)
         float a[3], q[4];
         if (engine::ship::Pose(b.ent, a, q) && b.haveW) {   // residual: what moved the hull between our write and this read
@@ -456,6 +458,7 @@ void Init() {
     if (!engine::spawnkey::Install()) LOGW("[Ship] spawn hooks refused: the guest cannot decline its own naval traffic\n");
     engine::spawnkey::SetNavalDecline(&g_declineOn);
     if (Cfg().shipReplay && !engine::spawnlib::Install()) LOGE("[Ship] spawnlib hooks refused: no ship replay\n");
+    if (Cfg().shipReplay && engine::ship::InstallDtorProbe()) LOGI("[Ship] dtor probe on (DevTools)\n");
     tick::Register("ships", 240, &Tick);
     LOGI("[Ship] on (AiShipDelayMs %d, ShipSyncRadiusM %d, GuestShipTraffic %d, ShipReplay %d)\n", Cfg().aiShipDelayMs, Cfg().shipSyncRadiusM,
          Cfg().guestShipTraffic, Cfg().shipReplay);

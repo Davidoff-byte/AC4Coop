@@ -44,5 +44,10 @@ void  Remove(void* ent);
 // (classinfo *0x0278480C = 0x02786A08, as sub_134E130 asks via sub_648BA0).
 int   ComponentVtables(void* ent, uint32_t* out, int cap);
 bool  HasActionComponent(void* ent);
+// DevTools probe (crash 0x0134E162: the puppet entity is built at the address of a replay ship built 0.3-0.9 s before,
+// 5 of 5 records): the ship vtable 0x01E4A128 slot 0 (scalar deleting dtor sub_503480, thiscall, retn 4) is swapped at
+// init; a watched ship's dtor leaves a CrashCtx crumb with its caller frames. Release builds: no-ops.
+bool  InstallDtorProbe();
+void  WatchShip(void* ent);
 
 }  // namespace v2::engine::ship

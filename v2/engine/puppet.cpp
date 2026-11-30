@@ -1,6 +1,7 @@
 #include "puppet.h"
 #include "avatar.h"
 #include "buildlock.h"
+#include "../core/crash_ctx.h"
 #include "../core/hooks.h"
 #include "../core/log.h"
 #include "../core/mem.h"
@@ -103,8 +104,10 @@ void* Build(Fail& why) {
     // dropped unbuilt, as on every other refusal after it.)
     if (!buildlock::TryBegin(20000)) { why = Fail::Busy; return nullptr; }
     Entity* ent = nullptr;
+    CrashCtx::Crumb("puppet build", (uint32_t)(uintptr_t)builder, (uint32_t)(uintptr_t)dup);
     ((EntityBuilder*)builder)->BuildEntityWithSelector(&ent, dup);
     buildlock::End();
+    CrashCtx::Crumb("puppet built", (uint32_t)(uintptr_t)ent, 0);
     if (!ent || !mem::Readable(ent, 0x50)) { why = Fail::BuildFailed; return nullptr; }
     return ent;
 }
@@ -121,6 +124,7 @@ bool AddToWorld(void* ent, const float pos[3]) {
 
 void Remove(void* ent) {
     if (!ent) return;
+    CrashCtx::Crumb("puppet::Remove", (uint32_t)(uintptr_t)ent, 0);
     if (g_marker.load() == ent) g_marker.store(nullptr);
     World* world = World::GetCurrentWorld();
     if (!world) return;

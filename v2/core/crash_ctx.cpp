@@ -49,6 +49,10 @@ size_t Readable(uintptr_t p, size_t want)
 bool InExe(uintptr_t v) { return v >= g_exeLo && v < g_exeHi; }
 bool InAsi(uintptr_t v) { return v >= g_asiLo && v < g_asiHi; }
 
+struct CrumbRec { volatile LONG seq; uint32_t tid; uint64_t qpc; const char* tag; uint32_t a, b, nf; uint32_t fr[12]; };
+CrumbRec      g_crumbs[64];
+volatile LONG g_crumbN = 0;
+
 void Hexdump(const char* tag, uintptr_t p, size_t bytes)
 {
     const size_t n = Readable(p, bytes) & ~(size_t)3;
@@ -124,6 +128,25 @@ LONG CALLBACK Veh(EXCEPTION_POINTERS* ep)
         Out(g_line);
     }
 
+    // Breadcrumbs, oldest first (QPC ticks; the fault's own QPC on the first line for reference).
+    {
+        LARGE_INTEGER q, f; QueryPerformanceCounter(&q); QueryPerformanceFrequency(&f);
+        wsprintfA(g_line, "-- crumbs (qpc now %08X%08X freq %lu): seq tid qpc tag a b | frames\r\n", (unsigned)(q.QuadPart >> 32),
+                  (unsigned)q.QuadPart, (unsigned long)f.QuadPart);
+        Out(g_line);
+        const LONG n = g_crumbN;
+        for (LONG s = n > 64 ? n - 64 : 0; s < n; ++s) {
+            const CrumbRec& c = g_crumbs[s & 63];
+            if (c.seq != s + 1 || !c.tag) continue;
+            char* w = g_line;
+            w += wsprintfA(w, "~%ld %lu %08X%08X %s %08X %08X |", s, (unsigned long)c.tid, (unsigned)(c.qpc >> 32), (unsigned)c.qpc,
+                           c.tag, (unsigned)c.a, (unsigned)c.b);
+            for (uint32_t k = 0; k < c.nf && k < 12; ++k) w += wsprintfA(w, " %08X", (unsigned)c.fr[k]);
+            wsprintfA(w, "\r\n");
+            Out(g_line);
+        }
+    }
+
     // The registers' pointees in full (the freed object and the object that points at it are among them).
     const struct { const char* n; uintptr_t v; } regs[] = {
         { "eax", c->Eax }, { "ebx", c->Ebx }, { "ecx", c->Ecx }, { "edx", c->Edx }, { "esi", c->Esi }, { "edi", c->Edi } };
@@ -140,6 +163,27 @@ LONG CALLBACK Veh(EXCEPTION_POINTERS* ep)
 }
 
 }  // namespace
+
+void CrashCtx::Crumb(const char* tag, uint32_t a, uint32_t b, bool frames)
+{
+    const LONG s = InterlockedIncrement(&g_crumbN) - 1;
+    CrumbRec& c = g_crumbs[s & 63];
+    c.seq = 0;
+    LARGE_INTEGER q; QueryPerformanceCounter(&q);
+    c.tid = GetCurrentThreadId(); c.qpc = (uint64_t)q.QuadPart; c.tag = tag; c.a = a; c.b = b; c.nf = 0;
+    if (frames) {
+        uintptr_t fp;
+        __asm mov fp, ebp
+        for (uint32_t k = 0; k < 12 && Readable(fp, 8) == 8; ++k) {
+            const uintptr_t next = *(const uint32_t*)fp;
+            c.fr[c.nf++] = *(const uint32_t*)(fp + 4);
+            if (next <= fp || next - fp > 0x100000) break;
+            fp = next;
+        }
+    }
+    MemoryBarrier();
+    c.seq = s + 1;
+}
 
 void CrashCtx::Init()
 {
