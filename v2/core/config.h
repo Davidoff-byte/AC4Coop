@@ -59,6 +59,7 @@ struct Config {
     int  pilotKeepFocus;      // KeepFocus
     int  pilotPadIndex;       // PadIndex
     // [Dev] (DevTools build only)
+    int  devWeatherCycleSec;  // WeatherCycleSec: DevTools, the host requests its next weather preset every N s (S-sea-soak W)
     int  devPeerShipTest;     // PeerShipTest: phase 4b-E first-build test on the guest (dev/peership_test)
     int  devPuppetStress;     // PuppetStress: N build/add/remove cycles of a puppet body (0 = off)
 };

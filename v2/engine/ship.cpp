@@ -147,27 +147,34 @@ bool HasActionComponent(void* ent) {
 }
 
 namespace {
-using UnspawnFn = int(__thiscall*)(void*, int);
-UnspawnFn g_origUnspawn = nullptr;
+// S-sea-far run 2: a detour on sub_79B920 refused nothing while the removals went on - that path is not it. The queue is
+// sub_5BCBE0(client, req) (thiscall, retn 4): req+0x2C = 4, req+0x24 = 3, appended to the client's unspawn list
+// (client+0x4C), which the client pass sub_5B2000 -> sub_5BF290 drains into the world remove. Its naval callers
+// sub_1982900 / sub_1982940 queue a request when req+0x30 is set and its owner (req+0x0C) vt[0x4C] says so; only those
+// two call sites (return addresses 0x01982932 / 0x01982970) are refused for a registered ghost, so the other three callers
+// (0x00F7EEFF, 0x00F9D6B7, 0x010076AD) still tear it down.
+using QueueFn = void(__thiscall*)(void*, void*);
+QueueFn g_origQueue = nullptr;
 std::atomic<uintptr_t> g_keep[4];
 std::atomic<uint32_t>  g_keepRefused{0}, g_keepCaller{0}, g_keepNew{0};
-int __fastcall MyUnspawn(void* req, void*, int mode) {
-    if (mode == 4 && req) {
+void __fastcall MyQueueUnspawn(void* client, void*, void* req) {
+    const uint32_t ra = (uint32_t)(uintptr_t)_ReturnAddress();
+    if (req && (ra == 0x01982932u || ra == 0x01982970u)) {
         uint32_t c = 0, o = 0; int32_t f = 0;
         if (mem::Read((uintptr_t)req + 0x34, &c) && c && mem::Read(c, &o) && mem::Read(c + 8, &f) && f < 0 && o)
             for (std::atomic<uintptr_t>& k : g_keep)
                 if (k.load(std::memory_order_acquire) == o) {
-                    if (!g_keepCaller.load(std::memory_order_relaxed)) g_keepCaller.store((uint32_t)(uintptr_t)_ReturnAddress());
+                    g_keepCaller.store(ra, std::memory_order_relaxed);
                     g_keepRefused.fetch_add(1, std::memory_order_relaxed); g_keepNew.store(1, std::memory_order_release);
-                    return 0;
+                    return;
                 }
     }
-    return g_origUnspawn(req, mode);
+    g_origQueue(client, req);
 }
 }  // namespace
 bool InstallKeepFar() {
-    static const uint8_t kPro[6] = { 0x55, 0x8B, 0xEC, 0x56, 0x8B, 0xF1 };   // push ebp; mov ebp,esp; push esi; mov esi,ecx
-    return hooks::FunctionHook("ship", "request unspawn 79B920 (keep far)", 0x0079B920, kPro, sizeof(kPro), (void*)&MyUnspawn, (void**)&g_origUnspawn);
+    static const uint8_t kPro[7] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x8B, 0xF1 };   // push ebp; mov ebp,esp; push ebx; push esi; mov esi,ecx
+    return hooks::FunctionHook("ship", "queue unspawn 5BCBE0 (keep far)", 0x005BCBE0, kPro, sizeof(kPro), (void*)&MyQueueUnspawn, (void**)&g_origQueue);
 }
 void KeepFarSet(int slot, void* ent) { if (slot >= 0 && slot < 4) g_keep[slot].store((uintptr_t)ent, std::memory_order_release); }
 bool KeepFarTake(uint32_t* caller, uint32_t* refused) {
@@ -182,7 +189,16 @@ std::atomic<uintptr_t> g_watch[32];
 std::atomic<uint32_t>  g_watchN{0};
 typedef void*(__fastcall* Dtor_t)(void* self, void* edx, int flags);
 Dtor_t g_origDtor = nullptr;
+std::atomic<uintptr_t> g_dtorEnt{0};   // far probe 3: the ghost's destructor callers (host side lost 67 with 1 world remove)
+std::atomic<uint32_t>  g_dtorHit{0};
+uint32_t g_dtorFrames[10];
 void* __fastcall MyShipDtor(void* self, void* edx, int flags) {   // any thread: atomics and a crumb only
+    if (self && (uintptr_t)self == g_dtorEnt.load(std::memory_order_acquire) && !g_dtorHit.load(std::memory_order_relaxed)) {
+        void* f[10] = {};
+        const USHORT n = CaptureStackBackTrace(0, 10, f, nullptr);
+        for (int k = 0; k < 10; ++k) g_dtorFrames[k] = k < n ? (uint32_t)(uintptr_t)f[k] : 0u;
+        g_dtorHit.store(1, std::memory_order_release);
+    }
     for (std::atomic<uintptr_t>& w : g_watch) {
         uintptr_t v = (uintptr_t)self;
         if (w.load(std::memory_order_relaxed) == v && w.compare_exchange_strong(v, 0)) {
@@ -232,11 +248,20 @@ bool InstallRemoveProbe() {
     static const uint8_t kPro[6] = { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x0C };
     return hooks::FunctionHook("ship", "world remove probe 5A8AC0", 0x005A8AC0, kPro, sizeof(kPro), (void*)&MyWorldRemove, (void**)&g_origRemove);
 }
-void ProbeRemoveOf(void* ent) { g_probeHit.store(0, std::memory_order_release); g_probeEnt.store((uintptr_t)ent, std::memory_order_release); }
+void ProbeRemoveOf(void* ent) {
+    g_probeHit.store(0, std::memory_order_release); g_probeEnt.store((uintptr_t)ent, std::memory_order_release);
+    g_dtorHit.store(0, std::memory_order_release); g_dtorEnt.store((uintptr_t)ent, std::memory_order_release);
+}
 bool TakeRemoveProbe(uint32_t frames[10]) {
     if (!g_probeHit.load(std::memory_order_acquire)) return false;
     for (int k = 0; k < 10; ++k) frames[k] = g_probeFrames[k];
     g_probeEnt.store(0, std::memory_order_release); g_probeHit.store(0, std::memory_order_release);
+    return true;
+}
+bool TakeDtorProbe(uint32_t frames[10]) {
+    if (!g_dtorHit.load(std::memory_order_acquire)) return false;
+    for (int k = 0; k < 10; ++k) frames[k] = g_dtorFrames[k];
+    g_dtorEnt.store(0, std::memory_order_release); g_dtorHit.store(0, std::memory_order_release);
     return true;
 }
 #else
@@ -246,6 +271,7 @@ bool Watched(void*) { return false; }
 bool InstallRemoveProbe() { return false; }
 void ProbeRemoveOf(void*) {}
 bool TakeRemoveProbe(uint32_t*) { return false; }
+bool TakeDtorProbe(uint32_t*) { return false; }
 #endif
 
 void* AboardShip() {

@@ -599,6 +599,9 @@ void Tick(void*, uint64_t nowUs) {
         if (engine::ship::TakeRemoveProbe(fr))
             LOGW("[PeerShip] ghost world-removed (0x005A8AC0) from %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X dist %.0f\n", fr[0], fr[1],
                  fr[2], fr[3], fr[4], fr[5], fr[6], fr[7], fr[8], fr[9], g_g[0].used ? g_g[0].dist : g_g[1].dist);
+        if (engine::ship::TakeDtorProbe(fr))
+            LOGW("[PeerShip] ghost destroyed from %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X dist %.0f\n", fr[0], fr[1],
+                 fr[2], fr[3], fr[4], fr[5], fr[6], fr[7], fr[8], fr[9], g_g[0].used ? g_g[0].dist : g_g[1].dist);
     }
     if (nowUs - g_lastStatsUs >= kStatsUs) {
         g_lastStatsUs = nowUs;

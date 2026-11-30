@@ -15,6 +15,9 @@ XY = re.compile(r'\| xy frames=(\d+) over15=(\d+)')
 WATER = re.compile(r'\[Stats\] peership-water (own|ghost|raw) n=(\d+) sum=([-\d.]+) hist=([\d,]+)')
 SAILSELF = re.compile(r'\[PeerShip\] sail self (-?\d+) \(was (-?\d+)\) speed [-\d.]+ host (\d+) us')
 SAILGHOST = re.compile(r'\[PeerShip\] sail ghost (\d+) (-?\d+) -> (-?\d+) \(read back (-?\d+)(, \w+)?\) host (\d+) us')
+WEATHER = re.compile(r'\[Stats\] weather host=(\d) .*?\| self cur=(-?\d+) goal=(-?\d+) .*?\| host cur=(-?\d+) goal=(-?\d+) .*? host (\d+) us')
+CYCLE = re.compile(r'\[Weather\] dev cycle: host requests preset (\d+) \(cur -?\d+ goal -?\d+\) ok (\d) host (\d+) us')
+REQ = re.compile(r'\[Weather\] request preset (\d+) .*? host (\d+) us')
 BIN = 0.05
 
 
@@ -195,6 +198,18 @@ def main():
         rok = rok and ok
         print(f'R {name}: ghost on the last line {ok}; builds {st[0]["builds"]} -> {st[-1]["builds"]}; lost {lost[0] if lost else "?"} -> {lost[-1] if lost else "?"}')
     res['R'] = rok
+    # W (S-sea-soak, amendment 6): the guest's weather follows the host's. Judged only when sync/weather ran (its lines).
+    wl = [m for l in gl for m in [WEATHER.search(l)] if m and m.group(1) == '0']
+    changes = [(int(m.group(3)), int(m.group(1))) for l in hl for m in [CYCLE.search(l)] if m and m.group(2) == '1']   # (host us, preset)
+    if wl:
+        quiet = [m for m in wl if not any(0 <= int(m.group(6)) - t <= 120000000 for t, _ in changes)]
+        same = sum(1 for m in quiet if m.group(2) == m.group(4))
+        share = same / len(quiet) if quiet else 0.0
+        reqs = [(int(m.group(2)), int(m.group(1))) for l in gl for m in [REQ.search(l)] if m]
+        followed = sum(1 for t, p in changes if any(rp == p and t <= rt <= t + 10000000 for rt, rp in reqs))
+        res['W'] = share >= 0.9 and len(changes) >= 1 and followed == len(changes)
+        print(f'W: guest preset = host preset on {same} of {len(quiet)} weather lines outside 120 s after a host change ({share:.2f}, bar 0.90); '
+              f'host changes {len(changes)}, the guest requested the same preset within 10 s for {followed}')
     print('JUDGE ' + ' '.join(f'{k}={v}' for k, v in res.items()))
 
 

@@ -611,6 +611,15 @@
    "size": null,
    "status": "unknown"
   },
+  "005BCBE0": {
+   "addr": "005BCBE0",
+   "claimed_at": null,
+   "name": "SpawningClient::QueueUnspawn(req) thiscall retn 4: req+0x2C=4, req+0x24=3, appended to client+0x4C (drained by sub_5B2000 -> sub_5BF290 -> world remove); naval callers sub_1982900/sub_1982940 (owner vt[0x4C]); detoured by [Coop] PeerShipKeepFar for the ghost",
+   "owner": null,
+   "receipts": [],
+   "size": 150,
+   "status": "unknown"
+  },
   "005FAC00": {
    "addr": "005FAC00",
    "claimed_at": "2026-11-08T12:06:27Z",
@@ -1335,7 +1344,7 @@
   "0079B920": {
    "addr": "0079B920",
    "claimed_at": null,
-   "name": "SpawningRequest::Unspawn(mode) thiscall retn 4: req+0x2C=mode, +0x24=2, +0x20=1, queued to its client (vt[3] -> client vt[35]); mode 4 -> client pass sub_5BF290 -> world remove; detoured by [Coop] PeerShipKeepFar for the ghost",
+   "name": "SpawningRequest::Unspawn(mode) thiscall retn 4: req+0x2C=mode, +0x24=2, +0x20=1, queued to its client (vt[3] -> client vt[35]); NOT the ghost's far-removal path (S-sea-far run 2: a detour here refused nothing)",
    "owner": null,
    "receipts": [],
    "size": 117,

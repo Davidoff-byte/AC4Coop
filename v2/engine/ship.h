@@ -58,16 +58,17 @@ bool  Watched(void* ent);      // any thread; DevTools only (false otherwise)
 // it is not the CrowdHerder's crowd cull, which never adopts it). Pass-through detour on the world-remove funnel
 // 0x005A8AC0; ProbeRemoveOf(ent) arms it for one entity; TakeRemoveProbe gives its call's return addresses once.
 // [Coop] PeerShipKeepFar: S-sea-far run 1 named the remover: the spawning client's unspawn pass (0x5B2000 -> sub_5BF290:
-// req+0x2C == 4 -> client vt[4] -> sub_423010 -> 0x5A8AC0), i.e. something called SpawningRequest unspawn
-// sub_79B920(req, 4) (thiscall, retn 4; 16 callers) on the ghost's request ~1.3 km out. A detour there refuses mode 4
-// when the request's entity (its handle at req+0x34, as sub_5BF290 reads it) is a registered ghost; the first refused
-// caller is kept. Any thread: atomics only. Register a ghost on build, unregister it before removing it.
+// req+0x2C == 4 -> client vt[4] -> sub_423010 -> 0x5A8AC0). The request reaches that list through sub_5BCBE0 (run 2:
+// not sub_79B920); a detour there refuses the naval callers sub_1982900 / sub_1982940 (owner vt[0x4C] says unspawn)
+// when the request's entity (its handle at req+0x34, as sub_5BF290 reads it) is a registered ghost; the other three
+// callers pass. Any thread: atomics only. Register a ghost on build, unregister it before removing it.
 bool  InstallKeepFar();
 void  KeepFarSet(int slot, void* ent);         // slot 0..3; null clears
 bool  KeepFarTake(uint32_t* caller, uint32_t* refused);
 bool  InstallRemoveProbe();
 void  ProbeRemoveOf(void* ent);
 bool  TakeRemoveProbe(uint32_t frames[10]);
+bool  TakeDtorProbe(uint32_t frames[10]);      // the same ghost's destructor callers (needs the dtor probe, sync/ships)
 
 // ---- phase 4b-2: the partner aboard (sync/peership; docs/v2/design/phase4-sea.md) ----------------------------------
 // The ship the local player stands on: Human m_IsOnShipEntity only (PlayerShip() also takes m_Data.m_Vehicle).
