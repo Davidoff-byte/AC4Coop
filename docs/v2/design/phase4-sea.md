@@ -19,12 +19,14 @@ Sources: the v2 rewrite plan (each player sails their own Jackdaw), `coop-model.
 
 **Why the clone ghost cannot be ported as is** (`ops/evidence/fast-travel-crash-2026-11-26.md`,
 `fast-travel-shared-0x100-2026-11-27.md`, `sub52A980-audit-2026-11-27.md`):
-- `sub_503600` copies `+0x100..+0x13F` (child entities) by value, so the clone and its source share children.
-- On sea -> Havana the source's unload frees them, and the clone's release then faults (`sub_76E0F0`): 5/5 on the guest
-  with clones alive.
+- On sea -> Havana, the clone's release faults (`sub_76E0F0`): 5/5 on the guest with clones alive.
 - Removing the clone (`World::RemoveEntity`) crashed separately (C11, `FUN_005559f0`), so v1 leaks it.
 - Its physics body never enters the world, and its sails cannot show (`+0xA4` null).
-- The root cause is open in v1.
+- Root causes, static RE of 2026-11-30 (`docs/v2/evidence/ghost-lifecycle-2026-11-30.md`):
+  - The fast-travel crash comes from a GuidanceSystem component's `+0x30` object. A process-wide refcounted registry
+    shares it between the source and the clone. The old "shared children at `+0x100`" reading is refuted: `+0x100`
+    is a matrix.
+  - The removal crash comes from v1's own `+0x5C` pre-write.
 
 ## Order (each slice: flags default 0, a pre-registered scenario, then a decision on the default)
 
@@ -38,12 +40,17 @@ Sources: the v2 rewrite plan (each player sails their own Jackdaw), `coop-model.
 - Engine work into `engine/ship.*`, with receipts: the naval-list walk, the ship class, the hull pose writer, the
   physics component drive flag.
 
-**4b the peer's Jackdaw (ghost)** (`[Coop] PeerShip`). Static RE first:
-- which `+0x100..+0x13F` children the clone needs, and how to give it its own (each child's vt[3] clone, as
-  `sub_52A980` does for components);
-- why removal crashed;
-- whether an engine-built ship (a ship-replay spec) can stand in.
-- A clone is built only once its unload and its removal are shown safe (S-sea-fast-travel below).
+**4b the peer's Jackdaw (ghost)** (`[Coop] PeerShip`). Static RE done 2026-11-30
+(`docs/v2/evidence/ghost-lifecycle-2026-11-30.md`):
+- Removal crash: v1's own `+0x5C` pre-write (AddToWorld skips, `+0xC4` stays -1, the erase faults at `0x555A22`).
+  Fixed by letting AddEntity set both and removing with `[ent+5Ch]->RemoveEntity(ent)`.
+- **Route chosen: 4b-E, an engine-built Jackdaw.** A plain SpawnShipParams with the player template handle
+  (`*(PSM+0x48C)` via `sub_469CC0`), submitted with `sub_FCDB00` through the ship replay's naval request owner. A fresh
+  build takes the engine's own registry path and teardown order, like every AI ship (section C of the evidence).
+- The clone stays the fallback: only with its GuidanceSystem `+0x30` detached and its own (the section C fixup), no
+  `+0x5C` pre-write, and S-sea-fast-travel passed.
+- Order: the ship replay (4a) first, since 4b-E reuses its request owner and spec hooks; then one DevTools build of
+  4b-E against the oracle in the evidence doc (section B); then the drive (the 4a writer) and S-sea-ghost.
 
 **4c ship state per NetId:**
 - sails, hull and helm for AI ships and for the ghost;
