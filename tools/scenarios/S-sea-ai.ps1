@@ -23,6 +23,11 @@
 #   route had failed once). With -GuestFirst the rig routes the guest alone, waits 45 s, then routes the host. Every check
 #   unchanged. Extra, pre-registered: G1 = the guest has >= 1 "[Spawn] ship built" line and no crash context (the rig
 #   reaching phase E). A crash there is the regression. Not reaching phase E for another reason is INVALID.
+#  Route v5 (2026-11-30, before run 19, after run 17 INVALID: the guest's open-loop map moves stopped at (238,636), 13 units
+#   off the fast-travel point, three times, and its map stayed open, pausing it for the run): tools\sea_route.ps1 steers the
+#   map cursor by OCR of its "(x,y)" label and closes a map left open; with -GuestFirst the guest's retries come before the
+#   45 s wait. G1's context check tightened: INVALID also unless the rig prints "guest at sea first: yes" (the guest at
+#   sea before the host's route starts, which is the context runs 9, 11 and 15 crashed in). FAIL is unchanged.
 #  A1 bar revised (2026-11-30, before run 16; the owner left the call to me: "u choose"): bound hulls no jerkier than the
 #   host's natural engine ships over the same S window, same corrected metric ("natural jitter ... prevTick" on the host).
 #   Run 14: ours 2.32 %, natural 3.42 %; the 1 % bar came from v1 at 30 fps and sits below the game's own ships at 60 fps.
@@ -73,16 +78,17 @@ if (-not $m) { 'S-sea-ai FAIL (no S-link roles)'; return }
 $lh = Join-Path $GameDir "phase1_log_$($m.Matches[0].Groups[1].Value).txt"; $lj = Join-Path $GameDir "phase1_log_$($m.Matches[0].Groups[2].Value).txt"
 $s = [regex]::Match("$($rigOut | Where-Object { $_ -like 'phase S at*' })", 'guestLogLine (\d+) hostLogLine (\d+)')
 $e = [regex]::Match("$($rigOut | Where-Object { $_ -like 'phase E at*' })", 'guestLogLine (\d+) hostLogLine (\d+)')
-if (-not $s.Success -or -not $e.Success) { 'S-sea-ai INVALID (the rig did not reach phases S and E)'; return }
-$j = @(& py -3.14 (Join-Path $tools 'ship_judge.py') $lh $lj $s.Groups[2].Value $e.Groups[2].Value $s.Groups[1].Value $e.Groups[1].Value 400 $rigLog)
-$j
 "replay (recorded): $(Select-String -Path $lj -SimpleMatch '[Stats] shipreplay' | Select-Object -Last 1 | ForEach-Object { $_.Line })"
-if ($GuestFirst) {
+if ($GuestFirst) {   # judged before the phase check (run 19: the guest's crash stopped the rig, and the INVALID line hid G1's FAIL)
   $built = @(Select-String -Path $lj -SimpleMatch '[Spawn] ship built').Count
   $crash = @(Get-ChildItem $GameDir -Filter "AC4Coop_crashctx_$($m.Matches[0].Groups[2].Value)_*.txt" -ErrorAction SilentlyContinue).Count
   $gAtSea = "$rigOut" -match 'at sea guest: yes'   # run 17: the guest's route failed 3 times, so no context (INVALID, not FAIL)
-  "G1: guest at sea $gAtSea, guest ship builds $built, guest crash contexts $crash -> $(if ($crash -gt 0) { 'FAIL' } elseif (-not $gAtSea -or $built -lt 1) { 'INVALID' } else { 'PASS' })"
+  $gFirst = "$rigOut" -match 'guest at sea first: yes'   # rig v5, pre-registered before run 19
+  "G1: guest at sea $gAtSea, first $gFirst, guest ship builds $built, guest crash contexts $crash -> $(if ($crash -gt 0) { 'FAIL' } elseif (-not $gAtSea -or -not $gFirst -or $built -lt 1) { 'INVALID' } else { 'PASS' })"
 }
+if (-not $s.Success -or -not $e.Success) { 'S-sea-ai INVALID (the rig did not reach phases S and E)'; return }
+$j = @(& py -3.14 (Join-Path $tools 'ship_judge.py') $lh $lj $s.Groups[2].Value $e.Groups[2].Value $s.Groups[1].Value $e.Groups[1].Value 400 $rigLog)
+$j
 $jl = "$($j | Select-Object -Last 1)"
 function Flag($n) { [regex]::Match($jl, "\b$n=(\w+)").Groups[1].Value -eq 'True' }
 $r = [ordered]@{ L = [bool]($link | Select-String '^S-link PASS') }

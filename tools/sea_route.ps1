@@ -4,10 +4,46 @@
 # docs/evidence/fast-travel-and-havana-2026-11-22.md, replayed through the Pilot virtual pad ([Pilot] Enabled=1).
 # Two boot places seen (2026-11-25): Havana city (x near 0) and Dry Tortuga (about (-4035, 4087)); the stick moves differ.
 # Known miss (2026-11-25, 3/3): the Dry Tortuga moves end at the Havana docks (~(107,-77)); run the script again from there.
-# Arrival: about (-4400..-4500, 2440..2560) at the helm, ~35 s after the confirm. Open-loop timings: if a copy reports
-# NOT AT SEA, read %TEMP%\sea_route_<pid>.png (the map right before X) and nudge by hand.
+# Arrival: about (-4400..-4500, 2440..2560) at the helm, ~35 s after the confirm. If a copy reports NOT AT SEA, read
+# %TEMP%\sea_route_<pid>.png (the map right before X).
+# Closed loop (2026-11-30, after S-sea-ai run 17: the guest's open-loop moves ended at map (238,636), 13 units short, three
+# times, X did nothing and A left the map open, so that copy stayed paused in the map for the whole run): the map cursor's
+# "(x,y)" label is read by OCR (tools\map_cursor.ps1) to check the map opened (BACK retried up to 3 times), then stick
+# pulses steer it onto (235,649) (the fast-travel point; up to 14 steps), and a copy whose map is still open after the
+# confirm, or whose cursor never got there, has its map closed (B twice) so it is not left paused.
 param([Parameter(Mandatory = $true, ValueFromRemainingArguments = $true)][int[]]$Pids)
 $pilot = Join-Path $PSScriptRoot 'pilot.py'
+. (Join-Path $PSScriptRoot 'map_cursor.ps1')
+$target = @(235, 649)
+function Close-Map([int]$p) { foreach ($k in 1, 2) { py -3.14 $pilot --pid $p tap B --sec 0.15 | Out-Null; Start-Sleep 1 } }
+function Open-Map([int]$p) {
+    for ($t = 1; $t -le 3; ++$t) {
+        py -3.14 $pilot --pid $p tap BACK --sec 0.15 | Out-Null; Start-Sleep 3
+        $xy = Get-MapCursor $p
+        if ($xy) { "cursor $p map open (try $t) at ($($xy -join ','))"; return }
+        "cursor $p map not open (try $t)"
+        Close-Map $p
+    }
+}
+function Steer-Cursor([int]$p) {   # sets $script:onTarget when the label reads the target; its log lines go to output
+    $script:onTarget = $false; $k = 60.0; $prev = $null; $dur = 0
+    for ($i = 0; $i -lt 14; ++$i) {
+        $xy = Get-MapCursor $p
+        if (-not $xy) { "cursor $p step $i no label"; Start-Sleep 0.5; continue }
+        $dx = $target[0] - $xy[0]; $dy = $target[1] - $xy[1]
+        if ($dx -eq 0 -and $dy -eq 0) { "cursor $p on target after $i steps"; $script:onTarget = $true; return }
+        if ($prev -and $dur -gt 0) {   # adapt the map units per second at stick magnitude 0.6 from the last pulse
+            $moved = [math]::Sqrt([math]::Pow($xy[0] - $prev[0], 2) + [math]::Pow($xy[1] - $prev[1], 2))
+            if ($moved -gt 0) { $k = [math]::Min(400, [math]::Max(10, 0.5 * $k + 0.5 * $moved / $dur)) }
+        }
+        $d = [math]::Sqrt($dx * $dx + $dy * $dy)
+        $dur = [math]::Round([math]::Min(0.3, [math]::Max(0.03, $d / $k)), 3)
+        $sx = [math]::Round(0.6 * $dx / $d, 3); $sy = [math]::Round(0.6 * $dy / $d, 3)
+        "cursor $p step $i at ($($xy -join ',')) stick $sx $sy for $dur s (k $([math]::Round($k)))"
+        py -3.14 $pilot --pid $p stick $sx $sy --sec $dur | Out-Null; Start-Sleep 0.7
+        $prev = $xy
+    }
+}
 function Get-Pos([int]$p) {
     $s = py -3.14 $pilot --pid $p status 2>&1 | Select-String 'pos=' | ForEach-Object { $_.Line }
     if ($s -match 'pos=\((-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\)') { return @([double]$Matches[1], [double]$Matches[2], [double]$Matches[3]) }
@@ -16,7 +52,7 @@ function Get-Pos([int]$p) {
 foreach ($p in $Pids) {
     $pos = Get-Pos $p
     $dryTortuga = $pos -and [math]::Abs($pos[0] + 4035) -lt 300 -and [math]::Abs($pos[1] - 4087) -lt 300
-    py -3.14 $pilot --pid $p tap BACK --sec 0.15 | Out-Null; Start-Sleep 3          # map
+    Open-Map $p                                                                     # map
     py -3.14 $pilot --pid $p tap RS --sec 0.15 | Out-Null; Start-Sleep 2            # world zoom
     if ($dryTortuga) {                                                              # cursor starts at map ~(249,789)
         py -3.14 $pilot --pid $p stick -0.1 -1 --sec 1.0 | Out-Null; Start-Sleep 0.5
@@ -32,9 +68,13 @@ foreach ($p in $Pids) {
             py -3.14 $pilot --pid $p stick -0.3 0.9 --sec 0.08 | Out-Null; Start-Sleep 1   # 2026-11-25: needed to reach (235,649)
         }
     }
+    Steer-Cursor $p
     py -3.14 $pilot --pid $p frame --out (Join-Path $env:TEMP "sea_route_$p.png") | Out-Null
+    if (-not $script:onTarget) { "cursor $p never on ($($target -join ',')): map closed"; Close-Map $p; continue }
     py -3.14 $pilot --pid $p tap X --sec 0.15 | Out-Null; Start-Sleep 1.5           # "fast travel"
-    py -3.14 $pilot --pid $p tap A --sec 0.15 | Out-Null                            # confirm
+    py -3.14 $pilot --pid $p tap A --sec 0.15 | Out-Null; Start-Sleep 4             # confirm
+    $after = Get-MapCursor $p
+    if ($after) { "cursor $p map still open after the confirm at ($($after -join ',')): map closed"; Close-Map $p }
 }
 Start-Sleep 35
 foreach ($p in $Pids) {

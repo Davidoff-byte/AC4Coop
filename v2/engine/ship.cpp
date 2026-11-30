@@ -103,6 +103,25 @@ void Drive(void* ent, HookMath::Transform& m, bool physics) {
     if (IsShip(ent)) ((Entity*)ent)->SetGlobalMatrixInternal(&m, physics);
 }
 
+int ComponentVtables(void* ent, uint32_t* out, int cap) {
+    if (!IsShip(ent)) return 0;
+    const uint32_t e = (uint32_t)(uintptr_t)ent;
+    uint16_t n = 0; uint32_t data = 0;
+    if (!mem::Read(e + 0x66, &n) || n < 1 || n > 96 || !mem::Read(e + 0x60, &data) || !data) return 0;
+    uint32_t comps[96];
+    if (!mem::Read((const void*)(uintptr_t)data, comps, n * 4u)) return 0;
+    int k = 0;
+    for (; k < n && k < cap; ++k) out[k] = comps[k] ? mem::ReadOr<uint32_t>(comps[k], 0) : 0;
+    return n;
+}
+
+bool HasActionComponent(void* ent) {
+    uint32_t ci = 0;
+    if (!IsShip(ent) || !mem::Read(0x0278480Cu, &ci) || !ci) return false;
+    using Fn = void*(__thiscall*)(void*, uint32_t);
+    return ((Fn)0x005200C0u)(ent, ci) != nullptr;
+}
+
 void Remove(void* ent) {
     if (!IsShip(ent)) return;
     uint32_t w = 0;

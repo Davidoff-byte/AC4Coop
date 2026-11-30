@@ -410,7 +410,22 @@ def cmd_frame(p, a):
         print(f'frame: none written (status {st})'); return 3
     from PIL import Image
     out = a.out or path[:-4] + '.png'
-    Image.open(path).save(out)
+    im = None
+    for _ in range(20):   # run 17/18: PermissionError while the game still held the new BMP; retry up to 2 s
+        try:
+            im = Image.open(path); im.load(); break
+        except OSError:
+            time.sleep(0.1)
+    if im is None:
+        print('frame: BMP not readable'); return 3
+    im.save(out)
+    if a.label:   # the map cursor's "(x,y)" label, left of the screen centre, binarized for tools/map_cursor.ps1's OCR
+        w, h = im.size
+        box = (w // 2 - 130, h // 2 - 16, w // 2 - 30, h // 2 + 12)
+        c = im.convert('RGB').crop(box).resize(((box[2] - box[0]) * 4, (box[3] - box[1]) * 4), Image.LANCZOS)
+        g = c.convert('L').point(lambda v: 0 if v > 170 else 255).convert('RGB')
+        pad = Image.new('RGB', (g.size[0] + 80, g.size[1] + 80), 'white'); pad.paste(g, (40, 40))
+        pad.save(out[:-4] + '_lbl.png')
     print(out)
     return 0
 
@@ -698,7 +713,7 @@ def main():
     x.add_argument('--speed', type=float, default=1.0); x.add_argument('--sec', type=float, default=1.0)
     x = sub.add_parser('hg'); x.add_argument('--iface', type=int, default=0); x.add_argument('--can', type=int)
     x.add_argument('--do', type=int); x.add_argument('--arg', action='append'); x.add_argument('--puppet', action='store_true')
-    x = sub.add_parser('frame'); x.add_argument('--out')
+    x = sub.add_parser('frame'); x.add_argument('--out'); x.add_argument('--label', action='store_true')
     x = sub.add_parser('lifehit'); x.add_argument('ent'); x.add_argument('dmg', type=int)
     x = sub.add_parser('stim'); x.add_argument('ent'); x.add_argument('--id', type=int, default=257)
     x = sub.add_parser('notoriety'); x.add_argument('mode', choices=['max', 'clear'])

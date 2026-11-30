@@ -92,6 +92,18 @@ LONG CALLBACK Veh(EXCEPTION_POINTERS* ep)
               (unsigned)c->Ecx, (unsigned)c->Edx, (unsigned)c->Esi, (unsigned)c->Edi);
     Out(g_line);
 
+    // The frame chain (2026-11-30: the 0x0134E162 record's 0x800-byte stack listing ended 5 frames up, so its caller was
+    // unknown): saved ebp / return address pairs while each saved ebp is readable and above the last.
+    Out("-- frames (ebp chain): #n ebp ret [E exe | A asi]\r\n");
+    uintptr_t fp = c->Ebp;
+    for (int k = 0; k < 64 && Readable(fp, 8) == 8; ++k) {
+        const uintptr_t next = *(const uint32_t*)fp, ret = *(const uint32_t*)(fp + 4);
+        wsprintfA(g_line, "#%02d %08X %08X%s\r\n", k, (unsigned)fp, (unsigned)ret, InExe(ret) ? " E" : (InAsi(ret) ? " A" : ""));
+        Out(g_line);
+        if (next <= fp || next - fp > 0x100000) break;
+        fp = next;
+    }
+
     // Stack: 0x200 words. Code addresses are tagged; a heap pointer is followed one level so the class of the
     // object it names can be read from its first dword (a vtable inside the exe image).
     Out("-- stack: off value [E exe+rva | A asi+rva | -> first dword of the pointee, * = vtable in the exe]\r\n");

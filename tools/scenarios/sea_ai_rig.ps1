@@ -35,29 +35,40 @@ foreach ($id in $hostId, $guestId) {
 # OS focus): the guest's window is activated first, so the host (whose helm the naval traffic needs) is the background one.
 try { Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.Interaction]::AppActivate($guestId); "  activated the guest's window" } catch { "  activate failed: $($_.Exception.Message)" }
 Start-Sleep 2
-if ($GuestFirst) {   # S-sea-ai -GuestFirst (crash 0x0134E162 context): the guest alone at sea for 45 s, then the host
-  $route = @(& (Join-Path $tools 'sea_route.ps1') $guestId 2>&1); $route | ForEach-Object { "  route: $_" }
-  "  guest first: host waits 45 s from $(Get-Date -Format HH:mm:ss)"; Start-Sleep 45
-  try { [Microsoft.VisualBasic.Interaction]::AppActivate($hostId) } catch {}
-  $r2 = @(& (Join-Path $tools 'sea_route.ps1') $hostId 2>&1); $r2 | ForEach-Object { "  route: $_" }; $route += $r2
-} else {
-  $route = @(& (Join-Path $tools 'sea_route.ps1') $hostId $guestId 2>&1); $route | ForEach-Object { "  route: $_" }
-}
-$miss = @($route | Where-Object { $_ -match '^(\d+) NOT AT SEA' } | ForEach-Object { [int]([regex]::Match($_, '^(\d+)').Groups[1].Value) })
 # v4 (2026-11-30, after run 7: the guest's BACK was ignored on both tries, frame still on the dock, so it went into the water
 # and had no naval traffic to learn ship specs from; ShipReplay then has an empty library): up to 2 retries per missing
 # copy, each one alone, after activating that copy's window and tapping B twice (closes a menu or prompt, UNVERIFIED cause).
-for ($try = 1; $try -le 2 -and $miss.Count; ++$try) {
-  $next = @()
-  foreach ($id in $miss) {
-    "  retry $try for $id"
-    try { [Microsoft.VisualBasic.Interaction]::AppActivate($id) } catch { "  activate $id failed: $($_.Exception.Message)" }
-    Start-Sleep 1
-    foreach ($k in 1, 2) { & py -3.14 $pilotPy --pid $id tap B --sec 0.15 2>&1 | Out-Null; Start-Sleep 1 }
-    $r = @(& (Join-Path $tools 'sea_route.ps1') $id 2>&1); $r | ForEach-Object { "  route: $_" }
-    if ($r | Where-Object { $_ -match '^\d+ NOT AT SEA' }) { $next += $id }
+function Retry-Route([int[]]$ids) {
+  $miss = @($ids)
+  for ($try = 1; $try -le 2 -and $miss.Count; ++$try) {
+    $next = @()
+    foreach ($id in $miss) {
+      "  retry $try for $id"
+      try { [Microsoft.VisualBasic.Interaction]::AppActivate($id) } catch { "  activate $id failed: $($_.Exception.Message)" }
+      Start-Sleep 1
+      foreach ($k in 1, 2) { & py -3.14 $pilotPy --pid $id tap B --sec 0.15 2>&1 | Out-Null; Start-Sleep 1 }
+      $r = @(& (Join-Path $tools 'sea_route.ps1') $id 2>&1); $r | ForEach-Object { "  route: $_" }
+      if ($r | Where-Object { $_ -match '^\d+ NOT AT SEA' }) { $next += $id }
+    }
+    $miss = $next
   }
-  $miss = $next
+}
+function Missing($lines) { @($lines | Where-Object { $_ -match '^(\d+) NOT AT SEA' } | ForEach-Object { [int]([regex]::Match($_, '^(\d+)').Groups[1].Value) }) }
+if ($GuestFirst) {   # S-sea-ai -GuestFirst (crash 0x0134E162 context): the guest alone at sea for 45 s, then the host
+  # v5 (2026-11-30, after run 17: the guest's retries ran after the host's route, so the host would have been first): the
+  # guest's retries come before the wait, and "guest at sea first" records whether the context was reached.
+  $route = @(& (Join-Path $tools 'sea_route.ps1') $guestId 2>&1); $route | ForEach-Object { "  route: $_" }
+  Retry-Route (Missing $route)
+  $gm = [regex]::Match("$(& py -3.14 $pilotPy --pid $guestId status 2>&1)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')
+  $gFirst = $gm.Success -and [double]$gm.Groups[1].Value -lt -4300 -and [double]$gm.Groups[1].Value -gt -4700 -and [double]$gm.Groups[2].Value -gt 2300 -and [double]$gm.Groups[2].Value -lt 2700
+  "guest at sea first: $(if ($gFirst) { 'yes' } else { 'no' }) at $(Get-Date -Format HH:mm:ss)"
+  "  guest first: host waits 45 s from $(Get-Date -Format HH:mm:ss)"; Start-Sleep 45
+  try { [Microsoft.VisualBasic.Interaction]::AppActivate($hostId) } catch {}
+  $r2 = @(& (Join-Path $tools 'sea_route.ps1') $hostId 2>&1); $r2 | ForEach-Object { "  route: $_" }
+  Retry-Route (Missing $r2)
+} else {
+  $route = @(& (Join-Path $tools 'sea_route.ps1') $hostId $guestId 2>&1); $route | ForEach-Object { "  route: $_" }
+  Retry-Route (Missing $route)
 }
 # v2 (2026-11-30, after runs 1-2: in each run one copy's BACK never opened the map, the host in run 1, the guest in run 2,
 # retries too): a copy still not at sea goes into the water 30 m from the other copy's sea position (pilot teleport). It

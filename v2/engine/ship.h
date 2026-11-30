@@ -39,5 +39,10 @@ void  Drive(void* ent, HookMath::Transform& m, bool physics);
 // 0x0070E880 queues it). Only for ships the engine itself built and added (AddEntity set +0x5C and +0xC4); never for a
 // clone (docs/v2/evidence/ghost-lifecycle-2026-11-30.md section A).
 void  Remove(void* ent);
+// Probe (crash 0x0134E162, docs/v2/evidence/sea-ai-2026-11-30.md): the component vtables of a hull (pure reads of e+0x60 /
+// u16 e+0x66, up to cap), and whether GetComponentByType (0x005200C0, thiscall ecx = entity) finds an ActionComponent
+// (classinfo *0x0278480C = 0x02786A08, as sub_134E130 asks via sub_648BA0).
+int   ComponentVtables(void* ent, uint32_t* out, int cap);
+bool  HasActionComponent(void* ent);
 
 }  // namespace v2::engine::ship
