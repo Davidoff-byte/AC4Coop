@@ -53,6 +53,10 @@ struct CrumbRec { volatile LONG seq; uint32_t tid; uint64_t qpc; const char* tag
 CrumbRec      g_crumbs[64];
 volatile LONG g_crumbN = 0;
 
+struct WatchRec { const char* name; uintptr_t addr; uint32_t len; bool deref; };
+WatchRec g_watches[8];
+int      g_nwatch = 0;
+
 void Hexdump(const char* tag, uintptr_t p, size_t bytes)
 {
     const size_t n = Readable(p, bytes) & ~(size_t)3;
@@ -147,6 +151,13 @@ LONG CALLBACK Veh(EXCEPTION_POINTERS* ep)
         }
     }
 
+    for (int k = 0; k < g_nwatch; ++k) {
+        const WatchRec& w = g_watches[k];
+        uintptr_t p = w.addr;
+        if (w.deref) { if (Readable(p, 4) != 4) continue; p = *(const uint32_t*)p; }
+        Hexdump(w.name, p, w.len);
+    }
+
     // The registers' pointees in full (the freed object and the object that points at it are among them).
     const struct { const char* n; uintptr_t v; } regs[] = {
         { "eax", c->Eax }, { "ebx", c->Ebx }, { "ecx", c->Ecx }, { "edx", c->Edx }, { "esi", c->Esi }, { "edi", c->Edi } };
@@ -183,6 +194,11 @@ void CrashCtx::Crumb(const char* tag, uint32_t a, uint32_t b, bool frames)
     }
     MemoryBarrier();
     c.seq = s + 1;
+}
+
+void CrashCtx::Watch(const char* name, uintptr_t addr, uint32_t len, bool deref)
+{
+    if (g_nwatch < 8) g_watches[g_nwatch++] = WatchRec{ name, addr, len, deref };
 }
 
 void CrashCtx::Init()

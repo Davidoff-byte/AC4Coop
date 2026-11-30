@@ -142,10 +142,16 @@ void* __fastcall MyShipDtor(void* self, void* edx, int flags) {   // any thread:
     return g_origDtor(self, edx, flags);
 }
 }  // namespace
+volatile uint32_t g_lastWatched = 0;
 bool InstallDtorProbe() {
+    // The recorder also dumps the EntityBuilder binding context (0x04DF1EF8, 0xB0 bytes, [0] = its entity), that entity,
+    // and the last replay ship we built: ship vtable 0x01E4A128 vs a human's tells which object the context names.
+    CrashCtx::Watch("bind ctx 04DF1EF8", 0x04DF1EF8u, 0xB0, false);
+    CrashCtx::Watch("bind ctx entity", 0x04DF1EF8u, 0x110, true);
+    CrashCtx::Watch("last replay ship", (uintptr_t)&g_lastWatched, 0x110, true);
     return hooks::PointerSlot("ship", "dtor probe", (void**)0x01E4A128u, (void*)&MyShipDtor, (void**)&g_origDtor, 0x00503480u);
 }
-void WatchShip(void* ent) { g_watch[g_watchN.fetch_add(1) & 31].store((uintptr_t)ent); }
+void WatchShip(void* ent) { g_watch[g_watchN.fetch_add(1) & 31].store((uintptr_t)ent); g_lastWatched = (uint32_t)(uintptr_t)ent; }
 #else
 bool InstallDtorProbe() { return false; }
 void WatchShip(void*) {}

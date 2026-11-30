@@ -13,4 +13,6 @@ namespace CrashCtx {
     // on any thread (no I/O, no allocation, no lock); `tag` must be a string literal. With frames, the caller's ebp
     // chain (12 return addresses) is kept too.
     void Crumb(const char* tag, uint32_t a, uint32_t b, bool frames = false);
+    // Extra memory for the recorder (init only, up to 8): `len` bytes at `addr`, or with `deref` at *(uint32_t*)addr.
+    void Watch(const char* name, uintptr_t addr, uint32_t len, bool deref);
 }
