@@ -137,17 +137,24 @@ uint32_t s_sWants = 0, s_sNoSpec = 0, s_sThrottle = 0, s_sGaveUp = 0, s_sFired =
 
 // Slot borrow: our submit makes our request the spec's current one (+0x3C). The old one goes back at our build's adoption
 // callback (late restore) if it is still a live built request of the spec (vt, +0x10 == spec, +0x20 == 4).
-struct Borrow { volatile uintptr_t req; uintptr_t spec, old; uint64_t tUs; };
+// A request we declined (state 1, inert) also goes back: S-sea-ai run 9 (2026-11-30) kept our built request in such a slot
+// and the guest crashed 0.5 s after that first build (write fault 0x0134E162: sub_134E130, a graph handler registered as
+// 0x2764E875 in sub_1373210, writes the entity's ActionComponent (class info 0x02786A08) +0x34 with no null check).
+// UNVERIFIED that the kept slot caused it; restoring leaves the spec exactly as the engine's requester last saw it.
+struct Borrow { volatile uintptr_t req; uintptr_t spec, old; uint64_t tUs; bool oldDeclined; };
 Borrow g_bw[kBw];
+volatile LONG s_bwRestoredDecl = 0;
 void BorrowRestore(uintptr_t req) {   // any thread (adoption callback on the job, or the tick's 3 s fallback)
     if (!req) return;
     for (Borrow& b : g_bw) {
         if (b.req != req || (uintptr_t)InterlockedCompareExchange((volatile LONG*)&b.req, 0, (LONG)req) != req) continue;
         const uintptr_t o = b.old, s = b.spec;
+        const uint32_t st = (o && Readable(o, 0x24)) ? mem::ReadOr<uint32_t>(o + 0x20, 0) : 0;
         if (o && Readable(o, 0x24) && mem::ReadOr<uint32_t>(o, 0) == kReqVt && mem::ReadOr<uintptr_t>(o + 0x10, 0) == s &&
-            mem::ReadOr<uint32_t>(o + 0x20, 0) == 4 && Readable(s, 0x40) &&
-            (uintptr_t)InterlockedCompareExchange((volatile LONG*)(s + 0x3C), (LONG)o, (LONG)req) == req) InterlockedIncrement(&s_bwRestored);
-        else InterlockedIncrement(&s_bwKept);
+            (st == 4 || (b.oldDeclined && st == 1)) && Readable(s, 0x40) &&
+            (uintptr_t)InterlockedCompareExchange((volatile LONG*)(s + 0x3C), (LONG)o, (LONG)req) == req) {
+            InterlockedIncrement(st == 4 ? &s_bwRestored : &s_bwRestoredDecl);
+        } else InterlockedIncrement(&s_bwKept);
         return;
     }
 }
@@ -182,7 +189,7 @@ volatile LONG g_infLock = 0;
 struct InfGuard { InfGuard() { while (InterlockedCompareExchange(&g_infLock, 1, 0) != 0) YieldProcessor(); } ~InfGuard() { InterlockedExchange(&g_infLock, 0); } };
 
 // Set around our ship submit on the game thread; the factory observer (same thread, inside the submit) consumes them.
-struct PendShip { bool on; uintptr_t spec, old, real; uint32_t cls; uint64_t tUs; };
+struct PendShip { bool on; uintptr_t spec, old, real; uint32_t cls; uint64_t tUs; bool oldDeclined; };
 PendShip g_pendShip = {};
 // Our ship build in flight (tick), the request dtor clears req.
 struct ShipFly { volatile uintptr_t req; uintptr_t req0, spec, ent; uint32_t tag, cls; uint64_t tUs, goneUs; bool active; };
@@ -205,7 +212,7 @@ bool ShipGaveUp(uint32_t cls, uint64_t nowUs) { return cls < 64 && g_sfail[cls].
 void OnOurRequest(uintptr_t req) {   // spawnkey factory detour, our submitting thread
     if (!g_pendShip.on || !req) return;
     g_pendShip.on = false;
-    for (Borrow& b : g_bw) if (!b.req) { b.spec = g_pendShip.spec; b.old = g_pendShip.old; b.tUs = g_pendShip.tUs; MemoryBarrier(); b.req = req; break; }
+    for (Borrow& b : g_bw) if (!b.req) { b.spec = g_pendShip.spec; b.old = g_pendShip.old; b.tUs = g_pendShip.tUs; b.oldDeclined = g_pendShip.oldDeclined; MemoryBarrier(); b.req = req; break; }
     InfGuard gd;
     for (Inf& f : g_inf) if (!f.req) { f.spec = g_pendShip.spec; f.cls = g_pendShip.cls; f.tUs = g_pendShip.tUs; f.realOwner = g_pendShip.real; f.built = 0; MemoryBarrier(); f.req = req; return; }
 }
@@ -459,8 +466,9 @@ void ShipTick(uint64_t nowUs) {
             if (got != g_sfly.cls) { ++s_sClassMiss; NoteShipFail(g_sfly.cls, nowUs); }   // v1: a miss counts toward give-up
             if (g_sdoneN < kShipDone) g_sdone[g_sdoneN++] = ShipDone{ g_sfly.tag, got, (void*)g_sfly.ent };
             ++s_sBuilt; g_sfly.active = false; g_sfly.req = 0;
-            LOGI("[Spawn] ship built tag %08X want %u got %u ent %08X dt %llu ms\n", g_sfly.tag, g_sfly.cls, got, (uint32_t)g_sfly.ent,
-                 (unsigned long long)((nowUs - g_sfly.tUs) / 1000));
+            LOGI("[Spawn] ship built tag %08X want %u got %u ent %08X dt %llu ms | ownerSwap %ld miss %ld fo4 %ld fo10 %ld fo19 %ld bw restored %ld decl %ld kept %ld slot %08X\n",
+                 g_sfly.tag, g_sfly.cls, got, (uint32_t)g_sfly.ent, (unsigned long long)((nowUs - g_sfly.tUs) / 1000), s_ownerSwap, s_ownerSwapMiss,
+                 s_fo[4], s_fo[10], s_fo[19], s_bwRestored, s_bwRestoredDecl, s_bwKept, (uint32_t)mem::ReadOr<uintptr_t>(g_sfly.spec + 0x3C, 0));
         } else if (nowUs - g_sfly.tUs > kShipTimeoutUs) {
             ++s_sTimeouts; NoteShipFail(g_sfly.cls, nowUs); g_sfly.active = false; g_sfly.req = 0;
         } else if (!g_sfly.req) {   // the request ended: its built record may still be in the ring
@@ -489,7 +497,10 @@ void ShipTick(uint64_t nowUs) {
     const uintptr_t po = PrivateOwner();
     if (!po) { ++s_sSubmitFail; return; }
     g_lastShipFireUs = nowUs;
-    g_pendShip = PendShip{ true, e.spec, mem::ReadOr<uintptr_t>(e.spec + 0x3C, 0), e.owner, w.cls, nowUs };
+    {
+        const uintptr_t old = mem::ReadOr<uintptr_t>(e.spec + 0x3C, 0);
+        g_pendShip = PendShip{ true, e.spec, old, e.owner, w.cls, nowUs, spawnkey::WasDeclined(old) };
+    }
     // Submit with the PRIVATE owner (sub_79B8D0 appends the request to [req+0Ch]+4, so it never sits in the engine
     // owner's container); then the real owner goes into req+0x0C for the build (OnBuiltJob swaps it back).
     spawnkey::SetOurSubmit(true);
@@ -631,7 +642,7 @@ ShipStats GetShips() {
                       s_sClassMiss, s_sTimeouts, s_sBadSpec, s_sUnarmed, s_sBusy, (uint32_t)s_ownerSwap, (uint32_t)s_ownerSwapMiss,
                       (uint32_t)s_lateRestore, (uint32_t)s_bwRestored, (uint32_t)s_bwKept, s_bwEarly, (uint32_t)s_sRedir, (uint32_t)s_sRedirFail,
                       (uint32_t)s_sRedirOwned, (uint32_t)live, s_infDead, (uint32_t)s_sReqDtor, (uint32_t)s_fo[4], (uint32_t)s_fo[10],
-                      (uint32_t)s_fo[19], s_sDeclSlot, s_sBusySt[0], s_sBusySt[1], s_sBusySt[2], s_sBusySt[3] };
+                      (uint32_t)s_fo[19], s_sDeclSlot, s_sBusySt[0], s_sBusySt[1], s_sBusySt[2], s_sBusySt[3], (uint32_t)s_bwRestoredDecl };
 }
 
 }  // namespace v2::engine::spawnlib

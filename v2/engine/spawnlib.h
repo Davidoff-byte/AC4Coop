@@ -54,7 +54,8 @@ struct ShipStats { uint32_t lib, libCls, wants, noSpec, throttle, gaveUp, fired,
                    ownerSwap, ownerSwapMiss, lateRestore, bwRestored, bwKept, bwEarly, redir, redirFail, redirOwned, infLive,
                    infDead, reqDtor, adopt4, adopt10, released19,
                    declSlot,                              // picks of a spec whose slot holds a request we declined (idle)
-                   busy1, busy2, busyBad, busyOther; };   // refused busy picks by the slot request's state (1, 2, not ours, other)
+                   busy1, busy2, busyBad, busyOther,
+                   bwRestoredDecl; };                     // late restores of a request we declined (state 1)   // refused busy picks by the slot request's state (1, 2, not ours, other)
 ShipStats GetShips();
 
 }  // namespace v2::engine::spawnlib
