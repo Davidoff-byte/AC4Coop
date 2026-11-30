@@ -26,6 +26,13 @@ bool InWhiteRoom(void* world) {
     return wr && wr == (uint32_t)(uintptr_t)world;
 }
 
+bool PlayerMatrix(float m16[16]) {
+    World* world = World::GetCurrentWorld();
+    if (!world || InWhiteRoom(world)) return false;
+    Entity* player = world->GetPlayer();
+    return player && mem::Read(&player->m_GlobalMatrix, m16, 16 * sizeof(float));
+}
+
 bool CaptureLocal(Pose& pose, Anim& anim) {
     memset(&pose, 0, sizeof(pose));
     memset(&anim, 0, sizeof(anim));

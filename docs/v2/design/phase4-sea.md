@@ -58,6 +58,18 @@ PASS runs 26 and 28: crash `0x0134E162` was the puppet build's stale EntityBuild
 - Order: the ship replay (4a) first, since 4b-E reuses its request owner and spec hooks; then one DevTools build of
   4b-E against the oracle in the evidence doc (section B); then the drive (the 4a writer) and S-sea-ghost.
 
+**4b-2 the partner aboard** (`[Coop] PeerShipDeck`, `PeerShipWater`, `PeerShipSails`, each default 0; static map 2026-11-30):
+- Deck: the kPeerShip record also carries the sender's player matrix in its ship's frame (same tick, same stamp; aboard =
+  Human `m_IsOnShipEntity` is the ship, or inside its HalfExtent box). The receiver samples it at the ghost's T and draws
+  the body at deck pose x the ghost pose just written (sync/avatar asks `peership::DeckMatrix`).
+- Water: v1 ShipLocalWater on the ghost: five samples of `sub_1C4FDB0` (ShipPhysicComponent, `+0x360` ocean, `+0x28C`
+  WaterPlaneHeight) give the plane; height = plane + EMA draft, tilt = plane normal; HalfExtent `+0x170` (cidump).
+- Sails: GcLShip (`sub_1038330(ent, 0)`, vtable 0x026A34E8) `+0xCC` SailState through the engine setter `sub_1220960`,
+  the call the GcLShip event 3 handler makes (0x122E79C). Helm: CaptainAtWheel `+0x39A` logged only. The wheel's spin
+  (ShipPhysicComponent `+0x294` RudderAngle, a FloatAverager) has no visual reader found yet.
+- Oracle: S-sea-aboard (tools/scenarios/S-sea-aboard.ps1, pre-registered before its first run): P1-P4, deck D, keel K,
+  sails SA both ways, 10 min at sea, three fast travels while a ghost is driven (F, R), no crash context.
+
 **4c ship state per NetId:**
 - sails, hull and helm for AI ships and for the ghost;
 - the ghost's sails need its `+0xA4` (RE).

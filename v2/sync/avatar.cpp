@@ -7,6 +7,7 @@
 #include "avatar.h"
 #include "avatar_wire.h"
 #include "kinds.h"
+#include "peership.h"
 #include "../core/clock.h"
 #include "../core/config.h"
 #include "../core/interp.h"
@@ -198,6 +199,9 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     HookMath::Transform m;
     HookMath::ToMatrix(&q, &m);
     m.M41 = p.pos[0]; m.M42 = p.pos[1]; m.M43 = p.pos[2]; m.M44 = 1.0f;
+    // [Coop] PeerShipDeck: aboard its ship, the partner stands on its ghost's deck (sync/peership, same tick, its pose just
+    // written) instead of at its own buffered world pose: the two buffers run at different delays (v1 PuppetOnGhost).
+    if (peership::DeckMatrix(id, &m)) { p.pos[0] = m.M41; p.pos[1] = m.M42; p.pos[2] = m.M43; }
     static const engine::avatar::Anim kNone{};
     v.target[0] = p.pos[0]; v.target[1] = p.pos[1]; v.target[2] = p.pos[2];
     Publish(v, m, a ? *a : kNone, v.ctx);

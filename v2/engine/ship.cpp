@@ -182,6 +182,67 @@ void WatchShip(void*) {}
 bool Watched(void*) { return false; }
 #endif
 
+void* AboardShip() {
+    Human* h = (Human*)LocalPlayerHuman();
+    if (!h) return nullptr;
+    void* s = Resolve(h->m_IsOnShipEntity);
+    return IsShip(s) ? s : nullptr;
+}
+
+void* Logic(void* ent) {
+    if (!IsShip(ent)) return nullptr;
+    using Fn = void*(__cdecl*)(void*, char);
+    void* g = ((Fn)0x01038330u)(ent, 0);
+    if (!g || !mem::Readable(g, 0x3B0) || mem::ReadOr<uint32_t>((uintptr_t)g, 0) != 0x026A34E8u) return nullptr;
+    if (mem::ReadOr<uint32_t>((uintptr_t)g + 0xA4, 0) != (uint32_t)(uintptr_t)ent) return nullptr;
+    return g;
+}
+
+int SailState(void* gcl) {
+    uint32_t s = 0;
+    if (!gcl || !mem::Read((uintptr_t)gcl + 0xCC, &s) || s > 3) return -1;
+    return (int)s;
+}
+
+bool SetSailState(void* gcl, unsigned st) {
+    if (st > 3 || !gcl || mem::ReadOr<uint32_t>((uintptr_t)gcl, 0) != 0x026A34E8u) return false;
+    using Fn = void(__thiscall*)(void*, unsigned, char);
+    ((Fn)0x01220960u)(gcl, st, 0);
+    return true;
+}
+
+int CaptainAtWheel(void* gcl) {
+    uint8_t b = 0;
+    if (!gcl || !mem::Read((uintptr_t)gcl + 0x39A, &b)) return -1;
+    return b;
+}
+
+bool WaterAt(void* ent, float x, float y, float* h) {
+    if (!IsShip(ent)) return false;
+    const uint32_t c = PhysicOf((uint32_t)(uintptr_t)ent);
+    if (!c || !mem::Readable((void*)(uintptr_t)c, 0x370) || !mem::ReadOr<uint32_t>(c + 0x360, 0)) return false;
+    alignas(16) float p[4] = { x, y, 0.0f, 0.0f };
+    using Fn = float(__thiscall*)(void*, const float*);
+    const float v = ((Fn)0x01C4FDB0u)((void*)(uintptr_t)c, p);
+    if (!(v > -1000.0f && v < 1000.0f)) return false;
+    *h = v;
+    return true;
+}
+
+bool HalfExtent(void* ent, float* hx, float* hy) {
+    if (!IsShip(ent)) return false;
+    const uint32_t c = PhysicOf((uint32_t)(uintptr_t)ent);
+    float v[4];
+    if (!c || !mem::Read((const void*)(uintptr_t)(c + 0x170), v, sizeof(v))) return false;
+    if (!(v[0] > 0.5f && v[0] < 80.0f && v[1] > 0.5f && v[1] < 80.0f)) return false;
+    *hx = v[0]; *hy = v[1];
+    return true;
+}
+
+bool EntityMatrix(void* ent, HookMath::Transform* m) {
+    return ent && mem::Read(&((const Entity*)ent)->m_GlobalMatrix, m, sizeof(*m));
+}
+
 void Remove(void* ent) {
     CrashCtx::Crumb("ship::Remove", (uint32_t)(uintptr_t)ent, 0, true);
     if (!IsShip(ent)) return;

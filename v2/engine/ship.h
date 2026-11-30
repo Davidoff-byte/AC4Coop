@@ -55,4 +55,28 @@ bool  InstallDtorProbe();
 void  WatchShip(void* ent);
 bool  Watched(void* ent);      // any thread; DevTools only (false otherwise)
 
+// ---- phase 4b-2: the partner aboard (sync/peership; docs/v2/design/phase4-sea.md) ----------------------------------
+// The ship the local player stands on: Human m_IsOnShipEntity only (PlayerShip() also takes m_Data.m_Vehicle).
+void* AboardShip();
+// GcLShip (vtable 0x026A34E8, classinfo 0x028F0C38, size 0xB70) of a ship entity: sub_1038330(ent, 0) (cdecl; walks the
+// entity's logic list, builds and frees a temp array, so game tick only), accepted only with that vtable and +0xA4 ==
+// ent (the setter's this+41, read by sub_1220960 at 0x1220A52). Cached per entity by the caller.
+void* Logic(void* ent);
+// SailState at GcLShip+0xCC (0 Up, 1 Half, 2 Full, 3 AnimusTravel; sub_1220960 rejects > 3 at 0x1220970), -1 unread.
+int   SailState(void* gcl);
+// The engine's own setter sub_1220960(GcLShip*, newState, 0) (thiscall, retn 8): +0x560 = old, no-op when equal
+// (0x1220984), visual cues when +0x398 && +0x3AC, writes +0xCC (0x1220A59), then posts event 3 (and 45) and signals the
+// entity's graph (sub_15442E0). The GcLShip event 3 handler sub_122DF00 calls it the same way (0x122E79C / 0x122E7B4).
+bool  SetSailState(void* gcl, unsigned st);
+// CaptainAtWheel, GcLShip+0x39A (the byte sub_11FE840 sets), -1 unread. Read only in this slice.
+int   CaptainAtWheel(void* gcl);
+// The local water height at (x, y) under a ship: sub_1C4FDB0 (thiscall on its ShipPhysicComponent, one arg = &pos4,
+// retn 4, st0) = max(comp+0x28C WaterPlaneHeight, sub_9556B0(ocean comp+0x360, pos)); 0 when comp+0x360 is null (then
+// false here). The buoyancy reaches it from sub_1C75950 / sub_1C9EC70.
+bool  WaterAt(void* ent, float x, float y, float* h);
+// HalfExtent (ShipPhysicComponent reflected Vec4 at +0x170, ops/tools/cidump.py), x and y; false when not sane.
+bool  HalfExtent(void* ent, float* hx, float* hy);
+// Any entity's m_GlobalMatrix (a pure read; the partner's body too).
+bool  EntityMatrix(void* ent, HookMath::Transform* m);
+
 }  // namespace v2::engine::ship

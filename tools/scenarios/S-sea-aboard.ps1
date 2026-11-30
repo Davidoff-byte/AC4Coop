@@ -1,0 +1,75 @@
+# S-sea-aboard (phase 4b-2, docs/v2/design/phase4-sea.md): the partner aboard its ghost, its keel in our water, its sails,
+# a 10 min soak with both drives running, and three fast travels while a ghost is being driven. Runs S-link with the
+# shipped config plus Coop.PeerShip, PeerShipDeck, PeerShipWater and PeerShipSails = 1 from the Havana boot save beside
+# sea_aboard_rig.ps1, and judges with tools\aboard_judge.py. Pre-registered 2026-11-30, before its first run.
+#   V   both copies at sea (the rig's "at sea host|guest: yes")
+#   In phase S (600 s, each player at its own helm, sail changes on both copies, the host turning every 30 s):
+#   P1-P3  as S-sea-ghost (ghost present >= 90 % of stats lines on both; guest jitter <= max(1 %, host own); 0 pops)
+#   P4  identity on x, y: the guest's ghost at host time t within 1.0 m (mean, >= 100 pairs) of the host's Jackdaw at
+#       t - PeerShipDelayMs. Changed from S-sea-ghost's 3D on purpose: with PeerShipWater the ghost's height is this
+#       machine's water by design. The 3D mean is printed.
+#   D   deck, on both copies: the partner's body drawn on its ghost's deck on >= 90 % of ghost writes, and its slip
+#       (its position as the engine left it, in the ghost's frame as the engine left it, vs the deck pose drawn) over 5 cm
+#       on <= 2 % of those frames (the plan's bar; v1 PuppetOnGhost reached 5.2 %). Reported: the sender's own deck pose
+#       steps over 5 cm per frame (capture control)
+#   K   keel, on both copies: |ghost height over the local water plane - our own Jackdaw's mean height over it| p95 <=
+#       max(0.5 m, our own Jackdaw's |height - its mean| p95) (the plan's A4 bar, measured against a natural ship of the
+#       same class). Reported: the same for the partner's raw height (the drive without PeerShipWater)
+#   SA  sails, both ways: each change of a sender's own SailState in S reaches its ghost on the other copy (an apply or an
+#       "already" line with that state read back) within PeerShipDelayMs + 2 s, and the receiver's own SailState does not
+#       change within 3 s of it (no tie: the owner's v1 report). A direction with no sender change: SA not judged
+#       (INVALID), and the run cannot PASS
+#   H   helm, reported only: CaptainAtWheel of own ship and ghost, ghost sail fights
+#   In phase F..E (fast travels while each copy drives a ghost):
+#   F   each of ft1 (guest), ft2 (host), ft3 (guest) confirmed with a world reload on the traveller, both copies alive
+#   R   each copy's last peership stats line before E shows its ghost (rebuilt after the travels)
+#   C   0 crash contexts on either copy;  L  S-link PASS, with the L6 reload exception (tools\link_l6_reload.py)
+#   Not in this slice: the wheel's spin (RudderAngle, ShipPhysicComponent+0x294, no visual reader found yet), hull damage.
+#   tools\scenarios\S-sea-aboard.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
+param(
+  [Parameter(Mandatory)][string]$Asi,
+  [Parameter(Mandatory)][string]$Ini,
+  [Parameter(Mandatory)][string]$SaveFrom,
+  [int]$Minutes = 30,
+  [string]$Out = $(Join-Path $env:TEMP 'sseaaboard'),
+  [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
+)
+$ErrorActionPreference = 'Stop'
+$here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
+$rigLog = "$Out`_rig.log"
+$rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
+$set = @('Coop.PeerShip=1', 'Coop.PeerShipDeck=1', 'Coop.PeerShipWater=1', 'Coop.PeerShipSails=1', 'Pilot.KeepFocus=1')
+$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
+if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
+$link | Select-Object -Last 6
+$rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
+$m = $link | Select-String '^host (\d+) join (\d+)' | Select-Object -First 1
+if (-not $m) { 'S-sea-aboard FAIL (no S-link roles)'; return }
+$hid = $m.Matches[0].Groups[1].Value; $gid = $m.Matches[0].Groups[2].Value
+$lh = Join-Path $GameDir "phase1_log_$hid.txt"; $lj = Join-Path $GameDir "phase1_log_$gid.txt"
+Select-String -Path $lh, $lj -Pattern '\[PeerShip\] (ghost|on|aboard)' | Select-Object -First 30 | ForEach-Object { "$(Split-Path $_.Path -Leaf): $($_.Line)" }
+$crash = @(Get-ChildItem $GameDir -Filter 'AC4Coop_crashctx_*.txt' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "AC4Coop_crashctx_$hid`_*" -or $_.Name -like "AC4Coop_crashctx_$gid`_*" }).Count
+function PhaseLines($name) { [regex]::Match("$($rigOut | Where-Object { $_ -like "phase $name at*" })", 'guestLogLine (\d+) hostLogLine (\d+)') }
+$s = PhaseLines 'S'; $f = PhaseLines 'F'; $e = PhaseLines 'E'
+$r = [ordered]@{ L = [bool]($link | Select-String '^S-link PASS') }
+$ll = "$($link | Select-String '^S-link L: ' | Select-Object -Last 1)"
+if (-not $r.L -and $ll -match 'L6=False' -and $ll -notmatch 'L[1-5]=False') {
+  $l6r = @(& py -3.14 (Join-Path $tools 'link_l6_reload.py') $lh $lj); $l6r
+  $r.L = "$($l6r | Select-Object -Last 1)" -match '^L6R=True'
+}
+$r.C = $crash -eq 0
+$r.V = ("$rigOut" -match 'at sea host: yes') -and ("$rigOut" -match 'at sea guest: yes')
+$ft = @($rigOut | Where-Object { $_ -match '^ft\d ' })
+$r.F = ($ft.Count -eq 3) -and -not ($ft | Where-Object { $_ -notmatch 'confirmed True' -or $_ -notmatch 'both alive True' -or ([regex]::Match($_, 'reloads (\d+) -> (\d+)') | ForEach-Object { [int]$_.Groups[2].Value -le [int]$_.Groups[1].Value }) })
+if (-not $s.Success -or -not $f.Success -or -not $e.Success) {
+  "S-sea-aboard L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ') + " (crash contexts $crash)"
+  if (-not $r.C) { 'S-sea-aboard FAIL (crash context)' } else { 'S-sea-aboard INVALID (the rig did not reach phases S, F and E)' }
+  return
+}
+$j = @(& py -3.14 (Join-Path $tools 'aboard_judge.py') $lh $lj $s.Groups[2].Value $f.Groups[2].Value $e.Groups[2].Value $s.Groups[1].Value $f.Groups[1].Value $e.Groups[1].Value 250)
+$j
+$jl = "$($j | Select-Object -Last 1)"
+foreach ($n in 'P1', 'P2', 'P3', 'P4', 'D', 'K', 'SA', 'R') { $v = [regex]::Match($jl, "\b$n=(\w+)").Groups[1].Value; $r[$n] = if ($v -eq 'None') { 'INVALID' } else { $v -eq 'True' } }
+"S-sea-aboard L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ') + " (crash contexts $crash)"
+$verdict = if (-not $r.C) { 'FAIL' } elseif (-not $r.V) { 'INVALID (not at sea)' } elseif ($r.Values -contains $false) { 'FAIL' } elseif ($r.Values -contains 'INVALID') { 'INVALID (SA not judged)' } else { 'PASS' }
+"S-sea-aboard " + $verdict

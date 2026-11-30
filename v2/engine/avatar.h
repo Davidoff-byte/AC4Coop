@@ -35,5 +35,7 @@ struct Anim {
 
 bool InWhiteRoom(void* world);              // the loadout / test world: never capture or spawn there
 bool CaptureLocal(Pose& pose, Anim& anim);  // false: no world, white room, or no player Human
+// The local player entity's m_GlobalMatrix (rows: rotation, M41..M43 position); false as CaptureLocal (phase 4b-2 deck pose).
+bool PlayerMatrix(float m16[16]);
 
 }  // namespace v2::engine::avatar
