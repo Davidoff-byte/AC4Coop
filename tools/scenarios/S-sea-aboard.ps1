@@ -114,5 +114,9 @@ $j
 $jl = "$($j | Select-Object -Last 1)"
 foreach ($n in 'P1', 'P2', 'P3', 'P4', 'D', 'K', 'SA', 'R') { $v = [regex]::Match($jl, "\b$n=(\w+)").Groups[1].Value; $r[$n] = if ($v -eq 'None') { 'INVALID' } else { $v -eq 'True' } }
 "S-sea-aboard L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ') + " (crash contexts $crash)"
-$verdict = if (-not $r.C) { 'FAIL' } elseif (-not $r.V) { 'INVALID (not at sea)' } elseif ($r.Values -contains $false) { 'FAIL' } elseif ($r.Values -contains 'INVALID') { 'INVALID (SA not judged)' } else { 'PASS' }
+# typed tests: PowerShell's -contains 'INVALID' also matched $true ('INVALID' coerces to a true bool), so run 6 printed
+# INVALID with every check True (fixed 2026-11-30 after run 6; the rule itself is the pre-registered one)
+$falses = @($r.Values | Where-Object { $_ -is [bool] -and -not $_ }).Count
+$invalids = @($r.Values | Where-Object { $_ -is [string] -and $_ -eq 'INVALID' }).Count
+$verdict = if (-not $r.C) { 'FAIL' } elseif (-not $r.V) { 'INVALID (not at sea)' } elseif ($falses) { 'FAIL' } elseif ($invalids) { 'INVALID (SA not judged)' } else { 'PASS' }
 "S-sea-aboard " + $verdict

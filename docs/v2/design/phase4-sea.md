@@ -69,6 +69,17 @@ PASS runs 26 and 28: crash `0x0134E162` was the puppet build's stale EntityBuild
   (ShipPhysicComponent `+0x294` RudderAngle, a FloatAverager) has no visual reader found yet.
 - Oracle: S-sea-aboard (tools/scenarios/S-sea-aboard.ps1, pre-registered before its first run): P1-P4, deck D, keel K,
   sails SA both ways, 10 min at sea, three fast travels while a ghost is driven (F, R), no crash context.
+- **S-sea-aboard PASS (run 6, 2026-11-30)** after runs 1-5 FAIL, with amendments 1-5 each pre-registered before its run
+  (`docs/v2/evidence/aboard-2026-11-30.md`). What the runs changed:
+  - Sails: the player's sail level is the physics RequestedState +0x314 (A / B at the wheel), not GcLShip+0xCC. It goes
+    to the ghost through a detour on ShipPhysicComponent::SetRequestedState (0x0272D500 -> `sub_1CA3BA0`), because the
+    ghost's navigation rewrites it every frame.
+  - Water: the ghost's draft is our own Jackdaw's, through a 2 Hz filter, because the copies' weather and waves differ.
+  - Deck: the body's own update writes the ghost and then the body.
+  - Range: the engine culls the ghost around 1.25 km, so ours keeps it to 1.15 km and builds it within 1 km.
+  - 4a fix found here: `ShipReplaySettleMs` (crash 0x01A64ADA when a replay build fired into a world a fast travel
+    was loading).
+- Open: crash 0x00539D6E (run 5, once, unexplained); the wheel's spin; the defaults (S-shipped soak).
 
 **4c ship state per NetId:**
 - sails, hull and helm for AI ships and for the ghost;
