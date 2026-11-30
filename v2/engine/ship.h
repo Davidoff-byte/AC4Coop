@@ -54,6 +54,12 @@ bool  HasActionComponent(void* ent);
 bool  InstallDtorProbe();
 void  WatchShip(void* ent);
 bool  Watched(void* ent);      // any thread; DevTools only (false otherwise)
+// DevTools probe: who removes the partner's ghost far away (S-sea-aboard run 3: lost beyond ~1.25 km, the remover unknown;
+// it is not the CrowdHerder's crowd cull, which never adopts it). Pass-through detour on the world-remove funnel
+// 0x005A8AC0; ProbeRemoveOf(ent) arms it for one entity; TakeRemoveProbe gives its call's return addresses once.
+bool  InstallRemoveProbe();
+void  ProbeRemoveOf(void* ent);
+bool  TakeRemoveProbe(uint32_t frames[10]);
 
 // ---- phase 4b-2: the partner aboard (sync/peership; docs/v2/design/phase4-sea.md) ----------------------------------
 // The ship the local player stands on: Human m_IsOnShipEntity only (PlayerShip() also takes m_Data.m_Vehicle).
@@ -62,6 +68,7 @@ void* AboardShip();
 // entity's logic list, builds and frees a temp array, so game tick only), accepted only with that vtable and +0xA4 ==
 // ent (the setter's this+41, read by sub_1220960 at 0x1220A52). Cached per entity by the caller.
 void* Logic(void* ent);
+void* LogicRaw(void* ent, uint32_t* vt, uint32_t* ownerEnt);   // diagnostics: sub_1038330's answer, unchecked
 // The ship's requested sailing state: ShipPhysicComponent RequestedState (WatercraftState, reflected at +0x300,
 // ops/tools/cidump.py): SailState enum +0x314, SteeringRatio +0x318 (the rudder input sub_1C80A80 reads: Desired =
 // -(+0x318) x params+0xAC), SpeedRatio +0x320. SailManager+0xBC (the sails' mode) copies +0x314 on every update
@@ -70,6 +77,10 @@ void* Logic(void* ent);
 struct Requested { uint32_t sail; float steer, speed; };
 bool  GetRequested(void* ent, Requested* r);
 bool  RequestedRaw(void* ent, Requested* r);       // the same three fields, no range check (diagnostics)
+// The ship's wheel entity: the handle GcLShip+0x8E4 that sub_1211A10 (GcLShip vtable slot +0xA0, 0x026A3588) caches
+// (the element whose WatercraftControlPoint +0x34 ControlPointType is 1, Wheel). A pure read: null until the engine
+// filled the cache.
+void* WheelOf(void* gcl);
 // CaptainAtWheel, GcLShip+0x39A (the byte sub_11FE840 sets), -1 unread. Read only in this slice.
 int   CaptainAtWheel(void* gcl);
 // The local water height at (x, y) under a ship: sub_1C4FDB0 (thiscall on its ShipPhysicComponent, one arg = &pos4,

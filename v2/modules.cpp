@@ -10,6 +10,7 @@
 #include "sync/combat.h"
 #include "sync/ships.h"
 #include "sync/peership.h"
+#include "sync/weather.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
 #include "dev/peership_test.h"
@@ -38,6 +39,7 @@ void Init() {
         combat::Init();     // phase 3c: guard sight of the guest's body, alert on guest hits
         ships::Init();      // phase 4a: the host's AI ships on the guest ([Coop] AiShips=1)
         peership::Init();   // phase 4b: the partner's Jackdaw ([Coop] PeerShip=1)
+        weather::Init();    // the guest's weather follows the host's ([Coop] WorldWeather=1)
     }
 #ifdef AC4COOP_DEVTOOLS
     if (Cfg().pilot) {

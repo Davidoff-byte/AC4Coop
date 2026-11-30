@@ -25,7 +25,10 @@ namespace {
 
 constexpr uint64_t kStreamUs = 50000, kStatsUs = 5000000, kTrackUs = 500000, kGoneUs = 5000000;
 constexpr uint64_t kAskGapUs = 5000000, kAskTimeoutUs = 30000000;
-constexpr float    kAskM = 1000.0f, kKeepM = 1150.0f;   // the ghost's range from our own ship (the engine culls ~1.25 km)
+// the ghost's range from our own ship ([Coop] PeerShipRangeM, default 1150: the engine loses it ~1.25 km away); it is
+// built again within 150 m less
+float KeepM() { return (float)Cfg().peerShipRangeM; }
+float AskM() { return (float)Cfg().peerShipRangeM - 150.0f; }
 constexpr int64_t  kExtrapUs = 150000;
 constexpr uint8_t  kRecLenV1 = 12 + 16;                        // pos + quat (4b drive, S-sea-ghost run 1)
 constexpr uint8_t  kRecLen = kRecLenV1 + 1 + 12 + 16 + 1 + 8;    // + flags + deck pose + sail, steer, speed (4b-2)
@@ -338,8 +341,8 @@ void Keep(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
     // range: the engine culls this AI-built Jackdaw ~1.25-1.3 km from our ship (S-sea-aboard run 3: every loss beyond
     // 1245 m, then a rebuild every 5 s); keep it to 1150 m, build it again inside 1000 m
     g.dist = DistToMine(g, mine);
-    if (g.ent && g.dist > kKeepM) {
-        LOGI("[PeerShip] ghost of peer %u removed: %.0f m away (keep %.0f)\n", peer, g.dist, kKeepM);
+    if (g.ent && g.dist > KeepM()) {
+        LOGI("[PeerShip] ghost of peer %u removed: %.0f m away (keep %.0f)\n", peer, g.dist, KeepM());
         Drop(g, true); ++s_range;
         return;
     }
@@ -350,14 +353,17 @@ void Keep(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
             g.ent = e; g.gen = tick::WorldGen(); g.asked = false; ++s_builds;
             g.driveOff = engine::ship::DriveOff(e, &g.comp, &g.saved);
             float hx = 0, hy = 0; const bool he = engine::ship::HalfExtent(e, &hx, &hy);
-            LOGI("[PeerShip] ghost of peer %u built: ent %p class %u drive off %d half extent %d %.2f %.2f\n", peer, e,
-                 (unsigned)engine::ship::ClassOf(e), g.driveOff ? 1 : 0, he ? 1 : 0, hx, hy);
+            uint32_t lvt = 0, lent = 0;
+            void* lg = engine::ship::LogicRaw(e, &lvt, &lent);   // run 6: Logic() refused the ghost's answer; what is it?
+            LOGI("[PeerShip] ghost of peer %u built: ent %p class %u drive off %d half extent %d %.2f %.2f | logic %p vt %08X +A4 %08X\n", peer, e,
+                 (unsigned)engine::ship::ClassOf(e), g.driveOff ? 1 : 0, he ? 1 : 0, hx, hy, lg, lvt, lent);
+            engine::ship::ProbeRemoveOf(e);   // DevTools: who removes it (S-sea-aboard run 3: lost beyond ~1.25 km)
             return;
         }
         engine::ship::Remove(e);   // not ours (another tag): no orphan Jackdaw left at its spawn point
     }
     if (g.asked && nowUs - g.askUs > kAskTimeoutUs) { g.asked = false; ++s_askFail; LOGW("[PeerShip] ghost of peer %u: no build in 30 s\n", peer); }
-    if (!g.asked && mine && g.buf.Size() >= 2 && nowUs - g.askUs > kAskGapUs && g.dist >= 0.0f && g.dist <= kAskM) {   // at sea ourselves, in range
+    if (!g.asked && mine && g.buf.Size() >= 2 && nowUs - g.askUs > kAskGapUs && g.dist >= 0.0f && g.dist <= AskM()) {   // at sea ourselves, in range
         g.askUs = nowUs;
         if (engine::spawnlib::WantJackdaw(TagOf(peer))) { g.asked = true; ++s_asks; }
     }
@@ -565,7 +571,28 @@ void Tick(void*, uint64_t nowUs) {
         if (mine && engine::ship::Pose(mine, p, q)) LOGI("[PeerShip] track self pos %.2f %.2f %.2f host %llu us\n", p[0], p[1], p[2], (unsigned long long)host);
         for (uint8_t peer = 0; peer < net::kMaxPeers; ++peer)
             if (g_g[peer].used && g_g[peer].ent && engine::ship::Pose(g_g[peer].ent, p, q))
-                LOGI("[PeerShip] track ghost %u pos %.2f %.2f %.2f host %llu us\n", peer, p[0], p[1], p[2], (unsigned long long)host);
+                LOGI("[PeerShip] track ghost %u pos %.2f %.2f %.2f host %llu us dist %.0f\n", peer, p[0], p[1], p[2], (unsigned long long)host, g_g[peer].dist);
+        // the wheel: does our own wheel entity turn at entity level with our steering? (its handle at GcLShip+0x8E4,
+        // the cache sub_1211A10 fills - GcLShip vtable slot +0xA0; pure reads). Local rotation in our ship's frame.
+        if (void* gcl = mine ? SelfGcl(mine, nowUs) : nullptr) {
+            HookMath::Transform S, W;
+            void* wheel = engine::ship::WheelOf(gcl);
+            if (wheel && ReadMatrix(mine, S) && ReadMatrix(wheel, W)) {
+                float R[3][3], Wr[3][3]; Rows(S, R); Rows(W, Wr);
+                HookMath::Transform L;   // Wr x R^T
+                float* lr[3] = { &L.M11, &L.M21, &L.M31 };
+                for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) lr[i][j] = Wr[i][0] * R[j][0] + Wr[i][1] * R[j][1] + Wr[i][2] * R[j][2];
+                HookMath::Quaternion lq; HookMath::FromMatrix(&L, &lq);
+                const float t[3] = { S.M41, S.M42, S.M43 }, wp[3] = { W.M41, W.M42, W.M43 };
+                float lp[3]; ToLocal(R, t, wp, lp);
+                LOGI("[PeerShip] wheel self %p local %.2f %.2f %.2f q %.4f %.4f %.4f %.4f steer %.3f host %llu us\n", wheel, lp[0], lp[1], lp[2],
+                     lq.x, lq.y, lq.z, lq.w, g_selfRaw.steer, (unsigned long long)host);
+            }
+        }
+        uint32_t fr[10];
+        if (engine::ship::TakeRemoveProbe(fr))
+            LOGW("[PeerShip] ghost world-removed (0x005A8AC0) from %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X dist %.0f\n", fr[0], fr[1],
+                 fr[2], fr[3], fr[4], fr[5], fr[6], fr[7], fr[8], fr[9], g_g[0].used ? g_g[0].dist : g_g[1].dist);
     }
     if (nowUs - g_lastStatsUs >= kStatsUs) {
         g_lastStatsUs = nowUs;
@@ -609,6 +636,7 @@ void Init() {
     if (Cfg().peerShipSails &&
         !hooks::PointerSlot("peership", "SetRequestedState", (void**)0x0272D500u, (void*)&MySetReq, (void**)&g_origSetReq, 0x01CA3BA0u))
         LOGE("[PeerShip] SetRequestedState slot refused: the ghost's sails stay its own\n");
+    if (engine::ship::InstallRemoveProbe()) LOGI("[PeerShip] world-remove probe on (DevTools)\n");
     net::OnRecordKind(wire::kPeerShip, &OnRec);
     tick::Register("peership", 245, &Tick);
     LOGI("[PeerShip] on (PeerShipDelayMs %d, deck %d, water %d, sails %d)\n", Cfg().peerShipDelayMs, Cfg().peerShipDeck,

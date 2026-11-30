@@ -54,6 +54,15 @@
    "size": 313,
    "status": "unknown"
   },
+  "00434A90": {
+   "addr": "00434A90",
+   "claimed_at": null,
+   "name": "WeatherRequest(G 0x027485B8, &presetHandle, char randomOff, char jump) thiscall retn 0Ch: G+0x3C=1, G+0x40=preset (sub_434A10), random=(a3==0), jump=a4; the mission action ActionWeatherPreset's call (sub_40EBD0); sync/weather",
+   "owner": null,
+   "receipts": [],
+   "size": 45,
+   "status": "unknown"
+  },
   "0044DB80": {
    "addr": "0044DB80",
    "claimed_at": null,

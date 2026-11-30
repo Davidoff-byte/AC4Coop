@@ -9,6 +9,7 @@
 #include "scimitar/Components/PhysicComponent.h"
 
 #include <atomic>
+#include <windows.h>
 #include <cmath>
 
 namespace v2::engine::ship {
@@ -176,10 +177,44 @@ bool Watched(void* ent) {
     for (const std::atomic<uintptr_t>& w : g_watch) if (w.load(std::memory_order_relaxed) == (uintptr_t)ent) return true;
     return false;
 }
+
+// Removal probe: every world removal goes through 0x005A8AC0 (cdecl(world, ent): pushes both and calls sub_5A8080 on
+// *(0x02AC17A0), its only caller; prologue 55 8B EC 8B 45 0C). For the one entity registered here (the partner's
+// ghost), the call's return addresses are kept for the tick to log; the call always goes through. Any thread: atomics.
+namespace {
+using RemoveFn = int(__cdecl*)(void*, void*);
+RemoveFn g_origRemove = nullptr;
+std::atomic<uintptr_t> g_probeEnt{0};
+std::atomic<uint32_t>  g_probeHit{0};
+uint32_t g_probeFrames[10];
+int __cdecl MyWorldRemove(void* world, void* ent) {
+    if (ent && (uintptr_t)ent == g_probeEnt.load(std::memory_order_acquire) && !g_probeHit.load(std::memory_order_relaxed)) {
+        void* f[10] = {};
+        const USHORT n = CaptureStackBackTrace(0, 10, f, nullptr);
+        for (int k = 0; k < 10; ++k) g_probeFrames[k] = k < n ? (uint32_t)(uintptr_t)f[k] : 0u;
+        g_probeHit.store(1, std::memory_order_release);
+    }
+    return g_origRemove(world, ent);
+}
+}  // namespace
+bool InstallRemoveProbe() {
+    static const uint8_t kPro[6] = { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x0C };
+    return hooks::FunctionHook("ship", "world remove probe 5A8AC0", 0x005A8AC0, kPro, sizeof(kPro), (void*)&MyWorldRemove, (void**)&g_origRemove);
+}
+void ProbeRemoveOf(void* ent) { g_probeHit.store(0, std::memory_order_release); g_probeEnt.store((uintptr_t)ent, std::memory_order_release); }
+bool TakeRemoveProbe(uint32_t frames[10]) {
+    if (!g_probeHit.load(std::memory_order_acquire)) return false;
+    for (int k = 0; k < 10; ++k) frames[k] = g_probeFrames[k];
+    g_probeEnt.store(0, std::memory_order_release); g_probeHit.store(0, std::memory_order_release);
+    return true;
+}
 #else
 bool InstallDtorProbe() { return false; }
 void WatchShip(void*) {}
 bool Watched(void*) { return false; }
+bool InstallRemoveProbe() { return false; }
+void ProbeRemoveOf(void*) {}
+bool TakeRemoveProbe(uint32_t*) { return false; }
 #endif
 
 void* AboardShip() {
@@ -189,12 +224,27 @@ void* AboardShip() {
     return IsShip(s) ? s : nullptr;
 }
 
+void* WheelOf(void* gcl) {
+    if (!gcl) return nullptr;
+    void* w = Resolve(*(const Handle*)((uintptr_t)gcl + 0x8E4));
+    return w && mem::Readable(w, 0x60) ? w : nullptr;
+}
+
 void* Logic(void* ent) {
     if (!IsShip(ent)) return nullptr;
     using Fn = void*(__cdecl*)(void*, char);
     void* g = ((Fn)0x01038330u)(ent, 0);
     if (!g || !mem::Readable(g, 0x3B0) || mem::ReadOr<uint32_t>((uintptr_t)g, 0) != 0x026A34E8u) return nullptr;
     if (mem::ReadOr<uint32_t>((uintptr_t)g + 0xA4, 0) != (uint32_t)(uintptr_t)ent) return nullptr;
+    return g;
+}
+
+void* LogicRaw(void* ent, uint32_t* vt, uint32_t* ownerEnt) {
+    *vt = 0; *ownerEnt = 0;
+    if (!IsShip(ent)) return nullptr;
+    using Fn = void*(__cdecl*)(void*, char);
+    void* g = ((Fn)0x01038330u)(ent, 0);
+    if (g) { *vt = mem::ReadOr<uint32_t>((uintptr_t)g, 0); *ownerEnt = mem::ReadOr<uint32_t>((uintptr_t)g + 0xA4, 0); }
     return g;
 }
 

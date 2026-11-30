@@ -13,7 +13,7 @@
 #      reloads the world), 55 s apart; per travel: confirmed, the traveller's world reloads before -> after, both alive
 #   E  60 s after F3 (both rebuild their ghost)
 # Prints "at sea host|guest: yes|no", "phase S|F|E at ... guestLogLine N hostLogLine M", "ft<k> <who>: ...".
-param([Parameter(Mandatory)][string]$Repo, [string]$FrameDir = $(Join-Path $env:TEMP 'sseaaboard_frames'))
+param([Parameter(Mandatory)][string]$Repo, [string]$FrameDir = $(Join-Path $env:TEMP 'sseaaboard_frames'), [int]$SoakSec = 600, [switch]$Far)
 $tools = Join-Path $Repo 'tools'
 $gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
@@ -62,12 +62,17 @@ foreach ($r in @(@('host', $hostId), @('guest', $guestId))) {
 "phase W at $(Get-Date -Format HH:mm:ss)"; Start-Sleep 60
 "phase S at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
 # the S timeline: [second, who, action]
-$events = @(
-  @(0, 'host', 'more'), @(120, 'host', 'more'), @(200, 'guest', 'more'), @(260, 'guest', 'less'),
-  @(300, 'host', 'less'), @(330, 'host', 'more'), @(480, 'host', 'less'), @(500, 'host', 'less')
-)
+# S-sea-soak (SoakSec > 600) repeats this 600 s cycle; from the soak on there is no second "less" at 500 s: in runs 4
+# and 6 that B at a standstill released the host's wheel (captain 0), and the next cycle's A would act off the wheel
+$cycle = if ($SoakSec -gt 600) { @(@(0, 'host', 'more'), @(120, 'host', 'more'), @(200, 'guest', 'more'), @(260, 'guest', 'less'),
+                                   @(300, 'host', 'less'), @(330, 'host', 'more'), @(480, 'host', 'less')) }
+         else { @(@(0, 'host', 'more'), @(120, 'host', 'more'), @(200, 'guest', 'more'), @(260, 'guest', 'less'),
+                  @(300, 'host', 'less'), @(330, 'host', 'more'), @(480, 'host', 'less'), @(500, 'host', 'less')) }
+if ($Far) { $cycle = @(@(0, 'host', 'more'), @(15, 'host', 'more')) }   # S-sea-far: full sail, straight off
+$events = @()
+for ($c = 0; $c * 600 -lt $SoakSec; ++$c) { foreach ($e in $cycle) { $events += ,@(($e[0] + 600 * $c), $e[1], $e[2]) } }
 $t0 = Get-Date; $done = @{}; $nextTurn = 2; $k = 0
-while (((Get-Date) - $t0).TotalSeconds -lt 600) {
+while (((Get-Date) - $t0).TotalSeconds -lt $SoakSec) {
   $s = ((Get-Date) - $t0).TotalSeconds
   foreach ($e in $events) {
     $key = "$($e[0])$($e[1])$($e[2])"
@@ -83,7 +88,7 @@ while (((Get-Date) - $t0).TotalSeconds -lt 600) {
     }
     "  S+$([int]$s) s: $($e[1]) $($e[2])"
   }
-  if ($s -ge $nextTurn) {
+  if (-not $Far -and $s -ge $nextTurn) {
     ++$k; $nextTurn += 10
     Focus $hostId; Stick $hostId -1 0 8
   }
@@ -91,7 +96,8 @@ while (((Get-Date) - $t0).TotalSeconds -lt 600) {
 }
 "phase F at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
 $n = 0
-foreach ($who in @(@('guest', $guestId), @('host', $hostId), @('guest', $guestId))) {
+$fts = if ($Far) { @() } else { @(@('guest', $guestId), @('host', $hostId), @('guest', $guestId)) }
+foreach ($who in $fts) {
   ++$n
   $before = Reloads $who[1]
   Focus $who[1]; Start-Sleep 1

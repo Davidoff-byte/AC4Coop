@@ -44,7 +44,9 @@ struct Config {
     int  shipReplaySettleMs;  // ShipReplaySettleMs: after a world reload, engine/spawnlib fires no ship build for this long (old wants dropped)
     int  peerShipDeck;        // PeerShipDeck: with PeerShip, the partner's body is drawn on its ghost's deck (deck pose x ghost pose)
     int  peerShipWater;       // PeerShipWater: with PeerShip, the ghost's height and tilt come from the local water (+ its draft)
-    int  peerShipSails;       // PeerShipSails: with PeerShip, the partner's SailState goes to its ghost through the engine setter
+    int  worldWeather;        // WorldWeather: the guest's weather follows the host's (sync/weather)
+    int  peerShipSails;
+    int  peerShipRangeM;      // PeerShipRangeM: the ghost is kept within this distance of our ship, built within 150 m less       // PeerShipSails: with PeerShip, the partner's SailState goes to its ghost through the engine setter
     int  puppetDelayMs, guardDelayMs, aiShipDelayMs, peerShipDelayMs;
     int  syncRadiusM, shipSyncRadiusM;
     char alertIds[32];        // AlertIds
