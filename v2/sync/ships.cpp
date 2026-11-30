@@ -58,9 +58,9 @@ bool JitStep(Jit& j, const float a[3], uint64_t nowUs, bool* over, float* step2)
 // Streaming has 300 m of hysteresis, and a ship leaving it is gone at once. Run 10: a ship past the radius stayed tracked
 // (unseen timer 10 s) with no records, so its guest hull froze for ~9 s (17-18 pairs of up to 92 m per such ship).
 constexpr float kHystM = 300.0f;
-struct HostShip { bool used; void* ent; uint32_t netId; uint8_t cls; uint64_t lastSeenUs, lastSentUs; bool cycleSeen, cycleNear; Jit nat; };
+struct HostShip { bool used; void* ent; uint32_t netId; uint8_t cls; uint64_t lastSeenUs, lastSentUs; bool cycleSeen, cycleNear; Jit nat, natP; };
 // A1 control (2026-11-30, after run 12): the same metric every frame on the host's own engine-driven ships it streams.
-uint32_t h_natFrames = 0, h_natOver = 0;
+uint32_t h_natFrames = 0, h_natOver = 0, h_natPFrames = 0, h_natPOver = 0;   // P: the read paired with the previous tick's time
 HostShip g_host[kMax];
 uint32_t g_counter = 0, h_sent = 0, h_removed = 0, h_full = 0;
 int      h_tracked = 0;
@@ -100,7 +100,7 @@ void HostTick(uint64_t nowUs) {
         if (!h) {
             for (HostShip& x : g_host) if (!x.used) { h = &x; break; }
             if (!h) { ++h_full; continue; }
-            *h = HostShip{ true, s.ent, net::MakeNetId(0, 0x800000u | (++g_counter & 0x7FFFFFu)), s.cls, nowUs, 0, true, false, Jit{} };
+            *h = HostShip{ true, s.ent, net::MakeNetId(0, 0x800000u | (++g_counter & 0x7FFFFFu)), s.cls, nowUs, 0, true, false, Jit{}, Jit{} };
         }
         h->cycleNear = true; h->lastSentUs = nowUs; h->cls = s.cls; ++h_tracked;
         net::Record r; r.netId = h->netId; Encode(s, r);
@@ -137,12 +137,13 @@ struct Bound {
     uint64_t resUs = 0;                         // when it was built (clock::NowUs)
     bool ours = false;                          // the bound hull is one our spawner built (removed with its record)
     Jit wj; float lastW[3] = {}; bool haveW = false;   // A1 diagnostics: the written curve, and the last write
+    uint64_t lastWUs = 0; Jit aj, oj;                  // A1: reads paired with their write's time (aj), and the old pairing (oj)
 };
 Bound g_b[kMax];
 uint32_t g_gen = 0;
 uint32_t g_rx = 0, g_binds = 0, g_unbinds = 0, g_noClass = 0, g_writes = 0, g_ext = 0, g_driveOff = 0, g_noDrive = 0;
 uint32_t g_accFrames = 0, g_accJit = 0, g_pops = 0, g_frames = 0;
-uint32_t g_wFrames = 0, g_wOver = 0, g_res1 = 0, g_res5 = 0, g_res20 = 0, g_resN = 0; double g_resSum = 0;   // A1 diagnostics
+uint32_t g_oldFrames = 0, g_oldOver = 0, g_wFrames = 0, g_wOver = 0, g_res1 = 0, g_res5 = 0, g_res20 = 0, g_resN = 0; double g_resSum = 0;   // A1 diagnostics
 std::atomic<int> g_declineOn{0};
 
 Bound* ById(uint32_t id) { for (Bound& b : g_b) if (b.used && b.netId == id) return &b; return nullptr; }
@@ -156,7 +157,7 @@ void Unbind(Bound& b) {
         else if (b.driveOff) engine::ship::DriveRestore(b.ent, b.comp, b.saved);
     }
     if (b.ent) ++g_unbinds;
-    b.ent = nullptr; b.comp = nullptr; b.driveOff = false; b.hist = 0; b.ours = false; b.wj = Jit{}; b.haveW = false;
+    b.ent = nullptr; b.comp = nullptr; b.driveOff = false; b.hist = 0; b.ours = false; b.wj = Jit{}; b.aj = Jit{}; b.oj = Jit{}; b.haveW = false; b.lastWUs = 0;
 }
 
 void OnShip(const net::InRecord& r) {
@@ -265,6 +266,7 @@ void Bind() {
         }
         b.res = nullptr;
         b.ent = g_list[best].ent; b.gen = tick::WorldGen(); b.hist = 0; ++g_binds;
+        b.wj = Jit{}; b.aj = Jit{}; b.oj = Jit{}; b.haveW = false; b.lastWUs = 0;
         b.driveOff = engine::ship::DriveOff(b.ent, &b.comp, &b.saved);
         if (b.driveOff) ++g_driveOff; else ++g_noDrive;
         static uint32_t s_lines = 0;
@@ -284,16 +286,13 @@ void Drive(uint64_t nowUs) {
             const float r = sqrtf((a[0] - b.lastW[0]) * (a[0] - b.lastW[0]) + (a[1] - b.lastW[1]) * (a[1] - b.lastW[1]) + (a[2] - b.lastW[2]) * (a[2] - b.lastW[2]));
             ++g_resN; g_resSum += r; if (r > 0.001f) ++g_res1; if (r > 0.005f) ++g_res5; if (r > 0.02f) ++g_res20;
         }
+        // A1 (corrected 2026-11-30, pre-registered before run 14): the pose read here is the previous frame's write (run 13:
+        // residual 0 on 60196 reads), so it is paired with that write's tick time. The old pairing with this tick's time
+        // charged every uneven frame time as acceleration: natural engine ships on the host scored 17.10 % with it.
         if (engine::ship::Pose(b.ent, a, q)) {
-            if (b.hist >= 2 && nowUs > b.t1 && b.t1 > b.t0) {
-                const float dt1 = (float)(nowUs - b.t1) / 1e6f, dt0 = (float)(b.t1 - b.t0) / 1e6f;
-                float acc2 = 0;
-                for (int k = 0; k < 3; ++k) { const float v1 = (a[k] - b.p1[k]) / dt1, v0 = (b.p1[k] - b.p0[k]) / dt0; const float ak = (v1 - v0) / ((dt1 + dt0) * 0.5f); acc2 += ak * ak; }
-                ++g_accFrames; if (acc2 > 225.0f) ++g_accJit;
-                const float step2 = (a[0] - b.p1[0]) * (a[0] - b.p1[0]) + (a[1] - b.p1[1]) * (a[1] - b.p1[1]) + (a[2] - b.p1[2]) * (a[2] - b.p1[2]);
-                if (step2 > 1.0f) ++g_pops;
-            }
-            memcpy(b.p0, b.p1, sizeof(b.p0)); b.t0 = b.t1; memcpy(b.p1, a, sizeof(b.p1)); b.t1 = nowUs; if (b.hist < 2) ++b.hist;
+            bool over = false; float st = 0;
+            if (JitStep(b.oj, a, nowUs, &over, &st)) { ++g_oldFrames; if (over) ++g_oldOver; }   // the old pairing, recorded
+            if (b.haveW && JitStep(b.aj, a, b.lastWUs, &over, &st)) { ++g_accFrames; if (over) ++g_accJit; if (st > 1.0f) ++g_pops; }
         }
         interp::Pose p;
         const interp::How how = b.buf.Sample(T, kExtrapUs, p);
@@ -305,7 +304,7 @@ void Drive(uint64_t nowUs) {
         engine::ship::Drive(b.ent, m, true);
         ++g_writes;
         { bool over = false; float st = 0; if (JitStep(b.wj, p.pos, nowUs, &over, &st)) { ++g_wFrames; if (over) ++g_wOver; } }
-        memcpy(b.lastW, p.pos, sizeof(b.lastW)); b.haveW = true;
+        memcpy(b.lastW, p.pos, sizeof(b.lastW)); b.haveW = true; b.lastWUs = nowUs;
     }
     ++g_frames;
 }
@@ -342,8 +341,9 @@ void Stats(uint64_t nowUs) {
     if (nowUs - g_lastStatsUs < kStatsUs) return;
     g_lastStatsUs = nowUs;
     if (net::IsHost()) {
-        LOGI("[Stats] ships host tracked=%d sent=%u removed=%u full=%u | natural jitter frames=%u over15=%u (%.2f%%)\n", h_tracked, h_sent,
-             h_removed, h_full, h_natFrames, h_natOver, h_natFrames ? 100.0 * h_natOver / h_natFrames : 0.0);
+        LOGI("[Stats] ships host tracked=%d sent=%u removed=%u full=%u | natural jitter frames=%u over15=%u (%.2f%%) prevTick frames=%u over15=%u (%.2f%%)\n",
+             h_tracked, h_sent, h_removed, h_full, h_natFrames, h_natOver, h_natFrames ? 100.0 * h_natOver / h_natFrames : 0.0,
+             h_natPFrames, h_natPOver, h_natPFrames ? 100.0 * h_natPOver / h_natPFrames : 0.0);
         h_sent = 0;
         return;
     }
@@ -363,7 +363,12 @@ void Stats(uint64_t nowUs) {
             ++local1k;
             bool isBound = false;
             for (const Bound& b : g_b) if (b.used && b.ent == h.ent) { isBound = true; break; }
-            if (!isBound) ++guestOnly1k;
+            if (!isBound) {
+                ++guestOnly1k;
+                static uint32_t s_goLines = 0;
+                if (s_goLines++ < 200) LOGI("[Ship] guest-only hull %p class %u at %.0f m pos %.1f %.1f %.1f\n", h.ent, (unsigned)h.cls, sqrtf(Planar2(h.pos, me)),
+                                            h.pos[0], h.pos[1], h.pos[2]);
+            }
         }
     }
     LOGI("[Stats] ships guest entries=%d bound=%d bound1k=%d unbound1k=%d local1k=%d guestOnly1k=%d rx=%u binds=%u unbinds=%u noClass=%u "
@@ -371,8 +376,9 @@ void Stats(uint64_t nowUs) {
          entries, bound, bound1k, unbound1k, local1k, guestOnly1k, g_rx, g_binds, g_unbinds, g_noClass, g_writes, g_ext, g_driveOff, g_noDrive,
          g_frames, g_accFrames, g_accJit, g_accFrames ? 100.0 * g_accJit / g_accFrames : 0.0, g_pops, engine::spawnkey::NavalDeclined());
     g_rx = 0; g_noClass = 0;
-    LOGI("[Stats] shipdiag written curve frames=%u over15=%u (%.2f%%) | residual n=%u mean=%.4f m >1mm=%u >5mm=%u >20mm=%u\n", g_wFrames, g_wOver,
-         g_wFrames ? 100.0 * g_wOver / g_wFrames : 0.0, g_resN, g_resN ? g_resSum / g_resN : 0.0, g_res1, g_res5, g_res20);
+    LOGI("[Stats] shipdiag written curve frames=%u over15=%u (%.2f%%) | residual n=%u mean=%.4f m >1mm=%u >5mm=%u >20mm=%u | old pairing frames=%u over15=%u (%.2f%%)\n",
+         g_wFrames, g_wOver, g_wFrames ? 100.0 * g_wOver / g_wFrames : 0.0, g_resN, g_resN ? g_resSum / g_resN : 0.0, g_res1, g_res5, g_res20,
+         g_oldFrames, g_oldOver, g_oldFrames ? 100.0 * g_oldOver / g_oldFrames : 0.0);
     if (Cfg().shipReplay) {
         const engine::spawnlib::ShipStats s = engine::spawnlib::GetShips();
         LOGI("[Stats] shipreplay removed=%u settleWaits=%u lib=%u libCls=%u wants=%u asked=%u noSpec=%u throttle=%u gaveUp=%u fired=%u submitFail=%u built=%u classMiss=%u "
@@ -388,12 +394,15 @@ void Stats(uint64_t nowUs) {
 uint64_t g_lastStreamUs = 0, g_lastBindUs = 0;
 
 void HostJitter(uint64_t nowUs) {   // A1 control, every frame
+    static uint64_t s_prevTick = 0;
+    const uint64_t prev = s_prevTick; s_prevTick = nowUs;
     for (HostShip& h : g_host) {
         if (!h.used || !engine::ship::IsShip(h.ent)) continue;
         float a[3], q[4];
         if (!engine::ship::Pose(h.ent, a, q)) continue;
         bool over = false; float st = 0;
         if (JitStep(h.nat, a, nowUs, &over, &st)) { ++h_natFrames; if (over) ++h_natOver; }
+        if (prev && JitStep(h.natP, a, prev, &over, &st)) { ++h_natPFrames; if (over) ++h_natPOver; }
     }
 }
 

@@ -18,6 +18,13 @@
 #  Choreography v3 (2026-11-30, after run 3, INVALID: the host was the one in the water and tracked 0 ships, so naval
 #   traffic needs the host at its helm): the guest's window is activated before the route; only the guest may go into
 #   the water; V also needs the host at the helm (the route's AT SEA, not the fallback). Every other check unchanged.
+#  A1 metric corrected (2026-11-30, before run 14; runs 1-13 stay as judged): run 13 showed the hull read at a frame's
+#   start is exactly the previous frame's write (residual 0 on 60196 reads), while A1 paired it with the current tick's
+#   time, so every uneven 60 fps frame time counted as acceleration: the host's own engine-driven ships scored 17.10 %
+#   under that pairing (our written curve 2.06 %, our hulls 19.00 %). A1 now pairs each read with its write's tick time
+#   ("[Stats] ships guest ... jitter" carries it; the old pairing is in "[Stats] shipdiag"). Bar unchanged (<= 1 %).
+#   Recorded, not judged: the host's natural ships under both pairings ("natural jitter ... prevTick"), and every
+#   guest-only hull within 1 km ("[Ship] guest-only hull", run 13 had one unbound hull on every line).
 #  Telemetry note (2026-11-30, before run 11, after run 10 judged FAIL A1 21.56 %, A2 mean 1.50 m, A3 2-3): "[Ship] track"
 #   lines now carry the tick's host time on both copies (the drive's sample time), and the host prints only ships it
 #   streamed in its last cycle (a ship past the radius is now gone at once; before, it stayed tracked 10 s with no records
