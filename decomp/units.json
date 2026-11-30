@@ -1806,6 +1806,15 @@
    "size": 175,
    "status": "unknown"
   },
+  "011D0E00": {
+   "addr": "011D0E00",
+   "claimed_at": null,
+   "name": "ShipDamageEvent pool alloc (cdecl, no args): sub_418A80(0x160,16) + ctor sub_120ADE0, appended to the pool list; engine/pvp Apply",
+   "owner": null,
+   "receipts": [],
+   "size": 155,
+   "status": "unknown"
+  },
   "011D9380": {
    "addr": "011D9380",
    "claimed_at": null,
@@ -1851,6 +1860,15 @@
    "size": 0,
    "status": "unknown"
   },
+  "012295A0": {
+   "addr": "012295A0",
+   "claimed_at": null,
+   "name": "ShipDamageEvent handler (thiscall ctx[+0xC]=victim GcLShip, event; retn 4): base, multipliers, sub_1220C30; detoured by engine/pvp for the partner's ghost",
+   "owner": null,
+   "receipts": [],
+   "size": 1415,
+   "status": "unknown"
+  },
   "0122BA20": {
    "addr": "0122BA20",
    "claimed_at": null,
@@ -1894,6 +1912,15 @@
    "owner": null,
    "receipts": [],
    "size": 38,
+   "status": "unknown"
+  },
+  "013242F0": {
+   "addr": "013242F0",
+   "claimed_at": null,
+   "name": "ShipDamageEvent::SetDamageSource(&handleCell) thiscall retn 4: +0x68 refcounted; engine/pvp Apply",
+   "owner": null,
+   "receipts": [],
+   "size": 64,
    "status": "unknown"
   },
   "0133A4C0": {
@@ -2017,6 +2044,15 @@
    "owner": null,
    "receipts": [],
    "size": 59,
+   "status": "unknown"
+  },
+  "0159B1E0": {
+   "addr": "0159B1E0",
+   "claimed_at": null,
+   "name": "ShipDamageEvent::SetTargetShip(&handleCell) thiscall retn 4: +0x60 refcounted; engine/pvp Apply",
+   "owner": null,
+   "receipts": [],
+   "size": 64,
    "status": "unknown"
   },
   "01608F70": {
@@ -2413,6 +2449,15 @@
    "owner": null,
    "receipts": [],
    "size": 172,
+   "status": "unknown"
+  },
+  "01CE8600": {
+   "addr": "01CE8600",
+   "claimed_at": null,
+   "name": "ShipDamageEvent::SetIntendedTarget(&handleCell) thiscall retn 4: +0x64 refcounted; engine/pvp Apply",
+   "owner": null,
+   "receipts": [],
+   "size": 64,
    "status": "unknown"
   },
   "01CE86A0": {

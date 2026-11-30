@@ -47,7 +47,8 @@ struct Config {
     int  worldWeather;        // WorldWeather: the guest's weather follows the host's (sync/weather)
     int  peerShipSails;
     int  peerShipRangeM;
-    int  peerShipKeepFar;     // PeerShipKeepFar: the engine's request unspawn (sub_79B920 mode 4) is refused for the ghost      // PeerShipRangeM: the ghost is kept within this distance of our ship, built within 150 m less       // PeerShipSails: with PeerShip, the partner's SailState goes to its ghost through the engine setter
+    int  peerShipKeepFar;
+    int  pvpShips;            // PvpShips: the players' Jackdaws can damage each other (engine/pvp; the owner applies)     // PeerShipKeepFar: the engine's request unspawn (sub_79B920 mode 4) is refused for the ghost      // PeerShipRangeM: the ghost is kept within this distance of our ship, built within 150 m less       // PeerShipSails: with PeerShip, the partner's SailState goes to its ghost through the engine setter
     int  puppetDelayMs, guardDelayMs, aiShipDelayMs, peerShipDelayMs;
     int  syncRadiusM, shipSyncRadiusM;
     char alertIds[32];        // AlertIds
@@ -59,7 +60,8 @@ struct Config {
     int  pilotKeepFocus;      // KeepFocus
     int  pilotPadIndex;       // PadIndex
     // [Dev] (DevTools build only)
-    int  devWeatherCycleSec;  // WeatherCycleSec: DevTools, the host requests its next weather preset every N s (S-sea-soak W)
+    int  devWeatherCycleSec;
+    int  devPvpTestHitSec;    // PvpTestHitSec: DevTools, the host sends a synthetic hit on the partner's ghost every N s  // WeatherCycleSec: DevTools, the host requests its next weather preset every N s (S-sea-soak W)
     int  devPeerShipTest;     // PeerShipTest: phase 4b-E first-build test on the guest (dev/peership_test)
     int  devPuppetStress;     // PuppetStress: N build/add/remove cycles of a puppet body (0 = off)
 };

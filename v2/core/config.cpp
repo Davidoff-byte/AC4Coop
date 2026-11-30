@@ -79,6 +79,7 @@ Key g_keys[] = {
     I("Coop",     "AiShipDelayMs",    aiShipDelayMs,    400,  "v1 s15: 400 ms 0.25 % vs 300 ms 5.0 %"),
     I("Coop",     "PeerShipRangeM",   peerShipRangeM,   1150, "S-sea-aboard run 3: the engine loses the AI-built ghost ~1.25 km from our ship (rebuilt every 5 s past it); kept to 1150 m, built within 1000 m"),
     I("Coop",     "PeerShipKeepFar",  peerShipKeepFar,  0,    "S-sea-far run 1: the ghost is lost ~1.3 km out by its own spawning request's unspawn (sub_79B920 mode 4 -> client pass 0x5B2000 -> sub_5BF290 -> world remove); the request is queued by sub_5BCBE0 from the naval sub_1982900 / sub_1982940 (S-sea-far run 2: not sub_79B920); 1 = refuse that queueing for the ghost; INEFFECTIVE: far probes 2-4 refused nothing while the ghost kept being lost past ~1.35-1.55 km (another route queues it; open); keep 0"),
+    I("Coop",     "PvpShips",         pvpShips,         0,    "owner 2026-11-30: the two players' Jackdaws can shoot and damage each other; a hit on the partner's ghost is not applied locally (ship damage handler 0x012295A0) but sent to its owner, whose copy replays it as the engine's own ShipDamageEvent on its ship; the owner's hull is mirrored onto the ghost; not run yet"),
     I("Coop",     "PeerShipDelayMs",  peerShipDelayMs,  250,  "v1 s15: 0.0 %"),
     I("Coop",     "SyncRadiusM",      syncRadiusM,      60,   "v1 install"),
     I("Coop",     "ShipSyncRadiusM",  shipSyncRadiusM,  1000, "v1 ShipRelevanceRadiusM"),
@@ -89,6 +90,7 @@ Key g_keys[] = {
     I("Pilot",    "KeepFocus",        pilotKeepFocus,   0,    "DevTools only"),
     I("Pilot",    "PadIndex",         pilotPadIndex,    0,    "DevTools only"),
     I("Dev",      "WeatherCycleSec",  devWeatherCycleSec, 0,  "DevTools only: with WorldWeather, the host requests its next season preset every N s (the guest must follow: S-sea-soak W)"),
+    I("Dev",      "PvpTestHitSec",    devPvpTestHitSec, 0,    "DevTools only: with PvpShips, the host sends a synthetic round-shot hit on the partner's ghost every N s (S-sea-pvp)"),
     I("Dev",      "PeerShipTest",     devPeerShipTest,  0,    "DevTools only: phase 4b-E, two engine-built Jackdaws on the guest at sea (build, check, RemoveEntity, build, keep)"),
     I("Dev",      "PuppetStress",     devPuppetStress,  0,    "DevTools only: phase 2 spawn-fault test"),
 };

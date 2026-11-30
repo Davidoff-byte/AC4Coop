@@ -13,7 +13,8 @@
 #      reloads the world), 55 s apart; per travel: confirmed, the traveller's world reloads before -> after, both alive
 #   E  60 s after F3 (both rebuild their ghost)
 # Prints "at sea host|guest: yes|no", "phase S|F|E at ... guestLogLine N hostLogLine M", "ft<k> <who>: ...".
-param([Parameter(Mandatory)][string]$Repo, [string]$FrameDir = $(Join-Path $env:TEMP 'sseaaboard_frames'), [int]$SoakSec = 600, [switch]$Far)
+# -Pvp (S-sea-pvp): S has no inputs at all - both stay at their helms, no sail change, no turn; the mod's test hits act.
+param([Parameter(Mandatory)][string]$Repo, [string]$FrameDir = $(Join-Path $env:TEMP 'sseaaboard_frames'), [int]$SoakSec = 600, [switch]$Far, [switch]$Pvp)
 $tools = Join-Path $Repo 'tools'
 $gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
@@ -69,6 +70,7 @@ $cycle = if ($SoakSec -gt 600) { @(@(0, 'host', 'more'), @(120, 'host', 'more'),
          else { @(@(0, 'host', 'more'), @(120, 'host', 'more'), @(200, 'guest', 'more'), @(260, 'guest', 'less'),
                   @(300, 'host', 'less'), @(330, 'host', 'more'), @(480, 'host', 'less'), @(500, 'host', 'less')) }
 if ($Far) { $cycle = @(@(0, 'host', 'more'), @(15, 'host', 'more')) }   # S-sea-far: full sail, straight off
+if ($Pvp) { $cycle = @() }
 $events = @()
 for ($c = 0; $c * 600 -lt $SoakSec; ++$c) { foreach ($e in $cycle) { $events += ,@(($e[0] + 600 * $c), $e[1], $e[2]) } }
 $t0 = Get-Date; $done = @{}; $nextTurn = 2; $k = 0
@@ -88,7 +90,7 @@ while (((Get-Date) - $t0).TotalSeconds -lt $SoakSec) {
     }
     "  S+$([int]$s) s: $($e[1]) $($e[2])"
   }
-  if (-not $Far -and $s -ge $nextTurn) {
+  if (-not $Far -and -not $Pvp -and $s -ge $nextTurn) {
     ++$k; $nextTurn += 10
     Focus $hostId; Stick $hostId -1 0 8
   }
