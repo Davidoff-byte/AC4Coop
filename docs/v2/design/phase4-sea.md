@@ -1,0 +1,68 @@
+# Phase 4: sailing together (plan, 2026-11-30)
+
+Sources: the v2 rewrite plan (each player sails their own Jackdaw), `coop-model.md` section 4, ARCHITECTURE section 9
+(S-sea), and two read-only port maps of v1 made today (file:line references below are v1 `src/`).
+
+## What v1 proved, and what it did not
+
+| piece | v1 | evidence | carry over? |
+|---|---|---|---|
+| AI ship binding | ShipClassBind mode 2: guest hull of the host ship's class, nearest free within 3 km, sticky per host id (`phase1.cpp:6030`, filter `:6168`) | 168/168 bound, mean error 1.3-2.5 m (`naval-s0-2026-11-25.md`) | yes, keyed by NetId |
+| missing AI ships | ship SpawnLib replay (`ship_spawn_replay.cpp`, private naval owner, many crash fixes) | T8 7/7, T15 350/350, error 0.36-0.60 m (`spawn-lib-2026-11-28.md`) | yes, with every fix (none of v2's NPC path covers ships) |
+| AI ship smoothness | ShipInterp 400 ms, Hermite, `SetGlobalMatrixInternal` 0x00528200 with physics, `m_DriveEntity` off | 0.25 % frames > 15 m/s² vs 50.8 %, pops 0 (s15); 1.20 % over 91 min; 6.68 % in an awake 60 fps run | yes; the awake number decides |
+| guest naval traffic | declined at SpawningRequest::Spawn 0x0079B8D0 when the owner vtable is 0x02708E80 | T1 PASS | yes; v2 already hooks 0x0079B8D0 (`engine/spawnkey`) |
+| steal (`ShipClassBindSteal`) | takes a hull far from the peer | guest AV 0x00F1813C | **no** |
+| the peer's ship (ghost) | a clone of the local ship (`DuplicateShip`, 0x00527BA0) driven from the peer's stream | ghost 0.0 % jerky frames, pops 0 | **not as is**: see below |
+| puppet on the ghost deck | deck pose from the packet, composed with the ghost's pose (math, no parenting) | deck slip > 5 cm 20.6 % -> 5.2 % (bar 2 % not met) | yes, after the ghost |
+| local water | `sub_1C4FDB0` water height on ShipPhysicComponent | built; live effect never run | yes, measured first |
+| sails / hull / helm | CoordSync keyed "key 0 = this machine's own ship" | the owner's "sails tied" regression | **no**: per NetId |
+
+**Why the clone ghost cannot be ported as is** (`ops/evidence/fast-travel-crash-2026-11-26.md`,
+`fast-travel-shared-0x100-2026-11-27.md`, `sub52A980-audit-2026-11-27.md`):
+- `sub_503600` copies `+0x100..+0x13F` (child entities) by value, so the clone and its source share children.
+- On sea -> Havana the source's unload frees them, and the clone's release then faults (`sub_76E0F0`): 5/5 on the guest
+  with clones alive.
+- Removing the clone (`World::RemoveEntity`) crashed separately (C11, `FUN_005559f0`), so v1 leaks it.
+- Its physics body never enters the world, and its sails cannot show (`+0xA4` null).
+- The root cause is open in v1.
+
+## Order (each slice: flags default 0, a pre-registered scenario, then a decision on the default)
+
+**4a AI ships** (`[Coop] AiShips`):
+- Authority: the host owns world simulation, so AI ships are host-owned, not handed over by distance.
+- Identity: a NetId per host ship. The guest binds a local hull of the same class (the v1 mode-2 rule, no steal) or
+  builds one by ship replay.
+- Drive: the guest drives bound hulls from a 20 Hz kShip stream through the shared interp buffer (`AiShipDelayMs` 400),
+  with the v1 writer.
+- Traffic: the guest declines its own naval spawns inside the shared area (`GuestShipTraffic=0`).
+- Engine work into `engine/ship.*`, with receipts: the naval-list walk, the ship class, the hull pose writer, the
+  physics component drive flag.
+
+**4b the peer's Jackdaw (ghost)** (`[Coop] PeerShip`). Static RE first:
+- which `+0x100..+0x13F` children the clone needs, and how to give it its own (each child's vt[3] clone, as
+  `sub_52A980` does for components);
+- why removal crashed;
+- whether an engine-built ship (a ship-replay spec) can stand in.
+- A clone is built only once its unload and its removal are shown safe (S-sea-fast-travel below).
+
+**4c ship state per NetId:**
+- sails, hull and helm for AI ships and for the ghost;
+- the ghost's sails need its `+0xA4` (RE).
+
+**4d S-sea in full** and a 30 min soak at sea.
+
+## Oracles (ARCHITECTURE section 9; each pre-registered in its scenario before the first run)
+
+**S-sea-ai (4a):** both copies at sea (`tools/sea_route.ps1`), display awake at 60 fps.
+- A1 jitter: on the guest, bound AI hulls have <= 1 % of frames over 15 m/s².
+- A2 identity: >= 90 % of the host's ships within 1 km are bound on the guest, mean error <= 1 m.
+- A3 no guest-only ships: 0 guest-only naval hulls within 1 km after the first 60 s.
+- A4 water: bound hulls' keel within 0.5 m (p95) of the guest's local water line, measured against a natural ship.
+- A5 alive: 10 min, no crash.
+- Control: `AiShips=0` on the same route (A2 / A3 fail by design).
+
+**S-sea-ghost (4b):** ghost jitter <= 1 %, pops 0, deck slip > 5 cm <= 2 %, keel within 0.5 m, alive 10 min.
+
+**S-sea-fast-travel (4b):** three sea -> Havana fast travels with the ghost alive: no crash, no crash context.
+
+**S-sea-sails (4c):** sail changes on either copy reach only that ship's NetId on the other copy, A/B both ways.
