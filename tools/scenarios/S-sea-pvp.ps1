@@ -13,6 +13,10 @@
 #   C    0 crash contexts;  L  S-link PASS with the L6 reload exception
 #   Reported, not judged: real cannon fire (the rig fires nothing: which button fires at the wheel is not verified; the
 #   owner's manual test covers it), the ghost-target damage events suppressed on each copy, captured/relayed real hits.
+#   Amendment 1 (2026-12-01, before run 1; checks unchanged): the test hit's payload. Committed cf54875 sent ammo 0,
+#   collided 1, no override; the handler then takes the base damage from the attacker entity's weapon lookups
+#   (0x1229775..0x122982B), unverified for a ghost Jackdaw. Now the engine's own override pattern (sub_1228720
+#   0x1228A86..0x1228AE6): +0x154 1, +0x40 = 3 % of the guest's streamed max hull, +0x50 12, +0x4C 7, +0x58 -1, +0x54 1.0.
 #   tools\scenarios\S-sea-pvp.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

@@ -13,16 +13,25 @@
 //    sub_64A020(e, targetEnt) (thiscall on the event, retn 4) queues it.
 //  - Hull: GcLShip +0xD0 (vtable slot 0x1B4 getter 0x121F1A0 = fld [ecx+0D0h]), +0xB4 the max (slot 0x130 0x121F2F0),
 //    +0x520 the previous value sub_1225A10 copies from +0xD0 at its end (0x1225D1D..0x1225D24).
+//  - The handler's base damage (0x122974E..0x1229837): +0x154 set -> +0x40; +0x156 set -> the event's own 0xE4-byte ammo
+//    block at +0x70, field +0x48 (= evt+0xB8); else the attacker entity's weapon lookups (sub_1092CD0 / sub_11D9220 /
+//    sub_1038330 / the ammo table, 0x1229775..0x122982B). Then x DamageModifier x sub_1207F10 (thiscall on the victim,
+//    the attacker's faction multiplier), the victim's armour by AmmoType (sub_10D79F0), and sub_1220C30.
+//    Ctor sub_120ADE0 defaults: +0x4C 7, +0x50 0, +0x54 1.0, +0x58 -1, +0x154..+0x157 0.
 // The partner's ghost on our copy takes no local damage (its hull is the owner's, streamed); our own hits on it are
 // captured and relayed; the owner's copy replays them on its own ship as a normal event (its gates, armour, HUD).
+// A +0x156 hit is relayed as an override with its block's base (the block itself does not fit the event channel); a hit
+// with neither flag takes its base on the owner's copy from our ghost there (UNVERIFIED that it equals ours).
 #include <cstdint>
 
 namespace v2::engine::pvp {
 
 struct Hit {
     float    pos[3], dir[3], normal[3];
-    uint8_t  collided, ammo, crewSide, flags;   // flags: 1 SwivelSwaySuccess (+0x155), 2 ForcedDamage (+0x157)
+    uint8_t  collided, ammo, flags;   // flags: 1 SwivelSwaySuccess (+0x155), 2 ForcedDamage (+0x157), 4 override (+0x154)
+    int8_t   crewSide;                // +0x58 (ctor default -1)
     float    modifier;
+    float    damage;                  // +0x40, used with flag 4
     uint32_t volley;
 };
 

@@ -45,9 +45,14 @@ int __fastcall MyHit(void* ctx, void*, uint8_t* evt) {
                 s.h.collided = (uint8_t)mem::ReadOr<uint32_t>((uintptr_t)evt + 0x4C, 0);
                 s.h.ammo = (uint8_t)mem::ReadOr<uint32_t>((uintptr_t)evt + 0x50, 0);
                 s.h.modifier = mem::ReadOr<float>((uintptr_t)evt + 0x54, 1.0f);
-                s.h.crewSide = (uint8_t)mem::ReadOr<uint32_t>((uintptr_t)evt + 0x58, 0);
+                s.h.crewSide = (int8_t)mem::ReadOr<int32_t>((uintptr_t)evt + 0x58, -1);
                 s.h.volley = mem::ReadOr<uint32_t>((uintptr_t)evt + 0x5C, 0);
                 s.h.flags = (uint8_t)((mem::ReadOr<uint8_t>((uintptr_t)evt + 0x155, 0) ? 1 : 0) | (mem::ReadOr<uint8_t>((uintptr_t)evt + 0x157, 0) ? 2 : 0));
+                if (mem::ReadOr<uint8_t>((uintptr_t)evt + 0x154, 0)) {                    // override: +0x40
+                    s.h.flags |= 4; s.h.damage = mem::ReadOr<float>((uintptr_t)evt + 0x40, 0.0f);
+                } else if (mem::ReadOr<uint8_t>((uintptr_t)evt + 0x156, 0)) {             // own block: base at +0x70+0x48
+                    s.h.flags |= 4; s.h.damage = mem::ReadOr<float>((uintptr_t)evt + 0xB8, 0.0f);
+                }
                 Lock();
                 if (g_n < 16) { g_ring[(g_head + g_n) % 16] = s; ++g_n; s_captured.fetch_add(1, std::memory_order_relaxed); }
                 else s_dropped.fetch_add(1, std::memory_order_relaxed);
@@ -91,9 +96,10 @@ bool Apply(void* own, void* attacker, const Hit& h) {
     float v[4] = { h.pos[0], h.pos[1], h.pos[2], 1.0f }; memcpy(e + 0x10, v, 16);
     float d[4] = { h.dir[0], h.dir[1], h.dir[2], 0.0f }; memcpy(e + 0x20, d, 16);
     float n[4] = { h.normal[0], h.normal[1], h.normal[2], 0.0f }; memcpy(e + 0x30, n, 16);
-    const uint32_t col = h.collided, ammo = h.ammo, side = h.crewSide;
+    const uint32_t col = h.collided, ammo = h.ammo; const int32_t side = h.crewSide;
     memcpy(e + 0x4C, &col, 4); memcpy(e + 0x50, &ammo, 4); memcpy(e + 0x54, &h.modifier, 4); memcpy(e + 0x58, &side, 4);
     memcpy(e + 0x5C, &h.volley, 4);
+    if (h.flags & 4) { memcpy(e + 0x40, &h.damage, 4); e[0x154] = 1; }
     e[0x155] = (h.flags & 1) ? 1 : 0; e[0x157] = (h.flags & 2) ? 1 : 0;
     ((SetFn)0x0064A020u)(e, own);                         // queued: the owner's handler applies it with its own gates
     return true;

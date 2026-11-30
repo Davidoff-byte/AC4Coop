@@ -581,12 +581,12 @@ void SendHit(uint8_t peer, const engine::pvp::Hit& h, const char* what, uint64_t
     for (float f : h.pos) w.F32(f);
     for (float f : h.dir) w.F32(f);
     for (float f : h.normal) w.F32(f);
-    w.U8(h.collided); w.U8(h.ammo); w.U8(h.crewSide); w.U8(h.flags); w.F32(h.modifier); w.U32(h.volley);
+    w.U8(h.collided); w.U8(h.ammo); w.U8((uint8_t)h.crewSide); w.U8(h.flags); w.F32(h.modifier); w.F32(h.damage); w.U32(h.volley);
     e.len = (uint8_t)w.size();
     const bool ok = net::PostEvent(peer, e);
     if (ok) ++s_pvpTx; else ++s_pvpTxFail;
-    LOGI("[Pvp] %s to peer %u: ammo %u collided %u volley %08X pos %.1f %.1f %.1f ok %d host %llu us\n", what, peer, h.ammo, h.collided,
-         h.volley, h.pos[0], h.pos[1], h.pos[2], ok ? 1 : 0, (unsigned long long)HostAtTick(nowUs));
+    LOGI("[Pvp] %s to peer %u: ammo %u collided %u flags %u damage %.1f volley %08X pos %.1f %.1f %.1f ok %d host %llu us\n", what, peer,
+         h.ammo, h.collided, h.flags, h.damage, h.volley, h.pos[0], h.pos[1], h.pos[2], ok ? 1 : 0, (unsigned long long)HostAtTick(nowUs));
 }
 
 void OnPvpHit(const net::InEvent& in) {
@@ -596,7 +596,8 @@ void OnPvpHit(const net::InEvent& in) {
     for (float& f : h.pos) f = r.F32();
     for (float& f : h.dir) f = r.F32();
     for (float& f : h.normal) f = r.F32();
-    h.collided = r.U8(); h.ammo = r.U8(); h.crewSide = r.U8(); h.flags = r.U8(); h.modifier = r.F32(); h.volley = r.U32();
+    h.collided = r.U8(); h.ammo = r.U8(); h.crewSide = (int8_t)r.U8(); h.flags = r.U8(); h.modifier = r.F32(); h.damage = r.F32();
+    h.volley = r.U32();
     if (!r.ok()) return;
     ++s_pvpRx;
     if (g_pinN < 16) g_pin[g_pinN++] = PvpIn{ in.peer, h };
@@ -607,7 +608,9 @@ void PvpTick(uint64_t nowUs, void* mine) {
     int slot = 0; engine::pvp::Hit h{};
     while (engine::pvp::TakeHit(&slot, &h)) SendHit((uint8_t)slot, h, "hit sent", nowUs);   // our cannon hit their ghost
 #ifdef AC4COOP_DEVTOOLS
-    // [Dev] PvpTestHitSec: the host sends a synthetic round-shot hit on each partner's ghost every N s (S-sea-pvp)
+    // [Dev] PvpTestHitSec: the host sends a synthetic hit on each partner's ghost every N s (S-sea-pvp), built the way the
+    // engine builds its own override hit (sub_1228720 0x1228A86..0x1228AE6: +0x154 1, +0x40 damage, +0x54 1.0, +0x50 12,
+    // +0x4C left at the ctor's 7): 3 % of the partner's streamed max hull, before its armour
     if (const int sec = Cfg().devPvpTestHitSec; sec > 0 && net::IsHost() && mine) {
         if (!g_pvpTestUs) g_pvpTestUs = nowUs;
         if (nowUs - g_pvpTestUs >= (uint64_t)sec * 1000000) {
@@ -615,14 +618,15 @@ void PvpTick(uint64_t nowUs, void* mine) {
             for (uint8_t peer = 0; peer < net::kMaxPeers; ++peer) {
                 Ghost& g = g_g[peer];
                 float gp[3], gq[4], mp[3], mq[4];
-                if (!g.used || !g.ent || !engine::ship::Pose(g.ent, gp, gq) || !engine::ship::Pose(mine, mp, mq)) continue;
+                if (!g.used || !g.ent || g.maxHull <= 0.0f || !engine::ship::Pose(g.ent, gp, gq) || !engine::ship::Pose(mine, mp, mq)) continue;
                 engine::pvp::Hit t{};
                 float d[3] = { gp[0] - mp[0], gp[1] - mp[1], 0.0f };
                 const float l = sqrtf(d[0] * d[0] + d[1] * d[1]);
                 if (l < 1.0f) continue;
                 for (int k = 0; k < 3; ++k) { t.pos[k] = gp[k]; t.dir[k] = d[k] / l; t.normal[k] = -d[k] / l; }
                 t.pos[2] += 2.0f;
-                t.collided = 1; t.ammo = 0; t.crewSide = 0; t.flags = 0; t.modifier = 1.0f; t.volley = 0x7E570000u + (++s_pvpTest);
+                t.collided = 7; t.ammo = 12; t.crewSide = -1; t.flags = 4; t.damage = 0.03f * g.maxHull; t.modifier = 1.0f;
+                t.volley = 0x7E570000u + (++s_pvpTest);
                 SendHit(peer, t, "test hit sent", nowUs);
             }
         }
