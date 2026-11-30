@@ -23,6 +23,9 @@
 #   route had failed once). With -GuestFirst the rig routes the guest alone, waits 45 s, then routes the host. Every check
 #   unchanged. Extra, pre-registered: G1 = the guest has >= 1 "[Spawn] ship built" line and no crash context (the rig
 #   reaching phase E). A crash there is the regression. Not reaching phase E for another reason is INVALID.
+#  G1 at-sea (2026-11-30, before run 28, after run 27: no crash, but INVALID because the guest's ship had drifted to
+#   x -4737, west of the rig's box edge -4700): G1 counts the guest at sea when the rig printed "guest at sea first: yes"
+#   and the later position is within x -5000..-4300, y 2300..2700. Run 27 stays INVALID as judged. FAIL unchanged.
 #  Arm v4 (2026-11-30, before run 26): runs 21-25 all G1 FAIL (21 with the lock alone; 22-25 probes without it). Run 25's
 #   probe on the context getter found our puppet build never sets the context, so its handlers use the stale one left
 #   by the engine's last apply (our replay ship in every record). Coop.BuildLock=1 now also clears the context pointer
@@ -97,7 +100,12 @@ $e = [regex]::Match("$($rigOut | Where-Object { $_ -like 'phase E at*' })", 'gue
 if ($GuestFirst) {   # judged before the phase check (run 19: the guest's crash stopped the rig, and the INVALID line hid G1's FAIL)
   $built = @(Select-String -Path $lj -SimpleMatch '[Spawn] ship built').Count
   $crash = @(Get-ChildItem $GameDir -Filter "AC4Coop_crashctx_$($m.Matches[0].Groups[2].Value)_*.txt" -ErrorAction SilentlyContinue).Count
-  $gAtSea = "$rigOut" -match 'at sea guest: yes'   # run 17: the guest's route failed 3 times, so no context (INVALID, not FAIL)
+  # G1 at-sea (2026-11-30, before run 28; run 27 stays INVALID as judged): the guest sits at its helm for ~90 s before the
+  # rig's position check and its ship drifts west (run 26 x -4694, run 27 -4737, box edge -4700), so for G1 "at sea" is
+  # the rig's "guest at sea first" check (taken right after the guest's route) plus no "at sea guest: no" east of -5000.
+  # FAIL (a crash context) unchanged.
+  $gw = [regex]::Match("$rigOut", 'at sea guest: (yes|no) pos=\(([-\d.]+), ([-\d.]+)')
+  $gAtSea = $gw.Success -and ($gw.Groups[1].Value -eq 'yes' -or ([double]$gw.Groups[2].Value -gt -5000 -and [double]$gw.Groups[2].Value -lt -4300 -and [double]$gw.Groups[3].Value -gt 2300 -and [double]$gw.Groups[3].Value -lt 2700))
   $gFirst = "$rigOut" -match 'guest at sea first: yes'   # rig v5, pre-registered before run 19
   "G1: guest at sea $gAtSea, first $gFirst, guest ship builds $built, guest crash contexts $crash -> $(if ($crash -gt 0) { 'FAIL' } elseif (-not $gAtSea -or -not $gFirst -or $built -lt 1) { 'INVALID' } else { 'PASS' })"
 }
