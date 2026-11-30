@@ -9,6 +9,7 @@
 #endif
 
 #include "net.h"
+#include "lobbycode.h"
 #include "session.h"
 #include "../core/clock.h"
 #include "../core/config.h"
@@ -171,6 +172,10 @@ unsigned __stdcall NetThread(void*) {
 
 bool Start() {
     const Config& c = Cfg();
+    {   // lobby-code format (docs/design/lobby-code.md): pure, every mode, logged once
+        char m[160];
+        if (lobbycode::SelfTest(m, sizeof(m))) LOGI("%s\n", m); else LOGE("%s\n", m);
+    }
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { LOGE("[Net] WSAStartup failed\n"); return false; }
     const int slot = InstanceSlot();

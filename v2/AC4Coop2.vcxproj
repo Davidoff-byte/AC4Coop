@@ -76,6 +76,7 @@
     <ClCompile Include="net\peerclock.cpp" />
     <ClCompile Include="net\session.cpp" />
     <ClCompile Include="net\net.cpp" />
+    <ClCompile Include="net\lobbycode.cpp" />
     <ClCompile Include="sync\presence.cpp" />
     <ClCompile Include="sync\avatar.cpp" />
     <ClCompile Include="sync\guards.cpp" />
