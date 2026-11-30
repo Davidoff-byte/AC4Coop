@@ -13,6 +13,7 @@
 #include "../core/log.h"
 #include "../core/mem.h"
 #include "../core/tick.h"
+#include "../engine/buildlock.h"
 #include "../engine/fight.h"
 #include "../engine/npc.h"
 #include "../engine/puppet.h"
@@ -327,6 +328,11 @@ void Tick(void*, uint64_t nowUs) {
     }
     if (!any) LOGI("[Stats] avatar peers=0 tx=%u txFail=%u noCapture=%u decodeFail=%u\n", g_tx, g_txFail, g_noCapture, g_decodeFail);
     g_tx = g_txFail = g_noCapture = 0;
+    if (engine::buildlock::Installed()) {
+        const engine::buildlock::Stats b = engine::buildlock::GetStats();
+        LOGI("[Stats] buildlock ours=%u busy=%u engineWaits=%u engineWaitMaxUs=%u engineOverlap=%u\n", b.ourBegins, b.ourBusy,
+             b.engineWaits, b.engineWaitMaxUs, b.engineOverlap);
+    }
 }
 
 }  // namespace
@@ -354,6 +360,7 @@ void Init() {
     tick::Register("avatar", 300, &Tick);
     if (mode >= 2) {
         if (!engine::puppet::InstallPadGuard()) { LOGE("[Avatar] pad guard refused - no puppet (stream only)\n"); return; }
+        if (Cfg().buildLock) LOGI("[Avatar] build lock %s\n", engine::buildlock::Install() ? "on" : "REFUSED (puppet builds unguarded)");
         tick::RegisterOwnUpdate("avatar-puppet", &OwnUpdate);
     }
     LOGI("[Avatar] on: %s (PuppetDelayMs %d)\n", mode >= 2 ? "stream + puppet" : "stream only", Cfg().puppetDelayMs);

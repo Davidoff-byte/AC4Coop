@@ -623,6 +623,15 @@
    "size": 59,
    "status": "claimed"
   },
+  "005FD560": {
+   "addr": "005FD560",
+   "claimed_at": null,
+   "name": "EntityBuilder::ApplyMode (vt 0x01E57790 +0x38; sets the binding context 0x02AC3798/0x04DF1EF8 for a root in modes 2/4/5)",
+   "owner": null,
+   "receipts": [],
+   "size": 295,
+   "status": "unknown"
+  },
   "005FD730": {
    "addr": "005FD730",
    "claimed_at": "2026-11-08T12:06:29Z",
@@ -637,6 +646,15 @@
    ],
    "size": 95,
    "status": "claimed"
+  },
+  "005FD790": {
+   "addr": "005FD790",
+   "claimed_at": null,
+   "name": "EntityBuilder2::ApplyMode (vt 0x01E577E0 +0x38; wraps 005FD560, clears/restores 0x02AC3798)",
+   "owner": null,
+   "receipts": [],
+   "size": 205,
+   "status": "unknown"
   },
   "0061D270": {
    "addr": "0061D270",

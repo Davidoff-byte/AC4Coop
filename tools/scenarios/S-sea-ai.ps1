@@ -23,6 +23,13 @@
 #   route had failed once). With -GuestFirst the rig routes the guest alone, waits 45 s, then routes the host. Every check
 #   unchanged. Extra, pre-registered: G1 = the guest has >= 1 "[Spawn] ship built" line and no crash context (the rig
 #   reaching phase E). A crash there is the regression. Not reaching phase E for another reason is INVALID.
+#  Arm v3 (2026-11-30, before run 21): runs 19 and 20 (-GuestFirst, route v5) both reached the context and both crashed
+#   at 0x0134E162: G1 FAIL twice, so private specs are not the fix. Run 20's frame chain puts the fault inside our puppet
+#   build (ASI -> EntityBuilder 0x005FAC00), and in all 5 crash records the binding context's entity is the replay ship
+#   built 0.3-0.9 s before (the EntityBuilder context at 0x04DF1EF8 is one process-wide struct). Arm 1 also sets
+#   Coop.BuildLock=1 (engine/buildlock); -NoBuildLock runs the arm of runs 16-20. G1 unchanged per run; the fix is
+#   claimed only after 2 valid -GuestFirst runs both G1 PASS (the arm without it crashed in 5 of 5 such contexts).
+#   Recorded, not judged: the guest's last "[Stats] buildlock" line.
 #  Route v5 (2026-11-30, before run 19, after run 17 INVALID: the guest's open-loop map moves stopped at (238,636), 13 units
 #   off the fast-travel point, three times, and its map stayed open, pausing it for the run): tools\sea_route.ps1 steers the
 #   map cursor by OCR of its "(x,y)" label and closes a map left open; with -GuestFirst the guest's retries come before the
@@ -60,6 +67,7 @@ param(
   [switch]$Traffic,
   [switch]$NoReplay,
   [switch]$GuestFirst,
+  [switch]$NoBuildLock,
   [int]$Minutes = 12,
   [string]$Out = $(Join-Path $env:TEMP 'sseaai'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
@@ -68,7 +76,7 @@ $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_ai_rig.ps1')`"", '-Repo', "`"$repo`"", '-GuestFirst', "$([int]$GuestFirst.IsPresent)") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$set = @('Coop.AiShips=1', "Coop.GuestShipTraffic=$([int]$Traffic.IsPresent)", "Coop.ShipReplay=$([int](-not $NoReplay -and -not $Traffic))", 'Pilot.KeepFocus=1')
+$set = @('Coop.AiShips=1', "Coop.GuestShipTraffic=$([int]$Traffic.IsPresent)", "Coop.ShipReplay=$([int](-not $NoReplay -and -not $Traffic))", "Coop.BuildLock=$([int](-not $NoBuildLock))", 'Pilot.KeepFocus=1')
 $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
@@ -79,6 +87,7 @@ $lh = Join-Path $GameDir "phase1_log_$($m.Matches[0].Groups[1].Value).txt"; $lj 
 $s = [regex]::Match("$($rigOut | Where-Object { $_ -like 'phase S at*' })", 'guestLogLine (\d+) hostLogLine (\d+)')
 $e = [regex]::Match("$($rigOut | Where-Object { $_ -like 'phase E at*' })", 'guestLogLine (\d+) hostLogLine (\d+)')
 "replay (recorded): $(Select-String -Path $lj -SimpleMatch '[Stats] shipreplay' | Select-Object -Last 1 | ForEach-Object { $_.Line })"
+"buildlock (recorded): $(Select-String -Path $lj -SimpleMatch '[Stats] buildlock' | Select-Object -Last 1 | ForEach-Object { $_.Line })"
 if ($GuestFirst) {   # judged before the phase check (run 19: the guest's crash stopped the rig, and the INVALID line hid G1's FAIL)
   $built = @(Select-String -Path $lj -SimpleMatch '[Spawn] ship built').Count
   $crash = @(Get-ChildItem $GameDir -Filter "AC4Coop_crashctx_$($m.Matches[0].Groups[2].Value)_*.txt" -ErrorAction SilentlyContinue).Count

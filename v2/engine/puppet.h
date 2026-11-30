@@ -14,7 +14,7 @@
 
 namespace v2::engine::puppet {
 
-enum class Fail : uint8_t { None, NoWorld, NoPlayer, WhiteRoom, Loading, NoBuilder, NoSelector, DupFailed, BuildFailed };
+enum class Fail : uint8_t { None, NoWorld, NoPlayer, WhiteRoom, Loading, NoBuilder, NoSelector, DupFailed, BuildFailed, Busy };
 const char* FailName(Fail f);
 
 bool  InstallPadGuard();                                      // init: hook GetUnusedPadID

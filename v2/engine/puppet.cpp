@@ -1,5 +1,6 @@
 #include "puppet.h"
 #include "avatar.h"
+#include "buildlock.h"
 #include "../core/hooks.h"
 #include "../core/log.h"
 #include "../core/mem.h"
@@ -44,7 +45,8 @@ char __fastcall MyGetUnusedPadID(void* padMgr, void* edx, uint8_t* out) {
 
 const char* FailName(Fail f) {
     static const char* const n[] = { "none", "no world", "no player", "white room", "loading", "no builder", "no selector",
-                                     "selector duplicate failed", "build produced no entity" };
+                                     "selector duplicate failed", "build produced no entity",
+                                     "engine build in progress" };
     return n[(int)f];
 }
 
@@ -96,8 +98,13 @@ void* Build(Fail& why) {
     RowSelector* dup = selector->Duplicate(0, 0);
     DuplicationManager::End();
     if (!dup || !mem::Readable(dup, 8)) { why = Fail::DupFailed; return nullptr; }
+    // [Coop] BuildLock (engine/buildlock.h, crash 0x0134E162): no engine EntityBuilder apply on another thread while ours
+    // runs, else its binding context replaces ours mid-build. Busy for 20 ms: refused, retried later. (The duplicate is
+    // dropped unbuilt, as on every other refusal after it.)
+    if (!buildlock::TryBegin(20000)) { why = Fail::Busy; return nullptr; }
     Entity* ent = nullptr;
     ((EntityBuilder*)builder)->BuildEntityWithSelector(&ent, dup);
+    buildlock::End();
     if (!ent || !mem::Readable(ent, 0x50)) { why = Fail::BuildFailed; return nullptr; }
     return ent;
 }

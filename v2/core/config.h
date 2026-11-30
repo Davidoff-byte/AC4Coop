@@ -40,6 +40,7 @@ struct Config {
     int  guardKeyBind;        // GuardKeyBind: guards carry their spawn key and the guest binds keyed copies by key (engine/spawnkey)
     int  guestShipTraffic;    // GuestShipTraffic: 0 = the guest declines its own naval spawns in the shared area
     int  shipReplay;          // ShipReplay: the guest builds missing host ships (engine/spawnlib ship path)
+    int  buildLock;           // BuildLock: our puppet build excludes the engine's EntityBuilder applies (engine/buildlock)
     int  puppetDelayMs, guardDelayMs, aiShipDelayMs, peerShipDelayMs;
     int  syncRadiusM, shipSyncRadiusM;
     char alertIds[32];        // AlertIds

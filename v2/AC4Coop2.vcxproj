@@ -92,6 +92,7 @@
     <ClCompile Include="engine\spawnkey.cpp" />
     <ClCompile Include="engine\spawnlib.cpp" />
     <ClCompile Include="engine\avatar.cpp" />
+    <ClCompile Include="engine\buildlock.cpp" />
     <ClCompile Include="engine\puppet.cpp" />
     <ClCompile Include="engine\puppet_drive.cpp" />
     <ClCompile Include="engine\world.cpp" />
