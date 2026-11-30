@@ -61,12 +61,19 @@ if (-not $h15 -or -not $g40 -or -not $h20) { "assassin_rig: ABORT (no ground: 15
 # the guest's own body of T where it stands now on the guest's copy
 $gt = Soldiers $guestId | Sort-Object { ($_.X - $t.X) * ($_.X - $t.X) + ($_.Y - $t.Y) * ($_.Y - $t.Y) } | Select-Object -First 1
 if (-not $gt) { $gt = $t }
+# v2 (2026-11-30, after runs 1-2: lingering 1.2 m from the soldier for 3 s got the guest hit 2.2 s after arriving, so the
+# taps fell in a hit reaction): first 8 m (calm, B-2 / B-4; the near rule hands it over meanwhile), 2.5 s, then 1.2 m
+# and the taps at once
+$p8 = GroundNear $guestId $gt 8
 $p1 = GroundNear $guestId $gt 1.2
 "phase S at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId): target $($gt.Ent) at ($($gt.X), $($gt.Y), $($gt.Z)) on the guest"
+if ($p8) { Go $guestId $p8 'guest'; Start-Sleep 2.5 } else { "  guest: no ground 8 m from the target" }
 if ($p1) { Go $guestId $p1 'guest' } else { "  guest: no ground 1.2 m from the target" }
-Start-Sleep 3
-"guest tap X at $(Get-Date -Format HH:mm:ss): $(P $guestId tap X --sec 0.12 | Select-Object -Last 1)"
-Start-Sleep 10
+# Run 1 (2026-11-30): one 0.12 s tap left the guest's own alias at 0x30 (idle) throughout: the input did not act. From
+# run 2: the pad counters before and after, and three 0.3 s taps 1 s apart.
+for ($k = 1; $k -le 3; ++$k) { "guest tap X $k at $(Get-Date -Format HH:mm:ss): $(P $guestId tap X --sec 0.3 | Select-Object -Last 1)"; Start-Sleep -Milliseconds 700 }
+"guest pad after: $((P $guestId status | Select-String 'pad index') -join ' ')"
+Start-Sleep 8
 "phase E at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
 Go $guestId $g40 'guest'
 Start-Sleep 5
