@@ -61,6 +61,12 @@
 #   so a "step" spanned several frames at full sail. P3 counts, as its text says, steps between frames: consecutive reads
 #   whose writes are <= 42 ms (2.5 frames) apart; steps across a longer measurement gap are printed, not judged. Run 5's
 #   build waits (bounded) for the body's own update to finish its write instead of skipping the frame. Run 4 stays FAIL.
+#   Amendment 6 (2026-11-30, S-sea-soak, written before its first run; every S-sea-aboard bar unchanged): -SoakSec 1800
+#   (three 600 s cycles of the same choreography, no B at a standstill; -Minutes 55) and -Weather: also Coop.WorldWeather=1
+#   and Dev.WeatherCycleSec=600 (the host moves to its next preset every 10 min). Added check, judged only with -Weather:
+#   W  the guest's current preset equals the host's on >= 90 % of its weather stats lines in S, leaving out the 120 s after
+#      each host change (the blend), there is >= 1 host change, and the guest requested each one within 10 s.
+#   Reported, not judged: the guest's ghost captain and sail, the own wheel entity's local rotation against our steering.
 #   Not in this slice: the wheel's spin (RudderAngle, ShipPhysicComponent+0x294, no visual reader found yet), hull damage.
 #   tools\scenarios\S-sea-aboard.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
@@ -68,7 +74,8 @@ param(
   [Parameter(Mandatory)][string]$Ini,
   [Parameter(Mandatory)][string]$SaveFrom,
   [int]$Minutes = 30,
-  [int]$SoakSec = 600,            # S-sea-soak: 1800 (and -Minutes 52)
+  [int]$SoakSec = 600,            # S-sea-soak: 1800 (and -Minutes 55)
+  [switch]$Weather,               # amendment 6: Coop.WorldWeather=1, Dev.WeatherCycleSec=600, check W
   [string]$Out = $(Join-Path $env:TEMP 'sseaaboard'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
@@ -77,6 +84,7 @@ $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $rep
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', "$SoakSec") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $set = @('Coop.PeerShip=1', 'Coop.PeerShipDeck=1', 'Coop.PeerShipWater=1', 'Coop.PeerShipSails=1', 'Coop.ShipReplaySettleMs=15000', 'Pilot.KeepFocus=1')
+if ($Weather) { $set += @('Coop.WorldWeather=1', 'Dev.WeatherCycleSec=600') }
 $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
@@ -114,6 +122,7 @@ $j = @(& py -3.14 (Join-Path $tools 'aboard_judge.py') $lh $lj $s.Groups[2].Valu
 $j
 $jl = "$($j | Select-Object -Last 1)"
 foreach ($n in 'P1', 'P2', 'P3', 'P4', 'D', 'K', 'SA', 'R') { $v = [regex]::Match($jl, "\b$n=(\w+)").Groups[1].Value; $r[$n] = if ($v -eq 'None') { 'INVALID' } else { $v -eq 'True' } }
+if ($Weather) { $r['W'] = [regex]::Match($jl, '\bW=(\w+)').Groups[1].Value -eq 'True' }
 "S-sea-aboard L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ') + " (crash contexts $crash)"
 # typed tests: PowerShell's -contains 'INVALID' also matched $true ('INVALID' coerces to a true bool), so run 6 printed
 # INVALID with every check True (fixed 2026-11-30 after run 6; the rule itself is the pre-registered one)
