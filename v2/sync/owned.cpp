@@ -144,6 +144,7 @@ bool     g_up[net::kMaxPeers] = {};
 uint64_t g_lastScanUs = 0, g_lastBindUs = 0, g_lastStatsUs = 0;
 std::atomic<uint32_t> g_reasserts{0};   // ReplicaAliasKeep: streamed actions played again on a replica body (own updates)
 std::atomic<uint32_t> g_keepGaveUp{0};  // ReplicaAliasKeep: streamed aliases left after kKeepFails tries that did not hold
+uint32_t s_how[6] = {};               // replica plan samples by interp::How (hold/lin/spl/step/ext), 3E delay A/B
 uint32_t s_holdWrites = 0;              // ReplicaHold: physics writes because the scanned body was > kHoldM off its plan
 constexpr float kHoldM = 0.75f;
 constexpr uint32_t kKeepFails = 3;
@@ -163,6 +164,7 @@ Entry* NewEntry() { for (Entry& e : g_e) if (!e.used) return &e; ++s_full; retur
 uint32_t s_killLines = 0;
 uint32_t s_rebodyPaired = 0;   // OwnRebody: our own NetIds another machine owns that got a body here by pairing
 uint32_t s_detects = 0, s_detectOurs = 0, s_detectNoEntry = 0, s_detectLatched = 0, s_detectDropped = 0;   // detection starts (DetectTick)
+std::atomic<uint32_t> s_blinded{0};   // ReplicaBlind: sight answers withheld from replica bodies (engine threads)
 constexpr uint32_t kKillLineCap = 600;   // S-kills-own lines (deaths, damage requests) per session
 const char* RoleName(own::Role r) { return r == own::Role::Owner ? "owner" : r == own::Role::Replica ? "replica" : "unowned"; }
 float Dist2(const float a[3], const float b[3]) { const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2]; return dx * dx + dy * dy + dz * dz; }
@@ -639,7 +641,9 @@ void PublishPlans(uint64_t hostNow) {
     for (Entry& e : g_e) {
         if (!e.used || !e.ent || e.role != own::Role::Replica || e.life.load() != 0) continue;
         interp::Pose p;
-        if (e.buf.Sample(T, kExtrapUs, p) == interp::How::Empty) continue;
+        const interp::How how = e.buf.Sample(T, kExtrapUs, p);
+        if ((int)how >= 0 && (int)how < 6) ++s_how[(int)how];   // 3E: how often the replica drive extrapolates
+        if (how == interp::How::Empty) continue;
         HookMath::Quaternion q; q.x = p.quat[0]; q.y = p.quat[1]; q.z = p.quat[2]; q.w = p.quat[3];
         HookMath::Transform m; HookMath::ToMatrix(&q, &m);
         m.M41 = p.pos[0]; m.M42 = p.pos[1]; m.M43 = p.pos[2]; m.M44 = 1.0f;
@@ -824,12 +828,12 @@ void LogStats(uint64_t nowUs) {
          (unsigned long long)t.damageDropped, (unsigned long long)t.outcomesSent, (unsigned long long)t.outcomesApplied,
          (unsigned long long)t.deaths, (unsigned long long)t.badEvents, (unsigned long long)t.postFails);
     s_tx = s_rx = s_pairFail = 0;
-    if (Cfg().ownNear || Cfg().logDetect)
-        LOGI("[Stats] ownnear on=%d claims=%llu grants=%llu held=%llu | detect starts=%u ours=%u latched=%u noEntry=%u dropped=%u\n", Cfg().ownNear,
+    if (Cfg().ownNear || Cfg().logDetect || Cfg().replicaBlind)
+        LOGI("[Stats] ownnear blinded=%u on=%d claims=%llu grants=%llu held=%llu | detect starts=%u ours=%u latched=%u noEntry=%u dropped=%u\n", s_blinded.load(std::memory_order_relaxed), Cfg().ownNear,
              (unsigned long long)t.nearClaims, (unsigned long long)t.nearGrants, (unsigned long long)t.claimsHeld, s_detects, s_detectOurs,
              s_detectLatched, s_detectNoEntry, s_detectDropped);
-    LOGI("[Stats] ownedfar owner40=%d replica40=%d aliasKeep=%u keepGaveUp=%u holdWrites=%u\n", farOwner40, farReplica40, g_reasserts.load(std::memory_order_relaxed),
-         g_keepGaveUp.load(std::memory_order_relaxed), s_holdWrites);
+    LOGI("[Stats] ownedfar owner40=%d replica40=%d aliasKeep=%u keepGaveUp=%u holdWrites=%u how hold/lin/spl/step/ext=%u/%u/%u/%u/%u\n", farOwner40, farReplica40, g_reasserts.load(std::memory_order_relaxed),
+         g_keepGaveUp.load(std::memory_order_relaxed), s_holdWrites, s_how[1], s_how[2], s_how[3], s_how[4], s_how[5]);
     {
         const engine::fight::HitCounts hc = engine::fight::Counts(1);
         LOGI("[Stats] owncombat engaged hit/focus/theirs=%u/%u/%u claims=%u held=%llu seeds=%u stim=%u enterOk=%u fighting=%u refused=%u noFsm=%u "
@@ -1097,6 +1101,25 @@ void SightTick(void* myEnt) {
     }
 }
 
+// ---- ReplicaBlind (phase 3E, R-own-2): taken replica bodies see no player ------------------------------------------
+// The tick publishes the bodies this machine drives for another machine's guards (double buffer); the sight chooser
+// (engine threads, stim.h) answers null for those observers, which the three sites turn into the engine's empty handle.
+struct BlindSnap { uintptr_t ent[kMax]; int n; };
+BlindSnap g_blind[2];
+std::atomic<int> g_blindIdx{0};
+void PublishBlind() {
+    const int next = 1 - g_blindIdx.load(std::memory_order_relaxed);
+    BlindSnap& b = g_blind[next];
+    b.n = 0;
+    for (const Entry& e : g_e) if (e.used && e.ent && e.role == own::Role::Replica && b.n < kMax) b.ent[b.n++] = (uintptr_t)e.ent;
+    g_blindIdx.store(next, std::memory_order_release);
+}
+void* __cdecl BlindChoose(void* obs, void* player, int, void*) {   // engine threads
+    const BlindSnap& b = g_blind[g_blindIdx.load(std::memory_order_acquire)];
+    for (int i = 0; i < b.n; ++i) if (b.ent[i] == (uintptr_t)obs) { s_blinded.fetch_add(1, std::memory_order_relaxed); return nullptr; }
+    return player;
+}
+
 void DetectTick() {
     void* myEnt = engine::LocalPlayerEntity();
     const uint32_t head = g_detHead.load(std::memory_order_acquire);
@@ -1128,9 +1151,13 @@ void DetectTick() {
 uint32_t s_track = 0;
 void Track() {
     const uint64_t hostNow = net::HostNowUs();
+    float me[3]; const bool haveMe = avatar::LocalPos(me);
     for (Entry& e : g_e) {
         if (s_track >= kTrackCap) return;
-        if (!e.used || !e.ent || !e.haveSnap || e.lastSeenUs != g_lastScanUs || hostNow >= e.trackUntilUs || e.role == own::Role::Unowned) continue;
+        if (!e.used || !e.ent || !e.haveSnap || e.lastSeenUs != g_lastScanUs || e.role == own::Role::Unowned) continue;
+        // 3E (S-assassin): with Log.Detect, also every guard within 12 m of our player, so a victim's paired animation is
+        // on record on the owner too
+        if (hostNow >= e.trackUntilUs && !(Cfg().logDetect && haveMe && Dist2(e.snap.pos, me) <= 144.0f)) continue;
         ++s_track;
         LOGI("[Own] track %08X %s pos %.2f %.2f %.2f alias %08X played %08X stage %u hp %u dead %u host %llu us\n", e.id, RoleName(e.role),
              e.snap.pos[0], e.snap.pos[1], e.snap.pos[2], e.snap.alias, e.role == own::Role::Replica ? e.playedAlias.load(std::memory_order_relaxed) : 0u,
@@ -1159,6 +1186,7 @@ void Tick(void*, uint64_t nowUs) {
     SyncRoles();
     PublishPlans(net::HostNowUs());
     PublishSvcMap();
+    if (Cfg().replicaBlind) PublishBlind();
     LogStats(nowUs);
 }
 
@@ -1170,6 +1198,11 @@ void Init() {
     if (!engine::spawnkey::Install()) { LOGE("[Own] spawn-key hooks refused: owned guards off\n"); return; }
     g_tablePtr = &g_table;
     { own::Policy pol; pol.nearOn = Cfg().ownNear != 0; g_table.SetPolicy(pol); }   // R-own-3b (phase 3D)
+    if (Cfg().replicaBlind) {   // before the observers: the chooser decides, they see its answer
+        if (Cfg().combat) LOGW("[Own] ReplicaBlind off: [Coop] Combat=1 owns the sight chooser\n");
+        else if (engine::stim::InstallSight(&BlindChoose)) LOGI("[Own] ReplicaBlind on: replica bodies see no player\n");
+        else LOGE("[Own] ReplicaBlind: sight hooks refused (a call site differs)\n");
+    }
     if (Cfg().ownNear || Cfg().logDetect) {   // observe-only: the engine's own player stays the answer unless [Coop] Combat=1 chooses
         engine::stim::SetDetectObserver(&OnDetect);
         if (Cfg().logDetect) engine::stim::SetRetargetObserver(&OnRetarget);

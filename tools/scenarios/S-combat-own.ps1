@@ -52,6 +52,8 @@ param(
   [switch]$Hold,       # Coop.ReplicaHold=1 (added 2026-11-29 before swap run S2; oracle unchanged)
   [switch]$Rebody,     # Coop.OwnRebody=1 (added 2026-11-29 before run 25; oracle unchanged)
   [switch]$Swap,       # the host provokes a guest-owned group (added 2026-11-29 before its first run)
+  [int]$PuppetDelayMs = 0,  # 3E delay A/B alternative (added 2026-11-30 after P1, before its first run): >0 sets Coop.PuppetDelayMs
+  [int]$GuardDelayMs = 0,   # 3E delay A/B (added 2026-11-30 before its first run): >0 sets Coop.GuardDelayMs; oracle unchanged
   [switch]$Native,     # the native step-back baseline: the host provokes its own soldier, no hand-over (a measurement, no verdict)
   [int]$Minutes = 9,
   [string]$Out = $(Join-Path $env:TEMP 'scombatown'),
@@ -65,7 +67,7 @@ $rigArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path
 if ($Swap) { $rigArgs += '-Swap' }
 if ($Native) { $rigArgs += '-Native' }
 $rig = Start-Process powershell -ArgumentList $rigArgs -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set (Add-OldDefaults @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', "Coop.OwnCombat=$Arm", "Coop.OwnConflict=$([int]$Conflict.IsPresent)", "Coop.ReplicaAliasKeep=$([int]$AliasKeep.IsPresent)", "Coop.ReplicaHold=$([int]$Hold.IsPresent)", "Coop.OwnRebody=$([int]$Rebody.IsPresent)",'Pilot.KeepFocus=1'))   # KeepFocus: the unfocused copy still takes pad input (run 1: the guest's taps did nothing)
+$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set (Add-OldDefaults @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', "Coop.OwnCombat=$Arm", "Coop.OwnConflict=$([int]$Conflict.IsPresent)", "Coop.ReplicaAliasKeep=$([int]$AliasKeep.IsPresent)", "Coop.ReplicaHold=$([int]$Hold.IsPresent)", "Coop.OwnRebody=$([int]$Rebody.IsPresent)", $(if ($GuardDelayMs -gt 0) { "Coop.GuardDelayMs=$GuardDelayMs" } else { 'Coop.Players=2' }), $(if ($PuppetDelayMs -gt 0) { "Coop.PuppetDelayMs=$PuppetDelayMs" } else { 'Coop.Players=2' }),'Pilot.KeepFocus=1'))   # KeepFocus: the unfocused copy still takes pad input (run 1: the guest's taps did nothing)
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut

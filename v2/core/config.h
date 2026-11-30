@@ -34,6 +34,7 @@ struct Config {
     int  replicaAliasKeep;    // ReplicaAliasKeep: a replica guard body that drops the streamed action for 2 updates plays it again
     int  replicaHold;         // ReplicaHold: a replica guard body the scan reads > 0.75 m off its plan gets a physics write
     int  ownRebody;           // OwnRebody: our own NetId another machine owns gets a body here like theirs (pairing, replica spawn)
+    int  replicaBlind;        // ReplicaBlind: a replica guard's sight answers "no player" (R-own-2: one simulator)
     int  ownNear;             // OwnNear: a guard goes to the nearer player's machine (R-own-3b), so detection runs natively there
     int  replicaSpawn;        // ReplicaSpawn: owned guards (Guards=2) build a replica body for a remote guard with none here (engine/spawnlib)
     int  guardKeyBind;        // GuardKeyBind: guards carry their spawn key and the guest binds keyed copies by key (engine/spawnkey)

@@ -55,6 +55,10 @@
 #   D2 / N1 count reactions only by guards the provoker did not already own before t_step (one it owned by distance
 #        reacting natively is R-own-3 working, not 3D; such reactions are printed as measures)
 #   D1, D3, L and the baseline's B1 (the host's own reaction <= 5 s after its t_in) unchanged.
+#  -Blind (2026-11-30, before its first run; coop-model.md 3E / R-own-2): Coop.ReplicaBlind=1, so a body this copy drives
+#   for another machine's guard gets no player at the three sight sites. Adds RB: 0 detection starts by replica bodies
+#   ("[Own] detect K start: role replica") on the provoker's copy in S (without it: 1-12 in each of the 6 v3 runs).
+#   Arm 1 keeps D1/D2/D3, arm 0 keeps N1, both keep V and L.
 #   tools\scenarios\S-stealth.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save> -Arm 1 [-Baseline]
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -62,6 +66,7 @@ param(
   [Parameter(Mandatory)][string]$SaveFrom,
   [Parameter(Mandatory)][ValidateSet(0, 1)][int]$Arm,
   [switch]$Baseline,
+  [switch]$Blind,      # Coop.ReplicaBlind=1 (added 2026-11-30 before its first run)
   [int]$Minutes = 7,
   [string]$Out = $(Join-Path $env:TEMP 'sstealth'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
@@ -73,7 +78,7 @@ $rigArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path
 if ($Baseline) { $rigArgs += '-Baseline' }
 $rig = Start-Process powershell -ArgumentList $rigArgs -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $set = @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', 'Coop.OwnCombat=1', 'Coop.OwnConflict=1',
-         'Coop.ReplicaAliasKeep=1', 'Coop.ReplicaHold=1', 'Coop.OwnRebody=1', "Coop.OwnNear=$Arm", 'Log.Detect=1', 'Pilot.KeepFocus=1')
+         'Coop.ReplicaAliasKeep=1', 'Coop.ReplicaHold=1', 'Coop.OwnRebody=1', "Coop.OwnNear=$Arm", "Coop.ReplicaBlind=$([int]$Blind.IsPresent)", 'Log.Detect=1', 'Pilot.KeepFocus=1')
 $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
@@ -99,6 +104,7 @@ if (-not $r.L -and $ll -match 'L6=False' -and $ll -notmatch 'L[1-5]=False') {
 }
 if ($Baseline) { "S-stealth baseline: $jl L=$($r.L) D3=$($ovRc -eq 0)"; return }
 $r.V = Flag 'V'
+if ($Blind) { $r.RB = [regex]::Match($jl, '\bRD=(\d+)').Groups[1].Value -eq '0' }
 if ($Arm -eq 1) { foreach ($n in 'D1', 'D2') { $r[$n] = Flag $n }; $r.D3 = $ovRc -eq 0 } else { $r.N1 = Flag 'N1' }
 "S-stealth arm $Arm L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
 $verdict = if (-not $r.L) { 'FAIL' } elseif (-not $r.V) { 'INVALID (context: the guest not wanted, the host too near, or no arrival)' } elseif ($r.Values -contains $false) { 'FAIL' } else { 'PASS' }

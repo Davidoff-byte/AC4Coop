@@ -66,6 +66,8 @@ def main():
           for m in (AWARE.search(l) for l in pw) if m]
     for t, k, role, a, b, c, d, dist in aw[:16]:
         print(f"  aware {k} role {role}: 7C {a}->{b} 7E {c}->{d} at {dist:.1f} m, {(t - t_in) / 1e6 if t_in else t / 1e6:+.3f} s")
+    rd = sum(1 for _, _, role, tgt, _, _ in det if role == 'replica' and tgt == 'our player')   # -Blind's RB
+    print(f"  detection starts by replica bodies on the provoker's copy: {rd}")
     reacts = sorted([(t, k, "detect") for t, k, role, tgt, _, _ in det if role == "owner" and tgt == "our player"] +
                     [(t, k, "fight focus") for t, k, by, role in eng if by == "its focus on us" and role == "owner"] +
                     [(t, k, "hit") for t, k, role in hits if role == "owner"] +
@@ -97,11 +99,11 @@ def main():
         return
     if arm == 0:
         n1 = not [r for r in reacts if t_in is not None and r[0] - t_in <= N1_US] and not near_o and not near_p
-        print(f"JUDGE V={v} N1={n1}")
+        print(f"JUDGE V={v} N1={n1} RD={rd}")
         return
     d2 = first is not None and first[0] - t_in <= D2_US
     d1 = first is not None and any(k == first[1] and t <= first[0] for t, k in near_o)
-    print(f"JUDGE V={v} D1={d1} D2={d2}")
+    print(f"JUDGE V={v} D1={d1} D2={d2} RD={rd}")
 
 
 if __name__ == "__main__":
