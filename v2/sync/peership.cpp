@@ -98,7 +98,8 @@ uint32_t s_selfFrames = 0, s_selfOver = 0;
 void* g_selfPrev = nullptr;
 uint64_t g_prevTickUs = 0;
 void* g_selfGcl = nullptr; uint64_t g_selfGclTryUs = 0;
-int   g_selfSail = -1, g_selfCapt = -1, g_selfAboard = -1;
+int   g_selfSail = -1, g_selfCapt = -1, g_selfAboard = -1, g_selfGclSail = -2;
+engine::ship::Requested g_selfRaw{ 0, 0.0f, 0.0f };
 float g_selfLp[3] = {}; bool g_selfLpHave = false;
 uint32_t s_selfDeckFrames = 0, s_selfDeckOver = 0;    // control: our own deck pose's per-frame step while aboard
 // the natural keel: our own Jackdaw's height over the local plane under it (running mean since this ship; |rel - mean|)
@@ -173,6 +174,7 @@ void Send(uint64_t nowUs, void* mine) {
         }
     }
     engine::ship::Requested req{ 0, 0.0f, 0.0f };
+    engine::ship::RequestedRaw(mine, &g_selfRaw);
     if (engine::ship::GetRequested(mine, &req)) {
         flags |= kReqKnown;
         if ((int)req.sail != g_selfSail) {
@@ -182,6 +184,8 @@ void Send(uint64_t nowUs, void* mine) {
     }
     if (void* gcl = SelfGcl(mine, nowUs)) {
         const int c = engine::ship::CaptainAtWheel(gcl);
+        const int gs = (int)mem::ReadOr<uint32_t>((uintptr_t)gcl + 0xCC, 0xFFFFFFFFu);   // diagnostics: GcLShip SailState
+        if (gs != g_selfGclSail) { LOGI("[PeerShip] gcl sail self %d (was %d) host %llu us\n", gs, g_selfGclSail, (unsigned long long)HostAtTick(nowUs)); g_selfGclSail = gs; }
         if (c >= 0) flags |= (uint8_t)(kCaptKnown | (c ? kCaptAt : 0));
         if (c != g_selfCapt) { LOGI("[PeerShip] captain self %d (was %d) host %llu us\n", c, g_selfCapt, (unsigned long long)HostAtTick(nowUs)); g_selfCapt = c; }
     }
@@ -220,14 +224,18 @@ struct Ghost {
     HookMath::Transform deckW, deckG; uint64_t deckTick = 0, deckPlanUs = 0; bool deckReady = false, deckTaken = false;
     bool ownerWrote = false;                       // last frame the body's own update was to write the ghost
     DeckRec dr[8] = {}; int drHead = 0;
+    uint64_t lastAppliedSeenUs = 0, lastAppliedTick = 0, fallbackUntil = 0;   // stall detector for the body's own update
     // 4b-2 sails / helm / water
     void* gcl = nullptr; uint64_t gclTryUs = 0; int ghostSail = -1, ghostCapt = -1, target = -1;
-    engine::ship::Requested wrote{ 0, 0.0f, 0.0f }; bool haveWrote = false;
+    engine::ship::Requested wrote{ 0, 0.0f, 0.0f }, raw{ 0, 0.0f, 0.0f }; bool haveWrote = false;
+    // water: a critically damped second-order follower of the plane height and normal (a hull has inertia; the raw
+    // plane carries per-frame noise that the 15 m/s^2 metric sees: 4 mm of second difference at 60 Hz)
+    bool spHave = false; float spZ = 0, spVz = 0, spN[3] = { 0, 0, 1 }, spVn[3] = {}; uint64_t spUs = 0;
 };
 Ghost g_g[net::kMaxPeers];
 uint32_t s_rx = 0, s_builds = 0, s_removes = 0, s_lost = 0, s_writes = 0, s_ext = 0, s_asks = 0, s_askFail = 0;
 uint32_t s_frames = 0, s_over = 0, s_pops = 0, s_framesXY = 0, s_overXY = 0;
-uint32_t s_deckFrames = 0, s_deckOver = 0, s_deckDrawn = 0, s_deckOwner = 0, s_deckFallback = 0, s_aboardRx = 0; double s_deckSum = 0; float s_deckMax = 0;
+uint32_t s_deckFrames = 0, s_deckOver = 0, s_deckDrawn = 0, s_deckOwner = 0, s_deckFallback = 0, s_deckTorn = 0, s_deckStalls = 0, s_aboardRx = 0; double s_deckSum = 0; float s_deckMax = 0;
 uint32_t s_sailApplies = 0, s_reqFrames = 0, s_reqHeld = 0, s_reqWrites = 0;
 uint32_t s_waterApplied = 0, s_waterSkip = 0, s_qN = 0; double s_qDiff = 0;
 Hist g_hGhost, g_hRaw;   // |ghost keel rel - own mean| (as drawn), |partner z - local plane - own mean| (the drive without water)
@@ -275,7 +283,8 @@ void Drop(Ghost& g, bool remove) {
     if (g.ent && g.gen == tick::WorldGen() && engine::ship::IsShip(g.ent) && remove) { engine::ship::Remove(g.ent); ++s_removes; }
     g.ent = nullptr; g.comp = nullptr; g.driveOff = false; g.aj = Jit{}; g.ajxy = Jit{}; g.haveW = false; g.lastWUs = 0;
     g.deckReady = false; g.deckTaken = false; g.deckTick = 0; g.ownerWrote = false;
-    g.gcl = nullptr; g.gclTryUs = 0; g.ghostSail = g.ghostCapt = g.target = -1; g.haveWrote = false;
+    g.gcl = nullptr; g.gclTryUs = 0; g.ghostSail = g.ghostCapt = g.target = -1; g.haveWrote = false; g.spHave = false;
+    g.lastAppliedSeenUs = 0; g.lastAppliedTick = 0; g.fallbackUntil = 0;
 }
 
 void Keep(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
@@ -318,7 +327,9 @@ void* GhostGcl(Ghost& g, uint64_t nowUs) {
 // Local water: the partner's x, y and heading; height = the local plane under it + our own Jackdaw's measured draft (the
 // same class: S-sea-aboard run 1 showed the two copies' waves out of phase, so an EMA of the partner's height over our
 // water chased a +-2.5 m mismatch), tilt = the plane normal. q answers the water query (our own ship, else the ghost).
-void Water(Ghost& g, void* q, HookMath::Transform& m, bool apply) {
+constexpr float kSpringW = 12.566f;   // 2 Hz: ~0.3 m lag on a 2 m, 6 s storm swell; per-frame noise / 200
+void SpringStep(float& x, float& v, float target, float dt) { const float a = kSpringW * kSpringW * (target - x) - 2.0f * kSpringW * v; v += a * dt; x += v * dt; }
+void Water(Ghost& g, void* q, HookMath::Transform& m, bool apply, uint64_t nowUs) {
     float e0[2], e1[2], hx, hy, z0, s0, s1;
     if (m.M33 < 0.7f || !LevelFrame(m, e0, e1)) { ++s_waterSkip; return; }   // heeled far over (sinking): the partner's pose
     Extent(g.ent, &hx, &hy);
@@ -331,23 +342,33 @@ void Water(Ghost& g, void* q, HookMath::Transform& m, bool apply) {
     if (!apply || !OwnDraftReady()) return;
     float n[3] = { -(s0 * e0[0] + s1 * e1[0]), -(s0 * e0[1] + s1 * e1[1]), 1.0f };
     { const float l = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]); n[0] /= l; n[1] /= l; n[2] /= l; }
+    const float zT = z0 + OwnMeanRel();
+    const float dt = g.spHave ? (float)(double)(nowUs - g.spUs) * 1e-6f : 0.0f;
+    if (!g.spHave || dt <= 0.0f || dt > 0.1f || fabsf(zT - g.spZ) > 4.0f) {   // first, a stall or a jump: take the target
+        g.spHave = true; g.spZ = zT; g.spVz = 0; memcpy(g.spN, n, sizeof(n)); memset(g.spVn, 0, sizeof(g.spVn));
+    } else {
+        SpringStep(g.spZ, g.spVz, zT, dt);
+        for (int k = 0; k < 3; ++k) SpringStep(g.spN[k], g.spVn[k], n[k], dt);
+    }
+    g.spUs = nowUs;
+    { const float l = sqrtf(g.spN[0] * g.spN[0] + g.spN[1] * g.spN[1] + g.spN[2] * g.spN[2]); for (int k = 0; k < 3; ++k) n[k] = g.spN[k] / l; }
     float f[3]; { const float d = e1[0] * n[0] + e1[1] * n[1]; f[0] = e1[0] - d * n[0]; f[1] = e1[1] - d * n[1]; f[2] = -d * n[2];
                   const float l = sqrtf(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]); f[0] /= l; f[1] /= l; f[2] /= l; }
     const float r[3] = { f[1] * n[2] - f[2] * n[1], f[2] * n[0] - f[0] * n[2], f[0] * n[1] - f[1] * n[0] };   // x = y cross z
     m.M11 = r[0]; m.M12 = r[1]; m.M13 = r[2];
     m.M21 = f[0]; m.M22 = f[1]; m.M23 = f[2];
     m.M31 = n[0]; m.M32 = n[1]; m.M33 = n[2];
-    m.M43 = z0 + OwnMeanRel();
+    m.M43 = g.spZ;
     ++s_waterApplied;
 }
 
 // Sails, steering and speed: the partner's RequestedState (engine/ship GetRequested) written into the ghost's every frame.
 void Sails(uint8_t peer, Ghost& g, const FSnap* fs, uint64_t nowUs) {
     engine::ship::Requested now{};
-    if (g.haveWrote && engine::ship::GetRequested(g.ent, &now)) {   // did last frame's write hold until this tick?
+    if (g.haveWrote && engine::ship::RequestedRaw(g.ent, &now)) {   // did last frame's write hold until this tick?
         ++s_reqFrames; if (now.sail == g.wrote.sail && now.steer == g.wrote.steer && now.speed == g.wrote.speed) ++s_reqHeld;
     }
-    g.ghostSail = engine::ship::GetRequested(g.ent, &now) ? (int)now.sail : -1;
+    g.ghostSail = engine::ship::RequestedRaw(g.ent, &g.raw) ? (int)g.raw.sail : -1;
     if (void* gcl = GhostGcl(g, nowUs)) g.ghostCapt = engine::ship::CaptainAtWheel(gcl);
     g.haveWrote = false;
     if (!fs || !(fs->f & kReqKnown) || !Cfg().peerShipSails) return;
@@ -364,17 +385,18 @@ void Sails(uint8_t peer, Ghost& g, const FSnap* fs, uint64_t nowUs) {
 
 void Drive(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
     if (!g.ent) return;
-    // the previous frame's writer: the body's own update (it writes the ghost, then the body) or this tick
-    uint64_t wUs = g.lastWUs;
-    if (g.ownerWrote) {
-        const uint64_t ap = avatar::DeckAppliedUs(peer);
-        wUs = ap;
-        if (ap != g.deckPlanUs) ++s_deckFallback;   // that plan was not applied (yet): the next ghost write is ours
-    }
+    // the previous frame's writer: the body's own update (it writes the ghost, then the body; its plan time) or this tick
+    const uint64_t ap = avatar::DeckAppliedUs(peer);
+    if (ap != g.lastAppliedSeenUs) { g.lastAppliedSeenUs = ap; g.lastAppliedTick = tick::TickCount(); }
+    uint64_t wUs = g.ownerWrote ? ap : g.lastWUs;
     float a[3], q[4];
     HookMath::Transform G;
-    const bool haveG = g.haveW && ReadMatrix(g.ent, G);
-    if (g.haveW && wUs && engine::ship::Pose(g.ent, a, q)) {   // the read is a write's pose: pair it with that write's time
+    bool haveG = g.haveW && ReadMatrix(g.ent, G);
+    HookMath::Transform P;
+    const bool haveP = g.ownerWrote && ReadMatrix(avatar::PuppetEntity(peer), P);
+    const bool poseOk = g.haveW && wUs && engine::ship::Pose(g.ent, a, q);
+    if (g.ownerWrote && avatar::DeckAppliedUs(peer) != ap) { ++s_deckTorn; haveG = false; wUs = 0; }   // it wrote while we read
+    if (poseOk && wUs) {   // the read is a write's pose: pair it with that write's time
         bool over = false; float st = 0;
         if (JitStep(g.aj, a, wUs, &over, &st)) { ++s_frames; if (over) ++s_over; if (st > 1.0f) ++s_pops; }
         const float axy[3] = { a[0], a[1], 0.0f };
@@ -388,11 +410,10 @@ void Drive(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
     }
     // deck slip: the partner's body as the engine left it, in the ghost's frame as the engine left it, vs the deck pose of
     // the plan the body's own update applied last
-    if (g.ownerWrote && haveG && wUs) {
+    if (g.ownerWrote && haveG && haveP && wUs) {
         const DeckRec* dr = nullptr;
         for (const DeckRec& r : g.dr) if (r.planUs == wUs) { dr = &r; break; }
-        HookMath::Transform P;
-        if (dr && ReadMatrix(avatar::PuppetEntity(peer), P)) {
+        if (dr) {
             float R[3][3]; Rows(G, R);
             const float t[3] = { G.M41, G.M42, G.M43 }, pp[3] = { P.M41, P.M42, P.M43 };
             float la[3]; ToLocal(R, t, pp, la);
@@ -409,7 +430,7 @@ void Drive(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
     HookMath::Quaternion qq; qq.x = p.quat[0]; qq.y = p.quat[1]; qq.z = p.quat[2]; qq.w = p.quat[3];
     HookMath::Transform m; HookMath::ToMatrix(&qq, &m);
     m.M41 = p.pos[0]; m.M42 = p.pos[1]; m.M43 = p.pos[2]; m.M44 = 1.0f;
-    Water(g, mine ? mine : g.ent, m, Cfg().peerShipWater != 0);
+    Water(g, mine ? mine : g.ent, m, Cfg().peerShipWater != 0, nowUs);
     const FSnap* fs = FlagsAt(g, T);
     // the deck pose at the same T, composed with the ghost pose (row vectors: W = Ld x G, pos = t + lp x G)
     interp::Pose d;
@@ -426,8 +447,15 @@ void Drive(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
         W.M44 = 1.0f;
         deck = true;
     }
-    // the writer this frame: the body's own update when the last plan we handed it was taken and applied, else this tick
-    const bool ownerOk = deck && (!g.ownerWrote || (g.deckTaken && avatar::DeckAppliedUs(peer) == g.deckPlanUs) || !g.deckPlanUs);
+    // the writer this frame: the body's own update (it may run before or after this tick: S-sea-aboard run 2 host, 46 %
+    // of plans not yet applied at the next tick), unless it applied no plan for 10 ticks; then this tick, for 1 s
+    const uint64_t tc = tick::TickCount();
+    if (g.ownerWrote && tc - g.lastAppliedTick >= 10) {
+        g.fallbackUntil = tc + 60; ++s_deckStalls;
+        LOGW("[PeerShip] ghost of peer %u: the body's own update applied no plan for 10 ticks, this tick writes the ghost for 1 s\n", peer);
+    }
+    const bool ownerOk = deck && tc >= g.fallbackUntil;
+    if (ownerOk && !g.ownerWrote) g.lastAppliedTick = tc;   // a fresh start for the stall count
     if (deck) {
         g.deckW = W; g.deckTick = tick::TickCount(); g.deckReady = true; g.deckTaken = false;
         g.deckPlanUs = nowUs;
@@ -440,6 +468,7 @@ void Drive(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
     } else {
         engine::ship::Drive(g.ent, m, true);
         g.deckG = HookMath::Transform{}; g.ownerWrote = false; g.lastWUs = nowUs;
+        if (deck) ++s_deckFallback;
     }
     ++s_writes; g.haveW = true;
     Sails(peer, g, fs, nowUs);
@@ -481,11 +510,13 @@ void Tick(void*, uint64_t nowUs) {
              s_frames ? 100.0 * s_over / s_frames : 0.0, s_pops, s_selfFrames, s_selfOver,
              s_selfFrames ? 100.0 * s_selfOver / s_selfFrames : 0.0, s_framesXY, s_overXY);
         LOGI("[Stats] peership-aboard deck mode=%d frames=%u over5=%u drawn=%u meanCm=%.2f maxCm=%.1f aboardRx=%u owner=%u fallback=%u | selfDeck frames=%u over5=%u aboard=%d | "
-             "sails self=%d ghost=%d target=%d applies=%u held=%u of %u writes=%u | captain self=%d ghost=%d | water apply=%d applied=%u skip=%u ownMean=%.3f ownN=%u qdiff=%.3f\n",
+             "sails self=%d ghost=%d target=%d applies=%u held=%u of %u writes=%u | captain self=%d ghost=%d | water apply=%d applied=%u skip=%u ownMean=%.3f ownN=%u qdiff=%.3f | "
+             "torn=%u stalls=%u ghostRaw %08X %.3f %.3f selfRaw %08X %.3f %.3f selfGcl %d\n",
              Cfg().peerShipDeck, s_deckFrames, s_deckOver, s_deckDrawn, s_deckFrames ? 100.0 * s_deckSum / s_deckFrames : 0.0, 100.0 * s_deckMax, s_aboardRx,
              s_deckOwner, s_deckFallback, s_selfDeckFrames, s_selfDeckOver, g_selfAboard, g_selfSail, gg ? gg->ghostSail : -1, gg ? gg->target : -1,
              s_sailApplies, s_reqHeld, s_reqFrames, s_reqWrites, g_selfCapt, gg ? gg->ghostCapt : -1, Cfg().peerShipWater, s_waterApplied,
-             s_waterSkip, OwnMeanRel(), g_ownRelN, s_qN ? s_qDiff / s_qN : 0.0);
+             s_waterSkip, OwnMeanRel(), g_ownRelN, s_qN ? s_qDiff / s_qN : 0.0, s_deckTorn, s_deckStalls,
+             gg ? gg->raw.sail : 0u, gg ? gg->raw.steer : 0.0f, gg ? gg->raw.speed : 0.0f, g_selfRaw.sail, g_selfRaw.steer, g_selfRaw.speed, g_selfGclSail);
         LineHist("own", g_hOwn); LineHist("ghost", g_hGhost); LineHist("raw", g_hRaw);
     }
 }

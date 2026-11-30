@@ -69,6 +69,7 @@ void* Logic(void* ent);
 // sailing players' ships for 10 min.
 struct Requested { uint32_t sail; float steer, speed; };
 bool  GetRequested(void* ent, Requested* r);
+bool  RequestedRaw(void* ent, Requested* r);       // the same three fields, no range check (diagnostics)
 bool  SetRequested(void* ent, const Requested& r);   // plain stores, game tick (its physics reads them in its own update)
 // CaptainAtWheel, GcLShip+0x39A (the byte sub_11FE840 sets), -1 unread. Read only in this slice.
 int   CaptainAtWheel(void* gcl);

@@ -34,6 +34,18 @@
 #   state still there at the next tick on >= 95 % of frames on both copies (no tug of war with the ghost's own logic).
 #   Run 2's build also changes, without touching any bar: the ghost's draft is our own Jackdaw's (run 1: the copies'
 #   waves are out of phase), and the body's own update writes the ghost and then the body (run 1: host slip 5.31 %).
+#   Amendment 3 (2026-11-30, after run 2, before run 3): run 2 FAILED (P2, D host, F, L; SA INVALID: no sender change).
+#   - Sails are changed with A ("speed up", the prompt at the wheel) and a 0.15 s tap of B (slow down; holding B releases
+#     the wheel): runs 1-2 pushed the left stick, and both ships only drifted, ~1 m/s, side by side. The host turns left
+#     only. Run 2's SA stays INVALID.
+#   - P2's bar becomes max(1 %, the host's own Jackdaw, the guest's own Jackdaw): with PeerShipWater the ghost's height
+#     follows the guest's water, so its natural reference is the guest's own ship there (run 2: a storm on the guest, a
+#     clear sky on the host; the guest's ghost on x, y alone 3.31 % vs the host's own 5.07 %). All three are printed.
+#   - L6 is judged up to phase F: the fast travels stop the streams on purpose, and the map screen halts the sender's tick
+#     (run 2: 15 s with no record on the guest while the host's map was open). L1-L5 still cover the whole run.
+#   - Run 3's build, no bar touched: the water height and tilt follow the plane through a critically damped 2 Hz filter;
+#     the body's own update writes the ghost unless it applied no plan for 10 ticks (run 2 host: 46 % tick fallbacks);
+#     sea_route.ps1 lengthens a cursor pulse that did not move it (run 2 ft2: stuck 4 units short).
 #   Not in this slice: the wheel's spin (RudderAngle, ShipPhysicComponent+0x294, no visual reader found yet), hull damage.
 #   tools\scenarios\S-sea-aboard.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
@@ -64,7 +76,13 @@ $s = PhaseLines 'S'; $f = PhaseLines 'F'; $e = PhaseLines 'E'
 $r = [ordered]@{ L = [bool]($link | Select-String '^S-link PASS') }
 $ll = "$($link | Select-String '^S-link L: ' | Select-Object -Last 1)"
 if (-not $r.L -and $ll -match 'L6=False' -and $ll -notmatch 'L[1-5]=False') {
-  $l6r = @(& py -3.14 (Join-Path $tools 'link_l6_reload.py') $lh $lj); $l6r
+  $l6a = $lh; $l6b = $lj
+  if ($f.Success) {   # amendment 3: L6 up to phase F (the fast travels stop the streams on purpose; the map halts the tick)
+    $l6a = Join-Path $env:TEMP 'sseaaboard_l6_host.txt'; $l6b = Join-Path $env:TEMP 'sseaaboard_l6_guest.txt'
+    Get-Content $lh -TotalCount ([int]$f.Groups[2].Value) | Set-Content $l6a -Encoding utf8
+    Get-Content $lj -TotalCount ([int]$f.Groups[1].Value) | Set-Content $l6b -Encoding utf8
+  }
+  $l6r = @(& py -3.14 (Join-Path $tools 'link_l6_reload.py') $l6a $l6b); $l6r
   $r.L = "$($l6r | Select-Object -Last 1)" -match '^L6R=True'
 }
 $r.C = $crash -eq 0

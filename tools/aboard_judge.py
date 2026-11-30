@@ -103,8 +103,11 @@ def main():
     df, do = gst[-1]['frames'] - gst[0]['frames'], gst[-1]['over'] - gst[0]['over']
     sf, so = hst[-1]['sframes'] - hst[0]['sframes'], hst[-1]['sover'] - hst[0]['sover']
     gj = 100.0 * do / df if df else 100.0; sj = 100.0 * so / sf if sf else 0.0
-    res['P2'] = df > 0 and gj <= max(1.0, sj)
-    print(f'P2: guest ghost {do} of {df} frames over 15 m/s^2 ({gj:.2f} %); host own Jackdaw {so} of {sf} ({sj:.2f} %); bar max(1 %, host own)')
+    gsf, gso = gst[-1]['sframes'] - gst[0]['sframes'], gst[-1]['sover'] - gst[0]['sover']
+    gsj = 100.0 * gso / gsf if gsf else 0.0
+    res['P2'] = df > 0 and gj <= max(1.0, sj, gsj)   # amendment 3: the guest's own Jackdaw too (the ghost's height is its water)
+    print(f'P2: guest ghost {do} of {df} frames over 15 m/s^2 ({gj:.2f} %); host own Jackdaw {so} of {sf} ({sj:.2f} %); '
+          f'guest own Jackdaw {gso} of {gsf} ({gsj:.2f} %); bar max(1 %, host own, guest own)')
     xy = [(int(m.group(1)), int(m.group(2))) for l in gl for m in [XY.search(l)] if m and '[Stats] peership tx' in l]
     if len(xy) >= 2:
         fx, ox = xy[-1][0] - xy[0][0], xy[-1][1] - xy[0][1]

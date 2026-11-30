@@ -198,10 +198,14 @@ void* Logic(void* ent) {
     return g;
 }
 
-bool GetRequested(void* ent, Requested* r) {
+bool RequestedRaw(void* ent, Requested* r) {
     if (!IsShip(ent)) return false;
     const uint32_t c = PhysicOf((uint32_t)(uintptr_t)ent);
-    if (!c || !mem::Read(c + 0x314, &r->sail) || !mem::Read(c + 0x318, &r->steer) || !mem::Read(c + 0x320, &r->speed)) return false;
+    return c && mem::Read(c + 0x314, &r->sail) && mem::Read(c + 0x318, &r->steer) && mem::Read(c + 0x320, &r->speed);
+}
+
+bool GetRequested(void* ent, Requested* r) {
+    if (!RequestedRaw(ent, r)) return false;
     return r->sail <= 3 && r->steer >= -2.0f && r->steer <= 2.0f && r->speed >= -2.0f && r->speed <= 2.0f;
 }
 

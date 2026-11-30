@@ -26,7 +26,7 @@ function Open-Map([int]$p) {
     }
 }
 function Steer-Cursor([int]$p) {   # sets $script:onTarget when the label reads the target; its log lines go to output
-    $script:onTarget = $false; $k = 60.0; $prev = $null; $dur = 0
+    $script:onTarget = $false; $k = 60.0; $prev = $null; $dur = 0; $floor = 0.03
     for ($i = 0; $i -lt 14; ++$i) {
         $xy = Get-MapCursor $p
         if (-not $xy) { "cursor $p step $i no label"; Start-Sleep 0.5; continue }
@@ -35,9 +35,10 @@ function Steer-Cursor([int]$p) {   # sets $script:onTarget when the label reads 
         if ($prev -and $dur -gt 0) {   # adapt the map units per second at stick magnitude 0.6 from the last pulse
             $moved = [math]::Sqrt([math]::Pow($xy[0] - $prev[0], 2) + [math]::Pow($xy[1] - $prev[1], 2))
             if ($moved -gt 0) { $k = [math]::Min(400, [math]::Max(10, 0.5 * $k + 0.5 * $moved / $dur)) }
+            else { $floor = [math]::Min(0.3, 2 * $floor + 0.05) }   # S-sea-aboard run 2: 0.069 s pulses left it 4 units short
         }
         $d = [math]::Sqrt($dx * $dx + $dy * $dy)
-        $dur = [math]::Round([math]::Min(0.3, [math]::Max(0.03, $d / $k)), 3)
+        $dur = [math]::Round([math]::Min(0.3, [math]::Max($floor, $d / $k)), 3)
         $sx = [math]::Round(0.6 * $dx / $d, 3); $sy = [math]::Round(0.6 * $dy / $d, 3)
         "cursor $p step $i at ($($xy -join ',')) stick $sx $sy for $dur s (k $([math]::Round($k)))"
         py -3.14 $pilot --pid $p stick $sx $sy --sec $dur | Out-Null; Start-Sleep 0.7

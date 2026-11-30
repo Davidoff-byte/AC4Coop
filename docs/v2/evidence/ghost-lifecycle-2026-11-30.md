@@ -84,7 +84,10 @@ is dropped), its AI (built from an AI ship spec's AIDataParams; whether it acts 
 drive from the partner's stream (S-sea-ghost).
 
 **The drive (`sync/peership`, `[Coop] PeerShip`, default 0): S-sea-ghost run 1 PASS** (asi 3FF591EA, afd4266; oracle in
-`tools/scenarios/S-sea-ghost.ps1`, pre-registered before the run; the host sailed 374 m in S with turns, about 1.6 m/s):
+`tools/scenarios/S-sea-ghost.ps1`, pre-registered before the run; the host moved 374 m in S, about 1.6 m/s).
+**Correction (S-sea-aboard run 2, 2026-11-30):** that was drift, not sailing. The rig's left-stick pushes do not raise
+sails: in S-sea-aboard run 2 both copies drifted ~1 m/s side by side with the same pushes, and the wheel prompt sets
+sails with A. This PASS covers a drifting and turning ship, not one under sail. Full-sail speed is S-sea-aboard's.
 - P1: each copy had its partner's Jackdaw on 100 % of its S stats lines (1 build each, class 7, drive off).
 - P2: the guest's ghost of the host's sailing Jackdaw had 0.12 % of frames over 15 m/s^2, against 2.91 % on the host's
   own engine-driven Jackdaw.

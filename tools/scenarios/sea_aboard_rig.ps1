@@ -2,9 +2,11 @@
 #   0  both copies fast travel to the sea point north of Havana (tools\sea_route.ps1, OCR-steered; up to 2 retries each)
 #   W  60 s: each copy builds its Jackdaw for the other's stream
 #   S  600 s measured, both players at their own helm the whole time:
-#        host: more sail at 0 s (left stick forward 1 s) and 120 s, less sail at 300 s (back 1 s), more again at 330 s;
-#              left / right 4 s every 30 s
-#        guest: more sail at 200 s, less sail at 260 s (back 1 s, twice)
+#        host: more sail at 0 s and 120 s, less sail at 300 s, more at 330 s, less at 480 s and 500 s; left 4 s every 30 s
+#        guest: more sail at 200 s, less sail at 260 s
+#        (amendment 3, before run 3: more sail = tap A, the "speed up" prompt at the wheel; less sail = tap B 0.15 s, a
+#        hold of B releases the wheel. Runs 1-2 pushed the left stick, which moved neither ship: both drifted ~1 m/s.
+#        The host turns left only, so it circles near the start instead of sailing off)
 #        game-only frames of both copies at 90 s and 420 s (tools\pilot.py frame)
 #   F  fast travels while each copy drives its ghost: F1 the guest, F2 the host, F3 the guest (the same map route, which
 #      reloads the world), 55 s apart; per travel: confirmed, the traveller's world reloads before -> after, both alive
@@ -60,8 +62,8 @@ foreach ($r in @(@('host', $hostId), @('guest', $guestId))) {
 "phase S at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
 # the S timeline: [second, who, action]
 $events = @(
-  @(0, 'host', 'more'), @(90, 'both', 'frame'), @(120, 'host', 'more'), @(200, 'guest', 'more'), @(260, 'guest', 'less2'),
-  @(300, 'host', 'less'), @(330, 'host', 'more'), @(420, 'both', 'frame')
+  @(0, 'host', 'more'), @(90, 'both', 'frame'), @(120, 'host', 'more'), @(200, 'guest', 'more'), @(260, 'guest', 'less'),
+  @(300, 'host', 'less'), @(330, 'host', 'more'), @(420, 'both', 'frame'), @(480, 'host', 'less'), @(500, 'host', 'less')
 )
 $t0 = Get-Date; $done = @{}; $nextTurn = 26; $k = 0
 while (((Get-Date) - $t0).TotalSeconds -lt 600) {
@@ -73,17 +75,16 @@ while (((Get-Date) - $t0).TotalSeconds -lt 600) {
     $ids = if ($e[1] -eq 'host') { @($hostId) } elseif ($e[1] -eq 'guest') { @($guestId) } else { @($hostId, $guestId) }
     foreach ($id in $ids) {
       switch ($e[2]) {
-        'more'  { Focus $id; Stick $id 0 1 1.0 }
-        'less'  { Focus $id; Stick $id 0 -1 1.0 }
-        'less2' { Focus $id; Stick $id 0 -1 1.0; Start-Sleep 1; Stick $id 0 -1 1.0 }
+        'more'  { Focus $id; & py -3.14 $pilotPy --pid $id tap A --sec 0.15 2>&1 | Out-Null }
+        'less'  { Focus $id; & py -3.14 $pilotPy --pid $id tap B --sec 0.15 2>&1 | Out-Null }
         'frame' { Frame $id "$(if ($id -eq $hostId) { 'host' } else { 'guest' })_$($e[0])s" }
       }
     }
     "  S+$([int]$s) s: $($e[1]) $($e[2])"
   }
   if ($s -ge $nextTurn) {
-    $x = if ($k % 2) { 1 } else { -1 }; ++$k; $nextTurn += 30
-    Focus $hostId; Stick $hostId $x 0 4
+    ++$k; $nextTurn += 30
+    Focus $hostId; Stick $hostId -1 0 4
   }
   Start-Sleep 1
 }
