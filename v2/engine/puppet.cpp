@@ -105,9 +105,33 @@ void* Build(Fail& why) {
     if (!buildlock::TryBegin(20000)) { why = Fail::Busy; return nullptr; }
     Entity* ent = nullptr;
     CrashCtx::Crumb("puppet build", (uint32_t)(uintptr_t)builder, (uint32_t)(uintptr_t)dup);
+#ifdef AC4COOP_DEVTOOLS
+    {   // crash 0x0134E162 probe: the templates sub_5FAC60 chooses from (builder+0x80 default handle container; rows at
+        // +0x94, u16 count +0x9A, 8 bytes each: +0 handle container, +4 the selector match), each container's object
+        // (h[0] & (h[2] >> 31), as sub_5FD520 reads it) and its vtable
+        static volatile uint32_t s_builder = 0, s_tpl = 0;
+        static bool s_watched = false;
+        if (!s_watched) { s_watched = true; CrashCtx::Watch("puppet builder", (uintptr_t)&s_builder, 0x100, true);
+                          CrashCtx::Watch("puppet default template", (uintptr_t)&s_tpl, 0x110, true); }
+        auto obj = [](uintptr_t hc) -> uint32_t { uint32_t o = 0, f = 0; return mem::Read(hc, &o) && mem::Read(hc + 8, &f) && (int32_t)f < 0 ? o : 0; };
+        const uintptr_t b = (uintptr_t)builder;
+        uint32_t dh = 0; mem::Read(b + 0x80, &dh);
+        const uint32_t d = dh ? obj(dh) : 0;
+        s_builder = (uint32_t)b; s_tpl = d;
+        CrashCtx::Crumb("tpl default", d, d ? mem::ReadOr<uint32_t>(d, 0) : 0);
+        uint16_t nr = 0; uint32_t rows = 0;
+        if (mem::Read(b + 0x9A, &nr) && mem::Read(b + 0x94, &rows) && rows)
+            for (uint32_t k = 0; k < nr && k < 4; ++k) {
+                uint32_t rh = 0; mem::Read(rows + 8 * k, &rh);   // sub_5FAC60 returns the row; *row = its handle container
+                const uint32_t o = rh ? obj(rh) : 0;
+                CrashCtx::Crumb("tpl row", (k << 24) | (nr & 0xFFFF), o);
+                CrashCtx::Crumb("tpl row vt", o, o ? mem::ReadOr<uint32_t>(o, 0) : 0);
+            }
+    }
+#endif
     ((EntityBuilder*)builder)->BuildEntityWithSelector(&ent, dup);
     buildlock::End();
-    CrashCtx::Crumb("puppet built", (uint32_t)(uintptr_t)ent, 0);
+    CrashCtx::Crumb("puppet built", (uint32_t)(uintptr_t)ent, ent && mem::Readable(ent, 4) ? mem::ReadOr<uint32_t>((uintptr_t)ent, 0) : 0);
     if (!ent || !mem::Readable(ent, 0x50)) { why = Fail::BuildFailed; return nullptr; }
     return ent;
 }
