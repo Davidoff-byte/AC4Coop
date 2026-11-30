@@ -2325,6 +2325,15 @@
    "size": 92,
    "status": "unknown"
   },
+  "01CA3BA0": {
+   "addr": "01CA3BA0",
+   "claimed_at": null,
+   "name": "ShipPhysicComponent::SetRequestedState(const WatercraftState*) thiscall retn 4, vtable 0x0272D378 slot at 0x0272D500 (its only xref): copies the 0x27-byte state into +0x300..+0x326; detoured by sync/peership for the partner's ghost (phase 4b-2)",
+   "owner": null,
+   "receipts": [],
+   "size": 96,
+   "status": "unknown"
+  },
   "01CB91B0": {
    "addr": "01CB91B0",
    "claimed_at": null,

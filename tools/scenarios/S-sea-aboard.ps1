@@ -46,6 +46,16 @@
 #   - Run 3's build, no bar touched: the water height and tilt follow the plane through a critically damped 2 Hz filter;
 #     the body's own update writes the ghost unless it applied no plan for 10 ticks (run 2 host: 46 % tick fallbacks);
 #     sea_route.ps1 lengthens a cursor pulse that did not move it (run 2 ft2: stuck 4 units short).
+#   Amendment 4 (2026-11-30, after run 3, before run 4): run 3 FAILED (P1, P3, P4, D, SA, F, R, L; P2 and K passed).
+#   - P1 counts the stats lines with the partner within 1000 m (the ghost's build range from run 4 on: the engine culls
+#     this AI-built Jackdaw ~1.25 km away; run 3's host sailed 2.5 km off and its ghost was rebuilt every 5 s), and needs
+#     the partner in range on at least half of each copy's S lines.
+#   - The rig takes no frames in S (run 3's capture at 420 s froze the guest's game 17 s) and the host holds left 8 s of
+#     every 10 s, circling near the start.
+#   - Run 4's build, no bar touched: the ghost is removed beyond 1150 m and asked for within 1000 m; the partner's sail,
+#     steering and speed go through a detour on ShipPhysicComponent::SetRequestedState (0x0272D500 -> sub_1CA3BA0) for the
+#     ghost's component, replacing run 3's direct writes (held 0.2-0.4 %); SA's apply line is logged once the ghost's
+#     state shows the new sail; the deck measurement skips frames the body's own update was writing (sequence counter).
 #   Not in this slice: the wheel's spin (RudderAngle, ShipPhysicComponent+0x294, no visual reader found yet), hull damage.
 #   tools\scenarios\S-sea-aboard.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(

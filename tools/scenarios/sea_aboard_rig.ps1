@@ -7,7 +7,8 @@
 #        (amendment 3, before run 3: more sail = tap A, the "speed up" prompt at the wheel; less sail = tap B 0.15 s, a
 #        hold of B releases the wheel. Runs 1-2 pushed the left stick, which moved neither ship: both drifted ~1 m/s.
 #        The host turns left only, so it circles near the start instead of sailing off)
-#        game-only frames of both copies at 90 s and 420 s (tools\pilot.py frame)
+#        (amendment 4, before run 4: no frame captures in S - run 3's at 420 s froze the guest's game 17 s; the host
+#        holds left 8 s of every 10 s, so it circles near the start: in run 3 it sailed 2.5 km off)
 #   F  fast travels while each copy drives its ghost: F1 the guest, F2 the host, F3 the guest (the same map route, which
 #      reloads the world), 55 s apart; per travel: confirmed, the traveller's world reloads before -> after, both alive
 #   E  60 s after F3 (both rebuild their ghost)
@@ -62,10 +63,10 @@ foreach ($r in @(@('host', $hostId), @('guest', $guestId))) {
 "phase S at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
 # the S timeline: [second, who, action]
 $events = @(
-  @(0, 'host', 'more'), @(90, 'both', 'frame'), @(120, 'host', 'more'), @(200, 'guest', 'more'), @(260, 'guest', 'less'),
-  @(300, 'host', 'less'), @(330, 'host', 'more'), @(420, 'both', 'frame'), @(480, 'host', 'less'), @(500, 'host', 'less')
+  @(0, 'host', 'more'), @(120, 'host', 'more'), @(200, 'guest', 'more'), @(260, 'guest', 'less'),
+  @(300, 'host', 'less'), @(330, 'host', 'more'), @(480, 'host', 'less'), @(500, 'host', 'less')
 )
-$t0 = Get-Date; $done = @{}; $nextTurn = 26; $k = 0
+$t0 = Get-Date; $done = @{}; $nextTurn = 2; $k = 0
 while (((Get-Date) - $t0).TotalSeconds -lt 600) {
   $s = ((Get-Date) - $t0).TotalSeconds
   foreach ($e in $events) {
@@ -83,8 +84,8 @@ while (((Get-Date) - $t0).TotalSeconds -lt 600) {
     "  S+$([int]$s) s: $($e[1]) $($e[2])"
   }
   if ($s -ge $nextTurn) {
-    ++$k; $nextTurn += 30
-    Focus $hostId; Stick $hostId -1 0 4
+    ++$k; $nextTurn += 10
+    Focus $hostId; Stick $hostId -1 0 8
   }
   Start-Sleep 1
 }

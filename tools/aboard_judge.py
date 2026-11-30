@@ -97,9 +97,20 @@ def main():
     if len(hst) < 2 or len(gst) < 2:
         print(f'P0: too few stats lines (host {len(hst)}, guest {len(gst)})')
         print('JUDGE P1=False P2=False P3=False P4=False D=False K=False SA=False R=False'); return
-    p1h = sum(1 for s in hst if s['ghost']) / len(hst); p1g = sum(1 for s in gst if s['ghost']) / len(gst)
-    res['P1'] = p1h >= 0.9 and p1g >= 0.9
-    print(f'P1: ghost present on {p1g:.2f} of guest lines, {p1h:.2f} of host lines (bar 0.90 each)')
+    def in_range(ls):   # amendment 4: P1 counts the lines with the partner within 1000 m (the ghost's build range)
+        out = []
+        for l in ls:
+            if '[Stats] peership tx' not in l:
+                continue
+            m = re.search(r'ghost=([0-9A-Fa-f]+) .*\| dist=(-?\d+)', l)
+            if m and 0 <= int(m.group(2)) <= 1000:
+                out.append(int(m.group(1), 16) != 0)
+        return out
+    rh, rg = in_range(hl), in_range(gl)
+    p1h = sum(rh) / len(rh) if rh else 0.0; p1g = sum(rg) / len(rg) if rg else 0.0
+    res['P1'] = p1h >= 0.9 and p1g >= 0.9 and len(rh) >= 0.5 * len(hst) and len(rg) >= 0.5 * len(gst)
+    print(f'P1: ghost present on {p1g:.2f} of {len(rg)} guest lines in range, {p1h:.2f} of {len(rh)} host lines in range '
+          f'(bar 0.90 each; in range on >= half of the {len(gst)} / {len(hst)} lines)')
     df, do = gst[-1]['frames'] - gst[0]['frames'], gst[-1]['over'] - gst[0]['over']
     sf, so = hst[-1]['sframes'] - hst[0]['sframes'], hst[-1]['sover'] - hst[0]['sover']
     gj = 100.0 * do / df if df else 100.0; sj = 100.0 * so / sf if sf else 0.0

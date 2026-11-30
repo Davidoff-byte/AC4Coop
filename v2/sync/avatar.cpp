@@ -72,6 +72,7 @@ struct Remote {
     Plan                 plan;
     std::atomic<int>     fightWant{0};        // sync/combat -> the own update: fight mode (phase 3c)
     std::atomic<uint64_t> deckAppliedUs{0};   // the own update -> sync/peership: planUs of the last ghost + body applied
+    std::atomic<uint32_t> deckSeq{0};         // odd while the own update writes the ghost and the body (torn-read guard)
     std::atomic<int>     bhvSeen{-1};         // the own update -> sync/combat: 1 fight mode on and settled, 0 off, -1 not yet
     // the puppet's own update
     engine::puppet::DriveState drive;
@@ -235,12 +236,14 @@ void OwnUpdate(void* human) {
         const uint64_t planUs = v.plan.planUs;
         std::atomic_thread_fence(std::memory_order_acquire);
         if (v.plan.seq.load(std::memory_order_relaxed) != s1 || !valid) return;
-        if (ghost && engine::ship::IsShip(ghost)) {   // the ghost first, then the body on its deck (same plan)
+        const bool deck = ghost && engine::ship::IsShip(ghost);
+        if (deck) {   // the ghost first, then the body on its deck (same plan); deckSeq odd while the two are written
+            v.deckSeq.fetch_add(1, std::memory_order_acq_rel);
             engine::ship::Drive(ghost, gm, true);
-            v.deckAppliedUs.store(planUs, std::memory_order_release);
         }
         v.drive.fight = v.fightWant.load(std::memory_order_acquire) != 0;
         engine::puppet::Drive(v.ent, human, m, a, ctx, v.drive);
+        if (deck) { v.deckAppliedUs.store(planUs, std::memory_order_release); v.deckSeq.fetch_add(1, std::memory_order_acq_rel); }
         if (Cfg().puppetNav) engine::puppet::NavTick(v.ent, v.drive);   // after the matrix write: the nav location follows it
         v.bhvSeen.store(v.drive.fight && v.drive.lastFight && v.drive.switchCd == 0 ? 1 : v.drive.fight ? -1 : 0,
                         std::memory_order_release);
@@ -360,6 +363,7 @@ void Tick(void*, uint64_t nowUs) {
 }  // namespace
 
 void* PuppetEntity(unsigned char peer) { return peer < net::kMaxPeers ? g_puppetPub[peer].load(std::memory_order_acquire) : nullptr; }
+unsigned DeckSeq(unsigned char peer) { return peer < net::kMaxPeers ? g_remote[peer].deckSeq.load(std::memory_order_acquire) : 0u; }
 uint64_t DeckAppliedUs(unsigned char peer) { return peer < net::kMaxPeers ? g_remote[peer].deckAppliedUs.load(std::memory_order_acquire) : 0; }
 void* PuppetHuman(unsigned char peer) { return peer < net::kMaxPeers ? g_remote[peer].human.load(std::memory_order_acquire) : nullptr; }
 void  SetPuppetFight(unsigned char peer, bool on) { if (peer < net::kMaxPeers) g_remote[peer].fightWant.store(on ? 1 : 0, std::memory_order_release); }

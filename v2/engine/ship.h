@@ -70,7 +70,6 @@ void* Logic(void* ent);
 struct Requested { uint32_t sail; float steer, speed; };
 bool  GetRequested(void* ent, Requested* r);
 bool  RequestedRaw(void* ent, Requested* r);       // the same three fields, no range check (diagnostics)
-bool  SetRequested(void* ent, const Requested& r);   // plain stores, game tick (its physics reads them in its own update)
 // CaptainAtWheel, GcLShip+0x39A (the byte sub_11FE840 sets), -1 unread. Read only in this slice.
 int   CaptainAtWheel(void* gcl);
 // The local water height at (x, y) under a ship: sub_1C4FDB0 (thiscall on its ShipPhysicComponent, one arg = &pos4,

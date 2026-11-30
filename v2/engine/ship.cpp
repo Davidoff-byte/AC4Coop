@@ -209,16 +209,6 @@ bool GetRequested(void* ent, Requested* r) {
     return r->sail <= 3 && r->steer >= -2.0f && r->steer <= 2.0f && r->speed >= -2.0f && r->speed <= 2.0f;
 }
 
-bool SetRequested(void* ent, const Requested& r) {
-    if (!IsShip(ent) || r.sail > 3) return false;
-    const uint32_t c = PhysicOf((uint32_t)(uintptr_t)ent);
-    if (!c || !mem::Readable((void*)(uintptr_t)c, 0x324)) return false;
-    *(volatile uint32_t*)(uintptr_t)(c + 0x314) = r.sail;
-    *(volatile float*)(uintptr_t)(c + 0x318) = r.steer;
-    *(volatile float*)(uintptr_t)(c + 0x320) = r.speed;
-    return true;
-}
-
 int CaptainAtWheel(void* gcl) {
     uint8_t b = 0;
     if (!gcl || !mem::Read((uintptr_t)gcl + 0x39A, &b)) return -1;
