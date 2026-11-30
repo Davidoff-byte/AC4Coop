@@ -142,6 +142,32 @@ std::atomic<int> g_shipSnapIdx{0};
 volatile LONG s_ownerSwap = 0, s_ownerSwapMiss = 0, s_lateRestore = 0, s_bwRestored = 0, s_bwKept = 0, s_sRedir = 0, s_sRedirFail = 0,
               s_sRedirOwned = 0, s_sReqDtor = 0, s_fo[24] = {};
 uint32_t g_shipGen = 0; uint64_t g_shipGenUs = 0; uint32_t s_sSettleDrop = 0, s_sSettleHeld = 0;
+
+// [Coop] PeerShip: a reserve source spec for the partner's Jackdaw. S-sea-soak run 2: after a travel the host had no live
+// AI ship spec for 90+ s (the lib's specs die with their requests), so no ghost. One private deep clone (sub_4FECD0 in a
+// duplication scope, as the fire path makes) of a live lib spec per world, never registered or submitted: no request owns
+// it, so it outlives the traffic it came from. The Jackdaw build clones from it only when no live spec is valid; it is
+// checked with ShipSpecValid each time (its owner is the world's naval manager: a reload ends it). One clone is left per
+// world reload (not freed: no engine release path known for an unregistered spec). UNVERIFIED live.
+ShipLibE g_reserve{}; bool g_haveReserve = false; uint32_t g_reserveGen = 0, s_sReserve = 0, s_sReserveUsed = 0;
+bool ReserveOk() { return g_haveReserve && g_reserveGen == tick::WorldGen() && ShipSpecValid(g_reserve); }
+void KeepReserve() {
+    if (ReserveOk()) return;
+    g_haveReserve = false;
+    if (mem::ReadOr<uintptr_t>(kSpecVt + 0x0C, 0) != 0x004FECD0u) return;
+    for (int j = 0; j < g_shipLibN; ++j) {
+        const ShipLibE& e = g_shipLib[j];
+        if (e.bad || !ShipSpecValid(e) || mem::ReadOr<uint32_t>(e.spec, 0) != kSpecVt) continue;
+        DuplicationManager::Begin(0, 1);
+        const uintptr_t c = ((uintptr_t(__thiscall*)(uintptr_t, uint32_t, uint32_t))0x004FECD0)(e.spec, 0, 0);
+        DuplicationManager::End();
+        if (!c || !Readable(c, 0x60) || mem::ReadOr<uint32_t>(c, 0) != kSpecVt || !IsShipSpec(c)) return;
+        g_reserve = e; g_reserve.spec = c; g_reserve.specVt = kSpecVt; g_reserve.bad = false;
+        g_haveReserve = true; g_reserveGen = tick::WorldGen(); ++s_sReserve;
+        LOGI("[Spawn] jackdaw reserve spec %08X cloned from %08X (class %u, world gen %u)\n", (uint32_t)c, (uint32_t)e.spec, e.cls, g_reserveGen);
+        return;
+    }
+}
 uint32_t s_sWants = 0, s_sNoSpec = 0, s_sThrottle = 0, s_sGaveUp = 0, s_sFired = 0, s_sSubmitFail = 0, s_sBuilt = 0, s_sClassMiss = 0,
          s_sTimeouts = 0, s_sBadSpec = 0, s_sUnarmed = 0, s_sBusy = 0, s_bwEarly = 0, s_infDead = 0, s_sDeclSlot = 0, s_sBusySt[4] = {};
 
@@ -527,6 +553,7 @@ void ShipTick(uint64_t nowUs) {
     }
     if (nowUs - g_lastShipMaintUs >= 1000000) {   // v1 SpawnLibFire 2b: early slot return, dead entries (fallback to the dtor hook)
         g_lastShipMaintUs = nowUs;
+        if (Cfg().peerShip) KeepReserve();
         for (Borrow& b : g_bw) { const uintptr_t r = b.req; if (r && nowUs - b.tUs >= kBorrowEarlyUs) { BorrowRestore(r); ++s_bwEarly; } }
         InfGuard gd;
         for (Inf& f : g_inf) {
@@ -555,7 +582,10 @@ void ShipTick(uint64_t nowUs) {
     g_sq[pick] = g_sq[--g_sqN];
     ShipLibE e;
     bool picked = false;
-    if (w.jack) { for (int j = 0; j < g_shipLibN && !picked; ++j) if (!g_shipLib[j].bad && ShipSpecValid(g_shipLib[j])) { e = g_shipLib[j]; picked = true; } }
+    if (w.jack) {
+        for (int j = 0; j < g_shipLibN && !picked; ++j) if (!g_shipLib[j].bad && ShipSpecValid(g_shipLib[j])) { e = g_shipLib[j]; picked = true; }
+        if (!picked && ReserveOk()) { e = g_reserve; picked = true; ++s_sReserveUsed; LOGI("[Spawn] jackdaw from the reserve spec %08X (no live AI ship spec)\n", (uint32_t)e.spec); }
+    }
     else picked = ShipPick(w.cls, &e);
     if (!picked) { ++s_sNoSpec; return; }
     const uintptr_t po = PrivateOwner();
@@ -719,7 +749,7 @@ void SetShipAvoid(const float pos[3], float radiusM) {
 bool WantJackdaw(uint32_t tag) {
     if (!g_installed || !tag) return false;
     if (ShipPending(tag)) return true;
-    bool any = false;
+    bool any = ReserveOk();
     for (int j = 0; j < g_shipLibN && !any; ++j) if (!g_shipLib[j].bad && ShipSpecValid(g_shipLib[j])) any = true;
     if (!any) { ++s_sNoSpec; return false; }
     if (g_sqN >= kShipQ) { ++s_sThrottle; return false; }
