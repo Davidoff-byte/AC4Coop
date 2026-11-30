@@ -12,6 +12,10 @@
 #   From 2026-11-30 evening (BuildLock default 1, before that soak; S-sea-ai -GuestFirst G1 PASS in runs 26 and 28 after
 #   10 crashes in 10 contexts without it): D1 also reads BuildLock=1, and D4: each copy logs >= 1 "[Avatar] puppet of
 #   peer ... spawned" line and a "[Stats] buildlock" line with ours >= 1 (the puppet was built under the lock).
+#   From 2026-11-30 night (AiShips and ShipReplay default 1, before that soak; S-sea-ai PASS runs 18 and 28, G1 PASS runs 26
+#   and 28): D1 also reads AiShips=1 ShipReplay=1, and D5: each copy logs "[Ship] on (... ShipReplay 1)" and >= 1
+#   "[Stats] ships" line (host or guest form), and the guest's last "[Stats] shipreplay" line has submitFail=0 and
+#   cloneFail=0 (no replay error on foot in Havana). Everything else unchanged.
 #   tools\scenarios\S-shipped.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <boot save dir>
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -35,7 +39,7 @@ if (-not $r.L -and $ll -match 'L6=False' -and $ll -notmatch 'L[1-5]=False') {
   $l6r = @(& py -3.14 (Join-Path $tools 'link_l6_reload.py') $lh $lj); $l6r
   $r.L = "$($l6r | Select-Object -Last 1)" -match '^L6R=True'
 }
-$want = [ordered]@{ Avatar = 2; Guards = 2; GuardKeyBind = 1; ReplicaSpawn = 1; OwnCombat = 1; OwnConflict = 1; ReplicaAliasKeep = 1; ReplicaHold = 1; OwnRebody = 1; OwnNear = 1; ReplicaBlind = 1; BuildLock = 1 }
+$want = [ordered]@{ Avatar = 2; Guards = 2; GuardKeyBind = 1; ReplicaSpawn = 1; OwnCombat = 1; OwnConflict = 1; ReplicaAliasKeep = 1; ReplicaHold = 1; OwnRebody = 1; OwnNear = 1; ReplicaBlind = 1; BuildLock = 1; AiShips = 1; ShipReplay = 1 }
 $d1 = $true; $d2 = $true
 foreach ($p in $lh, $lj) {
   $lines = @(Get-Content $p)
@@ -60,5 +64,16 @@ foreach ($p in $lh, $lj) {
   if ($sp -lt 1 -or $ours -lt 1) { $d4 = $false }
 }
 $r.D4 = $d4
+$d5 = $true
+foreach ($p in $lh, $lj) {
+  $on = @(Select-String -Path $p -Pattern '\[Ship\] on \(.*ShipReplay 1\)').Count
+  $st = @(Select-String -Path $p -Pattern '\[Stats\] ships (host|guest) ').Count
+  "D5 $(Split-Path $p -Leaf): ship module on $on, ships stats lines $st"
+  if ($on -lt 1 -or $st -lt 1) { $d5 = $false }
+}
+$rp = Select-String -Path $lj -SimpleMatch '[Stats] shipreplay' | Select-Object -Last 1
+"D5 guest replay: $(if ($rp) { [regex]::Match($rp.Line, 'cloneFail=\d+').Value + ' ' + [regex]::Match($rp.Line, 'submitFail=\d+').Value } else { 'no shipreplay line' })"
+if ($rp -and ($rp.Line -notmatch 'cloneFail=0' -or $rp.Line -notmatch 'submitFail=0')) { $d5 = $false }
+$r.D5 = $d5
 "S-shipped L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
 "S-shipped " + $(if ($r.Values -contains $false) { 'FAIL' } else { 'PASS' })
