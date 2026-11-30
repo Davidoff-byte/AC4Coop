@@ -150,16 +150,18 @@ namespace {
 // S-sea-far run 2: a detour on sub_79B920 refused nothing while the removals went on - that path is not it. The queue is
 // sub_5BCBE0(client, req) (thiscall, retn 4): req+0x2C = 4, req+0x24 = 3, appended to the client's unspawn list
 // (client+0x4C), which the client pass sub_5B2000 -> sub_5BF290 drains into the world remove. Its naval callers
-// sub_1982900 / sub_1982940 queue a request when req+0x30 is set and its owner (req+0x0C) vt[0x4C] says so; only those
-// two call sites (return addresses 0x01982932 / 0x01982970) are refused for a registered ghost, so the other three callers
-// (0x00F7EEFF, 0x00F9D6B7, 0x010076AD) still tear it down.
+// sub_1982900 / sub_1982940 queue a request when req+0x30 is set and its owner (req+0x0C) vt[0x4C] says so. S-sea-far run 3:
+// those two never saw the ghost; the generic client's siblings sub_F7EEE0 / sub_1007690 queue on req+0x30 alone (the same
+// "update the request, then unspawn if flagged" shape). The four periodic call sites (return addresses 0x01982932,
+// 0x01982970, 0x00F7EF04, 0x010076B2) are refused for a registered ghost; the explicit one, sub_F9D670 (its a3 forces it),
+// still tears it down.
 using QueueFn = void(__thiscall*)(void*, void*);
 QueueFn g_origQueue = nullptr;
 std::atomic<uintptr_t> g_keep[4];
 std::atomic<uint32_t>  g_keepRefused{0}, g_keepCaller{0}, g_keepNew{0};
 void __fastcall MyQueueUnspawn(void* client, void*, void* req) {
     const uint32_t ra = (uint32_t)(uintptr_t)_ReturnAddress();
-    if (req && (ra == 0x01982932u || ra == 0x01982970u)) {
+    if (req && (ra == 0x01982932u || ra == 0x01982970u || ra == 0x00F7EF04u || ra == 0x010076B2u)) {
         uint32_t c = 0, o = 0; int32_t f = 0;
         if (mem::Read((uintptr_t)req + 0x34, &c) && c && mem::Read(c, &o) && mem::Read(c + 8, &f) && f < 0 && o)
             for (std::atomic<uintptr_t>& k : g_keep)

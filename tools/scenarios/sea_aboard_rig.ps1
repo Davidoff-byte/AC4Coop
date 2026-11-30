@@ -96,7 +96,9 @@ while (((Get-Date) - $t0).TotalSeconds -lt $SoakSec) {
 }
 "phase F at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
 $n = 0
-$fts = if ($Far) { @(,@('guest', $guestId)) } else { @(@('guest', $guestId), @('host', $hostId), @('guest', $guestId)) }
+# (an if-expression's output unrolls a one-element array: far probes 2-3 ran their ft1 with junk ids - build the list instead)
+$fts = @(@('guest', $guestId), @('host', $hostId), @('guest', $guestId))
+if ($Far) { $fts = ,($fts[0]) }
 foreach ($who in $fts) {
   ++$n
   $before = Reloads $who[1]
