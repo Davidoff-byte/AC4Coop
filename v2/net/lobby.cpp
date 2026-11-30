@@ -160,8 +160,14 @@ unsigned __stdcall HostThread(void*) {
     lobbycode::Encode(0x7F000001u, port, code);
     LOGI("[Lobby] host same-PC code %s (127.0.0.1:%u)\n", code, port);
     char vpn[256];
-    if (upnp::VpnLikeAdapters(vpn, sizeof(vpn)))
-        LOGW("[Lobby] VPN-like adapter(s) up: %s - the codes name the adapter above, not the VPN\n", vpn);
+    if (upnp::VpnLikeAdapters(vpn, sizeof(vpn))) {
+        // Harness 2026-12-01 on the owner's PC: the routing table's best adapter was ProtonVPN (10.2.0.2), so the LAN
+        // code named the VPN address.
+        if (name[0] && strstr(vpn, name))
+            LOGW("[Lobby] the LAN code names a VPN adapter (%s): only a guest on that VPN can use it, and UPnP and STUN go "
+                 "through the VPN too (VPN-like adapters up: %s)\n", name, vpn);
+        else LOGI("[Lobby] VPN-like adapter(s) up: %s; the codes use %s\n", vpn, name[0] ? name : "the default route");
+    }
 
     // ---- 2. UPnP ----
     upnp::Gateway gw{};
