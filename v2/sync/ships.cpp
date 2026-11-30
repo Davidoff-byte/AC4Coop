@@ -2,6 +2,7 @@
 #include "ships.h"
 #include "avatar.h"
 #include "kinds.h"
+#include "../core/clock.h"
 #include "../core/config.h"
 #include "../core/interp.h"
 #include "../core/log.h"
@@ -29,8 +30,19 @@ constexpr int64_t  kExtrapUs = 150000;
 
 float Planar2(const float a[3], const float b[3]) { const float dx = a[0] - b[0], dy = a[1] - b[1]; return dx * dx + dy * dy; }
 
+// Host time at this tick's start (nowUs is clock::NowUs() at the tick start). S-sea-ai run 10 (2026-11-30): sampling with
+// HostNowUs() at the call, a few ms later in the frame and by a varying amount, put 21.9 % of 60 fps frames over 15 m/s^2
+// (15 m/s^2 at 60 fps is a 4 mm second difference; 1 ms of skew on an 8 m/s ship is 8 mm). UNVERIFIED as the whole cause.
+uint64_t HostAtTick(uint64_t nowUs) {
+    const uint64_t lag = clock::NowUs() - nowUs;
+    return net::HostNowUs() - lag;
+}
+
 // ---- host ------------------------------------------------------------------------------------------------------------
-struct HostShip { bool used; void* ent; uint32_t netId; uint8_t cls; uint64_t lastSeenUs; };
+// Streaming has 300 m of hysteresis, and a ship leaving it is gone at once. Run 10: a ship past the radius stayed tracked
+// (unseen timer 10 s) with no records, so its guest hull froze for ~9 s (17-18 pairs of up to 92 m per such ship).
+constexpr float kHystM = 300.0f;
+struct HostShip { bool used; void* ent; uint32_t netId; uint8_t cls; uint64_t lastSeenUs, lastSentUs; bool cycleSeen, cycleNear; };
 HostShip g_host[kMax];
 uint32_t g_counter = 0, h_sent = 0, h_removed = 0, h_full = 0;
 int      h_tracked = 0;
@@ -55,30 +67,37 @@ void HostTick(uint64_t nowUs) {
     void* mine = engine::ship::PlayerShip();
     uint8_t body[net::kMaxDatagram - net::kHeaderBytes];
     net::Writer w(body, sizeof(body));
-    size_t off = net::BeginState(w, net::HostNowUs());
+    const uint64_t stamp = HostAtTick(nowUs);
+    size_t off = net::BeginState(w, stamp);
     uint8_t cnt = 0; h_tracked = 0;
+    const float R = (float)Cfg().shipSyncRadiusM;
+    for (HostShip& x : g_host) { x.cycleSeen = false; x.cycleNear = false; }
     for (int i = 0; i < n; ++i) {
         const engine::ship::Hull& s = g_list[i];
-        if (s.ent == mine || s.cls == engine::ship::kJackdaw || !s.cls || !NearAnyPlayer(s.pos, (float)Cfg().shipSyncRadiusM)) continue;
+        if (s.ent == mine || s.cls == engine::ship::kJackdaw || !s.cls) continue;
         HostShip* h = nullptr;
         for (HostShip& x : g_host) if (x.used && x.ent == s.ent) { h = &x; break; }
+        if (h) { h->cycleSeen = true; h->lastSeenUs = nowUs; }
+        if (!NearAnyPlayer(s.pos, h ? R + kHystM : R)) continue;
         if (!h) {
             for (HostShip& x : g_host) if (!x.used) { h = &x; break; }
             if (!h) { ++h_full; continue; }
-            *h = HostShip{ true, s.ent, net::MakeNetId(0, 0x800000u | (++g_counter & 0x7FFFFFu)), s.cls, nowUs };
+            *h = HostShip{ true, s.ent, net::MakeNetId(0, 0x800000u | (++g_counter & 0x7FFFFFu)), s.cls, nowUs, 0, true, false };
         }
-        h->lastSeenUs = nowUs; h->cls = s.cls; ++h_tracked;
+        h->cycleNear = true; h->lastSentUs = nowUs; h->cls = s.cls; ++h_tracked;
         net::Record r; r.netId = h->netId; Encode(s, r);
         if (!net::AddRecord(w, r)) {
             net::EndCount(w, off, cnt); net::SendState(body, w.size());
-            w = net::Writer(body, sizeof(body)); off = net::BeginState(w, net::HostNowUs()); cnt = 0;
+            w = net::Writer(body, sizeof(body)); off = net::BeginState(w, stamp); cnt = 0;
             net::AddRecord(w, r);
         }
         ++cnt; ++h_sent;
     }
     if (cnt) { net::EndCount(w, off, cnt); net::SendState(body, w.size()); }
     for (HostShip& h : g_host) {
-        if (!h.used || nowUs - h.lastSeenUs < kUnseenUs) continue;
+        if (!h.used) continue;
+        const bool outOfRange = h.cycleSeen && !h.cycleNear;   // on the list, past the radius + hysteresis: gone now
+        if (!outOfRange && nowUs - h.lastSeenUs < kUnseenUs) continue;
         net::Event e; e.type = wire::kShipGone; e.netId = h.netId; e.len = 0;
         net::PostEvent(net::kAllPeers, e);
         h.used = false; ++h_removed;
@@ -97,6 +116,7 @@ struct Bound {
     void* comp = nullptr; bool saved = false, driveOff = false;
     float p0[3] = {}, p1[3] = {}; uint64_t t0 = 0, t1 = 0; int hist = 0;   // jitter: the last two actual positions
     void* res = nullptr; uint32_t resGen = 0;   // ShipReplay: the hull our spawner built for this record (bound to no other)
+    bool ours = false;                          // the bound hull is one our spawner built (removed with its record)
 };
 Bound g_b[kMax];
 uint32_t g_gen = 0;
@@ -106,10 +126,16 @@ std::atomic<int> g_declineOn{0};
 
 Bound* ById(uint32_t id) { for (Bound& b : g_b) if (b.used && b.netId == id) return &b; return nullptr; }
 
+uint32_t g_removed = 0;
+// A hull our spawner built leaves with its record (the engine's own ship removal, engine/ship Remove): it is no ship of
+// the guest's own traffic, and left alone it would sail on as a guest-only ship (A3). Others get their drive back.
 void Unbind(Bound& b) {
-    if (b.ent && b.driveOff && b.gen == tick::WorldGen()) engine::ship::DriveRestore(b.ent, b.comp, b.saved);
+    if (b.ent && b.gen == tick::WorldGen()) {
+        if (b.ours) { engine::ship::Remove(b.ent); ++g_removed; }
+        else if (b.driveOff) engine::ship::DriveRestore(b.ent, b.comp, b.saved);
+    }
     if (b.ent) ++g_unbinds;
-    b.ent = nullptr; b.comp = nullptr; b.driveOff = false; b.hist = 0;
+    b.ent = nullptr; b.comp = nullptr; b.driveOff = false; b.hist = 0; b.ours = false;
 }
 
 void OnShip(const net::InRecord& r) {
@@ -148,7 +174,11 @@ void TakeBuilt() {
             for (Bound& x : g_b) if (x.used && !x.ent && !x.res && x.cls == cls) { to = &x; break; }
             if (to) ++g_resGiven;
         }
-        if (!to) { ++g_resOrphan; LOGI("[Ship] replay hull %p class %u for %08X: no record of that class wants it\n", ent, cls, tag); continue; }
+        if (!to) {   // run 10: 2 class misses sailed on as guest-only ships for ~50 s (A3 2-3): removed at once
+            ++g_resOrphan; engine::ship::Remove(ent); ++g_removed;
+            LOGI("[Ship] replay hull %p class %u for %08X: no record of that class wants it, removed\n", ent, cls, tag);
+            continue;
+        }
         to->res = ent; to->resGen = tick::WorldGen();
     }
 }
@@ -173,6 +203,7 @@ void Bind() {
                 continue;
             }
             ++g_resBound;
+            b.ours = true;
         }
         if (best < 0) for (int i = 0; i < n; ++i) {   // no reservation: the nearest free hull of the class
             const engine::ship::Hull& h = g_list[i];
@@ -198,10 +229,10 @@ void Bind() {
 }
 
 void Drive(uint64_t nowUs) {
-    const int64_t T = (int64_t)net::HostNowUs() - (int64_t)Cfg().aiShipDelayMs * 1000;
+    const int64_t T = (int64_t)HostAtTick(nowUs) - (int64_t)Cfg().aiShipDelayMs * 1000;
     for (Bound& b : g_b) {
         if (!b.used || !b.ent) continue;
-        if (!engine::ship::IsShip(b.ent) || b.gen != tick::WorldGen()) { b.ent = nullptr; b.driveOff = false; ++g_unbinds; continue; }   // freed: no restore
+        if (!engine::ship::IsShip(b.ent) || b.gen != tick::WorldGen()) { b.ent = nullptr; b.driveOff = false; b.ours = false; ++g_unbinds; continue; }   // freed: no restore
         // jitter on what the hull actually did since the last write (v1 [ShipSmooth]: frames over 15 m/s^2, steps over 1 m)
         float a[3], q[4];
         if (engine::ship::Pose(b.ent, a, q)) {
@@ -233,7 +264,7 @@ void Expire() {
 }
 
 // ---- measures --------------------------------------------------------------------------------------------------------
-uint64_t g_lastStatsUs = 0, g_lastTrackUs = 0, g_firstGuestUs = 0;
+uint64_t g_lastStatsUs = 0, g_lastTrackUs = 0, g_firstGuestUs = 0, g_lastStreamTickUs = 0;
 uint32_t s_trackLines = 0;
 
 void Track(uint64_t nowUs) {
@@ -241,10 +272,10 @@ void Track(uint64_t nowUs) {
     g_lastTrackUs = nowUs;
     float me[3];
     if (!avatar::LocalPos(me)) return;
-    const uint64_t host = net::HostNowUs();
+    const uint64_t host = HostAtTick(nowUs);   // the time this tick's poses stand for (run 10 fix, above)
     struct C { uint32_t id; void* ent; float d; };
     C c[kMax]; int nc = 0;
-    if (net::IsHost()) { for (const HostShip& h : g_host) if (h.used) { float p[3], q[4]; if (engine::ship::Pose(h.ent, p, q)) c[nc++] = C{ h.netId, h.ent, Planar2(p, me) }; } }
+    if (net::IsHost()) { for (const HostShip& h : g_host) if (h.used && h.lastSentUs == g_lastStreamTickUs) /* streamed this cycle only */ { float p[3], q[4]; if (engine::ship::Pose(h.ent, p, q)) c[nc++] = C{ h.netId, h.ent, Planar2(p, me) }; } }
     else for (const Bound& b : g_b) if (b.used && b.ent) { float p[3], q[4]; if (engine::ship::Pose(b.ent, p, q)) c[nc++] = C{ b.netId, b.ent, Planar2(p, me) }; }
     for (int i = 1; i < nc; ++i) { const C x = c[i]; int j = i - 1; while (j >= 0 && c[j].d > x.d) { c[j + 1] = c[j]; --j; } c[j + 1] = x; }
     for (int i = 0; i < nc && i < 8; ++i) {
@@ -290,10 +321,10 @@ void Stats(uint64_t nowUs) {
     g_rx = 0; g_noClass = 0;
     if (Cfg().shipReplay) {
         const engine::spawnlib::ShipStats s = engine::spawnlib::GetShips();
-        LOGI("[Stats] shipreplay lib=%u libCls=%u wants=%u asked=%u noSpec=%u throttle=%u gaveUp=%u fired=%u submitFail=%u built=%u classMiss=%u "
+        LOGI("[Stats] shipreplay removed=%u lib=%u libCls=%u wants=%u asked=%u noSpec=%u throttle=%u gaveUp=%u fired=%u submitFail=%u built=%u classMiss=%u "
              "timeouts=%u badSpec=%u unarmed=%u busy=%u (st1 %u st2 %u bad %u other %u) declSlot=%u | res got=%u given=%u orphan=%u bound=%u lost=%u | ownerSwap=%u miss=%u late=%u "
              "bw restored=%u decl=%u kept=%u early=%u | redir=%u fail=%u owned=%u | inf live=%u dead=%u reqDtor=%u | fo4=%u fo10=%u fo19=%u\n",
-             s.lib, s.libCls, s.wants, g_wantsAsked, s.noSpec, s.throttle, s.gaveUp, s.fired, s.submitFail, s.built, s.classMiss, s.timeouts,
+             g_removed, s.lib, s.libCls, s.wants, g_wantsAsked, s.noSpec, s.throttle, s.gaveUp, s.fired, s.submitFail, s.built, s.classMiss, s.timeouts,
              s.badSpec, s.unarmed, s.busy, s.busy1, s.busy2, s.busyBad, s.busyOther, s.declSlot, g_resGot, g_resGiven, g_resOrphan, g_resBound, g_resLost, s.ownerSwap, s.ownerSwapMiss,
              s.lateRestore, s.bwRestored, s.bwRestoredDecl, s.bwKept, s.bwEarly, s.redir, s.redirFail, s.redirOwned, s.infLive, s.infDead, s.reqDtor,
              s.adopt4, s.adopt10, s.released19);
@@ -304,13 +335,13 @@ uint64_t g_lastStreamUs = 0, g_lastBindUs = 0;
 
 void Tick(void*, uint64_t nowUs) {
     const uint32_t gen = tick::WorldGen();
-    if (gen != g_gen) { g_gen = gen; for (Bound& b : g_b) { b.ent = nullptr; b.res = nullptr; b.driveOff = false; b.buf.Clear(); } }   // a reload freed every hull
+    if (gen != g_gen) { g_gen = gen; for (Bound& b : g_b) { b.ent = nullptr; b.res = nullptr; b.ours = false; b.driveOff = false; b.buf.Clear(); } }   // a reload freed every hull
     if (Cfg().shipReplay && !net::IsHost()) engine::spawnlib::Tick(nowUs);   // once per frame (also ticked by sync/owned)
     // the guest declines its own naval spawns only while it is linked and in world (engine threads read this)
     g_declineOn.store(!net::IsHost() && !Cfg().guestShipTraffic && net::LivePeers() > 0 && tick::InWorld() ? 1 : 0, std::memory_order_release);
     if (net::LivePeers() == 0 || !engine::CurrentWorld()) return;
     if (net::IsHost()) {
-        if (nowUs - g_lastStreamUs >= kStreamUs) { g_lastStreamUs = nowUs; HostTick(nowUs); }
+        if (nowUs - g_lastStreamUs >= kStreamUs) { g_lastStreamUs = nowUs; g_lastStreamTickUs = nowUs; HostTick(nowUs); }
     } else {
         if (nowUs - g_lastBindUs >= kBindUs) { g_lastBindUs = nowUs; Bind(); Expire(); }
         Drive(nowUs);

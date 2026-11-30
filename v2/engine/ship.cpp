@@ -103,4 +103,11 @@ void Drive(void* ent, HookMath::Transform& m, bool physics) {
     if (IsShip(ent)) ((Entity*)ent)->SetGlobalMatrixInternal(&m, physics);
 }
 
+void Remove(void* ent) {
+    if (!IsShip(ent)) return;
+    uint32_t w = 0;
+    if (!mem::Read((uintptr_t)ent + 0x5C, &w) || !w || (void*)(uintptr_t)w != CurrentWorld()) return;   // added to this world only
+    ((World*)(uintptr_t)w)->RemoveEntity((Entity*)ent);
+}
+
 }  // namespace v2::engine::ship

@@ -35,5 +35,9 @@ bool  Pose(void* ent, float pos[3], float quat[4]);
 bool  DriveOff(void* ent, void** comp, bool* saved);
 void  DriveRestore(void* ent, void* comp, bool saved);   // only if ent is still that ship and comp still its component
 void  Drive(void* ent, HookMath::Transform& m, bool physics);
+// The engine's own ship removal (0x01062A80 in sub_17E7970: if (ent+0x5C) [ent+0x5C]->RemoveEntity(ent); World::RemoveEntity
+// 0x0070E880 queues it). Only for ships the engine itself built and added (AddEntity set +0x5C and +0xC4); never for a
+// clone (docs/v2/evidence/ghost-lifecycle-2026-11-30.md section A).
+void  Remove(void* ent);
 
 }  // namespace v2::engine::ship

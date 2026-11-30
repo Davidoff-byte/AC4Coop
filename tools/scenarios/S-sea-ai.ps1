@@ -18,6 +18,10 @@
 #  Choreography v3 (2026-11-30, after run 3, INVALID: the host was the one in the water and tracked 0 ships, so naval
 #   traffic needs the host at its helm): the guest's window is activated before the route; only the guest may go into
 #   the water; V also needs the host at the helm (the route's AT SEA, not the fallback). Every other check unchanged.
+#  Telemetry note (2026-11-30, before run 11, after run 10 judged FAIL A1 21.56 %, A2 mean 1.50 m, A3 2-3): "[Ship] track"
+#   lines now carry the tick's host time on both copies (the drive's sample time), and the host prints only ships it
+#   streamed in its last cycle (a ship past the radius is now gone at once; before, it stayed tracked 10 s with no records
+#   and its guest hull froze, which is what run 10's 17-18 large pairs per ship were). Every check unchanged.
 #  Choreography v4 (2026-11-30, after run 7, FAIL with V True: the guest's route failed twice and the water fallback left it
 #   no naval traffic, so the replay library stayed empty): a missing copy gets up to 2 retries alone, each after activating
 #   its window and two B taps (sea_ai_rig.ps1). Every check unchanged.
