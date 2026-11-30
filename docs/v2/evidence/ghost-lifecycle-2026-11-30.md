@@ -70,6 +70,19 @@ The player's Jackdaw is a normal SpawningManager build from a forge template; no
 reads 7, it is not the local Jackdaw, its `+0x100..+0x13F` and component pointers all differ from the local Jackdaw's,
 and it survives one sea -> Havana fast travel and one RemoveEntity with no crash and no crash context.
 
+**Live (2026-11-30, `tools/scenarios/S-ghost-build.ps1`, oracle amended before run 1 and B1/B3 again before run 2, both
+with reasons in the script):**
+
+| run | asi (commit) | result | what it showed |
+|---|---|---|---|
+| 1 | 0F339B3D (3fb22b3) | FAIL (B1, B3, L) | `sub_469CC0` set the template (params+0x10: empty -> the player handle) but both builds were class 1. The AI spec's tag array chose the template: SpawnShipParams' own step (`sub_46D6F0`, vt `0x0270A538` slot 32) uses the tags first and falls back to `+0x10` only when they yield none (`0x0046D830`). RemoveEntity (B2), and a fast travel with the build alive that reloaded the guest's world 3 times (B4), both passed, with no crash context |
+| 2 | AD1CDDFA (e513932) | **PASS** | with the tags cleared first (`sub_415E80` on params+0x30, as `0x0130960E` does): both builds class 7, in the naval list, not the local Jackdaw, 19 components each like it, 0 shared component pointers; RemoveEntity of build 1, then build 2 kept alive through a fast travel (3 world reloads); L (7 stalls, 7 excused), no crash context on either copy |
+
+The 4b-E route is verified live: a second Jackdaw built by the engine's own spawner from the player template, removed
+and torn down by the engine without the clone's two crashes. Not yet: its customisation (sails, colours: params+0x14
+is dropped), its AI (built from an AI ship spec's AIDataParams; whether it acts on its own is UNVERIFIED), and the
+drive from the partner's stream (S-sea-ghost).
+
 ## C. What the clone shares with its source: VERIFIED static (the earlier "shared children" reading is refuted)
 
 **`+0x100..+0x13F` is a 4x4 float matrix, not child pointers.**
