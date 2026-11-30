@@ -49,13 +49,15 @@ Stats Get();
 //     to a live armed ship spec when theirs dies (v1 AV 0x69D0A5 / 0x198F274), unless the request owns its spec (+0x31).
 bool WantShip(uint32_t cls, uint32_t tag);       // game tick: one AI ship of class cls for tag (a host ship NetId)
 bool ShipPending(uint32_t tag);
+void SetShipAvoid(const float pos[3], float radiusM);   // game tick: prefer specs that spawn farther than this from pos
 bool TakeBuiltShip(uint32_t* tag, uint32_t* cls, void** ent);   // game tick: one of our ship builds (cls = built class)
 struct ShipStats { uint32_t lib, libCls, wants, noSpec, throttle, gaveUp, fired, submitFail, built, classMiss, timeouts, badSpec, unarmed, busy,
                    ownerSwap, ownerSwapMiss, lateRestore, bwRestored, bwKept, bwEarly, redir, redirFail, redirOwned, infLive,
                    infDead, reqDtor, adopt4, adopt10, released19,
                    declSlot,                              // picks of a spec whose slot holds a request we declined (idle)
                    busy1, busy2, busyBad, busyOther,
-                   bwRestoredDecl; };                     // late restores of a request we declined (state 1)   // refused busy picks by the slot request's state (1, 2, not ours, other)
+                   bwRestoredDecl,                        // late restores of a request we declined (state 1)
+                   nearSpawn; };                          // picks whose learned spawn point was inside the avoid radius (no far one)   // refused busy picks by the slot request's state (1, 2, not ours, other)
 ShipStats GetShips();
 
 }  // namespace v2::engine::spawnlib

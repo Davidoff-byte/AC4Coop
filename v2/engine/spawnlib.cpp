@@ -116,7 +116,12 @@ bool IsShipSpec(uintptr_t spec) {
 }
 bool Replayable(uint32_t cls) { return cls != 0 && cls != 7 && !(cls >= 8 && cls <= 16) && cls < 64; }   // v1 design s7 step 2
 
-struct ShipLibE { uintptr_t spec, specVt, owner, ownerVt, ctx; uint32_t cls; uint64_t tUs; bool bad; };
+struct ShipLibE { uintptr_t spec, specVt, owner, ownerVt, ctx; uint32_t cls; uint64_t tUs; bool bad; bool haveSpawn; float spawn[3]; };
+// S-sea-ai run 14: a replay hull waits 2 s at its spawn point before it is driven (runs 9/11 crash guard), and a spawn point
+// 900-1000 m from the guest showed it there as a guest-only ship (A3). Each spec's spawn point is learned from its builds;
+// specs that spawn farther than the avoid radius from the guest go first.
+float g_avoid[3] = {}; float g_avoidR2 = 0; bool g_haveAvoid = false;
+uint32_t s_sNearSpawn = 0;
 ShipLibE g_shipLib[kShipLib]; int g_shipLibN = 0;
 bool ShipSpecValid(const ShipLibE& e) {
     if (!Readable(e.spec, 0x40) || mem::ReadOr<uint32_t>(e.spec, 0) != e.specVt) return false;
@@ -318,7 +323,7 @@ void Learn(uint64_t nowUs) {
                     int slot = g_shipLibN < kShipLib ? g_shipLibN++ : 0;
                     if (g_shipLibN == kShipLib && slot == 0) for (int j = 1; j < kShipLib; ++j) if (g_shipLib[j].tUs < g_shipLib[slot].tUs) slot = j;
                     e = &g_shipLib[slot];
-                    *e = ShipLibE{ r.spec, 0, r.owner, 0, 0, 0, 0, false };
+                    *e = ShipLibE{ r.spec, 0, r.owner, 0, 0, 0, 0, false, false, {} };
                 }
                 e->specVt = mem::ReadOr<uint32_t>(r.spec, 0); e->ownerVt = kOwnerNavalVt; e->ctx = r.ctx; e->tUs = nowUs; e->bad = false;
                 continue;
@@ -346,7 +351,11 @@ void Learn(uint64_t nowUs) {
             if (ship::IsShip((void*)b.ent)) {
                 if (g_sfly.active && b.req && b.req == g_sfly.req0) g_sfly.ent = b.ent;
                 const uint32_t cls = ship::ClassOf((void*)b.ent);
-                if (b.spec && cls) for (int j = 0; j < g_shipLibN; ++j) if (g_shipLib[j].spec == b.spec) g_shipLib[j].cls = cls;
+                float sp[3], sq[4]; const bool havePos = ship::Pose((void*)b.ent, sp, sq);
+                if (b.spec) for (int j = 0; j < g_shipLibN; ++j) if (g_shipLib[j].spec == b.spec) {
+                    if (cls) g_shipLib[j].cls = cls;
+                    if (havePos) { memcpy(g_shipLib[j].spawn, sp, sizeof(sp)); g_shipLib[j].haveSpawn = true; }
+                }
                 continue;
             }
             if (!b.spec) continue;
@@ -430,15 +439,21 @@ bool TryAllowed(uint32_t tag, uint64_t nowUs) {   // v1: at most 2 tries per id 
 uint64_t g_nowUs = 0;
 
 // v1 SpawnLibPickShip: the newest valid, armed, usable spec of the class, else of unknown class (never another known one).
+bool SpawnsNear(const ShipLibE& e) {
+    if (!g_haveAvoid || !e.haveSpawn) return false;
+    const float dx = e.spawn[0] - g_avoid[0], dy = e.spawn[1] - g_avoid[1];
+    return dx * dx + dy * dy < g_avoidR2;
+}
 bool ShipPick(uint32_t cls, ShipLibE* out) {
-    for (int pass = 0; pass < 2; ++pass) {
-        const uint32_t want = pass == 0 ? cls : 0;
+    for (int pass = 0; pass < 4; ++pass) {   // 0: class, far spawn; 1: unknown class, far spawn; 2-3: the same, any spawn
+        const uint32_t want = (pass & 1) == 0 ? cls : 0;
+        const bool farOnly = pass < 2;
         uint64_t lim = ~0ull;
         for (;;) {
             int best = -1;
             for (int j = 0; j < g_shipLibN; ++j) {
                 const ShipLibE& e = g_shipLib[j];
-                if (e.bad || e.cls != want || e.tUs >= lim) continue;
+                if (e.bad || e.cls != want || e.tUs >= lim || (farOnly && SpawnsNear(e))) continue;
                 if (best < 0 || e.tUs > g_shipLib[best].tUs) best = j;
             }
             if (best < 0) break;
@@ -453,6 +468,7 @@ bool ShipPick(uint32_t cls, ShipLibE* out) {
                 if (st == 1 && spawnkey::WasDeclined(mem::ReadOr<uintptr_t>(e.spec + 0x3C, 0))) ++s_sDeclSlot;
                 else { ++s_sBusy; ++s_sBusySt[st == 1 ? 0 : st == 2 ? 1 : st == -2 ? 2 : 3]; continue; }
             }
+            if (SpawnsNear(e)) ++s_sNearSpawn;
             *out = e; return true;
         }
     }
@@ -622,6 +638,10 @@ bool WantShip(uint32_t cls, uint32_t tag) {
     return true;
 }
 
+void SetShipAvoid(const float pos[3], float radiusM) {
+    memcpy(g_avoid, pos, sizeof(g_avoid)); g_avoidR2 = radiusM * radiusM; g_haveAvoid = true;
+}
+
 bool ShipPending(uint32_t tag) {
     if (g_sfly.active && g_sfly.tag == tag) return true;
     for (int i = 0; i < g_sqN; ++i) if (g_sq[i].tag == tag) return true;
@@ -642,7 +662,7 @@ ShipStats GetShips() {
                       s_sClassMiss, s_sTimeouts, s_sBadSpec, s_sUnarmed, s_sBusy, (uint32_t)s_ownerSwap, (uint32_t)s_ownerSwapMiss,
                       (uint32_t)s_lateRestore, (uint32_t)s_bwRestored, (uint32_t)s_bwKept, s_bwEarly, (uint32_t)s_sRedir, (uint32_t)s_sRedirFail,
                       (uint32_t)s_sRedirOwned, (uint32_t)live, s_infDead, (uint32_t)s_sReqDtor, (uint32_t)s_fo[4], (uint32_t)s_fo[10],
-                      (uint32_t)s_fo[19], s_sDeclSlot, s_sBusySt[0], s_sBusySt[1], s_sBusySt[2], s_sBusySt[3], (uint32_t)s_bwRestoredDecl };
+                      (uint32_t)s_fo[19], s_sDeclSlot, s_sBusySt[0], s_sBusySt[1], s_sBusySt[2], s_sBusySt[3], (uint32_t)s_bwRestoredDecl, s_sNearSpawn };
 }
 
 }  // namespace v2::engine::spawnlib
