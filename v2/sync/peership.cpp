@@ -328,7 +328,9 @@ void Drop(Ghost& g, bool remove) {
     engine::ship::KeepFarSet((int)(&g - g_g), nullptr);   // before our own removal: the engine may unspawn it again
     engine::pvp::SetGhost((int)(&g - g_g), nullptr);
     engine::naval::SetPartnerShip((int)(&g - g_g), nullptr);
-    if (g.ent && g.gen == tick::WorldGen() && engine::ship::IsShip(g.ent) && remove) { engine::ship::Remove(g.ent); ++s_removes; }
+    if (g.ent && g.gen == tick::WorldGen() && engine::ship::IsShip(g.ent) && remove) {
+        engine::naval::RemoveHull(g.ent, Cfg().shipRemoveByRequest != 0, "partner ghost", clock::NowUs()); ++s_removes;
+    }
     g.ent = nullptr; g.comp = nullptr; g.driveOff = false; g.aj = Jit{}; g.ajxy = Jit{}; g.haveW = false; g.lastWUs = 0;
     g.deckReady = false; g.deckTaken = false; g.deckTick = 0; g.ownerWrote = false;
     g.gcl = nullptr; g.gclTryUs = 0; g.ghostSail = g.ghostCapt = g.target = -1; g.haveWrote = false; g.spHave = false;
@@ -374,7 +376,7 @@ void Keep(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
             if (Cfg().peerShipKeepFar) engine::ship::KeepFarSet((int)(&g - g_g), e);
             return;
         }
-        engine::ship::Remove(e);   // not ours (another tag): no orphan Jackdaw left at its spawn point
+        engine::naval::RemoveHull(e, Cfg().shipRemoveByRequest != 0, "stray jackdaw", nowUs);   // not ours (another tag): no orphan Jackdaw
     }
     if (g.asked && nowUs - g.askUs > kAskTimeoutUs) { g.asked = false; ++s_askFail; LOGW("[PeerShip] ghost of peer %u: no build in 30 s\n", peer); }
     if (!g.asked && mine && g.buf.Size() >= 2 && nowUs - g.askUs > kAskGapUs && g.dist >= 0.0f && g.dist <= AskM()) {   // at sea ourselves, in range

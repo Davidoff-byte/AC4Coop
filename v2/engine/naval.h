@@ -34,4 +34,13 @@ bool PostBoard(void* gcl, void* ent, bool on);   // DevTools: *0x04DEAE0C (48 ->
 // retn 4); if (req) sub_79BA20(req) (thiscall: the request's unspawn, state 4).
 bool Despawn(void* ent);
 
+// ---- crash 0x00539D6E (4b-2 run 5, S-board run 2): the faulting NPC behaviour (sub_13F81A0 state 2 -> sub_13EE7A0) uses
+// a prop child's animation component cached at +0xB0 by sub_13EE710 and never refreshed; both crashes followed one of
+// our ship::Remove calls on a replay hull. Hypothesis (UNVERIFIED): World::RemoveEntity takes the hull and leaves its
+// crew, whose prop cache then dangles. RemoveHull removes a ship we built, through its spawning request's release
+// (Despawn: the engine's own unspawn, which may take the crew too) when byRequest, else ship::Remove, and probes the
+// bodies within 30 m before and 3 s after (ProbeTick logs it). Game tick only.
+void RemoveHull(void* ent, bool byRequest, const char* why, uint64_t nowUs);
+void ProbeTick(uint64_t nowUs);
+
 }  // namespace v2::engine::naval

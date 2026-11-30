@@ -1,7 +1,9 @@
 // engine/naval (naval.h).
 #include "naval.h"
+#include "npc.h"
 #include "ship.h"
 #include "../core/hooks.h"
+#include "../core/log.h"
 #include "../core/mem.h"
 
 #include <atomic>
@@ -95,6 +97,32 @@ uint32_t States(void* gcl, void* ent) {
 bool PostSink(void* gcl, void* ent) { return CheckedShip(gcl, ent) && Post(gcl, 0x04DEADE0u); }
 
 bool PostBoard(void* gcl, void* ent, bool on) { return CheckedShip(gcl, ent) && Post(gcl, on ? 0x04DEAE0Cu : 0x04DEAE04u); }
+
+namespace {
+struct Rem { float p[3]; uint64_t tUs; int before; bool viaReq; uint32_t ent; };
+Rem g_rem[16]; int g_remN = 0;
+int Bodies30(const float p[3]) { npc::Body b[64]; return npc::Bodies(p, 30.0f, b, 64); }
+}  // namespace
+
+void RemoveHull(void* ent, bool byRequest, const char* why, uint64_t nowUs) {
+    float p[3] = {}, q[4];
+    const bool havePos = ship::Pose(ent, p, q);
+    const int before = havePos ? Bodies30(p) : -1;
+    const bool viaReq = byRequest && Despawn(ent);
+    if (!viaReq) ship::Remove(ent);
+    LOGI("[Ship] remove %s hull %p via %s at %.1f %.1f: bodies within 30 m %d\n", why, ent, viaReq ? "its request" : "World::RemoveEntity", p[0], p[1], before);
+    if (havePos && g_remN < 16) g_rem[g_remN++] = Rem{ { p[0], p[1], p[2] }, nowUs, before, viaReq, (uint32_t)(uintptr_t)ent };
+}
+
+void ProbeTick(uint64_t nowUs) {
+    for (int i = 0; i < g_remN; ) {
+        Rem& r = g_rem[i];
+        if (nowUs - r.tUs < 3000000) { ++i; continue; }
+        LOGI("[Ship] removed hull %08X (via %s): bodies within 30 m %d before -> %d after 3 s\n", r.ent, r.viaReq ? "its request" : "World::RemoveEntity",
+             r.before, Bodies30(r.p));
+        g_rem[i] = g_rem[--g_remN];
+    }
+}
 
 bool Despawn(void* ent) {
     if (!ent || !ship::IsShip(ent)) return false;

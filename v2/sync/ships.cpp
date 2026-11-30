@@ -215,7 +215,7 @@ uint32_t g_removed = 0;
 // the guest's own traffic, and left alone it would sail on as a guest-only ship (A3). Others get their drive back.
 void Unbind(Bound& b) {
     if (b.ent && b.gen == tick::WorldGen()) {
-        if (b.ours) { engine::ship::Remove(b.ent); ++g_removed; }
+        if (b.ours) { engine::naval::RemoveHull(b.ent, Cfg().shipRemoveByRequest != 0, "replay (record gone)", clock::NowUs()); ++g_removed; }
         else if (b.driveOff) engine::ship::DriveRestore(b.ent, b.comp, b.saved);
     }
     if (b.ent) ++g_unbinds;
@@ -268,7 +268,7 @@ void RemoveSettledOrphans() {
     for (int i = 0; i < g_orphanN; ) {
         Orphan& o = g_orphan[i];
         if (now - o.tUs < kSettleUs) { ++i; continue; }
-        if (o.gen == tick::WorldGen()) { engine::ship::Remove(o.ent); ++g_removed; }
+        if (o.gen == tick::WorldGen()) { engine::naval::RemoveHull(o.ent, Cfg().shipRemoveByRequest != 0, "replay orphan", now); ++g_removed; }
         g_orphan[i] = g_orphan[--g_orphanN];
     }
 }
@@ -678,7 +678,7 @@ void OnBoard(const net::InEvent& in) {
         bool ok = true;
         if (phase == 2 && b && b->ent && !b->boarding) {
             if (outcome == 4) ok = engine::naval::PostSink(b->gcl, b->ent);
-            else if (outcome == 1) ok = b->ours ? (engine::ship::Remove(b->ent), true) : engine::naval::Despawn(b->ent);
+            else if (outcome == 1) ok = b->ours ? (engine::naval::RemoveHull(b->ent, true, "boarded replay", clock::NowUs()), true) : engine::naval::Despawn(b->ent);
             if (outcome) ++b_applied;
         }
         if (phase == 1) ++b_starts; else ++b_overs;
@@ -792,6 +792,7 @@ void Tick(void*, uint64_t nowUs) {
         if (nowUs - g_lastBindUs >= kBindUs) { g_lastBindUs = nowUs; Bind(); Expire(); }
         Drive(nowUs);
     }
+    engine::naval::ProbeTick(nowUs);   // crash 0x00539D6E: the bodies left near a hull we removed
     if (Cfg().naval && Cfg().boarding) BoardTick(nowUs);
     if (Cfg().naval) {
         NavalTick(nowUs);
