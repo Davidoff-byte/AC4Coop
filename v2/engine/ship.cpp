@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <windows.h>
+#include <intrin.h>
 #include <cmath>
 
 namespace v2::engine::ship {
@@ -143,6 +144,36 @@ bool HasActionComponent(void* ent) {
     if (!IsShip(ent) || !mem::Read(0x0278480Cu, &ci) || !ci) return false;
     using Fn = void*(__thiscall*)(void*, uint32_t);
     return ((Fn)0x005200C0u)(ent, ci) != nullptr;
+}
+
+namespace {
+using UnspawnFn = int(__thiscall*)(void*, int);
+UnspawnFn g_origUnspawn = nullptr;
+std::atomic<uintptr_t> g_keep[4];
+std::atomic<uint32_t>  g_keepRefused{0}, g_keepCaller{0}, g_keepNew{0};
+int __fastcall MyUnspawn(void* req, void*, int mode) {
+    if (mode == 4 && req) {
+        uint32_t c = 0, o = 0; int32_t f = 0;
+        if (mem::Read((uintptr_t)req + 0x34, &c) && c && mem::Read(c, &o) && mem::Read(c + 8, &f) && f < 0 && o)
+            for (std::atomic<uintptr_t>& k : g_keep)
+                if (k.load(std::memory_order_acquire) == o) {
+                    if (!g_keepCaller.load(std::memory_order_relaxed)) g_keepCaller.store((uint32_t)(uintptr_t)_ReturnAddress());
+                    g_keepRefused.fetch_add(1, std::memory_order_relaxed); g_keepNew.store(1, std::memory_order_release);
+                    return 0;
+                }
+    }
+    return g_origUnspawn(req, mode);
+}
+}  // namespace
+bool InstallKeepFar() {
+    static const uint8_t kPro[6] = { 0x55, 0x8B, 0xEC, 0x56, 0x8B, 0xF1 };   // push ebp; mov ebp,esp; push esi; mov esi,ecx
+    return hooks::FunctionHook("ship", "request unspawn 79B920 (keep far)", 0x0079B920, kPro, sizeof(kPro), (void*)&MyUnspawn, (void**)&g_origUnspawn);
+}
+void KeepFarSet(int slot, void* ent) { if (slot >= 0 && slot < 4) g_keep[slot].store((uintptr_t)ent, std::memory_order_release); }
+bool KeepFarTake(uint32_t* caller, uint32_t* refused) {
+    if (!g_keepNew.exchange(0, std::memory_order_acq_rel)) return false;
+    *caller = g_keepCaller.load(std::memory_order_relaxed); *refused = g_keepRefused.load(std::memory_order_relaxed);
+    return true;
 }
 
 #ifdef AC4COOP_DEVTOOLS

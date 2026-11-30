@@ -10,6 +10,7 @@ param(
   [Parameter(Mandatory)][string]$Ini,
   [Parameter(Mandatory)][string]$SaveFrom,
   [int]$SoakSec = 300,
+  [switch]$KeepFar,               # run 2: Coop.PeerShipKeepFar=1
   [int]$Minutes = 16,
   [string]$Out = $(Join-Path $env:TEMP 'sseafar'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
@@ -20,6 +21,7 @@ $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', "$SoakSec", '-Far') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $set = @('Coop.PeerShip=1', 'Coop.PeerShipDeck=1', 'Coop.PeerShipWater=1', 'Coop.PeerShipSails=1', 'Coop.ShipReplaySettleMs=15000',
          'Coop.PeerShipRangeM=6000', 'Coop.WorldWeather=1', 'Pilot.KeepFocus=1')
+if ($KeepFar) { $set += 'Coop.PeerShipKeepFar=1' }
 $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
@@ -30,7 +32,8 @@ $hid = $m.Matches[0].Groups[1].Value; $gid = $m.Matches[0].Groups[2].Value
 foreach ($id in $hid, $gid) {
   $l = Join-Path $GameDir "phase1_log_$id.txt"
   "== $(if ($id -eq $hid) { 'host' } else { 'guest' }) $id"
-  Select-String -Path $l -Pattern '\[PeerShip\] (ghost of peer|ghost world-removed|world-remove probe)|\[Weather\]' | Select-Object -First 40 | ForEach-Object { $_.Line }
+  Select-String -Path $l -Pattern '\[PeerShip\] (ghost of peer|ghost world-removed|world-remove probe|keep far)|\[Weather\]' | Select-Object -First 40 | ForEach-Object { $_.Line }
+  "ghost track, last lines:"; Select-String -Path $l -SimpleMatch '[PeerShip] track ghost' | Select-Object -Last 3 | ForEach-Object { $_.Line }
   Select-String -Path $l -Pattern '\[Stats\] weather' | Select-Object -Last 2 | ForEach-Object { $_.Line }
   "wheel lines: $(@(Select-String -Path $l -SimpleMatch '[PeerShip] wheel self').Count)"
   Select-String -Path $l -SimpleMatch '[PeerShip] wheel self' | Select-Object -First 3 | ForEach-Object { $_.Line }

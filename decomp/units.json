@@ -593,6 +593,15 @@
    "size": 21,
    "status": "unknown"
   },
+  "005A8AC0": {
+   "addr": "005A8AC0",
+   "claimed_at": null,
+   "name": "WorldRemoveEntity funnel cdecl(world, ent): sub_5A8080 on *(0x02AC17A0), its only caller; DevTools probe for the ghost (S-sea-far)",
+   "owner": null,
+   "receipts": [],
+   "size": 24,
+   "status": "unknown"
+  },
   "005BC470": {
    "addr": "005BC470",
    "claimed_at": null,
@@ -1322,6 +1331,15 @@
    ],
    "size": 74,
    "status": "claimed"
+  },
+  "0079B920": {
+   "addr": "0079B920",
+   "claimed_at": null,
+   "name": "SpawningRequest::Unspawn(mode) thiscall retn 4: req+0x2C=mode, +0x24=2, +0x20=1, queued to its client (vt[3] -> client vt[35]); mode 4 -> client pass sub_5BF290 -> world remove; detoured by [Coop] PeerShipKeepFar for the ghost",
+   "owner": null,
+   "receipts": [],
+   "size": 117,
+   "status": "unknown"
   },
   "0079C640": {
    "addr": "0079C640",

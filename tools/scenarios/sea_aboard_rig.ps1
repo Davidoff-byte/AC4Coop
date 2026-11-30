@@ -96,7 +96,7 @@ while (((Get-Date) - $t0).TotalSeconds -lt $SoakSec) {
 }
 "phase F at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
 $n = 0
-$fts = if ($Far) { @() } else { @(@('guest', $guestId), @('host', $hostId), @('guest', $guestId)) }
+$fts = if ($Far) { @(,@('guest', $guestId)) } else { @(@('guest', $guestId), @('host', $hostId), @('guest', $guestId)) }
 foreach ($who in $fts) {
   ++$n
   $before = Reloads $who[1]

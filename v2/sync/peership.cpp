@@ -315,6 +315,7 @@ ReqSlot& SlotOf(const Ghost& g) { return g_rs[&g - g_g]; }
 
 void Drop(Ghost& g, bool remove) {
     { ReqSlot& s = SlotOf(g); s.on.store(0, std::memory_order_release); s.comp.store(0, std::memory_order_release); }
+    engine::ship::KeepFarSet((int)(&g - g_g), nullptr);   // before our own removal: the engine may unspawn it again
     if (g.ent && g.gen == tick::WorldGen() && engine::ship::IsShip(g.ent) && remove) { engine::ship::Remove(g.ent); ++s_removes; }
     g.ent = nullptr; g.comp = nullptr; g.driveOff = false; g.aj = Jit{}; g.ajxy = Jit{}; g.haveW = false; g.lastWUs = 0;
     g.deckReady = false; g.deckTaken = false; g.deckTick = 0; g.ownerWrote = false;
@@ -358,6 +359,7 @@ void Keep(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
             LOGI("[PeerShip] ghost of peer %u built: ent %p class %u drive off %d half extent %d %.2f %.2f | logic %p vt %08X +A4 %08X\n", peer, e,
                  (unsigned)engine::ship::ClassOf(e), g.driveOff ? 1 : 0, he ? 1 : 0, hx, hy, lg, lvt, lent);
             engine::ship::ProbeRemoveOf(e);   // DevTools: who removes it (S-sea-aboard run 3: lost beyond ~1.25 km)
+            if (Cfg().peerShipKeepFar) engine::ship::KeepFarSet((int)(&g - g_g), e);
             return;
         }
         engine::ship::Remove(e);   // not ours (another tag): no orphan Jackdaw left at its spawn point
@@ -589,6 +591,10 @@ void Tick(void*, uint64_t nowUs) {
                      lq.x, lq.y, lq.z, lq.w, g_selfRaw.steer, (unsigned long long)host);
             }
         }
+        uint32_t kc = 0, kn = 0;
+        if (engine::ship::KeepFarTake(&kc, &kn))
+            LOGI("[PeerShip] keep far: refused %u unspawns of the ghost (first caller %08X) dist %.0f\n", kn, kc,
+                 g_g[0].used ? g_g[0].dist : g_g[1].dist);
         uint32_t fr[10];
         if (engine::ship::TakeRemoveProbe(fr))
             LOGW("[PeerShip] ghost world-removed (0x005A8AC0) from %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X dist %.0f\n", fr[0], fr[1],
@@ -637,6 +643,7 @@ void Init() {
         !hooks::PointerSlot("peership", "SetRequestedState", (void**)0x0272D500u, (void*)&MySetReq, (void**)&g_origSetReq, 0x01CA3BA0u))
         LOGE("[PeerShip] SetRequestedState slot refused: the ghost's sails stay its own\n");
     if (engine::ship::InstallRemoveProbe()) LOGI("[PeerShip] world-remove probe on (DevTools)\n");
+    if (Cfg().peerShipKeepFar && !engine::ship::InstallKeepFar()) LOGE("[PeerShip] keep-far detour refused: the engine unspawns the ghost ~1.3 km out\n");
     net::OnRecordKind(wire::kPeerShip, &OnRec);
     tick::Register("peership", 245, &Tick);
     LOGI("[PeerShip] on (PeerShipDelayMs %d, deck %d, water %d, sails %d)\n", Cfg().peerShipDelayMs, Cfg().peerShipDeck,
