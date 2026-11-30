@@ -12,6 +12,10 @@
 #   B3  outcome: the guest sends outcome 4 (sink) within 4 s of the dev end, the host applies it (ok) within 2 s, and its
 #       ship reads sinking or sunk within 3 s after
 #   C   0 crash contexts;  L  S-link PASS with the L6 reload exception
+#   Run 1 (2026-12-01, 8995fa9): INVALID (no cripple in S). Every target was a class-1 gunboat (17 of 19 streamed ships
+#   were class 1), and gunboats sink without a cripple: 3 of 3 hit to 0 went Normal -> Sinking (01 -> 04). Amendment 1
+#   (before run 2, checks unchanged): with Dev.BoardTestSec the guest's test hits only boardable classes (2 Schooner to
+#   6 ManOfWar); none in range = no hits (then INVALID again).
 #   tools\scenarios\S-board.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

@@ -583,7 +583,11 @@ void NavalTick(uint64_t nowUs) {
         if (nowUs - g_navTestUs >= (uint64_t)sec * 1000000) {
             g_navTestUs = nowUs;
             // with Dev.BoardTestSec, a crippled target is left for the boarding test (another hit would sink it)
-            auto spent = [](const Bound& b) { return b.hostHull <= 0.0f || (Cfg().devBoardTestSec > 0 && b.hostCrip) || b.boarding; };
+            // S-board run 1: every target was a class-1 gunboat, and gunboats sink without a cripple (3 of 3 went Normal ->
+            // Sinking); with the boarding test only boardable classes are hit (2 Schooner .. 6 ManOfWar, engine/ship.h)
+            auto spent = [](const Bound& b) {
+                return b.hostHull <= 0.0f || (Cfg().devBoardTestSec > 0 && (b.hostCrip || b.cls < 2 || b.cls > 6)) || b.boarding;
+            };
             Bound* t = ById(g_navTarget);
             if (!t || !t->ent || t->hostMax <= 0.0f || spent(*t)) {
                 t = nullptr; float best = 1000.0f * 1000.0f;
