@@ -116,6 +116,7 @@ struct Bound {
     void* comp = nullptr; bool saved = false, driveOff = false;
     float p0[3] = {}, p1[3] = {}; uint64_t t0 = 0, t1 = 0; int hist = 0;   // jitter: the last two actual positions
     void* res = nullptr; uint32_t resGen = 0;   // ShipReplay: the hull our spawner built for this record (bound to no other)
+    uint64_t resUs = 0;                         // when it was built (clock::NowUs)
     bool ours = false;                          // the bound hull is one our spawner built (removed with its record)
 };
 Bound g_b[kMax];
@@ -162,6 +163,26 @@ void OnGone(const net::InEvent& e) {
 
 uint32_t g_resGot = 0, g_resGiven = 0, g_resOrphan = 0, g_resBound = 0, g_resLost = 0, g_wantsAsked = 0;
 
+// Runs 9 and 11 (2026-11-30): the guest crashed 0.5 s after binding a replay hull 0.15-0.19 s after its build (write
+// fault 0x0134E162: a graph handler, sub_134E130, writing the ActionComponent of an entity that has none; our hull was in
+// the faulting frame's locals both times). Run 10 bound its first one 11 s after the build: 9 builds, no crash. v1 placed
+// its spawns 1.5 s after the build (spawn_lib.cpp kPlaceDelayMs). A replay hull is driven, or removed, only once settled.
+// UNVERIFIED that the early drive is the cause.
+constexpr uint64_t kSettleUs = 2000000;
+constexpr int kOrphans = 16;
+struct Orphan { void* ent; uint32_t gen; uint64_t tUs; };
+Orphan g_orphan[kOrphans]; int g_orphanN = 0;
+uint32_t g_settleWaits = 0;
+void RemoveSettledOrphans() {
+    const uint64_t now = clock::NowUs();
+    for (int i = 0; i < g_orphanN; ) {
+        Orphan& o = g_orphan[i];
+        if (now - o.tUs < kSettleUs) { ++i; continue; }
+        if (o.gen == tick::WorldGen()) { engine::ship::Remove(o.ent); ++g_removed; }
+        g_orphan[i] = g_orphan[--g_orphanN];
+    }
+}
+
 // ShipReplay: our spawner's finished builds become reservations (v1 ShipSpawnReplayFrame step 2: the record asked for it
 // if the class matches, else a pending record of the class built, else a free hull).
 void TakeBuilt() {
@@ -174,16 +195,19 @@ void TakeBuilt() {
             for (Bound& x : g_b) if (x.used && !x.ent && !x.res && x.cls == cls) { to = &x; break; }
             if (to) ++g_resGiven;
         }
-        if (!to) {   // run 10: 2 class misses sailed on as guest-only ships for ~50 s (A3 2-3): removed at once
-            ++g_resOrphan; engine::ship::Remove(ent); ++g_removed;
-            LOGI("[Ship] replay hull %p class %u for %08X: no record of that class wants it, removed\n", ent, cls, tag);
+        if (!to) {   // run 10: 2 class misses sailed on as guest-only ships for ~50 s (A3 2-3): removed once settled
+            ++g_resOrphan;
+            if (g_orphanN < kOrphans) g_orphan[g_orphanN++] = Orphan{ ent, tick::WorldGen(), clock::NowUs() };
+            LOGI("[Ship] replay hull %p class %u for %08X: no record of that class wants it, removed in %llu ms\n", ent, cls, tag,
+                 (unsigned long long)(kSettleUs / 1000));
             continue;
         }
-        to->res = ent; to->resGen = tick::WorldGen();
+        to->res = ent; to->resGen = tick::WorldGen(); to->resUs = clock::NowUs();
     }
 }
 
-bool IsResOther(void* ent, const Bound* self) {
+bool IsResOther(void* ent, const Bound* self) {   // reserved for another record, or an orphan waiting for its removal
+    for (int i = 0; i < g_orphanN; ++i) if (g_orphan[i].ent == ent) return true;
     for (const Bound& o : g_b) if (&o != self && o.used && o.res == ent) return true;
     return false;
 }
@@ -191,12 +215,13 @@ bool IsResOther(void* ent, const Bound* self) {
 void Bind() {
     void* mine = engine::ship::PlayerShip();
     const int n = engine::ship::List(g_list, kMax);
-    if (Cfg().shipReplay) TakeBuilt();
+    if (Cfg().shipReplay) { TakeBuilt(); RemoveSettledOrphans(); }
     for (Bound& b : g_b) {
         if (!b.used || b.ent || net::HostNowUs() - b.lastRxUs > 1000000) continue;
         if (!b.cls) { ++g_noClass; continue; }
         int best = -1; float bestD = kBindM * kBindM;
         if (b.res) {   // the hull built for this record, wherever it spawned
+            if (clock::NowUs() - b.resUs < kSettleUs) { ++g_settleWaits; continue; }
             for (int i = 0; i < n && b.resGen == tick::WorldGen(); ++i) if (g_list[i].ent == b.res) { best = i; bestD = Planar2(g_list[i].pos, b.last); break; }
             if (best < 0) {   // not (yet) on the naval list: kept while it is still a ship of this world
                 if (b.resGen != tick::WorldGen() || !engine::ship::IsShip(b.res)) { b.res = nullptr; ++g_resLost; }
@@ -321,10 +346,10 @@ void Stats(uint64_t nowUs) {
     g_rx = 0; g_noClass = 0;
     if (Cfg().shipReplay) {
         const engine::spawnlib::ShipStats s = engine::spawnlib::GetShips();
-        LOGI("[Stats] shipreplay removed=%u lib=%u libCls=%u wants=%u asked=%u noSpec=%u throttle=%u gaveUp=%u fired=%u submitFail=%u built=%u classMiss=%u "
+        LOGI("[Stats] shipreplay removed=%u settleWaits=%u lib=%u libCls=%u wants=%u asked=%u noSpec=%u throttle=%u gaveUp=%u fired=%u submitFail=%u built=%u classMiss=%u "
              "timeouts=%u badSpec=%u unarmed=%u busy=%u (st1 %u st2 %u bad %u other %u) declSlot=%u | res got=%u given=%u orphan=%u bound=%u lost=%u | ownerSwap=%u miss=%u late=%u "
              "bw restored=%u decl=%u kept=%u early=%u | redir=%u fail=%u owned=%u | inf live=%u dead=%u reqDtor=%u | fo4=%u fo10=%u fo19=%u\n",
-             g_removed, s.lib, s.libCls, s.wants, g_wantsAsked, s.noSpec, s.throttle, s.gaveUp, s.fired, s.submitFail, s.built, s.classMiss, s.timeouts,
+             g_removed, g_settleWaits, s.lib, s.libCls, s.wants, g_wantsAsked, s.noSpec, s.throttle, s.gaveUp, s.fired, s.submitFail, s.built, s.classMiss, s.timeouts,
              s.badSpec, s.unarmed, s.busy, s.busy1, s.busy2, s.busyBad, s.busyOther, s.declSlot, g_resGot, g_resGiven, g_resOrphan, g_resBound, g_resLost, s.ownerSwap, s.ownerSwapMiss,
              s.lateRestore, s.bwRestored, s.bwRestoredDecl, s.bwKept, s.bwEarly, s.redir, s.redirFail, s.redirOwned, s.infLive, s.infDead, s.reqDtor,
              s.adopt4, s.adopt10, s.released19);
