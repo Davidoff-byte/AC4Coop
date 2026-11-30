@@ -37,7 +37,21 @@ try { Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.Inter
 Start-Sleep 2
 $route = @(& (Join-Path $tools 'sea_route.ps1') $hostId $guestId 2>&1); $route | ForEach-Object { "  route: $_" }
 $miss = @($route | Where-Object { $_ -match '^(\d+) NOT AT SEA' } | ForEach-Object { [int]([regex]::Match($_, '^(\d+)').Groups[1].Value) })
-if ($miss.Count) { "  retry for $($miss -join ', ')"; @(& (Join-Path $tools 'sea_route.ps1') @miss 2>&1) | ForEach-Object { "  route: $_" } }
+# v4 (2026-11-30, after run 7: the guest's BACK was ignored on both tries, frame still on the dock, so it went into the water
+# and had no naval traffic to learn ship specs from; ShipReplay then has an empty library): up to 2 retries per missing
+# copy, each one alone, after activating that copy's window and tapping B twice (closes a menu or prompt, UNVERIFIED cause).
+for ($try = 1; $try -le 2 -and $miss.Count; ++$try) {
+  $next = @()
+  foreach ($id in $miss) {
+    "  retry $try for $id"
+    try { [Microsoft.VisualBasic.Interaction]::AppActivate($id) } catch { "  activate $id failed: $($_.Exception.Message)" }
+    Start-Sleep 1
+    foreach ($k in 1, 2) { & py -3.14 $pilotPy --pid $id tap B --sec 0.15 2>&1 | Out-Null; Start-Sleep 1 }
+    $r = @(& (Join-Path $tools 'sea_route.ps1') $id 2>&1); $r | ForEach-Object { "  route: $_" }
+    if ($r | Where-Object { $_ -match '^\d+ NOT AT SEA' }) { $next += $id }
+  }
+  $miss = $next
+}
 # v2 (2026-11-30, after runs 1-2: in each run one copy's BACK never opened the map, the host in run 1, the guest in run 2,
 # retries too): a copy still not at sea goes into the water 30 m from the other copy's sea position (pilot teleport). It
 # stands in the sea, not at its Jackdaw's helm: AI ship binding needs only the player at that spot.

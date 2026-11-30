@@ -103,6 +103,11 @@ void __fastcall DetSrc(void* req, void*, uintptr_t owner, uint32_t lo, uint32_t 
 // T1 PASS; returning 0 is the request's own "no", as v1 DisableSpawns does). Our own submits pass.
 std::atomic<int>* g_navalDecline = nullptr;
 volatile LONG s_navalDeclined = 0;
+// The requests declined here. sub_569560 ignores Spawn's 0 (0x00569599) and nothing frees the request: the factory's
+// sub_5B06B0 put it in the spec's current-request slot (sub_4EDF60 at 0x005B06C8: spec+0x3C = req, the old pointer is only
+// replaced), where it stays at state 1 (sub_79C6C0) until the spec's next submit replaces it.
+constexpr int kDeclined = 512;
+volatile uintptr_t g_declined[kDeclined]; volatile LONG g_declinedPos = 0;
 
 char __fastcall DetSubmit(void* reqv, void*) {
     const uintptr_t req = (uintptr_t)reqv;
@@ -120,7 +125,11 @@ char __fastcall DetSubmit(void* reqv, void*) {
     }
     if (!ours && !t_ours && g_navalDecline && g_navalDecline->load(std::memory_order_acquire)) {
         const uintptr_t o = mem::ReadOr<uintptr_t>(req + 0x0C, 0);
-        if (o && mem::ReadOr<uint32_t>(o, 0) == 0x02708E80u) { InterlockedIncrement(&s_navalDeclined); return 0; }
+        if (o && mem::ReadOr<uint32_t>(o, 0) == 0x02708E80u) {
+            InterlockedIncrement(&s_navalDeclined);
+            g_declined[(InterlockedIncrement(&g_declinedPos) - 1) & (kDeclined - 1)] = req;
+            return 0;
+        }
     }
     return g_origSubmit(reqv);
 }
@@ -194,6 +203,11 @@ bool Installed() { return g_installed; }
 
 void SetNavalDecline(std::atomic<int>* on) { g_navalDecline = on; }
 uint32_t NavalDeclined() { return (uint32_t)s_navalDeclined; }
+bool WasDeclined(uintptr_t req) {
+    if (!req) return false;
+    for (int i = 0; i < kDeclined; ++i) if (g_declined[i] == req) return true;
+    return false;
+}
 
 void SetObservers(OurReqFn ours, BuiltFn built) { g_obsOurs = ours; g_obsBuilt = built; }
 

@@ -133,7 +133,7 @@ std::atomic<int> g_shipSnapIdx{0};
 volatile LONG s_ownerSwap = 0, s_ownerSwapMiss = 0, s_lateRestore = 0, s_bwRestored = 0, s_bwKept = 0, s_sRedir = 0, s_sRedirFail = 0,
               s_sRedirOwned = 0, s_sReqDtor = 0, s_fo[24] = {};
 uint32_t s_sWants = 0, s_sNoSpec = 0, s_sThrottle = 0, s_sGaveUp = 0, s_sFired = 0, s_sSubmitFail = 0, s_sBuilt = 0, s_sClassMiss = 0,
-         s_sTimeouts = 0, s_sBadSpec = 0, s_sUnarmed = 0, s_sBusy = 0, s_bwEarly = 0, s_infDead = 0;
+         s_sTimeouts = 0, s_sBadSpec = 0, s_sUnarmed = 0, s_sBusy = 0, s_bwEarly = 0, s_infDead = 0, s_sDeclSlot = 0, s_sBusySt[4] = {};
 
 // Slot borrow: our submit makes our request the spec's current one (+0x3C). The old one goes back at our build's adoption
 // callback (late restore) if it is still a live built request of the spec (vt, +0x10 == spec, +0x20 == 4).
@@ -439,7 +439,13 @@ bool ShipPick(uint32_t cls, ShipLibE* out) {
             lim = e.tUs;
             if (!ShipSpecValid(e)) { e.bad = true; ++s_sBadSpec; continue; }
             if (!SpecArmed(e.spec)) { ++s_sUnarmed; continue; }   // not marked bad: may re-arm
-            if (!Usable(SpecState(e.spec))) { ++s_sBusy; continue; }
+            const int st = SpecState(e.spec);
+            if (!Usable(st)) {
+                // S-sea-ai run 8 (2026-11-30): all 9 library specs of the declining guest were busy, 84 of 84 picks. A
+                // request we declined stays in its spec's slot at state 1, inert (spawnkey WasDeclined): that spec is idle.
+                if (st == 1 && spawnkey::WasDeclined(mem::ReadOr<uintptr_t>(e.spec + 0x3C, 0))) ++s_sDeclSlot;
+                else { ++s_sBusy; ++s_sBusySt[st == 1 ? 0 : st == 2 ? 1 : st == -2 ? 2 : 3]; continue; }
+            }
             *out = e; return true;
         }
     }
@@ -625,7 +631,7 @@ ShipStats GetShips() {
                       s_sClassMiss, s_sTimeouts, s_sBadSpec, s_sUnarmed, s_sBusy, (uint32_t)s_ownerSwap, (uint32_t)s_ownerSwapMiss,
                       (uint32_t)s_lateRestore, (uint32_t)s_bwRestored, (uint32_t)s_bwKept, s_bwEarly, (uint32_t)s_sRedir, (uint32_t)s_sRedirFail,
                       (uint32_t)s_sRedirOwned, (uint32_t)live, s_infDead, (uint32_t)s_sReqDtor, (uint32_t)s_fo[4], (uint32_t)s_fo[10],
-                      (uint32_t)s_fo[19] };
+                      (uint32_t)s_fo[19], s_sDeclSlot, s_sBusySt[0], s_sBusySt[1], s_sBusySt[2], s_sBusySt[3] };
 }
 
 }  // namespace v2::engine::spawnlib

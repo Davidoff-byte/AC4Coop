@@ -52,6 +52,8 @@ void      SetOurSubmit(bool on);
 // Phase 4a: while *on is non-zero the engine's own naval spawn requests are declined (sync/ships, guest).
 void      SetNavalDecline(std::atomic<int>* on);
 uint32_t  NavalDeclined();
+// One of the last 512 requests declined here (it stays in its spec's current-request slot at state 1, inert; see .cpp).
+bool      WasDeclined(uintptr_t req);
 uintptr_t TakeOurRequest();
 // Phase 4a ship replay (engine/spawnlib), set once at init. Both run inside the detours, so they may only read memory,
 // write their own lock-free or spin-guarded tables, and never call the engine, log or read config:

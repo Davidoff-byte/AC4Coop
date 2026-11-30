@@ -52,7 +52,9 @@ bool ShipPending(uint32_t tag);
 bool TakeBuiltShip(uint32_t* tag, uint32_t* cls, void** ent);   // game tick: one of our ship builds (cls = built class)
 struct ShipStats { uint32_t lib, libCls, wants, noSpec, throttle, gaveUp, fired, submitFail, built, classMiss, timeouts, badSpec, unarmed, busy,
                    ownerSwap, ownerSwapMiss, lateRestore, bwRestored, bwKept, bwEarly, redir, redirFail, redirOwned, infLive,
-                   infDead, reqDtor, adopt4, adopt10, released19; };
+                   infDead, reqDtor, adopt4, adopt10, released19,
+                   declSlot,                              // picks of a spec whose slot holds a request we declined (idle)
+                   busy1, busy2, busyBad, busyOther; };   // refused busy picks by the slot request's state (1, 2, not ours, other)
 ShipStats GetShips();
 
 }  // namespace v2::engine::spawnlib

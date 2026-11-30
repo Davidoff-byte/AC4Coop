@@ -18,11 +18,16 @@
 #  Choreography v3 (2026-11-30, after run 3, INVALID: the host was the one in the water and tracked 0 ships, so naval
 #   traffic needs the host at its helm): the guest's window is activated before the route; only the guest may go into
 #   the water; V also needs the host at the helm (the route's AT SEA, not the fallback). Every other check unchanged.
+#  Choreography v4 (2026-11-30, after run 7, FAIL with V True: the guest's route failed twice and the water fallback left it
+#   no naval traffic, so the replay library stayed empty): a missing copy gets up to 2 retries alone, each after activating
+#   its window and two B taps (sea_ai_rig.ps1). Every check unchanged.
 #  Arm v2 (2026-11-30, after run 4, INVALID: the guest declined its 14 naval spawns and had 0 hulls to bind, so A2 cannot
 #   pass under the decline without the ship replay v1 shipped with it): arm 1 also sets Coop.ShipReplay=1 (engine/spawnlib
 #   ship path). Every check unchanged. -NoReplay runs the earlier arm. Recorded, not judged: the guest's last
 #   "[Stats] shipreplay" line (fired, built, classMiss, ownerSwap miss, redirFail, timeouts).
 #   tools\scenarios\S-sea-ai.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save> [-Traffic] [-NoReplay]
+#   Havana save of runs 1-4 and 7 on: D:\AC4-RE\saves\havana-checkpoint-20261129-070951 (runs 5-6 used
+#   saves-437-20261123-havana-start, which this install shows as "damaged saved game": INVALID, never in world).
 param(
   [Parameter(Mandatory)][string]$Asi,
   [Parameter(Mandatory)][string]$Ini,
