@@ -18,6 +18,11 @@
 #  Choreography v3 (2026-11-30, after run 3, INVALID: the host was the one in the water and tracked 0 ships, so naval
 #   traffic needs the host at its helm): the guest's window is activated before the route; only the guest may go into
 #   the water; V also needs the host at the helm (the route's AT SEA, not the fallback). Every other check unchanged.
+#  -GuestFirst (2026-11-30, before run 17): the crash 0x0134E162 regression context. Runs 9, 11 and 15 crashed the guest
+#   0.6-0.9 s after its first replay build, each time with the guest alone at sea while the host was still loading (its
+#   route had failed once). With -GuestFirst the rig routes the guest alone, waits 45 s, then routes the host. Every check
+#   unchanged. Extra, pre-registered: G1 = the guest has >= 1 "[Spawn] ship built" line and no crash context (the rig
+#   reaching phase E). A crash there is the regression. Not reaching phase E for another reason is INVALID.
 #  A1 bar revised (2026-11-30, before run 16; the owner left the call to me: "u choose"): bound hulls no jerkier than the
 #   host's natural engine ships over the same S window, same corrected metric ("natural jitter ... prevTick" on the host).
 #   Run 14: ours 2.32 %, natural 3.42 %; the 1 % bar came from v1 at 30 fps and sits below the game's own ships at 60 fps.
@@ -49,6 +54,7 @@ param(
   [Parameter(Mandatory)][string]$SaveFrom,
   [switch]$Traffic,
   [switch]$NoReplay,
+  [switch]$GuestFirst,
   [int]$Minutes = 12,
   [string]$Out = $(Join-Path $env:TEMP 'sseaai'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
@@ -56,7 +62,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
-$rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_ai_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
+$rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_ai_rig.ps1')`"", '-Repo', "`"$repo`"", '-GuestFirst', "$([int]$GuestFirst.IsPresent)") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $set = @('Coop.AiShips=1', "Coop.GuestShipTraffic=$([int]$Traffic.IsPresent)", "Coop.ShipReplay=$([int](-not $NoReplay -and -not $Traffic))", 'Pilot.KeepFocus=1')
 $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
@@ -71,6 +77,11 @@ if (-not $s.Success -or -not $e.Success) { 'S-sea-ai INVALID (the rig did not re
 $j = @(& py -3.14 (Join-Path $tools 'ship_judge.py') $lh $lj $s.Groups[2].Value $e.Groups[2].Value $s.Groups[1].Value $e.Groups[1].Value 400 $rigLog)
 $j
 "replay (recorded): $(Select-String -Path $lj -SimpleMatch '[Stats] shipreplay' | Select-Object -Last 1 | ForEach-Object { $_.Line })"
+if ($GuestFirst) {
+  $built = @(Select-String -Path $lj -SimpleMatch '[Spawn] ship built').Count
+  $crash = @(Get-ChildItem $GameDir -Filter "AC4Coop_crashctx_$($m.Matches[0].Groups[2].Value)_*.txt" -ErrorAction SilentlyContinue).Count
+  "G1: guest ship builds $built, guest crash contexts $crash -> $(if ($built -ge 1 -and $crash -eq 0) { 'PASS' } else { 'FAIL' })"
+}
 $jl = "$($j | Select-Object -Last 1)"
 function Flag($n) { [regex]::Match($jl, "\b$n=(\w+)").Groups[1].Value -eq 'True' }
 $r = [ordered]@{ L = [bool]($link | Select-String '^S-link PASS') }

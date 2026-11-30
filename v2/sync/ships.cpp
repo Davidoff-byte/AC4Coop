@@ -189,7 +189,9 @@ uint32_t g_resGot = 0, g_resGiven = 0, g_resOrphan = 0, g_resBound = 0, g_resLos
 // the faulting frame's locals both times). Run 10 bound its first one 11 s after the build: 9 builds, no crash. v1 placed
 // its spawns 1.5 s after the build (spawn_lib.cpp kPlaceDelayMs). A replay hull is driven, or removed, only once settled.
 // UNVERIFIED that the early drive is the cause.
-constexpr uint64_t kSettleUs = 2000000;
+// 0 since 2026-11-30 (after run 16): run 15 crashed with no drive at all, so the early-drive hypothesis is refuted, and the
+// settle only left fresh hulls standing at their spawn points (run 16 A3: a class-miss hull at 992 m during its 2 s).
+constexpr uint64_t kSettleUs = 0;
 constexpr int kOrphans = 16;
 struct Orphan { void* ent; uint32_t gen; uint64_t tUs; };
 Orphan g_orphan[kOrphans]; int g_orphanN = 0;

@@ -4,7 +4,7 @@
 #   W  60 s warm-up (bindings settle)
 #   S  240 s idle at the helm, measured
 # Prints "at sea host|guest: yes|no", "phase S at ... guestLogLine N hostLogLine M", "phase E at ...".
-param([Parameter(Mandatory)][string]$Repo)
+param([Parameter(Mandatory)][string]$Repo, [int]$GuestFirst = 0)
 $tools = Join-Path $Repo 'tools'
 $gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
@@ -35,7 +35,14 @@ foreach ($id in $hostId, $guestId) {
 # OS focus): the guest's window is activated first, so the host (whose helm the naval traffic needs) is the background one.
 try { Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.Interaction]::AppActivate($guestId); "  activated the guest's window" } catch { "  activate failed: $($_.Exception.Message)" }
 Start-Sleep 2
-$route = @(& (Join-Path $tools 'sea_route.ps1') $hostId $guestId 2>&1); $route | ForEach-Object { "  route: $_" }
+if ($GuestFirst) {   # S-sea-ai -GuestFirst (crash 0x0134E162 context): the guest alone at sea for 45 s, then the host
+  $route = @(& (Join-Path $tools 'sea_route.ps1') $guestId 2>&1); $route | ForEach-Object { "  route: $_" }
+  "  guest first: host waits 45 s from $(Get-Date -Format HH:mm:ss)"; Start-Sleep 45
+  try { [Microsoft.VisualBasic.Interaction]::AppActivate($hostId) } catch {}
+  $r2 = @(& (Join-Path $tools 'sea_route.ps1') $hostId 2>&1); $r2 | ForEach-Object { "  route: $_" }; $route += $r2
+} else {
+  $route = @(& (Join-Path $tools 'sea_route.ps1') $hostId $guestId 2>&1); $route | ForEach-Object { "  route: $_" }
+}
 $miss = @($route | Where-Object { $_ -match '^(\d+) NOT AT SEA' } | ForEach-Object { [int]([regex]::Match($_, '^(\d+)').Groups[1].Value) })
 # v4 (2026-11-30, after run 7: the guest's BACK was ignored on both tries, frame still on the dock, so it went into the water
 # and had no naval traffic to learn ship specs from; ShipReplay then has an empty library): up to 2 retries per missing
