@@ -50,5 +50,11 @@ void ProbeTick(uint64_t nowUs);
 // [Coop] NavNullGuard: a detour returns 0 there when +0xEC is null (the handler's own skip result). Any thread.
 bool     InstallNavNullGuard();
 uint32_t NavNullTaken();
+// ---- crash 0x00539D6E: sub_13EE7A0 (thiscall, no args; first instruction cmp dword [ecx+88h],4) releases a prop when
+// its state is 4, through the component sub_13EE710 caches at +0xB0 and never refreshes. [Coop] PropCacheGuard: the
+// cache is cleared before each state-4 call, so the engine resolves it again (handle +0x90 -> child tagged 26 ->
+// component; null when that entity is gone, and the release is then skipped). UNVERIFIED that the cache is the fault.
+bool     InstallPropCacheGuard();
+uint32_t PropCacheCleared();
 
 }  // namespace v2::engine::naval

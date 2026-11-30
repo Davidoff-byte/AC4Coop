@@ -50,6 +50,7 @@ struct Config {
     int  peerShipSails;
     int  peerShipRangeM;
     int  peerShipKeepFar;
+    int  propCacheGuard;      // PropCacheGuard: crash 0x00539D6E guard (engine/naval)
     int  navNullGuard;        // NavNullGuard: crash 0x01A64ADA guard (engine/naval)
     int  partnerMarker;       // PartnerMarker: the partner on the minimap and world map (sync/marker)
     int  shipRemoveByRequest; // ShipRemoveByRequest: remove the ships we built through their spawning request (crash 0x00539D6E)

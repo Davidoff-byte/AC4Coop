@@ -2103,6 +2103,15 @@
    "size": 73,
    "status": "unknown"
   },
+  "013EE7A0": {
+   "addr": "013EE7A0",
+   "claimed_at": null,
+   "name": "NPC behaviour prop release (thiscall, state +0x88 == 4; component cached at +0xB0 by sub_13EE710); detoured by engine/naval PropCacheGuard (crash 0x00539D6E)",
+   "owner": null,
+   "receipts": [],
+   "size": 93,
+   "status": "unknown"
+  },
   "013F22E0": {
    "addr": "013F22E0",
    "claimed_at": null,

@@ -471,6 +471,11 @@ void Stats(uint64_t nowUs) {
         const uint32_t t = engine::naval::NavNullTaken();
         if (t != s_lastTaken) { LOGW("[Ship] nav null guard took the null exit %u time(s) (crash 0x01A64ADA avoided)\n", t); s_lastTaken = t; }
     }
+    if (Cfg().propCacheGuard) {
+        static uint32_t s_lastCleared = 0;
+        const uint32_t c = engine::naval::PropCacheCleared();
+        if (c != s_lastCleared) { LOGI("[Ship] prop cache guard: %u state-4 releases resolved again\n", c); s_lastCleared = c; }
+    }
     if (net::IsHost()) {
         LOGI("[Stats] ships host tracked=%d sent=%u removed=%u full=%u | natural jitter frames=%u over15=%u (%.2f%%) prevTick frames=%u over15=%u (%.2f%%)\n",
              h_tracked, h_sent, h_removed, h_full, h_natFrames, h_natOver, h_natFrames ? 100.0 * h_natOver / h_natFrames : 0.0,
@@ -850,6 +855,10 @@ void Init() {
     engine::spawnkey::SetNavalDecline(&g_declineOn);
     if (Cfg().shipReplay && !engine::spawnlib::Install()) LOGE("[Ship] spawnlib hooks refused: no ship replay\n");
     if (Cfg().shipReplay && engine::ship::InstallDtorProbe()) LOGI("[Ship] dtor probe on (DevTools)\n");
+    if (Cfg().propCacheGuard) {
+        if (engine::naval::InstallPropCacheGuard()) LOGI("[Ship] prop cache guard on (0x013EE7A0: the +0xB0 component is resolved again on each state-4 release)\n");
+        else LOGE("[Ship] prop cache guard refused\n");
+    }
     if (Cfg().navNullGuard) {
         if (engine::naval::InstallNavNullGuard()) LOGI("[Ship] nav null guard on (0x01A64AD0: returns 0 while SSrvNavigation +0xEC is null)\n");
         else LOGE("[Ship] nav null guard refused\n");

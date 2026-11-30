@@ -116,6 +116,26 @@ bool InstallNavNullGuard() {
 uint32_t NavNullTaken() { return s_navNull.load(std::memory_order_relaxed); }
 
 namespace {
+using PropFn = void(__thiscall*)(void*);
+PropFn g_origProp = nullptr;
+std::atomic<uint32_t> s_propCleared{0};
+void __fastcall MyProp(void* self, void*) {
+    if (self && mem::ReadOr<uint32_t>((uintptr_t)self + 0x88, 0) == 4 && mem::Readable((void*)((uintptr_t)self + 0xB0), 4)) {
+        *(volatile uint32_t*)((uintptr_t)self + 0xB0) = 0;   // sub_13EE710 resolves it again
+        s_propCleared.fetch_add(1, std::memory_order_relaxed);
+    }
+    g_origProp(self);
+}
+}  // namespace
+
+bool InstallPropCacheGuard() {
+    static const uint8_t kPro[7] = { 0x83, 0xB9, 0x88, 0x00, 0x00, 0x00, 0x04 };   // cmp dword ptr [ecx+88h], 4
+    return hooks::FunctionHook("naval", "prop release 13EE7A0 (cache refresh)", 0x013EE7A0, kPro, sizeof(kPro), (void*)&MyProp, (void**)&g_origProp);
+}
+
+uint32_t PropCacheCleared() { return s_propCleared.load(std::memory_order_relaxed); }
+
+namespace {
 struct Rem { float p[3]; uint64_t tUs; int before; bool viaReq; uint32_t ent; };
 Rem g_rem[16]; int g_remN = 0;
 int Bodies30(const float p[3]) { npc::Body b[64]; return npc::Bodies(p, 30.0f, b, 64); }
