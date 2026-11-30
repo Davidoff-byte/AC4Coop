@@ -62,6 +62,8 @@ public:
                                                                 // is full (nothing queued: retry later); no target = true
     void SendState(uint64_t nowUs, const uint8_t* body, size_t n);   // one STATE body to every joined peer
     void Stop(uint64_t nowUs);                                  // BYE to every peer
+    bool Retarget(const Addr& host);                            // joiner not yet joined: HELLO goes here from the next
+                                                                // poll (lobby F8); false on a host or once joined
 
     bool     IsHost() const { return cfg_.host; }
     uint8_t  SelfId() const { return self_; }                   // 0 host; assigned after WELCOME; kNoPeer before

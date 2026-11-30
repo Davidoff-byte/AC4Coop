@@ -139,11 +139,7 @@ BOOL CALLBACK FindProc(HWND h, LPARAM lp) {
     if (a > c->area) { c->area = a; c->best = h; }
     return TRUE;
 }
-HWND FindGameWindow() {
-    FindCtx c{ GetCurrentProcessId(), nullptr, 0 };
-    EnumWindows(FindProc, (LPARAM)&c);
-    return c.best;
-}
+HWND GameWindow() { return (HWND)FindGameWindow(); }
 
 unsigned __stdcall HostThread(void*) {
     const Config& c = Cfg();
@@ -227,7 +223,7 @@ unsigned __stdcall HostThread(void*) {
         }
         // The game window: once seen, its disappearance with no other window of ours is the game closing.
         const bool lost = wnd && !IsWindow(wnd);
-        if (lost || !wnd) wnd = FindGameWindow();
+        if (lost || !wnd) wnd = GameWindow();
         if (lost && !wnd && f.mapped) { Unmap(gw, f.extPort, "the game window closed"); f.mapped = false; exitUnmapped = true; }
         if (wnd && exitUnmapped) {   // a window again: the game did not exit after all
             int ue = 0;
@@ -263,6 +259,12 @@ bool HostCode(char out[16]) {
     strncpy_s(out, 16, g_code, _TRUNCATE);
     ReleaseSRWLockShared(&g_codeLock);
     return out[0] != 0;
+}
+
+void* FindGameWindow() {
+    FindCtx c{ GetCurrentProcessId(), nullptr, 0 };
+    EnumWindows(FindProc, (LPARAM)&c);
+    return c.best;
 }
 
 }  // namespace v2::net::lobby

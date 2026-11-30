@@ -78,6 +78,7 @@
     <ClCompile Include="net\net.cpp" />
     <ClCompile Include="net\lobbycode.cpp" />
     <ClCompile Include="net\lobby.cpp" />
+    <ClCompile Include="net\lobby_ui.cpp" />
     <ClCompile Include="net\stun.cpp" />
     <ClCompile Include="net\upnp.cpp" />
     <ClCompile Include="sync\presence.cpp" />

@@ -12,4 +12,8 @@ void Stop();                          // remove the UPnP mapping (waits up to 3 
 // The code to share now: the internet code once the host thread has one, else the LAN code. False = none yet.
 bool HostCode(char out[16]);
 
+// The game window (an HWND): this process's largest visible unowned top-level window, or null. Win32 only, no engine
+// handle (v1 lobby_ui.cpp). Used by the host thread (exit = the window is gone) and the lobby UI thread (the title).
+void* FindGameWindow();
+
 }  // namespace v2::net::lobby

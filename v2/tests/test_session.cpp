@@ -210,3 +210,32 @@ TEST(session_idle_joiner_sends_nothing) {
     h.Run(300000);
     CHECK(ctl->sent > 0 && ctl->s.Joined() && host->joins == 1 && idle->sent == 0);
 }
+
+TEST(session_retarget_joins) {
+    // Lobby F8: an idle joiner (and one saying HELLO to a wrong address) is pointed at the host and joins; a joined
+    // joiner and a host refuse a retarget.
+    Harness h;
+    auto host = MakeNode(h, kHost, true, 1, 0, 3);
+    auto idle = std::make_unique<Node>();
+    idle->addr = kJoin; idle->h = &h;
+    SessionConfig c; c.host = false; c.nonce = 2;
+    idle->s.Start(c, idle.get(), h.now);
+    h.nodes.push_back(idle.get());
+    h.Run(1000000);
+    CHECK(idle->sent == 0 && !idle->s.Joined());
+    CHECK(idle->s.Retarget(kHost));
+    h.Run(300000);
+    CHECK(idle->s.Joined() && idle->s.SelfId() == 1 && host->joins == 1);
+    CHECK(!idle->s.Retarget(kThird));                       // joined: refused, still joined to the host
+    CHECK(!host->s.Retarget(kJoin));                        // a host has no target
+    auto lost = std::make_unique<Node>();                   // HELLO to nobody (a wrong code), then the right one
+    lost->addr = kThird; lost->h = &h;
+    SessionConfig c2; c2.host = false; c2.nonce = 3; c2.hostAddr = Addr{ 0x7F000001, 40000 };
+    lost->s.Start(c2, lost.get(), h.now);
+    h.nodes.push_back(lost.get());
+    h.Run(1000000);
+    CHECK(lost->sent > 0 && !lost->s.Joined());
+    CHECK(lost->s.Retarget(kHost));
+    h.Run(300000);
+    CHECK(lost->s.Joined() && lost->s.SelfId() == 2 && host->joins == 2 && idle->s.Joined());
+}

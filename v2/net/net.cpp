@@ -10,6 +10,7 @@
 
 #include "net.h"
 #include "lobby.h"
+#include "lobby_ui.h"
 #include "lobbycode.h"
 #include "session.h"
 #include "stun.h"
@@ -123,29 +124,50 @@ const char* IpText(uint32_t ip, char* buf, size_t cap) {
     return buf;
 }
 
+// ---- join target (lobby): set by Start and by JoinByCode (lobby UI thread, F8), applied by the net thread --------------
+bool                  g_joinMode = false;     // [Net] Mode=join (set once in Start)
+std::atomic<uint64_t> g_retarget{0};          // 1 << 48 | ip << 16 | port: a new host for the not-yet-joined session
+SRWLOCK               g_joinLock = SRWLOCK_INIT;
+char                  g_joinText[32] = {};    // the code (or ip:port) HELLO goes to; "" = idle
+
+void SetJoinText(const char* t) {
+    AcquireSRWLockExclusive(&g_joinLock);
+    strncpy_s(g_joinText, t, _TRUNCATE);
+    ReleaseSRWLockExclusive(&g_joinLock);
+}
+
+// A typed or pasted code -> a unicast host (canon = the code as it is shown). False with the reason otherwise.
+bool CodeToHost(const char* text, uint32_t& ip, uint16_t& port, char (&canon)[lobbycode::kTextBytes], char* why, size_t whyN) {
+    uint32_t dip = 0; uint16_t dport = 0;
+    if (!lobbycode::Decode(text, &dip, &dport)) {
+        _snprintf_s(why, whyN, _TRUNCATE, "\"%.40s\" is not a valid code (12 symbols XXXX-XXXX-XXXX with a check: a typo?)", text);
+        return false;
+    }
+    lobbycode::Encode(dip, dport, canon);
+    if (!dip || !dport || (dip >> 28) >= 0xE) {   // 0.0.0.0, port 0, multicast 224/4, reserved 240/4 + broadcast
+        char ipb[20];
+        _snprintf_s(why, whyN, _TRUNCATE, "%s decodes to %s:%u, not a host address", canon, IpText(dip, ipb, sizeof(ipb)), dport);
+        return false;
+    }
+    ip = dip; port = dport;
+    return true;
+}
+
 // [Net] Mode=join + JoinCode (docs/design/lobby-code.md, the guest): a valid code names the host and overrides
 // PeerIP/PeerPort; an invalid code, or one that names no unicast host, leaves the joiner idle (socket up, nothing sent,
-// the session never says HELLO). An empty code keeps PeerIP/PeerPort.
+// the session never says HELLO) until F8 joins a code from the clipboard. An empty code keeps PeerIP/PeerPort.
 enum class JoinTarget { kPeerIp, kCode, kIdle };
 
 JoinTarget JoinCodeTarget(const Config& c, uint32_t& ip, uint16_t& port) {
     if (!c.joinCode[0]) return JoinTarget::kPeerIp;
-    uint32_t dip = 0; uint16_t dport = 0;
-    if (!lobbycode::Decode(c.joinCode, &dip, &dport)) {
-        LOGE("[Lobby] JoinCode \"%s\" is not a valid code (12 symbols XXXX-XXXX-XXXX with a check: a typo?) - nothing "
-             "sent, link idle\n", c.joinCode);
+    char canon[lobbycode::kTextBytes], why[160], ipb[20];
+    if (!CodeToHost(c.joinCode, ip, port, canon, why, sizeof(why))) {
+        LOGE("[Lobby] JoinCode %s - nothing sent, link idle (copy the host's code and press F8 in the game)\n", why);
         return JoinTarget::kIdle;
     }
-    char canon[lobbycode::kTextBytes], ipb[20];
-    lobbycode::Encode(dip, dport, canon);
-    if (!dip || !dport || (dip >> 28) >= 0xE) {   // 0.0.0.0, port 0, multicast 224/4, reserved 240/4 + broadcast
-        LOGE("[Lobby] JoinCode %s decodes to %s:%u, not a host address - nothing sent, link idle\n", canon,
-             IpText(dip, ipb, sizeof(ipb)), dport);
-        return JoinTarget::kIdle;
-    }
-    LOGI("[Lobby] JoinCode %s -> host %s:%u (overrides PeerIP=%s PeerPort=%d)\n", canon, IpText(dip, ipb, sizeof(ipb)),
-         dport, c.peerIp, c.peerPort);
-    ip = dip; port = dport;
+    LOGI("[Lobby] JoinCode %s -> host %s:%u (overrides PeerIP=%s PeerPort=%d)\n", canon, IpText(ip, ipb, sizeof(ipb)),
+         port, c.peerIp, c.peerPort);
+    SetJoinText(canon);
     return JoinTarget::kCode;
 }
 
@@ -220,6 +242,12 @@ unsigned __stdcall NetThread(void*) {
             g_session->OnDatagram(clock::NowUs(), a, buf, (size_t)n);
         }
         StunSendPosted();
+        if (const uint64_t r = g_retarget.exchange(0)) {   // lobby F8: a new host for the not-yet-joined joiner
+            Addr a; a.ip = (uint32_t)(r >> 16); a.port = (uint16_t)r;
+            char ipb[20];
+            if (g_session->Retarget(a)) LOGI("[Lobby] joining host %s:%u\n", IpText(a.ip, ipb, sizeof(ipb)), a.port);
+            else LOGW("[Lobby] join by code not applied: already joined to a host\n");
+        }
         const uint64_t now = clock::NowUs();
         while (OutEvent* e = g_outEvents.Front()) {
             if (!g_session->PostEvent(e->peer, e->ev)) { /* a full window: keep it queued */ break; }
@@ -259,6 +287,11 @@ bool Start() {
         return false;
     }
     if (target == JoinTarget::kIdle) { peerIp = 0; peerPort = 0; }
+    g_joinMode = !host && _stricmp(c.netMode, "join") == 0;
+    if (target == JoinTarget::kPeerIp && !host) {
+        char t[32]; _snprintf_s(t, sizeof(t), _TRUNCATE, "%s:%u", c.peerIp, (unsigned)peerPort);
+        SetJoinText(t);
+    }
 
     g_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (g_sock == INVALID_SOCKET) { LOGE("[Net] socket() failed %d\n", WSAGetLastError()); return false; }
@@ -299,8 +332,8 @@ bool Start() {
     if (host) LOGI("[Net] host: mode=%s slot=%d bound port %u, up to %u players (protocol v2 proto %u)\n", c.netMode, slot,
                    ntohs(got.sin_port), sc.players, kProto);
     else if (target == JoinTarget::kIdle)
-        LOGW("[Net] join: mode=%s slot=%d bound port %u, idle: no valid JoinCode, nothing is sent (protocol v2 proto %u)\n",
-             c.netMode, slot, ntohs(got.sin_port), kProto);
+        LOGW("[Net] join: mode=%s slot=%d bound port %u, idle: no valid JoinCode, nothing is sent until F8 joins a code "
+             "(protocol v2 proto %u)\n", c.netMode, slot, ntohs(got.sin_port), kProto);
     else LOGI("[Net] join: mode=%s slot=%d bound port %u -> host %s:%u%s (protocol v2 proto %u)\n", c.netMode, slot,
               ntohs(got.sin_port), IpText(peerIp, ipb, sizeof(ipb)), sc.hostAddr.port,
               target == JoinTarget::kCode ? " from JoinCode" : "", kProto);
@@ -310,11 +343,15 @@ bool Start() {
         char m[160];
         if (stun::SelfTest(m, sizeof(m))) LOGI("%s\n", m); else LOGE("%s\n", m);
         lobby::StartHost(ntohs(got.sin_port));
+        lobbyui::Start(true);
+    } else if (g_joinMode) {
+        lobbyui::Start(false);
     }
     return true;
 }
 
 void Stop() {
+    lobbyui::Stop();
     lobby::Stop();    // first: it may still remove the UPnP mapping (bounded wait)
     if (!g_thread) return;
     g_stop.store(1); SetEvent(g_wake);
@@ -374,6 +411,30 @@ void StunCancel() {
     AcquireSRWLockExclusive(&g_stunLock);
     g_stun.state = kStunIdle;
     ReleaseSRWLockExclusive(&g_stunLock);
+}
+
+bool JoinByCode(const char* text, char* err, size_t errN) {
+    char why[160] = {};
+    auto fail = [&](const char* w) { if (err && errN) strncpy_s(err, errN, w, _TRUNCATE); return false; };
+    if (!g_thread) return fail("the network link is off");
+    if (!g_joinMode) return fail("joining by code needs [Net] Mode=join in AC4Coop.ini");
+    if (g_self.load() != kNoPeer) return fail("already connected to a host");
+    uint32_t ip = 0; uint16_t port = 0; char canon[lobbycode::kTextBytes];
+    if (!text || !CodeToHost(text, ip, port, canon, why, sizeof(why))) return fail(why[0] ? why : "no text");
+    SetJoinText(canon);
+    g_retarget.store(1ull << 48 | (uint64_t)ip << 16 | port);
+    SetEvent(g_wake);
+    char ipb[20];
+    LOGI("[Lobby] join by code %s -> host %s:%u\n", canon, IpText(ip, ipb, sizeof(ipb)), port);
+    return true;
+}
+
+bool JoinMode() { return g_joinMode; }
+
+void JoinTargetText(char* out, size_t n) {
+    AcquireSRWLockShared(&g_joinLock);
+    strncpy_s(out, n, g_joinText, _TRUNCATE);
+    ReleaseSRWLockShared(&g_joinLock);
 }
 
 void OnRecordKind(uint8_t kind, RecordFn fn) { g_recordFn[kind] = fn; }

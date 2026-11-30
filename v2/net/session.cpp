@@ -211,6 +211,13 @@ void Session::Stop(uint64_t nowUs) {
     for (Peer& p : peers_) if (p.used) { SendTo(p, Type::Bye, b, w.size(), nowUs); Leave(p); }
 }
 
+bool Session::Retarget(const Addr& host) {
+    if (cfg_.host || self_ != kNoPeer) return false;
+    cfg_.hostAddr = host;
+    lastHelloUs = 0; helloHoldUntilUs_ = 0;   // say HELLO at once; a refusal by the old target does not hold the new one
+    return true;
+}
+
 bool Session::HostClockSynced() const { return cfg_.host || (peers_[0].used && peers_[0].clock.Synced()); }
 int64_t Session::HostOffsetUs() const { return cfg_.host || !peers_[0].used ? 0 : peers_[0].clock.OffsetUs(); }
 

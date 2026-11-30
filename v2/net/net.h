@@ -9,6 +9,7 @@
 #include "codec.h"
 #include "registry.h"
 
+#include <cstddef>
 #include <cstdint>
 
 namespace v2::net {
@@ -42,5 +43,12 @@ void TickDrain();                                            // the net tick mod
 bool StunPost(uint32_t serverIp, uint16_t serverPort, const uint8_t tid[12]);   // false = no socket / net thread
 bool StunAnswer(uint32_t* ip, uint16_t* port);                                  // true once (then the slot is free)
 void StunCancel();
+
+// ---- lobby UI thread only (net/lobby_ui.cpp) -------------------------------------------------------------------------
+bool JoinMode();                                             // [Net] Mode=join
+// Mode=join, not yet joined: decode `text` (a pasted code) and point the joiner at that host (the net thread applies
+// it). False + err when the code is invalid, the mode is not join, or a host is already joined.
+bool JoinByCode(const char* text, char* err, size_t errN);
+void JoinTargetText(char* out, size_t n);                    // the code (or PeerIP:port) HELLO goes to; "" = idle
 
 }  // namespace v2::net
