@@ -6,10 +6,12 @@
 #include "ship.h"
 #include "spawnkey.h"
 #include "scimitar/DuplicationManager.h"
+#include "../core/config.h"
 #include "../core/crash_ctx.h"
 #include "../core/hooks.h"
 #include "../core/log.h"
 #include "../core/mem.h"
+#include "../core/tick.h"
 
 #include <windows.h>
 #include <atomic>
@@ -139,6 +141,7 @@ std::atomic<int> g_shipSnapIdx{0};
 
 volatile LONG s_ownerSwap = 0, s_ownerSwapMiss = 0, s_lateRestore = 0, s_bwRestored = 0, s_bwKept = 0, s_sRedir = 0, s_sRedirFail = 0,
               s_sRedirOwned = 0, s_sReqDtor = 0, s_fo[24] = {};
+uint32_t g_shipGen = 0; uint64_t g_shipGenUs = 0; uint32_t s_sSettleDrop = 0, s_sSettleHeld = 0;
 uint32_t s_sWants = 0, s_sNoSpec = 0, s_sThrottle = 0, s_sGaveUp = 0, s_sFired = 0, s_sSubmitFail = 0, s_sBuilt = 0, s_sClassMiss = 0,
          s_sTimeouts = 0, s_sBadSpec = 0, s_sUnarmed = 0, s_sBusy = 0, s_bwEarly = 0, s_infDead = 0, s_sDeclSlot = 0, s_sBusySt[4] = {};
 
@@ -532,6 +535,18 @@ void ShipTick(uint64_t nowUs) {
                 !(Readable(r, 0x14) && mem::ReadOr<uint32_t>(r, 0) == kReqVt && mem::ReadOr<uintptr_t>(r + 0x10, 0) == f.spec)) { f.req = 0; ++s_infDead; }
         }
     }
+    // [Coop] ShipReplaySettleMs: S-sea-aboard run 1 (2026-11-30) crashed at 0x01A64ADA (SSrvNavigation +0xEC null in the
+    // GcLShip activation sub_122D7E0, the v1 naval-s0 crash of a ship activated without its navigation step) 15 ms after
+    // this replay fired a class-1 build into the world a fast travel was loading (its 6 bound hulls had just gone). After
+    // each world reload: drop the wants of the old world and fire nothing until the new one has stood this long.
+    if (const int settle = Cfg().shipReplaySettleMs; settle > 0) {
+        const uint32_t gen = tick::WorldGen();
+        if (gen != g_shipGen) {
+            if (g_sqN) LOGI("[Spawn] ship replay: world gen %u -> %u, %d queued wants dropped, held %d ms\n", g_shipGen, gen, g_sqN, settle);
+            s_sSettleDrop += (uint32_t)g_sqN; g_sqN = 0; g_shipGen = gen; g_shipGenUs = nowUs;
+        }
+        if (nowUs - g_shipGenUs < (uint64_t)settle * 1000) { if (g_sqN) ++s_sSettleHeld; return; }
+    }
     if (g_sfly.active || !g_sqN || nowUs - g_lastShipFireUs < kShipGapUs) return;
     int pick = -1;
     for (int i = 0; i < g_sqN; ++i) if (!ShipGaveUp(g_sq[i].cls, nowUs) && (pick < 0 || g_sq[i].tUs < g_sq[pick].tUs)) pick = i;
@@ -584,6 +599,7 @@ void ShipTick(uint64_t nowUs) {
         *(volatile uint8_t*)(req + 0x31) = 1;   // the request owns its clone, as the engine's naval requests do
     }
     ++s_sFired;
+    CrashCtx::Crumb("ship fire", w.tag, (uint32_t)req, false);
     LOGI("[Spawn] ship fire tag %08X cls %u src %08X clone %08X libCls %u owner %08X ok %d req %08X\n", w.tag, w.cls, (uint32_t)e.spec,
          (uint32_t)clone, e.cls, (uint32_t)e.owner, ok ? 1 : 0, (uint32_t)req);
     if (!ok || !req) { ++s_sSubmitFail; NoteShipFail(w.cls, nowUs); return; }

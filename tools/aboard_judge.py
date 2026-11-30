@@ -7,11 +7,13 @@ import sys
 sys.path.insert(0, __file__.rsplit('\\', 1)[0].rsplit('/', 1)[0])
 import peership_judge as pj  # noqa: E402
 
-ABOARD = re.compile(r'\[Stats\] peership-aboard deck mode=(\d+) frames=(\d+) over5=(\d+) drawn=(\d+) .*?\| selfDeck frames=(\d+) over5=(\d+) '
-                    r'aboard=(-?\d+) \| sails self=(-?\d+) ghost=(-?\d+) target=(-?\d+) applies=(\d+) fights=(\d+) fail=(\d+) \| '
-                    r'captain self=(-?\d+) ghost=(-?\d+) \| water apply=(\d+) applied=(\d+) skip=(\d+)')
+ABOARD = re.compile(r'\[Stats\] peership-aboard deck mode=(\d+) frames=(\d+) over5=(\d+) drawn=(\d+) .*? owner=(\d+) fallback=(\d+) \| '
+                    r'selfDeck frames=(\d+) over5=(\d+) aboard=(-?\d+) \| sails self=(-?\d+) ghost=(-?\d+) target=(-?\d+) applies=(\d+) '
+                    r'held=(\d+) of (\d+) writes=(\d+) \| captain self=(-?\d+) ghost=(-?\d+) \| water apply=(\d+) applied=(\d+) skip=(\d+) '
+                    r'ownMean=([-\d.]+) ownN=(\d+) qdiff=([-\d.]+)')
+XY = re.compile(r'\| xy frames=(\d+) over15=(\d+)')
 WATER = re.compile(r'\[Stats\] peership-water (own|ghost|raw) n=(\d+) sum=([-\d.]+) hist=([\d,]+)')
-SAILSELF = re.compile(r'\[PeerShip\] sail self (-?\d+) \(was (-?\d+)\) host (\d+) us')
+SAILSELF = re.compile(r'\[PeerShip\] sail self (-?\d+) \(was (-?\d+)\) speed [-\d.]+ host (\d+) us')
 SAILGHOST = re.compile(r'\[PeerShip\] sail ghost (\d+) (-?\d+) -> (-?\d+) \(read back (-?\d+)(, \w+)?\) host (\d+) us')
 BIN = 0.05
 
@@ -25,7 +27,7 @@ def aboard(ls):
     for l in ls:
         m = ABOARD.search(l)
         if m:
-            out.append([int(x) for x in m.groups()])
+            out.append([float(x) if '.' in x else int(x) for x in m.groups()])
     return out
 
 
@@ -103,6 +105,10 @@ def main():
     gj = 100.0 * do / df if df else 100.0; sj = 100.0 * so / sf if sf else 0.0
     res['P2'] = df > 0 and gj <= max(1.0, sj)
     print(f'P2: guest ghost {do} of {df} frames over 15 m/s^2 ({gj:.2f} %); host own Jackdaw {so} of {sf} ({sj:.2f} %); bar max(1 %, host own)')
+    xy = [(int(m.group(1)), int(m.group(2))) for l in gl for m in [XY.search(l)] if m and '[Stats] peership tx' in l]
+    if len(xy) >= 2:
+        fx, ox = xy[-1][0] - xy[0][0], xy[-1][1] - xy[0][1]
+        print(f'P2 (reported): guest ghost on x, y only {ox} of {fx} ({100.0 * ox / fx if fx else 0:.2f} %)')
     pops = gst[-1]['pops'] - gst[0]['pops']
     res['P3'] = pops == 0
     print(f'P3: guest ghost steps over 1 m in S: {pops}')
@@ -117,7 +123,8 @@ def main():
         if len(a) < 2 or len(st) < 2:
             print(f'D {name}: too few lines'); dok = False; continue
         fr, ov, dr = a[-1][1] - a[0][1], a[-1][2] - a[0][2], a[-1][3] - a[0][3]
-        sfr, sov = a[-1][4] - a[0][4], a[-1][5] - a[0][5]
+        own, fb = a[-1][4] - a[0][4], a[-1][5] - a[0][5]
+        sfr, sov = a[-1][6] - a[0][6], a[-1][7] - a[0][7]
         ws = [int(m.group(1)) for l in ls for m in [re.search(r'\[Stats\] peership tx.*? writes=(\d+)', l)] if m]
         writes = ws[-1] - ws[0] if len(ws) >= 2 else 0
         rate = 100.0 * ov / fr if fr else 100.0
@@ -125,7 +132,8 @@ def main():
         ok = fr > 0 and rate <= 2.0 and drawn >= 0.9 and a[-1][0] == 1
         dok = dok and ok
         print(f'D {name}: deck mode {a[-1][0]}, slip > 5 cm on {ov} of {fr} frames ({rate:.2f} %, bar 2 %); drawn on deck {dr} of {writes} ghost writes '
-              f'({drawn:.2f}, bar 0.90); sender control: own deck pose steps > 5 cm {sov} of {sfr}')
+              f'({drawn:.2f}, bar 0.90); ghost written by the body\'s own update {own}, by the tick after a missed plan {fb}; '
+              f'sender control: own deck pose steps > 5 cm {sov} of {sfr}')
     res['D'] = dok
     # K: keel as drawn vs our own Jackdaw (same class), both copies
     kok = True
@@ -143,12 +151,22 @@ def main():
     # SA: sails both ways
     a = sails(hl, gl, 'host -> guest', delay)
     b = sails(gl, hl, 'guest -> host', delay)
-    res['SA'] = (a is True and b is True) if (a is not None and b is not None) else None
+    held_ok = True
+    for name, ls in (('guest', gl), ('host', hl)):
+        ab = aboard(ls)
+        if len(ab) < 2:
+            held_ok = False; continue
+        hd, of = ab[-1][13] - ab[0][13], ab[-1][14] - ab[0][14]
+        share = hd / of if of else 0.0
+        held_ok = held_ok and of > 0 and share >= 0.95
+        print(f'SA {name}: the written RequestedState still there at the next tick on {hd} of {of} frames ({share:.3f}, bar 0.95)')
+    res['SA'] = (a is True and b is True and held_ok) if (a is not None and b is not None) else None
     # H: helm, report only
     for name, ls in (('guest', gl), ('host', hl)):
         ab = aboard(ls)
         if ab:
-            print(f'H {name}: captain self {ab[-1][13]} ghost {ab[-1][14]}; sails self {ab[-1][7]} ghost {ab[-1][8]}; fights {ab[-1][11] - ab[0][11]}')
+            print(f'H {name}: captain self {ab[-1][16]} ghost {ab[-1][17]}; sails self {ab[-1][9]} ghost {ab[-1][10]}; '
+                  f'water query |ours - the ghost component| mean {ab[-1][23]} m; own draft {ab[-1][21]} m')
     # R: after the fast travels, each copy has its ghost again on its last stats line before E
     rok = True
     for name, p, f, e in (('guest', gp, gf, ge), ('host', hp, hf, he)):

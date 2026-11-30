@@ -18,6 +18,7 @@
 #include "../engine/fight.h"
 #include "../engine/npc.h"
 #include "../engine/puppet.h"
+#include "../engine/ship.h"
 #include "../net/net.h"
 
 #include <atomic>
@@ -40,6 +41,11 @@ struct Plan {                                // tick -> the puppet's own update 
     engine::avatar::Anim  anim;
     int32_t               ctx = 0;
     uint8_t               valid = 0;
+    // [Coop] PeerShipDeck (sync/peership DeckPlan): the partner aboard; this update writes its ghost (gm) and then the
+    // body, so hull and helmsman come from one plan at one moment whatever order the engine runs the two updates in
+    void*                 ghost = nullptr;
+    HookMath::Transform   gm;
+    uint64_t              planUs = 0;
 };
 
 struct Remote {
@@ -65,6 +71,7 @@ struct Remote {
     std::atomic<void*>   human{nullptr};
     Plan                 plan;
     std::atomic<int>     fightWant{0};        // sync/combat -> the own update: fight mode (phase 3c)
+    std::atomic<uint64_t> deckAppliedUs{0};   // the own update -> sync/peership: planUs of the last ghost + body applied
     std::atomic<int>     bhvSeen{-1};         // the own update -> sync/combat: 1 fight mode on and settled, 0 off, -1 not yet
     // the puppet's own update
     engine::puppet::DriveState drive;
@@ -122,11 +129,13 @@ const engine::avatar::Anim* AnimAt(const Remote& v, int64_t T) {
     return &oldest->anim;
 }
 
-void Publish(Remote& v, const HookMath::Transform& m, const engine::avatar::Anim& a, int32_t ctx) {
+void Publish(Remote& v, const HookMath::Transform& m, const engine::avatar::Anim& a, int32_t ctx, void* ghost = nullptr,
+             const HookMath::Transform* gm = nullptr, uint64_t planUs = 0) {
     const uint32_t s = v.plan.seq.load(std::memory_order_relaxed);
     v.plan.seq.store(s + 1, std::memory_order_release);       // odd: being written
     std::atomic_thread_fence(std::memory_order_release);
     v.plan.m = m; v.plan.anim = a; v.plan.ctx = ctx; v.plan.valid = 1;
+    v.plan.ghost = ghost; if (gm) v.plan.gm = *gm; v.plan.planUs = planUs;
     v.plan.seq.store(s + 2, std::memory_order_release);
 }
 
@@ -199,12 +208,14 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     HookMath::Transform m;
     HookMath::ToMatrix(&q, &m);
     m.M41 = p.pos[0]; m.M42 = p.pos[1]; m.M43 = p.pos[2]; m.M44 = 1.0f;
-    // [Coop] PeerShipDeck: aboard its ship, the partner stands on its ghost's deck (sync/peership, same tick, its pose just
-    // written) instead of at its own buffered world pose: the two buffers run at different delays (v1 PuppetOnGhost).
-    if (peership::DeckMatrix(id, &m)) { p.pos[0] = m.M41; p.pos[1] = m.M42; p.pos[2] = m.M43; }
+    // [Coop] PeerShipDeck: aboard its ship, the partner stands on its ghost's deck (sync/peership, same tick and sample)
+    // instead of at its own buffered world pose: the two buffers run at different delays (v1 PuppetOnGhost). With a ghost
+    // in the plan, the own update writes that ghost first (S-sea-aboard run 1: the host's body lagged its ghost a frame).
+    void* ghost = nullptr; HookMath::Transform gm; uint64_t planUs = 0;
+    if (peership::DeckPlan(id, &m, &ghost, &gm, &planUs)) { p.pos[0] = m.M41; p.pos[1] = m.M42; p.pos[2] = m.M43; }
     static const engine::avatar::Anim kNone{};
     v.target[0] = p.pos[0]; v.target[1] = p.pos[1]; v.target[2] = p.pos[2];
-    Publish(v, m, a ? *a : kNone, v.ctx);
+    Publish(v, m, a ? *a : kNone, v.ctx, ghost, ghost ? &gm : nullptr, planUs);
 }
 
 // The puppet's own Human update: apply the newest plan (seqlock read; a torn read is skipped this frame).
@@ -219,8 +230,15 @@ void OwnUpdate(void* human) {
         engine::avatar::Anim a = v.plan.anim;
         const int32_t ctx = v.plan.ctx;
         const uint8_t valid = v.plan.valid;
+        void* const ghost = v.plan.ghost;
+        HookMath::Transform gm = v.plan.gm;
+        const uint64_t planUs = v.plan.planUs;
         std::atomic_thread_fence(std::memory_order_acquire);
         if (v.plan.seq.load(std::memory_order_relaxed) != s1 || !valid) return;
+        if (ghost && engine::ship::IsShip(ghost)) {   // the ghost first, then the body on its deck (same plan)
+            engine::ship::Drive(ghost, gm, true);
+            v.deckAppliedUs.store(planUs, std::memory_order_release);
+        }
         v.drive.fight = v.fightWant.load(std::memory_order_acquire) != 0;
         engine::puppet::Drive(v.ent, human, m, a, ctx, v.drive);
         if (Cfg().puppetNav) engine::puppet::NavTick(v.ent, v.drive);   // after the matrix write: the nav location follows it
@@ -342,6 +360,7 @@ void Tick(void*, uint64_t nowUs) {
 }  // namespace
 
 void* PuppetEntity(unsigned char peer) { return peer < net::kMaxPeers ? g_puppetPub[peer].load(std::memory_order_acquire) : nullptr; }
+uint64_t DeckAppliedUs(unsigned char peer) { return peer < net::kMaxPeers ? g_remote[peer].deckAppliedUs.load(std::memory_order_acquire) : 0; }
 void* PuppetHuman(unsigned char peer) { return peer < net::kMaxPeers ? g_remote[peer].human.load(std::memory_order_acquire) : nullptr; }
 void  SetPuppetFight(unsigned char peer, bool on) { if (peer < net::kMaxPeers) g_remote[peer].fightWant.store(on ? 1 : 0, std::memory_order_release); }
 int   PuppetBhv(unsigned char peer) { return peer < net::kMaxPeers ? g_remote[peer].bhvSeen.load(std::memory_order_acquire) : -1; }

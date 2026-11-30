@@ -62,12 +62,14 @@ void* AboardShip();
 // entity's logic list, builds and frees a temp array, so game tick only), accepted only with that vtable and +0xA4 ==
 // ent (the setter's this+41, read by sub_1220960 at 0x1220A52). Cached per entity by the caller.
 void* Logic(void* ent);
-// SailState at GcLShip+0xCC (0 Up, 1 Half, 2 Full, 3 AnimusTravel; sub_1220960 rejects > 3 at 0x1220970), -1 unread.
-int   SailState(void* gcl);
-// The engine's own setter sub_1220960(GcLShip*, newState, 0) (thiscall, retn 8): +0x560 = old, no-op when equal
-// (0x1220984), visual cues when +0x398 && +0x3AC, writes +0xCC (0x1220A59), then posts event 3 (and 45) and signals the
-// entity's graph (sub_15442E0). The GcLShip event 3 handler sub_122DF00 calls it the same way (0x122E79C / 0x122E7B4).
-bool  SetSailState(void* gcl, unsigned st);
+// The ship's requested sailing state: ShipPhysicComponent RequestedState (WatercraftState, reflected at +0x300,
+// ops/tools/cidump.py): SailState enum +0x314, SteeringRatio +0x318 (the rudder input sub_1C80A80 reads: Desired =
+// -(+0x318) x params+0xAC), SpeedRatio +0x320. SailManager+0xBC (the sails' mode) copies +0x314 on every update
+// (sub_FEDC50, ops/evidence/sail-state.md). GcLShip+0xCC is NOT it for a player ship: S-sea-aboard run 1 read 0 on both
+// sailing players' ships for 10 min.
+struct Requested { uint32_t sail; float steer, speed; };
+bool  GetRequested(void* ent, Requested* r);
+bool  SetRequested(void* ent, const Requested& r);   // plain stores, game tick (its physics reads them in its own update)
 // CaptainAtWheel, GcLShip+0x39A (the byte sub_11FE840 sets), -1 unread. Read only in this slice.
 int   CaptainAtWheel(void* gcl);
 // The local water height at (x, y) under a ship: sub_1C4FDB0 (thiscall on its ShipPhysicComponent, one arg = &pos4,

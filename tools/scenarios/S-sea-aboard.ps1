@@ -24,6 +24,16 @@
 #   F   each of ft1 (guest), ft2 (host), ft3 (guest) confirmed with a world reload on the traveller, both copies alive
 #   R   each copy's last peership stats line before E shows its ghost (rebuilt after the travels)
 #   C   0 crash contexts on either copy;  L  S-link PASS, with the L6 reload exception (tools\link_l6_reload.py)
+#   Amendment 1 (2026-11-30, after run 1, before run 2; P/D/K/SA/F/R/C/L unchanged): run 1 FAILED on C (crash 0x01A64ADA on the
+#   guest at ft1, 15 ms after its ship replay fired a class-1 build into the world the fast travel was loading). Runs from 2
+#   on also set Coop.ShipReplaySettleMs=15000 (engine/spawnlib: no ship build for 15 s after a world reload); run 1 stays FAIL.
+#   Amendment 2 (2026-11-30, after run 1, before run 2; the bars unchanged): run 1's S window (judged for information)
+#   showed no sail change on either sender: GcLShip+0xCC stays 0 on a sailing player ship. "SailState" in SA is from run 2
+#   on the ShipPhysicComponent RequestedState +0x314 (the one SailManager+0xBC copies each update, ops/evidence/
+#   sail-state.md), streamed with steering and speed and written into the ghost's each frame; SA also needs that written
+#   state still there at the next tick on >= 95 % of frames on both copies (no tug of war with the ghost's own logic).
+#   Run 2's build also changes, without touching any bar: the ghost's draft is our own Jackdaw's (run 1: the copies'
+#   waves are out of phase), and the body's own update writes the ghost and then the body (run 1: host slip 5.31 %).
 #   Not in this slice: the wheel's spin (RudderAngle, ShipPhysicComponent+0x294, no visual reader found yet), hull damage.
 #   tools\scenarios\S-sea-aboard.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
@@ -38,7 +48,7 @@ $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$set = @('Coop.PeerShip=1', 'Coop.PeerShipDeck=1', 'Coop.PeerShipWater=1', 'Coop.PeerShipSails=1', 'Pilot.KeepFocus=1')
+$set = @('Coop.PeerShip=1', 'Coop.PeerShipDeck=1', 'Coop.PeerShipWater=1', 'Coop.PeerShipSails=1', 'Coop.ShipReplaySettleMs=15000', 'Pilot.KeepFocus=1')
 $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6

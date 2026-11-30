@@ -198,16 +198,20 @@ void* Logic(void* ent) {
     return g;
 }
 
-int SailState(void* gcl) {
-    uint32_t s = 0;
-    if (!gcl || !mem::Read((uintptr_t)gcl + 0xCC, &s) || s > 3) return -1;
-    return (int)s;
+bool GetRequested(void* ent, Requested* r) {
+    if (!IsShip(ent)) return false;
+    const uint32_t c = PhysicOf((uint32_t)(uintptr_t)ent);
+    if (!c || !mem::Read(c + 0x314, &r->sail) || !mem::Read(c + 0x318, &r->steer) || !mem::Read(c + 0x320, &r->speed)) return false;
+    return r->sail <= 3 && r->steer >= -2.0f && r->steer <= 2.0f && r->speed >= -2.0f && r->speed <= 2.0f;
 }
 
-bool SetSailState(void* gcl, unsigned st) {
-    if (st > 3 || !gcl || mem::ReadOr<uint32_t>((uintptr_t)gcl, 0) != 0x026A34E8u) return false;
-    using Fn = void(__thiscall*)(void*, unsigned, char);
-    ((Fn)0x01220960u)(gcl, st, 0);
+bool SetRequested(void* ent, const Requested& r) {
+    if (!IsShip(ent) || r.sail > 3) return false;
+    const uint32_t c = PhysicOf((uint32_t)(uintptr_t)ent);
+    if (!c || !mem::Readable((void*)(uintptr_t)c, 0x324)) return false;
+    *(volatile uint32_t*)(uintptr_t)(c + 0x314) = r.sail;
+    *(volatile float*)(uintptr_t)(c + 0x318) = r.steer;
+    *(volatile float*)(uintptr_t)(c + 0x320) = r.speed;
     return true;
 }
 

@@ -41,6 +41,7 @@ struct Config {
     int  guestShipTraffic;    // GuestShipTraffic: 0 = the guest declines its own naval spawns in the shared area
     int  shipReplay;          // ShipReplay: the guest builds missing host ships (engine/spawnlib ship path)
     int  buildLock;           // BuildLock: our puppet build excludes the engine's EntityBuilder applies (engine/buildlock)
+    int  shipReplaySettleMs;  // ShipReplaySettleMs: after a world reload, engine/spawnlib fires no ship build for this long (old wants dropped)
     int  peerShipDeck;        // PeerShipDeck: with PeerShip, the partner's body is drawn on its ghost's deck (deck pose x ghost pose)
     int  peerShipWater;       // PeerShipWater: with PeerShip, the ghost's height and tilt come from the local water (+ its draft)
     int  peerShipSails;       // PeerShipSails: with PeerShip, the partner's SailState goes to its ghost through the engine setter
