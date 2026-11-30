@@ -1896,6 +1896,15 @@
    "size": 80,
    "status": "claimed"
   },
+  "013751A0": {
+   "addr": "013751A0",
+   "claimed_at": null,
+   "name": "EntityBuilder binding context getter (registered at 0x02AC37A0 by sub_79BBE0; fills 0x04DF1EF8)",
+   "owner": null,
+   "receipts": [],
+   "size": 82,
+   "status": "unknown"
+  },
   "013905A0": {
    "addr": "013905A0",
    "claimed_at": null,

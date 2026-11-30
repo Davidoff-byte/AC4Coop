@@ -152,9 +152,15 @@ bool InstallDtorProbe() {
     return hooks::PointerSlot("ship", "dtor probe", (void**)0x01E4A128u, (void*)&MyShipDtor, (void**)&g_origDtor, 0x00503480u);
 }
 void WatchShip(void* ent) { g_watch[g_watchN.fetch_add(1) & 31].store((uintptr_t)ent); g_lastWatched = (uint32_t)(uintptr_t)ent; }
+bool Watched(void* ent) {
+    if (!ent) return false;
+    for (const std::atomic<uintptr_t>& w : g_watch) if (w.load(std::memory_order_relaxed) == (uintptr_t)ent) return true;
+    return false;
+}
 #else
 bool InstallDtorProbe() { return false; }
 void WatchShip(void*) {}
+bool Watched(void*) { return false; }
 #endif
 
 void Remove(void* ent) {

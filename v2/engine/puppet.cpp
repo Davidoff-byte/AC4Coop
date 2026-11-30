@@ -1,6 +1,7 @@
 #include "puppet.h"
 #include "avatar.h"
 #include "buildlock.h"
+#include "ship.h"
 #include "../core/crash_ctx.h"
 #include "../core/hooks.h"
 #include "../core/log.h"
@@ -42,6 +43,22 @@ char __fastcall MyGetUnusedPadID(void* padMgr, void* edx, uint8_t* out) {
     return g_origGetUnusedPad(padMgr, edx, out);
 }
 
+#ifdef AC4COOP_DEVTOOLS
+// Probe (crash 0x0134E162, run 24: the binding context names our live replay ship during our puppet build, whose
+// template is a human 0x01E4CE90): the context getter sub_13751A0 (registered at 0x02AC37A0, reached from sub_5FD560
+// 0x005FD592 via sub_79BC20's jmp; cdecl, one arg = the entity) leaves a crumb with its caller frames for every fill
+// during our build and for every fill naming a watched replay ship.
+thread_local bool t_inBuild = false;
+typedef void*(__cdecl* CtxGetter_t)(void* ent);
+CtxGetter_t g_origCtxGetter = nullptr;
+void* __cdecl MyCtxGetter(void* ent) {
+    if (t_inBuild || ship::Watched(ent))
+        CrashCtx::Crumb(t_inBuild ? "ctx fill (our build)" : "ctx fill (replay ship)", (uint32_t)(uintptr_t)ent,
+                        ent && mem::Readable(ent, 4) ? mem::ReadOr<uint32_t>((uintptr_t)ent, 0) : 0, true);
+    return g_origCtxGetter(ent);
+}
+#endif
+
 }  // namespace
 
 const char* FailName(Fail f) {
@@ -57,6 +74,11 @@ bool InstallPadGuard() {
     static const uint8_t kPrologue[6] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 };   // push ebp; mov ebp,esp; sub esp,8
     s_done = hooks::FunctionHook("puppet", "GetUnusedPadID", 0x00744CF0, kPrologue, sizeof(kPrologue),
                                  (void*)&MyGetUnusedPadID, (void**)&g_origGetUnusedPad) ? 1 : 0;
+#ifdef AC4COOP_DEVTOOLS
+    // push ebp; mov ebp,esp; cmp byte ptr [0x02927A10],0 (absolute operand: relocatable as is)
+    static const uint8_t kCtxPro[10] = { 0x55, 0x8B, 0xEC, 0x80, 0x3D, 0x10, 0x7A, 0x92, 0x02, 0x00 };
+    hooks::FunctionHook("puppet", "ctx getter probe", 0x013751A0, kCtxPro, sizeof(kCtxPro), (void*)&MyCtxGetter, (void**)&g_origCtxGetter);
+#endif
     return s_done == 1;
 }
 
@@ -129,7 +151,13 @@ void* Build(Fail& why) {
             }
     }
 #endif
+#ifdef AC4COOP_DEVTOOLS
+    t_inBuild = true;
+#endif
     ((EntityBuilder*)builder)->BuildEntityWithSelector(&ent, dup);
+#ifdef AC4COOP_DEVTOOLS
+    t_inBuild = false;
+#endif
     buildlock::End();
     CrashCtx::Crumb("puppet built", (uint32_t)(uintptr_t)ent, ent && mem::Readable(ent, 4) ? mem::ReadOr<uint32_t>((uintptr_t)ent, 0) : 0);
     if (!ent || !mem::Readable(ent, 0x50)) { why = Fail::BuildFailed; return nullptr; }

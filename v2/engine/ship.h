@@ -49,5 +49,6 @@ bool  HasActionComponent(void* ent);
 // init; a watched ship's dtor leaves a CrashCtx crumb with its caller frames. Release builds: no-ops.
 bool  InstallDtorProbe();
 void  WatchShip(void* ent);
+bool  Watched(void* ent);      // any thread; DevTools only (false otherwise)
 
 }  // namespace v2::engine::ship
