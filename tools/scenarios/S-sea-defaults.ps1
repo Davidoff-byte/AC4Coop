@@ -1,0 +1,79 @@
+# S-sea-defaults: the soak that decides the defaults of the sea and world flags. Pre-registered 2026-12-01, before its
+# first run. D1 (the decision rule): if this scenario PASSes, the code defaults and the shipped ini become PeerShip=1,
+# ShipReplaySettleMs=15000, Naval=1, Boarding=1, WorldTime=1, WorldWeather=1 (each also needs its own scenario's PASS
+# first: S-sea-ghost, S-sea-aboard run 6 for the replay settle, S-naval, S-board, S-world, the soak's W). The 4b-2 deck /
+# water / sails flags and PvpShips stay 0 (not in this run).
+# S-link (-Minutes 55) from the Havana boot save with exactly those six keys set, Dev.WeatherCycleSec=600,
+# Dev.NavalTestHitSec=60 (8 %), Dev.NavalAiHitSec=60, beside sea_aboard_rig.ps1 -SoakSec 1800 (the S-sea-aboard
+# choreography: sails, turns, three cycles) and its three fast travels. Judged with tools\aboard_judge.py (phases S, F,
+# E), tools\naval_judge.py (phase S) and tools\worldtime_judge.py (whole logs):
+#   C  0 crash contexts;  L  S-link PASS with the L6 reload exception, up to phase F (S-sea-aboard amendment 3);  V  at sea
+#   F  three fast travels confirmed, the traveller's world reloaded, both alive
+#   P1 ghost present >= 90 % of in-range lines on both copies;  P2 ghost jitter <= max(1 %, own Jackdaws);  P4 ghost vs
+#      its sender x,y mean <= 1 m;  R  each copy has the other's ghost again after the travels
+#   W  weather: the guest's preset equals the host's on >= 90 % of lines outside 120 s after a change, all changes followed
+#   N1 N2 N3 N5  as S-naval (relay, damage, mirror, AI -> guest)
+#   T2 time of day: the guest within 0.05 h of the host's last value on >= 95 % of >= 20 stats lines
+#   Reported, not judged: P3 (ghost steps), N4 (cripple / sink events), T1 (no jumps in this run).
+#   tools\scenarios\S-sea-defaults.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
+param(
+  [Parameter(Mandatory)][string]$Asi,
+  [Parameter(Mandatory)][string]$Ini,
+  [Parameter(Mandatory)][string]$SaveFrom,
+  [int]$Minutes = 55,
+  [string]$Out = $(Join-Path $env:TEMP 'sseadefaults'),
+  [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
+)
+$ErrorActionPreference = 'Stop'
+$here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
+$rigLog = "$Out`_rig.log"
+$rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', '1800') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
+$set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.Naval=1', 'Coop.Boarding=1', 'Coop.WorldTime=1', 'Coop.WorldWeather=1',
+         'Dev.WeatherCycleSec=600', 'Dev.NavalTestHitSec=60', 'Dev.NavalAiHitSec=60', 'Pilot.KeepFocus=1')
+$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
+if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
+$link | Select-Object -Last 6
+$rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
+$m = $link | Select-String '^host (\d+) join (\d+)' | Select-Object -First 1
+if (-not $m) { 'S-sea-defaults FAIL (no S-link roles)'; return }
+$hid = $m.Matches[0].Groups[1].Value; $gid = $m.Matches[0].Groups[2].Value
+$lh = Join-Path $GameDir "phase1_log_$hid.txt"; $lj = Join-Path $GameDir "phase1_log_$gid.txt"
+$crash = @(Get-ChildItem $GameDir -Filter 'AC4Coop_crashctx_*.txt' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "AC4Coop_crashctx_$hid`_*" -or $_.Name -like "AC4Coop_crashctx_$gid`_*" }).Count
+function PhaseLines($name) { [regex]::Match("$($rigOut | Where-Object { $_ -like "phase $name at*" })", 'guestLogLine (\d+) hostLogLine (\d+)') }
+$s = PhaseLines 'S'; $f = PhaseLines 'F'; $e = PhaseLines 'E'
+$r = [ordered]@{ L = [bool]($link | Select-String '^S-link PASS') }
+$ll = "$($link | Select-String '^S-link L: ' | Select-Object -Last 1)"
+if (-not $r.L -and $ll -match 'L6=False' -and $ll -notmatch 'L[1-5]=False') {
+  $l6a = $lh; $l6b = $lj
+  if ($f.Success) {
+    $l6a = Join-Path $env:TEMP 'sseadefaults_l6_host.txt'; $l6b = Join-Path $env:TEMP 'sseadefaults_l6_guest.txt'
+    Get-Content $lh -TotalCount ([int]$f.Groups[2].Value) | Set-Content $l6a -Encoding utf8
+    Get-Content $lj -TotalCount ([int]$f.Groups[1].Value) | Set-Content $l6b -Encoding utf8
+  }
+  $l6r = @(& py -3.14 (Join-Path $tools 'link_l6_reload.py') $l6a $l6b); $l6r
+  $r.L = "$($l6r | Select-Object -Last 1)" -match '^L6R=True'
+}
+$r.C = $crash -eq 0
+$r.V = ("$rigOut" -match 'at sea host: yes') -and ("$rigOut" -match 'at sea guest: yes')
+$ft = @($rigOut | Where-Object { $_ -match '^ft\d ' })
+$r.F = ($ft.Count -eq 3) -and -not ($ft | Where-Object { $_ -notmatch 'confirmed True' -or $_ -notmatch 'both alive True' -or ([regex]::Match($_, 'reloads (\d+) -> (\d+)') | ForEach-Object { [int]$_.Groups[2].Value -le [int]$_.Groups[1].Value }) })
+if (-not $s.Success -or -not $f.Success -or -not $e.Success) {
+  "S-sea-defaults L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ') + " (crash contexts $crash)"
+  if (-not $r.C) { 'S-sea-defaults FAIL (crash context)' } else { 'S-sea-defaults INVALID (the rig did not reach phases S, F and E)' }
+  return
+}
+$ja = @(& py -3.14 (Join-Path $tools 'aboard_judge.py') $lh $lj $s.Groups[2].Value $f.Groups[2].Value $e.Groups[2].Value $s.Groups[1].Value $f.Groups[1].Value $e.Groups[1].Value 250)
+$ja
+$jl = "$($ja | Select-Object -Last 1)"
+foreach ($n in 'P1', 'P2', 'P4', 'R', 'W') { $r[$n] = [regex]::Match($jl, "\b$n=(\w+)").Groups[1].Value -eq 'True' }
+$jn = @(& py -3.14 (Join-Path $tools 'naval_judge.py') $lh $lj $s.Groups[2].Value $f.Groups[2].Value $s.Groups[1].Value $f.Groups[1].Value)
+$jn
+$jl = "$($jn | Select-Object -Last 1)"
+foreach ($n in 'N1', 'N2', 'N3', 'N5') { $r[$n] = [regex]::Match($jl, "\b$n=(\w+)").Groups[1].Value -eq 'True' }
+$jt = @(& py -3.14 (Join-Path $tools 'worldtime_judge.py') $lh $lj)
+$jt
+$r['T2'] = [regex]::Match("$($jt | Select-Object -Last 1)", '\bT2=(\w+)').Groups[1].Value -eq 'True'
+"S-sea-defaults L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ') + " (crash contexts $crash)"
+$falses = @($r.Values | Where-Object { $_ -is [bool] -and -not $_ }).Count
+$verdict = if (-not $r.C) { 'FAIL' } elseif (-not $r.V) { 'INVALID (not at sea)' } elseif ($falses) { 'FAIL' } else { 'PASS' }
+"S-sea-defaults " + $verdict
