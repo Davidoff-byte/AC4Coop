@@ -1,0 +1,64 @@
+# S-sea-ai choreography (phase 4a, beside S-link), Havana boot save. Written 2026-11-30, before its first run:
+#   0  both copies fast travel to the sea point north of Havana (tools\sea_route.ps1, about 35 s; one retry for a copy
+#      that is not at sea); both stand at their own Jackdaw's helm at the same spot
+#   W  60 s warm-up (bindings settle)
+#   S  240 s idle at the helm, measured
+# Prints "at sea host|guest: yes|no", "phase S at ... guestLogLine N hostLogLine M", "phase E at ...".
+param([Parameter(Mandatory)][string]$Repo)
+$tools = Join-Path $Repo 'tools'
+$gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
+$stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
+$deadline = (Get-Date).AddMinutes(8)
+$ps = @()
+while ((Get-Date) -lt $deadline) {
+  $ps = @(Get-Process AC4BFSP -ErrorAction SilentlyContinue | Sort-Object StartTime)
+  if ($ps.Count -eq 2) {
+    $inw = @($ps | Where-Object { $l = Join-Path $gd "phase1_log_$($_.Id).txt"; (Test-Path $l) -and (Select-String -Path $l -SimpleMatch '[Tick] in world' -Quiet) })
+    if ($inw.Count -eq 2) { break }
+  }
+  Start-Sleep 3
+}
+if ($ps.Count -ne 2) { "sea_ai_rig: no two copies in the world"; Set-Content $stopFile "sea_ai_rig: no two copies"; return }
+Start-Sleep 15
+$hostId = $ps[0].Id; $guestId = $ps[1].Id
+"sea_ai_rig: host $hostId guest $guestId at $(Get-Date -Format HH:mm:ss)"
+function LogLines($id) { @(Get-Content (Join-Path $gd "phase1_log_$id.txt")).Count }
+# Run 1 (2026-11-30): the host's BACK never opened the map (its frame: still on the dock) while the guest's did. A short
+# stick nudge first, so a copy that last saw keyboard/mouse switches to the pad (UNVERIFIED cause); pad counters around it.
+$pilotPy = Join-Path $tools 'pilot.py'
+foreach ($id in $hostId, $guestId) {
+  "  pad $id before: $((& py -3.14 $pilotPy --pid $id status 2>&1 | Select-String 'pad index') -join ' ')"
+  & py -3.14 $pilotPy --pid $id stick 0 0.3 --sec 0.4 2>&1 | Out-Null; Start-Sleep 1
+  "  pad $id after nudge: $((& py -3.14 $pilotPy --pid $id status 2>&1 | Select-String 'pad index') -join ' ')"
+}
+# v3 (2026-11-30, after run 3: in every run exactly one copy ignored pad BACK; UNVERIFIED that it is the window with the
+# OS focus): the guest's window is activated first, so the host (whose helm the naval traffic needs) is the background one.
+try { Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.Interaction]::AppActivate($guestId); "  activated the guest's window" } catch { "  activate failed: $($_.Exception.Message)" }
+Start-Sleep 2
+$route = @(& (Join-Path $tools 'sea_route.ps1') $hostId $guestId 2>&1); $route | ForEach-Object { "  route: $_" }
+$miss = @($route | Where-Object { $_ -match '^(\d+) NOT AT SEA' } | ForEach-Object { [int]([regex]::Match($_, '^(\d+)').Groups[1].Value) })
+if ($miss.Count) { "  retry for $($miss -join ', ')"; @(& (Join-Path $tools 'sea_route.ps1') @miss 2>&1) | ForEach-Object { "  route: $_" } }
+# v2 (2026-11-30, after runs 1-2: in each run one copy's BACK never opened the map, the host in run 1, the guest in run 2,
+# retries too): a copy still not at sea goes into the water 30 m from the other copy's sea position (pilot teleport). It
+# stands in the sea, not at its Jackdaw's helm: AI ship binding needs only the player at that spot.
+function SeaPos($id) {
+  $m = [regex]::Match("$(& py -3.14 $pilotPy --pid $id status 2>&1)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')
+  if (-not $m.Success) { return $null }
+  $x = [double]$m.Groups[1].Value; $y = [double]$m.Groups[2].Value
+  if ($x -lt -4300 -and $x -gt -4700 -and $y -gt 2300 -and $y -lt 2700) { @($x, $y, [double]$m.Groups[3].Value) } else { $null }
+}
+$hs = SeaPos $hostId; $gs = SeaPos $guestId
+if ($hs -and -not $gs) { "  guest to the water 30 m off the host: $(& py -3.14 $pilotPy --pid $guestId teleport ($hs[0] + 30) $hs[1] ($hs[2] + 1) 2>&1 | Select-Object -Last 1)"; Start-Sleep 5 }
+# v3: never the host (run 3: a host in the water had no naval traffic, 0 ships tracked); V then fails (INVALID)
+foreach ($r in @(@('host', $hostId), @('guest', $guestId))) {
+  $m = [regex]::Match("$(& py -3.14 (Join-Path $tools 'pilot.py') --pid $r[1] status 2>&1)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')
+  $sea = $m.Success -and [double]$m.Groups[1].Value -lt -4300 -and [double]$m.Groups[1].Value -gt -4700 -and [double]$m.Groups[2].Value -gt 2300 -and [double]$m.Groups[2].Value -lt 2700
+  "at sea $($r[0]): $(if ($sea) { 'yes' } else { 'no' }) pos=($($m.Groups[1].Value), $($m.Groups[2].Value), $($m.Groups[3].Value))"
+}
+"phase W at $(Get-Date -Format HH:mm:ss)"; Start-Sleep 60
+"phase S at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
+Start-Sleep 240
+"phase E at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
+Start-Sleep 3
+"sea_ai_rig done at $(Get-Date -Format HH:mm:ss)"
+Set-Content $stopFile "sea_ai_rig done"

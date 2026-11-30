@@ -1,0 +1,106 @@
+#include "ship.h"
+#include "world.h"
+#include "../core/mem.h"
+#include "scimitar/Entity.h"
+#include "scimitar/World.h"
+#include "scimitar/AI/Human.h"
+#include "scimitar/Components/PhysicComponent.h"
+
+#include <cmath>
+
+namespace v2::engine::ship {
+namespace {
+
+constexpr uint32_t kVtShip = 0x01E4A128u, kVtShipPhysic = 0x0272D378u;
+constexpr uintptr_t kNavalDesc = 0x028B168Cu;   // holds the naval manager's ClassDescriptor*
+
+void* NavalManager() {
+    World* w = (World*)CurrentWorld();
+    uint32_t desc = 0;
+    if (!w || !mem::Read(kNavalDesc, &desc) || !desc) return nullptr;
+    return w->GetWorldComponentByType((ClassDescriptor*)(uintptr_t)desc);
+}
+
+void* Resolve(const Handle& h) {   // a handle container's object, or null for the empty container (dev/compat.cpp)
+    uint32_t c = 0;
+    if (!mem::Read(&h, &c, 4) || !c || c == 0x04DD5F8Cu) return nullptr;
+    uint32_t o = 0;
+    if (!mem::Read(c, &o) || !o || o == 0x04DD5F8Cu) return nullptr;
+    return (void*)(uintptr_t)o;
+}
+
+uint32_t PhysicOf(uint32_t e) {   // the ShipPhysicComponent in the entity's component array
+    uint16_t n = 0; uint32_t data = 0;
+    if (!mem::Read(e + 0x66, &n) || n < 1 || n > 96 || !mem::Read(e + 0x60, &data) || !data) return 0;
+    uint32_t comps[96];
+    if (!mem::Read((const void*)(uintptr_t)data, comps, n * 4u)) return 0;
+    for (int k = 0; k < n; ++k) if (comps[k] && mem::ReadOr<uint32_t>(comps[k], 0) == kVtShipPhysic) return comps[k];
+    return 0;
+}
+
+}  // namespace
+
+bool IsShip(void* ent) { return ent && mem::Readable(ent, 0xA0) && mem::ReadOr<uint32_t>((uintptr_t)ent, 0) == kVtShip; }
+
+uint8_t ClassOf(void* ent) {
+    uint32_t f = 0;
+    if (!ent || !mem::Read((uintptr_t)ent + 0x9C, &f)) return 0;
+    return ((f & 7u) == 3u && (f & 0x1F8u) == 0xE8u) ? (uint8_t)((f >> 9) & 0x3Fu) : 0;
+}
+
+bool Pose(void* ent, float pos[3], float quat[4]) {
+    if (!IsShip(ent)) return false;
+    HookMath::Transform m;
+    if (!mem::Read(&((const Entity*)ent)->m_GlobalMatrix, &m, sizeof(m))) return false;
+    pos[0] = m.M41; pos[1] = m.M42; pos[2] = m.M43;
+    HookMath::Quaternion q; HookMath::FromMatrix(&m, &q);
+    quat[0] = q.x; quat[1] = q.y; quat[2] = q.z; quat[3] = q.w;
+    return true;
+}
+
+int List(Hull* out, int cap) {
+    void* mgr = NavalManager();
+    if (!mgr) return 0;
+    uint32_t list = 0; uint16_t n = 0;
+    if (!mem::Read((uintptr_t)mgr + 0x3E8, &list) || !list || !mem::Read((uintptr_t)mgr + 0x3EE, &n)) return 0;
+    int got = 0;
+    for (int i = 0; i < (int)n && i < 256 && got < cap; ++i) {
+        uint32_t hc = 0; int32_t valid = 0; uint32_t ent = 0;
+        if (!mem::Read(list + (uint32_t)i * 0xD0u, &hc) || !hc || !mem::Read(hc + 8, &valid) || valid >= 0 || !mem::Read(hc, &ent)) continue;
+        void* e = (void*)(uintptr_t)ent;
+        Hull h{};
+        h.ent = e; h.cls = ClassOf(e);
+        if (!Pose(e, h.pos, h.quat)) continue;
+        out[got++] = h;
+    }
+    return got;
+}
+
+void* PlayerShip() {
+    Human* h = (Human*)LocalPlayerHuman();
+    if (!h) return nullptr;
+    void* s = Resolve(h->m_IsOnShipEntity);
+    if (!s) s = Resolve(h->m_Data.m_Vehicle);
+    return IsShip(s) ? s : nullptr;
+}
+
+bool DriveOff(void* ent, void** comp, bool* saved) {
+    if (!IsShip(ent)) return false;
+    const uint32_t c = PhysicOf((uint32_t)(uintptr_t)ent);
+    if (!c || !mem::Readable((void*)(uintptr_t)c, 0x80)) return false;
+    PhysicComponent* p = (PhysicComponent*)(uintptr_t)c;
+    *comp = p; *saved = p->m_DriveEntity;
+    p->m_DriveEntity = false;
+    return true;
+}
+
+void DriveRestore(void* ent, void* comp, bool saved) {
+    if (!comp || !IsShip(ent) || PhysicOf((uint32_t)(uintptr_t)ent) != (uint32_t)(uintptr_t)comp) return;
+    ((PhysicComponent*)comp)->m_DriveEntity = saved;
+}
+
+void Drive(void* ent, HookMath::Transform& m, bool physics) {
+    if (IsShip(ent)) ((Entity*)ent)->SetGlobalMatrixInternal(&m, physics);
+}
+
+}  // namespace v2::engine::ship

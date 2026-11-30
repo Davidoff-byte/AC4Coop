@@ -16,6 +16,7 @@
 // Threads: the three detours run on whatever thread spawns (job threads included). They only read memory (mem::Read)
 // and write lock-free rings; no engine call, no logging, no config (R2). The game tick drains the rings (Drain) and is
 // the only reader of the table.
+#include <atomic>
 #include <cstdint>
 
 namespace v2::engine::spawnkey {
@@ -48,6 +49,9 @@ struct BuiltRec  { uintptr_t req, ent, spec; uint32_t gen; };
 int       ReadSubmits(uint32_t* cursor, SubmitRec* out, int cap);
 int       ReadBuilt(uint32_t* cursor, BuiltRec* out, int cap);
 void      SetOurSubmit(bool on);
+// Phase 4a: while *on is non-zero the engine's own naval spawn requests are declined (sync/ships, guest).
+void      SetNavalDecline(std::atomic<int>* on);
+uint32_t  NavalDeclined();
 uintptr_t TakeOurRequest();
 
 struct Stats { uint32_t fac, req, reqKeyed, reqOther, built, builtNoReq, table, overwrites, clears;

@@ -1,0 +1,39 @@
+#pragma once
+// Engine layer: ships (phase 4a, docs/v2/design/phase4-sea.md). Ports of v1 (src/phase1.cpp), each with its receipt:
+//  - the naval list: World::GetWorldComponentByType(0x00718B20) with the descriptor held at 0x028B168C (v1 4605-4613,
+//    "VERIFIED live", class id AC23FDEE); entries at mgr+0x3E8 (stride 0xD0), u16 count at mgr+0x3EE; an entry is a handle
+//    container: +0x00 the entity, valid only while *(i32*)(hc+8) < 0 (the engine's own h[0] & (h[2] >> 31), IDA
+//    0x10968C0 in sub_1096870, v1 4639-4652);
+//  - a ship entity has vtable 0x01E4A128; its class is entity+0x9C when (f & 7) == 3 and (f & 0x1F8) == 0xE8:
+//    (f >> 9) & 0x3F (v1 ReadShipClass 1324 == sub_11AA850; 1 GunBoat 2 Schooner 3 Brig 4 Frigate 6 ManOfWar 7 Jackdaw
+//    8-11 SuperShip 12 Qar 13 Revenge 14 Begin 15 NossoSenhor 16 Eldorado);
+//  - the hull drive: Entity::SetGlobalMatrixInternal (0x00528200) with physics, while the hull's ShipPhysicComponent
+//    (vtable 0x0272D378, in the entity's component array e+0x60 / u16 count e+0x66) has m_DriveEntity off: else the
+//    hull's own buoyancy and AI pull the warp back every frame (v1 9870-9895, run 2026-11-28: 0.7-0.9 m per frame).
+// Game tick only (the local player's update thread).
+#include "HookMath.h"
+
+#include <cstdint>
+
+namespace v2::engine::ship {
+
+constexpr uint8_t kJackdaw = 7;
+
+struct Hull {
+    void*    ent;
+    uint8_t  cls;        // 0 = the class gate failed
+    float    pos[3];
+    float    quat[4];
+};
+
+int   List(Hull* out, int cap);                      // every valid ship on the naval list (pure reads + one getter)
+void* PlayerShip();                                  // the local player's Jackdaw (Human m_IsOnShipEntity, else m_Data.m_Vehicle)
+uint8_t ClassOf(void* ent);
+bool  IsShip(void* ent);                             // vtable 0x01E4A128 and readable
+bool  Pose(void* ent, float pos[3], float quat[4]);
+// m_DriveEntity off on the hull's ShipPhysicComponent; *comp / *saved for the restore. False: no such component.
+bool  DriveOff(void* ent, void** comp, bool* saved);
+void  DriveRestore(void* ent, void* comp, bool saved);   // only if ent is still that ship and comp still its component
+void  Drive(void* ent, HookMath::Transform& m, bool physics);
+
+}  // namespace v2::engine::ship

@@ -10,6 +10,7 @@ constexpr uint8_t kPresence = 1;     // sync/presence: tick count + host time, 2
 constexpr uint8_t kAvatarPose = 2;   // sync/avatar: worldId, position, rotation, context (every tick)
 constexpr uint8_t kAvatarAnim = 3;   // sync/avatar: action alias, ratio, blend-in, time scale, blend factors (every tick)
 constexpr uint8_t kGuard = 4;        // sync/guards: host guard pose, health, stage, action (20 Hz)
+constexpr uint8_t kShip = 5;         // sync/ships: host AI ship class u8 | pos f32x3 | quat f32x4 (20 Hz)
 
 // EVENTS types (< 64)
 constexpr uint16_t kBeat = 1;        // sync/presence: a counter every second (reliable-channel oracle)
@@ -27,5 +28,6 @@ constexpr uint16_t kOwnClaim = 9;       // to the owner: key u64 | epoch u32 | w
 constexpr uint16_t kOwnGrant = 10;      // key u64 | epoch u32 | owner u8 | life i32 | flags u8 (1 life known, 2 dead)
 constexpr uint16_t kOwnDamage = 11;     // to the owner: key u64 | amount i32 | attacker u64 | hops u8
 constexpr uint16_t kOwnOutcome = 12;    // from the owner: key u64 | epoch u32 | life i32 | flags u8
+constexpr uint16_t kShipGone = 13;      // sync/ships: host -> peers, the ship left sync (netId)
 
 }  // namespace v2::wire

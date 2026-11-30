@@ -8,6 +8,7 @@
 #include "sync/guards.h"
 #include "sync/owned.h"
 #include "sync/combat.h"
+#include "sync/ships.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
 #include "dev/puppet_stress.h"
@@ -33,6 +34,7 @@ void Init() {
         guards::Init();     // phase 3a-b: the host's guards on the guest, kills both ways ([Coop] Guards=1)
         owned::Init();      // phase 3B: guards owned per spawn key, moved by distance ([Coop] Guards=2)
         combat::Init();     // phase 3c: guard sight of the guest's body, alert on guest hits
+        ships::Init();      // phase 4a: the host's AI ships on the guest ([Coop] AiShips=1)
     }
 #ifdef AC4COOP_DEVTOOLS
     if (Cfg().pilot) {

@@ -96,6 +96,12 @@ void __fastcall DetSrc(void* req, void*, uintptr_t owner, uint32_t lo, uint32_t 
     for (int i = 0; i < 64; ++i) { Cap& c = g_cap[(pos - 1 - i) & (kCap - 1)]; if (c.req == (uintptr_t)req) { c.owner = owner; break; } }
 }
 
+// Phase 4a (sync/ships): with the guest's flag on, the engine's own naval spawn requests are declined: request+0x0C is
+// the owner (set by sub_79C6C0), vtable 0x02708E80 = the naval owner (v1 spawn_census.cpp:602-623 GuestNoShipTraffic,
+// T1 PASS; returning 0 is the request's own "no", as v1 DisableSpawns does). Our own submits pass.
+std::atomic<int>* g_navalDecline = nullptr;
+volatile LONG s_navalDeclined = 0;
+
 char __fastcall DetSubmit(void* reqv, void*) {
     const uintptr_t req = (uintptr_t)reqv;
     const LONG pos = g_capPos;
@@ -109,6 +115,10 @@ char __fastcall DetSubmit(void* reqv, void*) {
         r.req = 0; r.key = key; r.kind = kind; r.item = item; r.ctx = ctx; r.owner = owner; r.ours = ours; r.req = req;
         InterlockedIncrement(&s_req);
         InterlockedIncrement(key ? &s_reqKeyed : &s_reqOther);
+    }
+    if (!ours && !t_ours && g_navalDecline && g_navalDecline->load(std::memory_order_acquire)) {
+        const uintptr_t o = mem::ReadOr<uintptr_t>(req + 0x0C, 0);
+        if (o && mem::ReadOr<uint32_t>(o, 0) == 0x02708E80u) { InterlockedIncrement(&s_navalDeclined); return 0; }
     }
     return g_origSubmit(reqv);
 }
@@ -178,6 +188,9 @@ bool Install() {
 }
 
 bool Installed() { return g_installed; }
+
+void SetNavalDecline(std::atomic<int>* on) { g_navalDecline = on; }
+uint32_t NavalDeclined() { return (uint32_t)s_navalDeclined; }
 
 void SetOurSubmit(bool on) { t_ours = on ? 1 : 0; if (on) g_ourReq = 0; }
 uintptr_t TakeOurRequest() { const uintptr_t r = g_ourReq; g_ourReq = 0; return r; }

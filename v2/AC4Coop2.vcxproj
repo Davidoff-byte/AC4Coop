@@ -82,11 +82,13 @@
     <ClCompile Include="sync\combat.cpp" />
     <ClCompile Include="sync\owners.cpp" />
     <ClCompile Include="sync\owned.cpp" />
+    <ClCompile Include="sync\ships.cpp" />
     <ClCompile Include="engine\stim.cpp" />
     <ClCompile Include="engine\notoriety.cpp" />
     <ClCompile Include="engine\fight.cpp" />
     <ClCompile Include="engine\sense.cpp" />
     <ClCompile Include="engine\npc.cpp" />
+    <ClCompile Include="engine\ship.cpp" />
     <ClCompile Include="engine\spawnkey.cpp" />
     <ClCompile Include="engine\spawnlib.cpp" />
     <ClCompile Include="engine\avatar.cpp" />

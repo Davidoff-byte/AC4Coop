@@ -1,0 +1,60 @@
+# S-sea-ai (phase 4a, docs/v2/design/phase4-sea.md): the host's AI ships on the guest. Runs S-link with the shipped
+# config plus Coop.AiShips=1 from the Havana boot save beside sea_ai_rig.ps1 (both copies fast travel to the sea point
+# north of Havana, 60 s warm-up, 240 s measured), then judges phase S with tools\ship_judge.py.
+# Pre-registered 2026-11-30, before the first run:
+#   V   context valid: both copies at sea (the rig's check), and >= 1 host ship within 1 km of the guest at some stats line
+#   A1  jitter: on the guest, bound hulls have <= 1 % of frames over 15 m/s^2 in S (v1 s15: 0.25 %; an awake 60 fps v1 run
+#       gave 6.68 %)
+#   A2  identity: of the host ships within 1 km of the guest, >= 90 % bound (mean over S's stats lines), and the bound
+#       hull at host time t within 1.0 m (mean) of the host ship at t - AiShipDelayMs (paired "[Ship] track" lines)
+#   A3  no guest-only ships: 0 local hulls within 1 km that no host ship is bound to, at every stats line in S
+#   L   S-link PASS, with the L6 reload exception (tools\link_l6_reload.py)
+#   Not in this slice: keel in the water (local water is 4a's next piece) and the 10 min alive bar (S is 5 min of 7).
+#  -Traffic (the negative control for A3): Coop.GuestShipTraffic=1, so the guest keeps its own naval spawns. C0: at least
+#   one guest-only hull within 1 km at some stats line in S (else the area has no naval spawns and A3 measures nothing).
+#  Choreography v2 (2026-11-30, after runs 1-2, both INVALID: one copy's map never opened, the host in run 1 and the
+#   guest in run 2): a copy still not at sea after the route goes into the water 30 m from the other's sea position.
+#   V's "at sea" then means at the sea point, not at the helm. Every check unchanged.
+#  Choreography v3 (2026-11-30, after run 3, INVALID: the host was the one in the water and tracked 0 ships, so naval
+#   traffic needs the host at its helm): the guest's window is activated before the route; only the guest may go into
+#   the water; V also needs the host at the helm (the route's AT SEA, not the fallback). Every other check unchanged.
+#   tools\scenarios\S-sea-ai.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save> [-Traffic]
+param(
+  [Parameter(Mandatory)][string]$Asi,
+  [Parameter(Mandatory)][string]$Ini,
+  [Parameter(Mandatory)][string]$SaveFrom,
+  [switch]$Traffic,
+  [int]$Minutes = 12,
+  [string]$Out = $(Join-Path $env:TEMP 'sseaai'),
+  [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
+)
+$ErrorActionPreference = 'Stop'
+$here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
+$rigLog = "$Out`_rig.log"
+$rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_ai_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
+$set = @('Coop.AiShips=1', "Coop.GuestShipTraffic=$([int]$Traffic.IsPresent)", 'Pilot.KeepFocus=1')
+$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
+if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
+$link | Select-Object -Last 6
+$rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
+$m = $link | Select-String '^host (\d+) join (\d+)' | Select-Object -First 1
+if (-not $m) { 'S-sea-ai FAIL (no S-link roles)'; return }
+$lh = Join-Path $GameDir "phase1_log_$($m.Matches[0].Groups[1].Value).txt"; $lj = Join-Path $GameDir "phase1_log_$($m.Matches[0].Groups[2].Value).txt"
+$s = [regex]::Match("$($rigOut | Where-Object { $_ -like 'phase S at*' })", 'guestLogLine (\d+) hostLogLine (\d+)')
+$e = [regex]::Match("$($rigOut | Where-Object { $_ -like 'phase E at*' })", 'guestLogLine (\d+) hostLogLine (\d+)')
+if (-not $s.Success -or -not $e.Success) { 'S-sea-ai INVALID (the rig did not reach phases S and E)'; return }
+$j = @(& py -3.14 (Join-Path $tools 'ship_judge.py') $lh $lj $s.Groups[2].Value $e.Groups[2].Value $s.Groups[1].Value $e.Groups[1].Value 400 $rigLog)
+$j
+$jl = "$($j | Select-Object -Last 1)"
+function Flag($n) { [regex]::Match($jl, "\b$n=(\w+)").Groups[1].Value -eq 'True' }
+$r = [ordered]@{ L = [bool]($link | Select-String '^S-link PASS') }
+$ll = "$($link | Select-String '^S-link L: ' | Select-Object -Last 1)"
+if (-not $r.L -and $ll -match 'L6=False' -and $ll -notmatch 'L[1-5]=False') {
+  $l6r = @(& py -3.14 (Join-Path $tools 'link_l6_reload.py') $lh $lj); $l6r
+  $r.L = "$($l6r | Select-Object -Last 1)" -match '^L6R=True'
+}
+$r.V = Flag 'V'
+if ($Traffic) { $r.C0 = Flag 'C0' } else { foreach ($n in 'A1', 'A2', 'A3') { $r[$n] = Flag $n } }
+"S-sea-ai$(if ($Traffic) { ' control' }) L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
+$verdict = if (-not $r.L) { 'FAIL' } elseif (-not $r.V) { 'INVALID (not at sea, or no host ship near the guest)' } elseif ($r.Values -contains $false) { 'FAIL' } else { 'PASS' }
+"S-sea-ai$(if ($Traffic) { ' control' }) " + $verdict
