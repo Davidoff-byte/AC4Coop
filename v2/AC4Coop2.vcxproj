@@ -83,6 +83,7 @@
     <ClCompile Include="sync\owners.cpp" />
     <ClCompile Include="sync\owned.cpp" />
     <ClCompile Include="sync\ships.cpp" />
+    <ClCompile Include="sync\peership.cpp" />
     <ClCompile Include="engine\stim.cpp" />
     <ClCompile Include="engine\notoriety.cpp" />
     <ClCompile Include="engine\fight.cpp" />
