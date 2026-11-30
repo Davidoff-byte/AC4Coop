@@ -18,6 +18,10 @@
 #   one-authority drop took the hits the guest itself queued, 70 dropped) and L (one stall 2.1 s before the reload
 #   window: the host's map was open). For run 2, checks unchanged: the fix in engine/pvp (events Apply queued pass) and
 #   the L6 reload exception's 30 s before the leave (tools/link_l6_reload.py amendment).
+#   Run 2 (41244d7): FAIL on N4 only (N1 16/16, N2 13/16, N3 505/506, N5 12/12 and 21/21, L PASS): no cripple or sink
+#   happened in S. An AI ship's max hull is 10 and its armour takes an override hit to ~1/8 (run 1: 0.8 -> 0.1), so
+#   16 hits of 8 % remove ~1.6. Amendment 2 (before run 3, checks unchanged): Dev.NavalTestHitPct=100 (~1.25 a hit:
+#   a cripple at <= 10 % after ~8 hits, a sink on the next hits, inside S).
 #   tools\scenarios\S-naval.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -31,7 +35,7 @@ $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', '240', '-Pvp') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.Naval=1', 'Dev.NavalTestHitSec=15', 'Dev.NavalAiHitSec=20', 'Pilot.KeepFocus=1')
+$set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.Naval=1', 'Dev.NavalTestHitSec=15', 'Dev.NavalTestHitPct=100', 'Dev.NavalAiHitSec=20', 'Pilot.KeepFocus=1')
 $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6

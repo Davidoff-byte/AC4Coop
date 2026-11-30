@@ -60,5 +60,24 @@ Built:
   grappled from the stream. Oracle: S-board (plumbing with the sub-chart's own events); a real boarding is the owner's
   test.
 
-## 5c: forts (not started)
-Owner by distance; capture state host-authoritative (coop-model section 4).
+## 5c: forts (static map 2026-12-01; not built)
+Static map (an agent's IDA pass, re-checked for the hit path; v1 `src/fort_*.cpp` facts were never verified live: its
+census found 0 forts):
+- A cannon hit on a fort tower is not a ShipDamageEvent. The shot routine `sub_122B2C0` finds the tower behind the hit
+  entity (`sub_1092CD0(ent, 0)`, a GcLNavalTowerACGA) and posts a NavalFortEvent (vt 0x026B52AC, 0x60 bytes, pooled by
+  `sub_1082950`) on the bus: `sub_1250230(ev, towerEnt+0xC8)` (+0x38 TowerEntity), `sub_11AFCF0(ev, shooterEnt+0xC8)`
+  (+0x34 Attacker), +0x40 = 3 (DamageTower), +0x10 position, +0x20 direction, +0x54 ammo, +0x4C damage, +0x58 a flag;
+  `sub_649FE0(ev, sub_128C890())` (0x122B682..0x122B732).
+- The tower's handler `sub_17FA3D0` (ctx+0xC the tower; accepts ev+0x38 == tower+0x174) applies type 3 through
+  modifiers and `sub_17E5DF0` (health +0x16C, settings via +0x138: max +0xCC, min +0xD0); at the minimum the tower's
+  statechart goes Disabled (state 6). Player-only extras (attacker's GcLShip +0x398, `sub_11DDED0`): the fort
+  manager's counters +0x3C / +0x40 and the crew voice-over (`sub_1B94BB0` sends TowerDestroyed to the attacker).
+- FortTowerManager::Update `sub_1BA0500` sets +0x83 FortIsDestroyed when every runtime tower is in state 6; the
+  GcLNavalFort statechart (`sub_187DEB0`) then swaps the intact / destroyed models and raises AAE_NavalFortCaptured.
+- Not found: the commander kill / flag raise (the land capture), an owner-faction write, a fort list (v1 walked
+  GameplayCoordinator components).
+Plan: replay each player's tower hits on the other copy through the same bus post (the tower found by position:
+entities within a few metres, `sub_1092CD0`, tower+0x174 == ent), with our ghost of the shooter as the attacker, so
+both copies run the native tower -> fort cascade from the same hits; the player-only counters stay with the shooter's
+copy. The land capture rides the existing guard and kill sync (UNVERIFIED for the commander). A live test needs a fort
+reachable by the rig (none known near the Havana sea point).
