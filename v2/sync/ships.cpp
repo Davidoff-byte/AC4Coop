@@ -663,12 +663,19 @@ void OnBoard(const net::InEvent& in) {
         HostShip* h = nullptr;
         for (HostShip& x : g_host) if (x.used && x.netId == in.ev.netId) { h = &x; break; }
         if (!h) { LOGW("[Board] guest boarding message for %08X: no such ship here\n", in.ev.netId); return; }
-        if (phase == 1) { h->boardPeer = (uint8_t)(in.peer + 1); ++b_starts; }
         bool ok = true;
+        if (phase == 1) {
+            // S-board run 2: the host's crippled ship sank on its own 10.7 s after the cripple (the crew update's timer,
+            // GcLShip+0x6B8, 0x12251ED) while the guest boarded it; the guest's copy, reading Boarded, did not time out.
+            // So the host's ship reads Boarded too (the sub-chart's own start event) until the outcome.
+            h->boardPeer = (uint8_t)(in.peer + 1); ++b_starts;
+            ok = engine::naval::PostBoard(h->gcl, h->ent, true);
+        }
         if (phase == 2) {
-            h->boardPeer = 0; ++b_overs;
+            ++b_overs;   // boardPeer stays until the ship sinks or goes (BoardTick), so our own Boarded read is not "host boards"
             if (outcome == 4) ok = engine::naval::PostSink(h->gcl, h->ent);
             else if (outcome == 1) ok = engine::naval::Despawn(h->ent);
+            else { engine::naval::PostBoard(h->gcl, h->ent, false); h->boardPeer = 0; }
             if (outcome) ++b_applied;
         }
         LOGI("[Board] guest %u boarding of host ship %08X: phase %u outcome %u applied %d state %02X host %llu us\n", in.peer, in.ev.netId, phase, outcome,
@@ -696,8 +703,11 @@ void BoardTick(uint64_t nowUs) {
             const uint32_t st = engine::naval::States(h.gcl, h.ent);
             if (st != h.st) LOGI("[Board] host ship %08X state %02X -> %02X host %llu us\n", h.netId, h.st, st, (unsigned long long)net::HostNowUs());
             h.st = st;
-            if ((st & engine::naval::kBoarded) && !h.localBoard && !h.boardPeer) { h.localBoard = true; h.overPending = false; SendBoard(net::kAllPeers, h.netId, 1, 0, "host boards"); }
-            if (h.localBoard && !(st & engine::naval::kBoarded) && !h.overPending) { h.overPending = true; h.overUs = nowUs; }
+            const bool ended = !(st & engine::naval::kBoarded) || (st & (engine::naval::kSinking | engine::naval::kSunk));
+            if (h.boardPeer && (st & (engine::naval::kSinking | engine::naval::kSunk))) h.boardPeer = 0;   // the guest's boarding is decided
+            if ((st & engine::naval::kBoarded) && !ended && !h.localBoard && !h.boardPeer) { h.localBoard = true; h.overPending = false; SendBoard(net::kAllPeers, h.netId, 1, 0, "host boards"); }
+            // the end: idx 49 cleared, or the ship sinking / sunk (S-board run 2: the end event left idx 49 set beside Sinking)
+            if (h.localBoard && ended && !h.overPending) { h.overPending = true; h.overUs = nowUs; }
             if (h.localBoard && h.overPending && nowUs - h.overUs >= 2000000) {
                 h.localBoard = false; h.overPending = false;
                 SendBoard(net::kAllPeers, h.netId, 2, Outcome(st, !engine::ship::IsShip(h.ent)), "host boarding over");
@@ -716,13 +726,14 @@ void BoardTick(uint64_t nowUs) {
         const uint32_t st = engine::naval::States(b.gcl, b.ent);
         if (st != b.st) LOGI("[Board] bound ship %08X state %02X -> %02X host %llu us\n", b.netId, b.st, st, (unsigned long long)net::HostNowUs());
         b.st = st;
-        if ((st & engine::naval::kBoarded) && !b.boarding) {   // we board it: our copy runs it until the outcome
+        const bool ended = !(st & engine::naval::kBoarded) || (st & (engine::naval::kSinking | engine::naval::kSunk));
+        if ((st & engine::naval::kBoarded) && !ended && !b.boarding) {   // we board it: our copy runs it until the outcome
             b.boarding = true; b.overPending = false;
             if (b.driveOff) { engine::ship::DriveRestore(b.ent, b.comp, b.saved); b.driveOff = false; }
             engine::pvp::SetReplica((int)(&b - g_b), nullptr, nullptr, 0);
             SendBoard(0, b.netId, 1, 0, "guest boards");
         }
-        if (b.boarding && !(st & engine::naval::kBoarded) && !b.overPending) { b.overPending = true; b.overUs = nowUs; }
+        if (b.boarding && ended && !b.overPending) { b.overPending = true; b.overUs = nowUs; }
         if (b.boarding && b.overPending && nowUs - b.overUs >= 2000000) {
             b.boarding = false; b.overPending = false;
             SendBoard(0, b.netId, 2, Outcome(st, false), "guest boarding over");

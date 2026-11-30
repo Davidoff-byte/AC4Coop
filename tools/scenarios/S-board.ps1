@@ -16,6 +16,10 @@
 #   were class 1), and gunboats sink without a cripple: 3 of 3 hit to 0 went Normal -> Sinking (01 -> 04). Amendment 1
 #   (before run 2, checks unchanged): with Dev.BoardTestSec the guest's test hits only boardable classes (2 Schooner to
 #   6 ManOfWar); none in range = no hits (then INVALID again).
+#   Run 2 (dfa0a4b): FAIL (B1 PASS; B2: the host's crippled ship timed out and sank 0.6 s after the guest's start; B3: the
+#   end event left idx 49 set beside Sinking, so no outcome; a crash 0x00539D6E on the guest). For run 3, checks
+#   unchanged: the host posts the Boarded start on its own ship when the guest boards it (the guest's copy did not time
+#   out while Boarded), and a boarding also ends when the ship reads Sinking or Sunk.
 #   tools\scenarios\S-board.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
