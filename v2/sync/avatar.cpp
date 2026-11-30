@@ -330,8 +330,8 @@ void Tick(void*, uint64_t nowUs) {
     g_tx = g_txFail = g_noCapture = 0;
     if (engine::buildlock::Installed()) {
         const engine::buildlock::Stats b = engine::buildlock::GetStats();
-        LOGI("[Stats] buildlock ours=%u busy=%u engineWaits=%u engineWaitMaxUs=%u engineOverlap=%u\n", b.ourBegins, b.ourBusy,
-             b.engineWaits, b.engineWaitMaxUs, b.engineOverlap);
+        LOGI("[Stats] buildlock ours=%u busy=%u engineWaits=%u engineWaitMaxUs=%u engineOverlap=%u ctxCleared=%u ctxWasSet=%u\n",
+             b.ourBegins, b.ourBusy, b.engineWaits, b.engineWaitMaxUs, b.engineOverlap, b.ctxCleared, b.ctxWasSet);
     }
 }
 

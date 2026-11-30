@@ -18,6 +18,11 @@ thread_local int  t_depth = 0;            // nesting of the two applies on this 
 thread_local bool t_owner = false;        // this thread holds kOurs (its own nested applies pass)
 bool     g_installed = false;
 uint64_t g_ticksPerUs = 1;
+// The binding context pointer (0x02AC3798: 0 or 0x04DF1EF8). Our build runs with it cleared, as sub_5FD790 clears it
+// around a nested apply (0x005FD81B, restored at 0x005FD844): the handlers then skip (sub_7A5DC0 0x007A5F29 tests it).
+constexpr uintptr_t kCtxPtr = 0x02AC3798u;
+uint32_t g_savedCtx = 0;
+std::atomic<uint32_t> g_ctxCleared{0}, g_ctxWasSet{0};
 
 // __thiscall (ecx = the builder, three stack args, retn 0Ch) taken as __fastcall with edx unused.
 typedef unsigned(__fastcall* Apply_t)(void* self, void* edx, int* obj, int desc, unsigned mode);
@@ -89,6 +94,10 @@ bool TryBegin(uint32_t waitUs) {
             g_word.compare_exchange_weak(s, kOurs, std::memory_order_acq_rel, std::memory_order_relaxed)) {   // clears kWant
             t_owner = true;
             g_ourBegins.fetch_add(1, std::memory_order_relaxed);
+            g_savedCtx = *(volatile uint32_t*)kCtxPtr;   // no engine apply runs now (the word is ours)
+            if (g_savedCtx) g_ctxWasSet.fetch_add(1, std::memory_order_relaxed);
+            *(volatile uint32_t*)kCtxPtr = 0;
+            g_ctxCleared.fetch_add(1, std::memory_order_relaxed);
             return true;
         }
         if (Now() - t0 > lim) {
@@ -102,12 +111,14 @@ bool TryBegin(uint32_t waitUs) {
 
 void End() {
     if (!t_owner) return;
+    *(volatile uint32_t*)kCtxPtr = g_savedCtx;      // as sub_5FD790 restores it
     t_owner = false;
     g_word.fetch_and(~kOurs, std::memory_order_acq_rel);
 }
 
 Stats GetStats() {
-    return Stats{ g_ourBegins.load(), g_ourBusy.load(), g_engineWaits.load(), g_engineWaitMaxUs.load(), g_overlap.load() };
+    return Stats{ g_ourBegins.load(), g_ourBusy.load(), g_engineWaits.load(), g_engineWaitMaxUs.load(), g_overlap.load(),
+                  g_ctxCleared.load(), g_ctxWasSet.load() };
 }
 
 }  // namespace v2::engine::buildlock

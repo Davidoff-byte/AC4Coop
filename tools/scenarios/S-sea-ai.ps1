@@ -23,6 +23,12 @@
 #   route had failed once). With -GuestFirst the rig routes the guest alone, waits 45 s, then routes the host. Every check
 #   unchanged. Extra, pre-registered: G1 = the guest has >= 1 "[Spawn] ship built" line and no crash context (the rig
 #   reaching phase E). A crash there is the regression. Not reaching phase E for another reason is INVALID.
+#  Arm v4 (2026-11-30, before run 26): runs 21-25 all G1 FAIL (21 with the lock alone; 22-25 probes without it). Run 25's
+#   probe on the context getter found our puppet build never sets the context, so its handlers use the stale one left
+#   by the engine's last apply (our replay ship in every record). Coop.BuildLock=1 now also clears the context pointer
+#   0x02AC3798 for our build and restores it after (engine/buildlock). Same G1 and the same claim rule: 2 valid
+#   -GuestFirst runs with G1 PASS (the arms without the clear: 10 contexts, 10 crashes: runs 9, 11, 15, 19-25).
+#   Recorded, not judged: "[Stats] buildlock ... ctxWasSet" (our builds that found a stale context).
 #  Arm v3 (2026-11-30, before run 21): runs 19 and 20 (-GuestFirst, route v5) both reached the context and both crashed
 #   at 0x0134E162: G1 FAIL twice, so private specs are not the fix. Run 20's frame chain puts the fault inside our puppet
 #   build (ASI -> EntityBuilder 0x005FAC00), and in all 5 crash records the binding context's entity is the replay ship
