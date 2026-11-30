@@ -35,7 +35,9 @@ bool Check(void* e, void* mine, const char* when) {
     const uint32_t ga = engine::ship::GuidanceObject(e), gb = mine ? engine::ship::GuidanceObject(mine) : 0;
     float p[3] = {}, q[4] = {};
     engine::ship::Pose(e, p, q);
-    const bool pass = inList && cls == engine::ship::kJackdaw && e != mine && mine && na > 0 && shared == 0 && ga != gb;
+    // S-ghost-build amendment before run 2: the GuidanceSystem check is recorded only (run 1: 0 on both ships, no component
+    // of vt 0x01E4B160 in either array, so it cannot show sharing this way)
+    const bool pass = inList && cls == engine::ship::kJackdaw && e != mine && mine && na > 0 && shared == 0;
     LOGI("[Ghost] check %s build %d: ent %p inList %d class %u local %p comps %d/%d shared %d guidance+30 %08X vs local %08X pos %.1f %.1f %.1f\n",
          when, g_n, e, inList ? 1 : 0, (unsigned)cls, mine, na, nb, shared, ga, gb, p[0], p[1], p[2]);
     return pass;

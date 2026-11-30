@@ -18,6 +18,15 @@
    "size": 202,
    "status": "unknown"
   },
+  "00415E80": {
+   "addr": "00415E80",
+   "claimed_at": null,
+   "name": "Array reset (data free via allocator vt+20 unless not owned, count/capacity cleared); caller 0x0130960E clears SpawnShipParams tags at +0x30",
+   "owner": null,
+   "receipts": [],
+   "size": 80,
+   "status": "unknown"
+  },
   "004212A0": {
    "addr": "004212A0",
    "claimed_at": null,

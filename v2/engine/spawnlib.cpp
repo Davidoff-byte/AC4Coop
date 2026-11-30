@@ -463,7 +463,14 @@ bool SetJackTemplate(uintptr_t clone) {
         return false;
     }
     const uint32_t before = mem::ReadOr<uint32_t>(params + 0x10, 0);
+    // S-ghost-build run 1: with the AI spec's tags left in place the build stayed class 1: SpawnShipParams' own template
+    // step (vt 0x0270A538 slot 32, sub_46D6F0) picks by the tag array first and falls back to the +0x10 handle only when
+    // that yields none (0x0046D830). The engine's player path clears the tags before setting the template (0x0130960E:
+    // lea ecx,[edi+30h]; call sub_415E80, the array reset), so do the same, in the same order.
+    const uint16_t tags = mem::ReadOr<uint16_t>(params + 0x36, 0);
+    ((void(__thiscall*)(uintptr_t))0x00415E80)(params + 0x30);
     ((void(__thiscall*)(uintptr_t, uintptr_t*))0x00469CC0)(params, &hc);
+    LOGI("[Spawn] jackdaw tags cleared: %u -> %u\n", (unsigned)tags, (unsigned)mem::ReadOr<uint16_t>(params + 0x36, 0));
     const uint32_t after = mem::ReadOr<uint32_t>(params + 0x10, 0);
     LOGI("[Spawn] jackdaw template on params %08X: hc %08X (object %08X vt %08X), +0x10 %08X -> %08X, +0x0C %08X\n", (uint32_t)params,
          (uint32_t)hc, obj, mem::ReadOr<uint32_t>(obj, 0), before, after, mem::ReadOr<uint32_t>(params + 0x0C, 0));

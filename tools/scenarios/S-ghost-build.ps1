@@ -21,6 +21,10 @@
 #   C   0 crash contexts on either copy
 #   L   S-link PASS, with the L6 reload exception (tools\link_l6_reload.py)
 #   Recorded, not judged: the guest's world reloads around the fast travel; the "[Spawn] jackdaw template" lines.
+#  Amendment (2026-11-30, before run 2; run 1 stays FAIL as judged: both builds class 1, the AI spec's tags chose the
+#   template): B1/B3 no longer require "GuidanceSystem +0x30 differs", which is recorded only. Run 1 read 0 on both ships
+#   (no component of vt 0x01E4B160 in either array), so that check cannot show sharing. The remaining sharing check is
+#   0 shared component pointers. The build now clears the tags first, as the engine's own player path does.
 #   tools\scenarios\S-ghost-build.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
