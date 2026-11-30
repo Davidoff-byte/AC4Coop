@@ -25,7 +25,7 @@ constexpr uint64_t kMinRtoUs      = 50000;
 
 struct SessionConfig {
     bool     host = false;
-    Addr     hostAddr;            // joiner: where HELLO goes
+    Addr     hostAddr;            // joiner: where HELLO goes; ip or port 0 = idle (no HELLO; lobby: no valid code yet)
     uint8_t  players = 2;         // host: peer slots including itself (2 .. kMaxPeers)
     uint32_t build = 0;           // first 4 bytes of the ASI sha256 (logged by the owner, not enforced)
     uint32_t nonce = 0;           // random per process start

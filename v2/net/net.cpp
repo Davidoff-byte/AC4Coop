@@ -85,6 +85,32 @@ const char* IpText(uint32_t ip, char* buf, size_t cap) {
     return buf;
 }
 
+// [Net] Mode=join + JoinCode (docs/design/lobby-code.md, the guest): a valid code names the host and overrides
+// PeerIP/PeerPort; an invalid code, or one that names no unicast host, leaves the joiner idle (socket up, nothing sent,
+// the session never says HELLO). An empty code keeps PeerIP/PeerPort.
+enum class JoinTarget { kPeerIp, kCode, kIdle };
+
+JoinTarget JoinCodeTarget(const Config& c, uint32_t& ip, uint16_t& port) {
+    if (!c.joinCode[0]) return JoinTarget::kPeerIp;
+    uint32_t dip = 0; uint16_t dport = 0;
+    if (!lobbycode::Decode(c.joinCode, &dip, &dport)) {
+        LOGE("[Lobby] JoinCode \"%s\" is not a valid code (12 symbols XXXX-XXXX-XXXX with a check: a typo?) - nothing "
+             "sent, link idle\n", c.joinCode);
+        return JoinTarget::kIdle;
+    }
+    char canon[lobbycode::kTextBytes], ipb[20];
+    lobbycode::Encode(dip, dport, canon);
+    if (!dip || !dport || (dip >> 28) >= 0xE) {   // 0.0.0.0, port 0, multicast 224/4, reserved 240/4 + broadcast
+        LOGE("[Lobby] JoinCode %s decodes to %s:%u, not a host address - nothing sent, link idle\n", canon,
+             IpText(dip, ipb, sizeof(ipb)), dport);
+        return JoinTarget::kIdle;
+    }
+    LOGI("[Lobby] JoinCode %s -> host %s:%u (overrides PeerIP=%s PeerPort=%d)\n", canon, IpText(dip, ipb, sizeof(ipb)),
+         dport, c.peerIp, c.peerPort);
+    ip = dip; port = dport;
+    return JoinTarget::kCode;
+}
+
 // ---- the session's outputs, on the net thread ----------------------------------------------------------------------
 struct Sink : SessionSink {
     uint64_t sent = 0, sendErr = 0, records = 0, events = 0;
@@ -183,8 +209,16 @@ bool Start() {
     if (_stricmp(c.netMode, "host") == 0) host = true;
     else if (_stricmp(c.netMode, "join") == 0) host = false;
     else host = slot == 1;   // manual: the same-PC rig
-    uint32_t peerIp = 0;
-    if (!host && !ParseIp(c.peerIp, peerIp)) { LOGE("[Net] PeerIP '%s' is not a dotted IPv4 address - co-op off\n", c.peerIp); return false; }
+    uint32_t peerIp = 0; uint16_t peerPort = (uint16_t)c.peerPort;
+    JoinTarget target = JoinTarget::kPeerIp;
+    if (!host && _stricmp(c.netMode, "join") == 0) target = JoinCodeTarget(c, peerIp, peerPort);
+    else if (c.joinCode[0]) LOGW("[Lobby] JoinCode ignored: [Net] Mode=%s%s (only Mode=join reads it)\n", c.netMode,
+                                 host ? ", this copy hosts" : "");
+    if (target == JoinTarget::kPeerIp && !host && !ParseIp(c.peerIp, peerIp)) {
+        LOGE("[Net] PeerIP '%s' is not a dotted IPv4 address - co-op off\n", c.peerIp);
+        return false;
+    }
+    if (target == JoinTarget::kIdle) { peerIp = 0; peerPort = 0; }
 
     g_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (g_sock == INVALID_SOCKET) { LOGE("[Net] socket() failed %d\n", WSAGetLastError()); return false; }
@@ -213,7 +247,7 @@ bool Start() {
     g_session = new Session();
     SessionConfig sc;
     sc.host = host;
-    sc.hostAddr.ip = peerIp; sc.hostAddr.port = (uint16_t)c.peerPort;
+    sc.hostAddr.ip = peerIp; sc.hostAddr.port = peerPort;   // 0:0 = idle (no valid JoinCode)
     sc.players = (uint8_t)(c.players < 2 ? 2 : c.players > kMaxPeers ? kMaxPeers : c.players);
     LARGE_INTEGER q; QueryPerformanceCounter(&q);
     sc.nonce = (uint32_t)q.QuadPart ^ (GetCurrentProcessId() << 16) ^ GetTickCount();
@@ -224,8 +258,12 @@ bool Start() {
     char ipb[20];
     if (host) LOGI("[Net] host: mode=%s slot=%d bound port %u, up to %u players (protocol v2 proto %u)\n", c.netMode, slot,
                    ntohs(got.sin_port), sc.players, kProto);
-    else LOGI("[Net] join: mode=%s slot=%d bound port %u -> host %s:%u (protocol v2 proto %u)\n", c.netMode, slot,
-              ntohs(got.sin_port), IpText(peerIp, ipb, sizeof(ipb)), sc.hostAddr.port, kProto);
+    else if (target == JoinTarget::kIdle)
+        LOGW("[Net] join: mode=%s slot=%d bound port %u, idle: no valid JoinCode, nothing is sent (protocol v2 proto %u)\n",
+             c.netMode, slot, ntohs(got.sin_port), kProto);
+    else LOGI("[Net] join: mode=%s slot=%d bound port %u -> host %s:%u%s (protocol v2 proto %u)\n", c.netMode, slot,
+              ntohs(got.sin_port), IpText(peerIp, ipb, sizeof(ipb)), sc.hostAddr.port,
+              target == JoinTarget::kCode ? " from JoinCode" : "", kProto);
     g_thread = (HANDLE)_beginthreadex(nullptr, 0, NetThread, nullptr, 0, nullptr);
     return g_thread != nullptr;
 }

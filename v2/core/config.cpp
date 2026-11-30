@@ -44,7 +44,7 @@ Key g_keys[] = {
     I("Net",      "PeerPort",         peerPort,         47801, "the host's LocalPort (a joiner binds an ephemeral port)"),
     I("Net",      "LocalPort",        localPort,        47801, "the port a host listens on (v1 code default)"),
     S("Net",      "BindIP",           bindIp,           "",   "any"),
-    S("Net",      "JoinCode",         joinCode,         "",   "lobby code (Mode=join)"),
+    S("Net",      "JoinCode",         joinCode,         "",   "Mode=join: the host's lobby code XXXX-XXXX-XXXX (docs/design/lobby-code.md); a valid code overrides PeerIP/PeerPort, an invalid one leaves the link idle (nothing sent); empty = PeerIP/PeerPort"),
     I("Coop",     "Players",          players,          2,    "owner 2026-11-28: two now, N-ready"),
     I("Coop",     "Avatar",           avatar,           2,    "1 stream only, 2 + the peer's puppet: S-foot PASS 2026-11-28 (10 min, no crash), puppet stress 19 built 0 faults; default 2 by the owner 2026-11-29"),
     I("Coop",     "Guards",          guards,            2,    "0 off, 1 host-owned (sync/guards), 2 ownership (sync/owned): S-handover v4 PASS runs 10, 12, 13; S-combat-own PASS both directions (25, S5); default 2 by the owner 2026-11-29"),

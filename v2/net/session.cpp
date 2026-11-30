@@ -180,6 +180,7 @@ void Session::PollPeer(Peer& p, uint64_t nowUs) {
 
 void Session::Poll(uint64_t nowUs) {
     if (!cfg_.host && self_ == kNoPeer) {
+        if (!cfg_.hostAddr.ip || !cfg_.hostAddr.port) return;   // idle joiner: nobody to say HELLO to
         if (nowUs < helloHoldUntilUs_) return;
         if (!lastHelloUs || nowUs - lastHelloUs >= kHelloEveryUs) {
             lastHelloUs = nowUs;

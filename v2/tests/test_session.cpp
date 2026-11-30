@@ -22,7 +22,7 @@ struct Node : SessionSink {
     bool     alive = true;
     std::vector<uint64_t> stamps;
     std::vector<Event>    events;
-    int ups = 0, downs = 0, joins = 0, leaves = 0;
+    int ups = 0, downs = 0, joins = 0, leaves = 0, sent = 0;
     uint32_t lastSession = 0;
     uint64_t Local(uint64_t sim) const { return (uint64_t)((int64_t)sim + base); }
     void Send(const Addr& to, const uint8_t* p, size_t n) override;
@@ -59,7 +59,7 @@ struct Harness {
     void Run(uint64_t us) { for (uint64_t t = 0; t < us; t += 1000) Step(); }
 };
 
-void Node::Send(const Addr& to, const uint8_t* p, size_t n) { h->Route(addr, to, p, n); }
+void Node::Send(const Addr& to, const uint8_t* p, size_t n) { ++sent; h->Route(addr, to, p, n); }
 
 const Addr kHost{ 0x7F000001, 47801 }, kJoin{ 0x7F000001, 47802 }, kThird{ 0x7F000001, 47803 };
 
@@ -192,4 +192,21 @@ TEST(session_joiner_restart_same_port) {
     auto a2 = MakeNode(h, kJoin, false, 3, 0);              // a new joiner process on the old address
     h.Run(500000);
     CHECK(a2->s.Joined() && a2->s.SelfId() == 1 && host->joins == 2 && host->leaves == 1);
+}
+
+TEST(session_idle_joiner_sends_nothing) {
+    // Lobby: Mode=join with an invalid JoinCode starts the joiner with no host address. It must stay silent (nothing
+    // sent anywhere) and never join; the control joiner with an address joins in the same time.
+    Harness h;
+    auto host = MakeNode(h, kHost, true, 1, 0);
+    auto idle = std::make_unique<Node>();
+    idle->addr = kJoin; idle->h = &h;
+    SessionConfig c; c.host = false; c.hostAddr = Addr{}; c.nonce = 2;
+    idle->s.Start(c, idle.get(), h.now);
+    h.nodes.push_back(idle.get());
+    h.Run(3000000);
+    CHECK(idle->sent == 0 && !idle->s.Joined() && host->joins == 0);
+    auto ctl = MakeNode(h, kThird, false, 3, 0);
+    h.Run(300000);
+    CHECK(ctl->sent > 0 && ctl->s.Joined() && host->joins == 1 && idle->sent == 0);
 }
