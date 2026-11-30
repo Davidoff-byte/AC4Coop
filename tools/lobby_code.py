@@ -12,7 +12,8 @@ Usage:
   py tools\\lobby_code.py encode 1.2.3.4 47801
   py tools\\lobby_code.py decode XXXX-XXXX-XXXX
   py tools\\lobby_code.py --selftest          # vectors + negative controls + typo sweep + header drift check
-  py tools\\lobby_code.py --gen-header        # (re)write src/lobby_code_vectors.h from tools/testdata/lobby_codes.txt
+  py tools\\lobby_code.py --gen-header        # (re)write src/lobby_code_vectors.h (v1) and v2/net/lobbycode_vectors.h
+                                              # (v2) from tools/testdata/lobby_codes.txt
 Exit 0 = ok, 1 = selftest failed / invalid code, 2 = usage.
 """
 from __future__ import annotations
@@ -24,7 +25,8 @@ from pathlib import Path
 ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 ROOT = Path(__file__).resolve().parents[1]
 VECTORS = ROOT / "tools" / "testdata" / "lobby_codes.txt"
-HEADER = ROOT / "src" / "lobby_code_vectors.h"
+# v1 (frozen) and v2 carry the same generated text; the selftest checks both.
+HEADERS = [ROOT / "src" / "lobby_code_vectors.h", ROOT / "v2" / "net" / "lobbycode_vectors.h"]
 
 
 def crc16_ccitt_false(data: bytes) -> int:
@@ -157,8 +159,9 @@ def selftest() -> int:
                     bad += 1
     if bad:
         fails.append(f"typo sweep: {bad} of {subs + swaps} mistyped codes decoded")
-    if not HEADER.exists() or HEADER.read_text(encoding="utf-8") != header_text():
-        fails.append(f"{HEADER.relative_to(ROOT)} is missing or out of date (run --gen-header)")
+    for header in HEADERS:
+        if not header.exists() or header.read_text(encoding="utf-8") != header_text():
+            fails.append(f"{header.relative_to(ROOT)} is missing or out of date (run --gen-header)")
     n = len(valid) + len(accept) + len(reject)
     if fails:
         print("[Lobby] code selftest: FAIL " + "; ".join(fails))
@@ -171,8 +174,9 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["--selftest"]:
         return selftest()
     if argv[:1] == ["--gen-header"]:
-        HEADER.write_text(header_text(), encoding="utf-8", newline="\r\n")
-        print(f"wrote {HEADER.relative_to(ROOT)}")
+        for header in HEADERS:
+            header.write_text(header_text(), encoding="utf-8", newline="\r\n")
+            print(f"wrote {header.relative_to(ROOT)}")
         return 0
     if len(argv) == 3 and argv[0] == "encode":
         print(encode(argv[1], int(argv[2])))

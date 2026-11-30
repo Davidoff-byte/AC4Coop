@@ -180,6 +180,7 @@ void Session::PollPeer(Peer& p, uint64_t nowUs) {
 
 void Session::Poll(uint64_t nowUs) {
     if (!cfg_.host && self_ == kNoPeer) {
+        if (!cfg_.hostAddr.ip || !cfg_.hostAddr.port) return;   // idle joiner: nobody to say HELLO to
         if (nowUs < helloHoldUntilUs_) return;
         if (!lastHelloUs || nowUs - lastHelloUs >= kHelloEveryUs) {
             lastHelloUs = nowUs;
@@ -208,6 +209,13 @@ void Session::SendState(uint64_t nowUs, const uint8_t* body, size_t n) {
 void Session::Stop(uint64_t nowUs) {
     uint8_t b[4]; Writer w(b, sizeof(b)); WriteBye(w, Bye{ kByeQuit });
     for (Peer& p : peers_) if (p.used) { SendTo(p, Type::Bye, b, w.size(), nowUs); Leave(p); }
+}
+
+bool Session::Retarget(const Addr& host) {
+    if (cfg_.host || self_ != kNoPeer) return false;
+    cfg_.hostAddr = host;
+    lastHelloUs = 0; helloHoldUntilUs_ = 0;   // say HELLO at once; a refusal by the old target does not hold the new one
+    return true;
 }
 
 bool Session::HostClockSynced() const { return cfg_.host || (peers_[0].used && peers_[0].clock.Synced()); }

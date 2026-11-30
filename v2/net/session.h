@@ -25,7 +25,7 @@ constexpr uint64_t kMinRtoUs      = 50000;
 
 struct SessionConfig {
     bool     host = false;
-    Addr     hostAddr;            // joiner: where HELLO goes
+    Addr     hostAddr;            // joiner: where HELLO goes; ip or port 0 = idle (no HELLO; lobby: no valid code yet)
     uint8_t  players = 2;         // host: peer slots including itself (2 .. kMaxPeers)
     uint32_t build = 0;           // first 4 bytes of the ASI sha256 (logged by the owner, not enforced)
     uint32_t nonce = 0;           // random per process start
@@ -62,6 +62,8 @@ public:
                                                                 // is full (nothing queued: retry later); no target = true
     void SendState(uint64_t nowUs, const uint8_t* body, size_t n);   // one STATE body to every joined peer
     void Stop(uint64_t nowUs);                                  // BYE to every peer
+    bool Retarget(const Addr& host);                            // joiner not yet joined: HELLO goes here from the next
+                                                                // poll (lobby F8); false on a host or once joined
 
     bool     IsHost() const { return cfg_.host; }
     uint8_t  SelfId() const { return self_; }                   // 0 host; assigned after WELCOME; kNoPeer before
