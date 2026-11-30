@@ -81,6 +81,15 @@
    "size": 72,
    "status": "unknown"
   },
+  "00469CC0": {
+   "addr": "00469CC0",
+   "claimed_at": null,
+   "name": "SpawnShipParams::SetTemplate (copies the handle into params+0xC/+0x10 with both refcounts, drops +0x14; caller 0x01309628 in sub_13094F0)",
+   "owner": null,
+   "receipts": [],
+   "size": 79,
+   "status": "unknown"
+  },
   "0047A980": {
    "addr": "0047A980",
    "claimed_at": null,

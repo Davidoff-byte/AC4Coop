@@ -118,6 +118,25 @@ int ComponentVtables(void* ent, uint32_t* out, int cap) {
     return n;
 }
 
+int ComponentPtrs(void* ent, uint32_t* out, int cap) {
+    if (!IsShip(ent)) return 0;
+    const uint32_t e = (uint32_t)(uintptr_t)ent;
+    uint16_t n = 0; uint32_t data = 0;
+    if (!mem::Read(e + 0x66, &n) || n < 1 || n > 96 || !mem::Read(e + 0x60, &data) || !data) return 0;
+    uint32_t comps[96];
+    if (!mem::Read((const void*)(uintptr_t)data, comps, n * 4u)) return 0;
+    for (int k = 0; k < n && k < cap; ++k) out[k] = comps[k];
+    return n < cap ? n : cap;
+}
+
+uint32_t GuidanceObject(void* ent) {
+    uint32_t c[96];
+    const int n = ComponentPtrs(ent, c, 96);
+    for (int k = 0; k < n; ++k)
+        if (c[k] && mem::ReadOr<uint32_t>(c[k], 0) == 0x01E4B160u) return mem::ReadOr<uint32_t>(c[k] + 0x30, 0);
+    return 0;
+}
+
 bool HasActionComponent(void* ent) {
     uint32_t ci = 0;
     if (!IsShip(ent) || !mem::Read(0x0278480Cu, &ci) || !ci) return false;

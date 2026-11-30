@@ -104,6 +104,7 @@
     <ClCompile Include="dev\pilot_world.cpp" Condition="'$(Configuration)'=='DevTools'" />
     <ClCompile Include="dev\compat.cpp" Condition="'$(Configuration)'=='DevTools'" />
     <ClCompile Include="dev\puppet_stress.cpp" Condition="'$(Configuration)'=='DevTools'" />
+    <ClCompile Include="dev\peership_test.cpp" Condition="'$(Configuration)'=='DevTools'" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

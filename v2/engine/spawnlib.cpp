@@ -199,9 +199,10 @@ struct InfGuard { InfGuard() { while (InterlockedCompareExchange(&g_infLock, 1, 
 struct PendShip { bool on; uintptr_t spec, old, real; uint32_t cls; uint64_t tUs; bool oldDeclined; };
 PendShip g_pendShip = {};
 // Our ship build in flight (tick), the request dtor clears req.
-struct ShipFly { volatile uintptr_t req; uintptr_t req0, spec, src, ent; uint32_t tag, cls; uint64_t tUs, goneUs; bool active; };   // spec: our clone of src
+struct ShipFly { volatile uintptr_t req; uintptr_t req0, spec, src, ent; uint32_t tag, cls; uint64_t tUs, goneUs; bool active; bool jack; };   // spec: our clone of src
 ShipFly g_sfly = {};
-struct ShipWant { uint32_t cls, tag; uint64_t tUs; };
+struct ShipWant { uint32_t cls, tag; uint64_t tUs; bool jack; };
+uintptr_t g_jackEnt = 0; uint32_t g_jackTag = 0;
 ShipWant g_sq[kShipQ]; int g_sqN = 0;
 struct ShipDone { uint32_t tag, cls; void* ent; };
 ShipDone g_sdone[kShipDone]; int g_sdoneN = 0;
@@ -447,6 +448,28 @@ bool SpawnsNear(const ShipLibE& e) {
     const float dx = e.spawn[0] - g_avoid[0], dy = e.spawn[1] - g_avoid[1];
     return dx * dx + dy * dy < g_avoidR2;
 }
+// 4b-E: the player ship's template into the clone's SpawnShipParams (spawnlib.h). False: nothing changed.
+bool SetJackTemplate(uintptr_t clone) {
+    const uintptr_t arr = mem::ReadOr<uintptr_t>(clone + 0x2C, 0);
+    const uintptr_t params = arr ? mem::ReadOr<uintptr_t>(arr, 0) : 0;
+    const uintptr_t psm = mem::ReadOr<uintptr_t>(0x04DEEDDCu, 0);
+    uintptr_t hc = psm ? mem::ReadOr<uintptr_t>(psm + 0x48C, 0) : 0;
+    const uint32_t obj = hc ? mem::ReadOr<uint32_t>(hc, 0) : 0;
+    const int32_t  flg = hc ? mem::ReadOr<int32_t>(hc + 8, 0) : 0;
+    if (!params || mem::ReadOr<uint32_t>(params, 0) != kShipParamsVt || !Readable(params, 0x18) || !hc || hc == 0x04DD5F8Cu ||
+        !obj || flg >= 0) {   // an unloaded handle (h[2] >= 0) has no object: sub_13094F0 skips the empty one (0x01309516)
+        LOGW("[Spawn] jackdaw template refused: params %08X psm %08X hc %08X obj %08X flags %08X\n", (uint32_t)params, (uint32_t)psm,
+             (uint32_t)hc, obj, (uint32_t)flg);
+        return false;
+    }
+    const uint32_t before = mem::ReadOr<uint32_t>(params + 0x10, 0);
+    ((void(__thiscall*)(uintptr_t, uintptr_t*))0x00469CC0)(params, &hc);
+    const uint32_t after = mem::ReadOr<uint32_t>(params + 0x10, 0);
+    LOGI("[Spawn] jackdaw template on params %08X: hc %08X (object %08X vt %08X), +0x10 %08X -> %08X, +0x0C %08X\n", (uint32_t)params,
+         (uint32_t)hc, obj, mem::ReadOr<uint32_t>(obj, 0), before, after, mem::ReadOr<uint32_t>(params + 0x0C, 0));
+    return after == (uint32_t)hc;
+}
+
 bool ShipPick(uint32_t cls, ShipLibE* out) {
     for (int pass = 0; pass < 4; ++pass) {   // 0: class, far spawn; 1: unknown class, far spawn; 2-3: the same, any spawn
         const uint32_t want = (pass & 1) == 0 ? cls : 0;
@@ -477,7 +500,8 @@ void ShipTick(uint64_t nowUs) {
         if (g_sfly.ent) {
             const uint32_t got = ship::ClassOf((void*)g_sfly.ent);
             if (got != g_sfly.cls) { ++s_sClassMiss; NoteShipFail(g_sfly.cls, nowUs); }   // v1: a miss counts toward give-up
-            if (g_sdoneN < kShipDone) g_sdone[g_sdoneN++] = ShipDone{ g_sfly.tag, got, (void*)g_sfly.ent };
+            if (g_sfly.jack) { g_jackEnt = g_sfly.ent; g_jackTag = g_sfly.tag; }   // 4b-E: never to the AI-ship binding
+            else if (g_sdoneN < kShipDone) g_sdone[g_sdoneN++] = ShipDone{ g_sfly.tag, got, (void*)g_sfly.ent };
             ++s_sBuilt; g_sfly.active = false; g_sfly.req = 0;
             ship::WatchShip((void*)g_sfly.ent);
             CrashCtx::Crumb("ship built", (uint32_t)g_sfly.ent, g_sfly.tag);
@@ -508,7 +532,10 @@ void ShipTick(uint64_t nowUs) {
     const ShipWant w = g_sq[pick];
     g_sq[pick] = g_sq[--g_sqN];
     ShipLibE e;
-    if (!ShipPick(w.cls, &e)) { ++s_sNoSpec; return; }
+    bool picked = false;
+    if (w.jack) { for (int j = 0; j < g_shipLibN && !picked; ++j) if (!g_shipLib[j].bad && ShipSpecValid(g_shipLib[j])) { e = g_shipLib[j]; picked = true; } }
+    else picked = ShipPick(w.cls, &e);
+    if (!picked) { ++s_sNoSpec; return; }
     const uintptr_t po = PrivateOwner();
     if (!po) { ++s_sSubmitFail; return; }
     g_lastShipFireUs = nowUs;
@@ -534,6 +561,7 @@ void ShipTick(uint64_t nowUs) {
              (uint32_t)mem::ReadOr<uintptr_t>(clone + 0x1C, 0), (uint32_t)mem::ReadOr<uintptr_t>(clone + 0x3C, 0));
         return;
     }
+    if (w.jack && !SetJackTemplate(clone)) { ++s_sCloneFail; return; }   // leaked, never submitted
     ((void(__thiscall*)(uintptr_t, uintptr_t))0x006B0570)(container, clone);
     if (!SpecArmed(clone)) { ++s_sCloneFail; NoteShipFail(w.cls, nowUs); LOGW("[Spawn] ship clone %08X not armed after registration\n", (uint32_t)clone); return; }
     g_pendShip = PendShip{ true, clone, 0, e.owner, w.cls, nowUs, false };
@@ -553,7 +581,7 @@ void ShipTick(uint64_t nowUs) {
          (uint32_t)clone, e.cls, (uint32_t)e.owner, ok ? 1 : 0, (uint32_t)req);
     if (!ok || !req) { ++s_sSubmitFail; NoteShipFail(w.cls, nowUs); return; }
     g_sfly.spec = clone; g_sfly.src = e.spec; g_sfly.tag = w.tag; g_sfly.cls = w.cls; g_sfly.tUs = nowUs; g_sfly.goneUs = 0; g_sfly.req0 = req;
-    g_sfly.ent = 0; g_sfly.active = true; g_sfly.req = req;
+    g_sfly.ent = 0; g_sfly.jack = w.jack; g_sfly.active = true; g_sfly.req = req;
 }
 
 }  // namespace
@@ -663,6 +691,25 @@ bool WantShip(uint32_t cls, uint32_t tag) {
 
 void SetShipAvoid(const float pos[3], float radiusM) {
     memcpy(g_avoid, pos, sizeof(g_avoid)); g_avoidR2 = radiusM * radiusM; g_haveAvoid = true;
+}
+
+bool WantJackdaw(uint32_t tag) {
+    if (!g_installed || !tag) return false;
+    if (ShipPending(tag)) return true;
+    bool any = false;
+    for (int j = 0; j < g_shipLibN && !any; ++j) if (!g_shipLib[j].bad && ShipSpecValid(g_shipLib[j])) any = true;
+    if (!any) { ++s_sNoSpec; return false; }
+    if (g_sqN >= kShipQ) { ++s_sThrottle; return false; }
+    g_sq[g_sqN++] = ShipWant{ 7, tag, g_nowUs, true };   // class 7 = Jackdaw (ship.h)
+    ++s_sWants;
+    return true;
+}
+
+void* TakeJackdaw(uint32_t* tag) {
+    if (!g_jackEnt) return nullptr;
+    void* e = (void*)g_jackEnt; if (tag) *tag = g_jackTag;
+    g_jackEnt = 0; g_jackTag = 0;
+    return e;
 }
 
 bool ShipPending(uint32_t tag) {

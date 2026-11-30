@@ -81,6 +81,7 @@ Key g_keys[] = {
     I("Pilot",    "Enabled",          pilot,            0,    "DevTools only"),
     I("Pilot",    "KeepFocus",        pilotKeepFocus,   0,    "DevTools only"),
     I("Pilot",    "PadIndex",         pilotPadIndex,    0,    "DevTools only"),
+    I("Dev",      "PeerShipTest",     devPeerShipTest,  0,    "DevTools only: phase 4b-E, two engine-built Jackdaws on the guest at sea (build, check, RemoveEntity, build, keep)"),
     I("Dev",      "PuppetStress",     devPuppetStress,  0,    "DevTools only: phase 2 spawn-fault test"),
 };
 #undef I

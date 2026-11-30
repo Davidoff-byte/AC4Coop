@@ -43,6 +43,10 @@ void  Remove(void* ent);
 // u16 e+0x66, up to cap), and whether GetComponentByType (0x005200C0, thiscall ecx = entity) finds an ActionComponent
 // (classinfo *0x0278480C = 0x02786A08, as sub_134E130 asks via sub_648BA0).
 int   ComponentVtables(void* ent, uint32_t* out, int cap);
+int   ComponentPtrs(void* ent, uint32_t* out, int cap);   // the component pointers themselves (pure reads)
+// The GuidanceSystem component's (vt 0x01E4B160) +0x30 object, the one a clone shares with its source through the
+// refcounted registry *(0x02AC08A8) (docs/v2/evidence/ghost-lifecycle-2026-11-30.md section C). 0: no such component.
+uint32_t GuidanceObject(void* ent);
 bool  HasActionComponent(void* ent);
 // DevTools probe (crash 0x0134E162: the puppet entity is built at the address of a replay ship built 0.3-0.9 s before,
 // 5 of 5 records): the ship vtable 0x01E4A128 slot 0 (scalar deleting dtor sub_503480, thiscall, retn 4) is swapped at

@@ -51,6 +51,13 @@ bool WantShip(uint32_t cls, uint32_t tag);       // game tick: one AI ship of cl
 bool ShipPending(uint32_t tag);
 void SetShipAvoid(const float pos[3], float radiusM);   // game tick: prefer specs that spawn farther than this from pos
 bool TakeBuiltShip(uint32_t* tag, uint32_t* cls, void** ent);   // game tick: one of our ship builds (cls = built class)
+// Phase 4b-E (docs/v2/evidence/ghost-lifecycle-2026-11-30.md section B): a Jackdaw built by the engine's own spawner. A
+// learned AI ship spec is cloned as for a replay, and the clone's SpawnShipParams (vt 0x0270A538) gets the player ship's
+// template: sub_469CC0(params, &hc) (the engine's own setter, 0x01309628 in sub_13094F0; it copies hc into params+0xC /
+// +0x10 with both refcounts and drops the customisation at +0x14) with hc = *(PSM+0x48C), PSM = *0x04DEEDDC. The built
+// entity goes to TakeJackdaw, never to the AI-ship binding. Game tick.
+bool  WantJackdaw(uint32_t tag);
+void* TakeJackdaw(uint32_t* tag);
 struct ShipStats { uint32_t lib, libCls, wants, noSpec, throttle, gaveUp, fired, submitFail, built, classMiss, timeouts, badSpec, unarmed, busy,
                    ownerSwap, ownerSwapMiss, lateRestore, bwRestored, bwKept, bwEarly, redir, redirFail, redirOwned, infLive,
                    infDead, reqDtor, adopt4, adopt10, released19,

@@ -11,6 +11,7 @@
 #include "sync/ships.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
+#include "dev/peership_test.h"
 #include "dev/puppet_stress.h"
 #include <windows.h>
 #include <process.h>
@@ -43,6 +44,7 @@ void Init() {
         _beginthreadex(nullptr, 0, PilotPoll, nullptr, 0, nullptr);
     }
     dev::InitPuppetStress();
+    dev::InitPeerShipTest();
 #endif
 }
 
