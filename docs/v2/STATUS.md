@@ -1,4 +1,4 @@
-﻿# AC4Coop v2: status (2026-12-01, updated 11:40)
+# AC4Coop v2: status (2026-12-01, updated 11:40)
 
 Branch `rewrite/v2` (fork). The v2 ASI is `bin\v2\Release\AC4Coop.asi` (from `v2\AC4Coop2.vcxproj`); DevTools builds
 add the test pilot and the `[Dev]` keys. Settings: `v2\AC4Coop.ini` (every key documented in `v2\core\config.cpp`; a
