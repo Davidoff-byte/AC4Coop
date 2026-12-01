@@ -73,10 +73,12 @@ void Tick(void*, uint64_t nowUs) {
         g_lastStatsUs = nowUs;
         const engine::shipfire::Stats st = engine::shipfire::GetStats();
         uint32_t gf = 0;
+        int ghosts = 0;   // partners' ghosts here (two players: 0 or 1, as the old "the other peer's ghost" flag)
         for (int p = 0; p < 4; ++p) gf += engine::shipfire::GhostFired(p);
+        for (int p = 0; p < net::kMaxPeers; ++p) if (p != net::SelfId() && peership::GhostEntity((unsigned char)p)) ++ghosts;
         LOGI("[Stats] shipfire calls=%u own=%u ghostSignals=%u ringDrop=%u tx=%u txFail=%u rx=%u ordered=%u noGhost=%u test=%u testFail=%u "
              "ghostHitsDropped=%u ghost=%d host %llu us\n", st.calls, st.own, gf, st.dropped, s_tx, s_txFail, s_rx, s_fired, s_noGhost, s_test,
-             s_testFail, engine::pvp::GhostShotsDropped(), peership::GhostEntity(net::SelfId() == 0 ? 1 : 0) ? 1 : 0,
+             s_testFail, engine::pvp::GhostShotsDropped(), ghosts,
              (unsigned long long)net::HostNowUs());
     }
 }

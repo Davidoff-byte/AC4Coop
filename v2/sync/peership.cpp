@@ -654,6 +654,13 @@ void PvpTick(uint64_t nowUs, void* mine) {
 
 uint64_t g_lastStatsUs = 0, g_lastTrackUs = 0;
 
+// The keep-far / remove probe lines: the distance of the lowest partner's ghost (two players: the one partner's, as the
+// old g_g[0]-else-g_g[1] read gave).
+float FirstGhostDist() {
+    for (uint8_t peer = 0; peer < net::kMaxPeers; ++peer) if (g_g[peer].used && peer != net::SelfId()) return g_g[peer].dist;
+    return g_g[1].dist;
+}
+
 void Tick(void*, uint64_t nowUs) {
     engine::spawnlib::Tick(nowUs);   // once per frame whoever calls it first (sync/ships on the guest, sync/owned)
     void* mine = engine::ship::PlayerShip();
@@ -694,14 +701,14 @@ void Tick(void*, uint64_t nowUs) {
         uint32_t kc = 0, kn = 0;
         if (engine::ship::KeepFarTake(&kc, &kn))
             LOGI("[PeerShip] keep far: refused %u unspawns of the ghost (first caller %08X) dist %.0f\n", kn, kc,
-                 g_g[0].used ? g_g[0].dist : g_g[1].dist);
+                 FirstGhostDist());
         uint32_t fr[10];
         if (engine::ship::TakeRemoveProbe(fr))
             LOGW("[PeerShip] ghost world-removed (0x005A8AC0) from %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X dist %.0f\n", fr[0], fr[1],
-                 fr[2], fr[3], fr[4], fr[5], fr[6], fr[7], fr[8], fr[9], g_g[0].used ? g_g[0].dist : g_g[1].dist);
+                 fr[2], fr[3], fr[4], fr[5], fr[6], fr[7], fr[8], fr[9], FirstGhostDist());
         if (engine::ship::TakeDtorProbe(fr))
             LOGW("[PeerShip] ghost destroyed from %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X dist %.0f\n", fr[0], fr[1],
-                 fr[2], fr[3], fr[4], fr[5], fr[6], fr[7], fr[8], fr[9], g_g[0].used ? g_g[0].dist : g_g[1].dist);
+                 fr[2], fr[3], fr[4], fr[5], fr[6], fr[7], fr[8], fr[9], FirstGhostDist());
     }
     if (nowUs - g_lastStatsUs >= kStatsUs) {
         g_lastStatsUs = nowUs;

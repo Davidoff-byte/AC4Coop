@@ -419,6 +419,9 @@ void Init() {
     if (Cfg().avatar >= 2) tick::RegisterOwnUpdate("combat-puppet", &PuppetOwnUpdate);
     else LOGW("[Combat] [Coop] Avatar < 2: no puppet, so the guest's fights are not replayed here\n");
     LOGI("[Combat] on: guard sight, alert on guest hits, fight intents\n");
+    if (Cfg().players > 2)   // the 3c stand-in predates ownership (Guards=2) and is slated for removal: not generalised
+        LOGW("[Combat] Players=%d: the phase-3c stand-in (sight redirect, fight intents, shot relay) covers peer 1's body only "
+             "(docs/v2/design/n-players.md)\n", Cfg().players);
 }
 
 }  // namespace v2::combat

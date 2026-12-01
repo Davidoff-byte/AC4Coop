@@ -25,6 +25,7 @@ constexpr uint64_t kCooldownUs = 2000000, kStatsUs = 5000000;
 constexpr float    kShipSideM = 80.0f, kShipNearM = 150.0f;   // sea mode: 80 m off the partner's ghost; refused within 150 m
 
 bool     g_down = false, g_on = false;
+int      g_lastPeer = -1;   // N players (n-players.md s3): the partner the last press went to; the next press tries the next
 std::atomic<int> g_testReq{0};
 uint64_t g_lastUs = 0, g_lastStatsUs = 0;
 uint32_t s_press = 0, s_done = 0, s_refused = 0, s_shipDone = 0;
@@ -55,12 +56,23 @@ void* FirstGhost(int* peerOut) {
     return nullptr;
 }
 
+// N players: the live partners in turn, starting after the one the last press went to (it comes last), the first that
+// `ok` accepts. Two players: always the one partner, as before.
+template <class F> int NextPartner(F ok) {
+    for (int k = 1; k <= net::kMaxPeers; ++k) {
+        const int id = (g_lastPeer + k + net::kMaxPeers) % net::kMaxPeers;
+        if (id != net::SelfId() && net::PeerLive((uint8_t)id) && ok(id)) return id;
+    }
+    return -1;
+}
+
 // Our Jackdaw goes kShipSideM off the partner's ghost's side (its matrix row 0), with the ghost's rotation and our own
 // height (Entity::SetGlobalMatrixInternal with physics, engine/ship Drive, as the AI-ship drive writes hulls).
 void GoShip(void* mine) {
-    int peer = -1;
-    void* ghost = FirstGhost(&peer);
-    if (!ghost) return Refuse("the partner's ship is not here (no ghost)");
+    void* ghost = nullptr;
+    const int peer = NextPartner([&](int id) { return (ghost = peership::GhostEntity((unsigned char)id)) != nullptr; });
+    if (peer < 0 || !ghost) return Refuse("the partner's ship is not here (no ghost)");
+    g_lastPeer = peer;
     HookMath::Transform gm, om;
     if (!engine::ship::EntityMatrix(ghost, &gm) || !engine::ship::EntityMatrix(mine, &om)) return Refuse("no ship matrix");
     const float dist = hypotf(gm.M41 - om.M41, gm.M42 - om.M42);
@@ -88,10 +100,10 @@ void Go() {
     if (!me || !engine::npc::Position(me, mine)) return Refuse("no player");
     if (const int c = avatar::LocalContext(); c != kGroundCtx) return Refuse("you are not on the ground, context", c);
     float p[3] = {}, f[2] = {};
-    int ctx = 0; bool aboard = false; int peer = -1;
-    for (int id = 0; id < net::kMaxPeers && peer < 0; ++id)
-        if (id != net::SelfId() && net::PeerLive((uint8_t)id) && avatar::PeerStand((unsigned char)id, p, f, &ctx, &aboard)) peer = id;
+    int ctx = 0; bool aboard = false;
+    const int peer = NextPartner([&](int id) { return avatar::PeerStand((unsigned char)id, p, f, &ctx, &aboard); });
     if (peer < 0) return Refuse("the partner has no body in this world");
+    g_lastPeer = peer;
     if (ctx != kGroundCtx) return Refuse("the partner is not on the ground, context", ctx);
     if (aboard) return Refuse("the partner is aboard its ship", peer);
     const float dist = hypotf(p[0] - mine[0], p[1] - mine[1]);
