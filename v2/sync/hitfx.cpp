@@ -115,7 +115,7 @@ void Tick(void*, uint64_t nowUs) {
         if (Cfg().logHitFx && s_lines < kLineCap) {
             char b1[16], b2[16];
             ++s_lines;
-            LOGI("[FX] blood attacker %s%s target %s wt %u a3 %u a4 %u a5 %u weapon %p (scope) %p (HumanGround+0xC) sent %d host %llu us\n",
+            LOGI("[FX] blood attacker %s%s target %s wt %u a3 %u a4 %u a5 %u weapon %p (scope) %p (HumanGround+8) sent %d host %llu us\n",
                  RefName(aRef, b1), aNative ? " (native)" : "", RefName(tRef, b2), b.weaponType, b.a3, b.a4, b.a5, b.weapon,
                  engine::hitfx::WeaponOf(engine::npc::HumanOf(b.attacker)), sent ? 1 : 0, (unsigned long long)net::HostNowUs());
         }

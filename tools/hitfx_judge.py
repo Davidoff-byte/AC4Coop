@@ -19,8 +19,10 @@ Last line: "FXCHECK E=.. HN=.. HW=.. [GAP=..] [F1=.. F2=.. F3=.. S=x/y PASS=..]"
 import re
 import sys
 
-BLOOD = re.compile(r"\[FX\] blood attacker (\S+?)( \(native\))? target (\S+) wt (\d+) a3 (\d) a4 (\d) a5 (\d) weapon \S+ \(scope\) \S+ \(HumanGround\+0xC\) sent (\d) host (\d+) us")
-REPLAY = re.compile(r"\[FX\] replay from peer \d+: attacker (\S+) target (\S+) wt (\d+) a3 (\d) a5 (\d) weapon \S+: fx (\d) sound (\d) set (\d) host (\d+) us")
+# a3 / a4 / a5 are the engine's bool bytes as pushed: nonzero = true, and a4 reads 66..254 in the control (fixed
+# 2026-12-01 after the control, before any relay run: the first regex took one digit and matched no line; oracle unchanged)
+BLOOD = re.compile(r"\[FX\] blood attacker (\S+?)( \(native\))? target (\S+) wt (\d+) a3 (\d+) a4 (\d+) a5 (\d+) weapon \S+ \(scope\) \S+ \(HumanGround\+(?:0xC|8)\) sent (\d) host (\d+) us")
+REPLAY = re.compile(r"\[FX\] replay from peer \d+: attacker (\S+) target (\S+) wt (\d+) a3 (\d+) a5 (\d+) weapon \S+: fx (\d) sound (\d) set (\d) host (\d+) us")
 COUNTS = re.compile(r"\[FX\] counts .* \| hitTotal (\d+) .* host (\d+) us")
 
 

@@ -123,7 +123,7 @@ uint32_t HitTotal() { return g_hitTotal.load(std::memory_order_relaxed); }
 void* WeaponOf(void* human) {
     const uintptr_t hg = human ? mem::ReadOr<uintptr_t>((uintptr_t)human + 0x720, 0) : 0;
     if (!hg || mem::Vtable((void*)hg) != 0x026E8AE8u) return nullptr;
-    const uintptr_t local = mem::ReadOr<uintptr_t>(hg + 0xC, 0);
+    const uintptr_t local = mem::ReadOr<uintptr_t>(hg + 8, 0);   // the scope's +4 (see hitfx.h)
     return local ? (void*)HandleEnt(mem::ReadOr<uintptr_t>(local + 0x60, 0)) : nullptr;
 }
 

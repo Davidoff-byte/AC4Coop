@@ -35,8 +35,10 @@ uint32_t HitTotal();                 // StartFX calls with a hit getter, any bod
 // the sound set resolved). `weapon` may be null (the attacker stands in, as the engine does for types 0 and 11).
 int  Replay(void* attacker, void* target, void* weapon, uint32_t weaponType, uint8_t a3, uint8_t a5);
 
-// The weapon entity a body's own fight scope would use: handle at *(*(Human+0x720)+0xC)+0x60. UNVERIFIED that the scope's
-// +4 is the HumanGround's +0xC data (the S-fx run logs it next to the owner's capture).
+// The weapon entity a body's own fight scope would use: handle at *(*(Human+0x720)+8)+0x60. The scope ctor 0x01D47180
+// copies {+0, +4, +8} from the FSM's 0x1C block (fsm+0x10), which HumanGround slot 11 (0x01D2EEF0) fills with
+// {*(HG+4), a2, sub_138D3D0(a2)} while it stores HG+8 = a2 and HG+0xC = sub_138D3D0(a2): so the scope's +4 is HG+8.
+// (The first guess, HG+0xC, read null on all 7 hits of the FX control while the scope's weapon was set.)
 void* WeaponOf(void* human);
 
 }  // namespace v2::engine::hitfx
