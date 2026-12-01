@@ -20,4 +20,8 @@ unsigned DeckSeq(unsigned char peer);   // odd while that update writes the ghos
 // off since 2026-11-29), 0 = off, -1 = not yet / no puppet.
 void  SetPuppetFight(unsigned char peer, bool on);
 int   PuppetBhv(unsigned char peer);
+// Phase 3E (sync/owned AssassinPair): one hook called at the end of every puppet's own update, after the drive, with the
+// peer id, the puppet's entity and Human (the puppet's own thread: it may write that puppet and call the engine on it).
+using PuppetHook = void (*)(unsigned char peer, void* ent, void* human);
+void  SetPuppetHook(PuppetHook fn);   // init only
 }

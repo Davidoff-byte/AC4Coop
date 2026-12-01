@@ -28,6 +28,7 @@
 namespace v2::avatar {
 namespace {
 
+std::atomic<PuppetHook> g_puppetHook{nullptr};   // 3E: sync/owned AssassinPair (SetPuppetHook)
 constexpr int64_t  kExtrapUs = 100000;      // v1 InterpMaxExtrapMs 100 (phase1.cpp:19624-19626)
 constexpr uint64_t kStaleUs = 3000000;      // v1: peer absent > 180 frames (~3 s) -> despawn (18992-18996); v2: stop driving
 constexpr uint64_t kGoneUs = 20000000;      // v2: despawn only after 20 s of silence (a reload takes ~5 s; run 16)
@@ -270,6 +271,7 @@ void OwnUpdate(void* human) {
         if (Cfg().puppetNav) engine::puppet::NavTick(v.ent, v.drive);   // after the matrix write: the nav location follows it
         v.bhvSeen.store(v.drive.fight && v.drive.lastFight && v.drive.switchCd == 0 ? 1 : v.drive.fight ? -1 : 0,
                         std::memory_order_release);
+        if (PuppetHook fn = g_puppetHook.load(std::memory_order_acquire)) fn(id, v.ent, human);   // 3E AssassinPair
         uint16_t pp[6] = {};
         if (v.pathLogs < 300 && engine::fight::Path(human, pp) && memcmp(pp, v.lastPath, sizeof(pp)) != 0) {
             const uint64_t now = clock::NowUs();
@@ -392,6 +394,7 @@ uint64_t DeckAppliedUs(unsigned char peer) { return peer < net::kMaxPeers ? g_re
 void* PuppetHuman(unsigned char peer) { return peer < net::kMaxPeers ? g_remote[peer].human.load(std::memory_order_acquire) : nullptr; }
 void  SetPuppetFight(unsigned char peer, bool on) { if (peer < net::kMaxPeers) g_remote[peer].fightWant.store(on ? 1 : 0, std::memory_order_release); }
 int   PuppetBhv(unsigned char peer) { return peer < net::kMaxPeers ? g_remote[peer].bhvSeen.load(std::memory_order_acquire) : -1; }
+void  SetPuppetHook(PuppetHook fn) { g_puppetHook.store(fn, std::memory_order_release); }
 
 bool LocalPos(float out[3]) { if (!g_localHave) return false; memcpy(out, g_localPos, sizeof(g_localPos)); return true; }
 
