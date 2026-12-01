@@ -14,7 +14,8 @@
 #   E  60 s after F3 (both rebuild their ghost)
 # Prints "at sea host|guest: yes|no", "phase S|F|E at ... guestLogLine N hostLogLine M", "ft<k> <who>: ...".
 # -Pvp (S-sea-pvp): S has no inputs at all - both stay at their helms, no sail change, no turn; the mod's test hits act.
-param([Parameter(Mandatory)][string]$Repo, [string]$FrameDir = $(Join-Path $env:TEMP 'sseaaboard_frames'), [int]$SoakSec = 600, [switch]$Far, [switch]$Pvp, [int]$EWaitSec = 5)
+param([Parameter(Mandatory)][string]$Repo, [string]$FrameDir = $(Join-Path $env:TEMP 'sseaaboard_frames'), [int]$SoakSec = 600, [switch]$Far, [switch]$Pvp, [int]$EWaitSec = 5, [switch]$GuestTurns)
+# -GuestTurns (S-sea-defaults amendment 4): the turns alternate, host then guest, so both ships circle near the start
 $tools = Join-Path $Repo 'tools'
 $gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
@@ -92,7 +93,7 @@ while (((Get-Date) - $t0).TotalSeconds -lt $SoakSec) {
   }
   if (-not $Far -and -not $Pvp -and $s -ge $nextTurn) {
     ++$k; $nextTurn += 10
-    Focus $hostId; Stick $hostId -1 0 8
+    if ($GuestTurns -and ($k % 2) -eq 0) { Focus $guestId; Stick $guestId -1 0 8 } else { Focus $hostId; Stick $hostId -1 0 8 }
   }
   Start-Sleep 1
 }
