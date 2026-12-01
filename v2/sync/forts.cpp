@@ -144,14 +144,13 @@ void Tick(void*, uint64_t nowUs) {
     g_inN = keep;
 #ifdef AC4COOP_DEVTOOLS
     // [Dev] FortTestHitSec: the host posts a DamageTower hit (10 % of max) by its own Jackdaw on the live tower with the
-    // lowest max within 1 km, every N s, once the partner's ghost has been within 1 km for 20 s (so the partner is at the
-    // fort too): the detour captures it as ours and the partner must replay it (S-forts)
-    float gp[3], gq[4], sp[3], sq[4];
-    void* ghost = peership::GhostEntity(1);
-    const bool partnerNear = ghost && mine && engine::ship::Pose(ghost, gp, gq) && engine::ship::Pose(mine, sp, sq) &&
-                      (gp[0] - sp[0]) * (gp[0] - sp[0]) + (gp[1] - sp[1]) * (gp[1] - sp[1]) <= 1000000.0f;
-    g_nearSinceUs = partnerNear ? (g_nearSinceUs ? g_nearSinceUs : nowUs) : 0;
-    if (const int sec = Cfg().devFortTestHitSec; sec > 0 && net::IsHost() && mine && net::LivePeers() > 0 && g_nearSinceUs && nowUs - g_nearSinceUs >= 20000000) {
+    // lowest max within 1 km, every N s, from 30 s after its census first saw towers (the partner's ship arrives within
+    // that; S-forts run 2: a gate on the partner's ghost never opened, the ghost being rebuilt 74 times at 46 m): the
+    // detour captures it as ours and the partner must replay it (S-forts)
+    void* known[1];
+    const bool towersHere = engine::fort::KnownTowers(known, 1) > 0;
+    g_nearSinceUs = towersHere ? (g_nearSinceUs ? g_nearSinceUs : nowUs) : 0;
+    if (const int sec = Cfg().devFortTestHitSec; sec > 0 && net::IsHost() && mine && net::LivePeers() > 0 && g_nearSinceUs && nowUs - g_nearSinceUs >= 30000000) {
         if (!g_testUs) g_testUs = nowUs;
         if (nowUs - g_testUs >= (uint64_t)sec * 1000000) {
             g_testUs = nowUs;

@@ -26,6 +26,11 @@
 #   Amendment 1 (before run 2; bars unchanged): Dev.FortTestHitSec 3 -> 1 and S 600 -> 300 s (the towers fall within
 #   ~2 min of the gate, less exposure to the replica crash); the judge's census regex accepts the "friendly" field of
 #   the capture build, which run 2 uses (FortCapture stays 0 here).
+#   Run 2 (48825c3 build 6AC649A7, amendment 1): FAIL on T1-T4 only, with 0 dev hits: L, C (no crash), A, V and N0
+#   held. The dev test's gate (the partner's ghost within 1 km for 20 s) never opened: the host's ghost of the guest's
+#   Jackdaw was rebuilt 75 times (lost 74, destroyed at ~46 m; a PeerShip matter, not forts).
+#   Amendment 2 (before run 3; bars unchanged): the dev test starts 30 s after the host's census first sees towers (the
+#   guest's ship arrives ~16 s after the host's); a replay with no ghost lands without an attacker (since ab8fea3).
 #   tools\scenarios\S-forts.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
