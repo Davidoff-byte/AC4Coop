@@ -33,7 +33,10 @@ $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'appearance_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', '300', '-FrameDir', "`"$FrameDir`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $set = @('Coop.PeerShip=1', 'Coop.PeerShipLook=1', 'Coop.ShipReplaySettleMs=15000', 'Dev.PeerShipLookAfterSec=90', 'Dev.PeerShipLookRebuildSec=100',
          'Dev.PeerShipLookTest=1', 'Pilot.KeepFocus=1')
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
+# Amendment 1 (2026-12-01, before the first run; infrastructure only, no criterion changed): the rig waits for any two
+# copies in the world, so if S-link cannot start (the shared rig taken by another session's run) it is stopped at once,
+# or it would drive that run's copies (fork/rewrite/v2 ee45acf, shared-rig-race-2026-12-01)
+try { $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set } catch { if ($rig -and -not $rig.HasExited) { $rig | Stop-Process -Force }; throw }
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
