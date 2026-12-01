@@ -19,7 +19,7 @@ here has run on two machines yet.
 ## Built, default off (turn on in `[Coop]`)
 | feature | key | state |
 |---|---|---|
-| the partner's Jackdaw (ghost ship) | `PeerShip=1` (+ `ShipReplaySettleMs=15000`) | S-sea-ghost, S-ghost-build PASS; soak run 2: no rebuild for 90 s after a travel (reserve spec added, unverified) |
+| the partner's Jackdaw (ghost ship) | `PeerShip=1` (+ `ShipReplaySettleMs=15000`) | S-sea-ghost, S-ghost-build PASS; S-sea-defaults run 1: present on 1.00 of in-range lines, rebuilt after every travel (the reserve spec); FAIL only on time in range (run 2 pending) |
 | the partner on its deck, its water, its sails | `PeerShipDeck`, `PeerShipWater`, `PeerShipSails` | S-sea-aboard run 6 PASS (10 min); 30 min soak FAIL: deck slip 1 % within 100 m, 9-78 % beyond 300 m (engine LOD) |
 | weather follows the host | `WorldWeather=1` | soak W PASS (290 of 291 lines) |
 | time of day follows the host | `WorldTime=1` | S-world run 1 PASS (13/13 jumps, 74/74 held) |
@@ -33,8 +33,10 @@ here has run on two machines yet.
 
 ## Open
 - Crash 0x00539D6E (twice: S-sea-aboard run 5 and S-board run 2, both on the guest with a replay-built hull at slot
-  00800007): an NPC prop release
-  using a cached component; the A/B S-ship-remove tests the removal hypothesis (`ShipRemoveByRequest`).
+  00800007): an NPC prop release using a cached component. S-ship-remove could not decide the crew hypothesis (its probe
+  does not see crews); `PropCacheGuard` re-resolves that cache (in the defaults soak, no crash in 55 min).
+- Crash 0x01A64ADA (S-sea-aboard run 1, S-ship-remove arm 0): a ship's navigation handler before its navigation step;
+  `NavNullGuard` returns the handler's own skip result (has not fired in a soak yet).
 - The partner's body far from the ghost's deck (engine LOD), the wheel's spin, the ghost's range limit (~1.15 km).
 - The land capture of a fort (commander, flag): not mapped.
 - The two-machine run.
