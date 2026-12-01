@@ -7,6 +7,7 @@
 #include "../core/tick.h"
 #include "../engine/fort.h"
 #include "../engine/ship.h"
+#include "../engine/world.h"
 #include "../net/net.h"
 
 #include <cmath>
@@ -199,7 +200,13 @@ void Tick(void*, uint64_t nowUs) {
         // types 0 / 10, carry the fort at +0x3C, not a tower)
         float mp[3], mq[4]; int nt = 0, nf = 0;
         engine::fort::FortInfo forts[8];
-        if (mine && engine::ship::Pose(mine, mp, mq)) nf = engine::fort::Census(mp, 1500.0f, forts, 8, &nt);
+        bool at = mine && engine::ship::Pose(mine, mp, mq);
+        if (!at) {   // ashore (the land capture): around the player
+            HookMath::Transform pm;
+            void* pl = engine::world::LocalPlayerEntity();
+            if (pl && engine::ship::EntityMatrix(pl, &pm)) { mp[0] = pm.M41; mp[1] = pm.M42; mp[2] = pm.M43; at = true; }
+        }
+        if (at) nf = engine::fort::Census(mp, 1500.0f, forts, 8, &nt);
         const engine::fort::Stats s = engine::fort::GetStats();
         void* towers[engine::fort::kKnownTowers]; const int n = engine::fort::KnownTowers(towers, engine::fort::kKnownTowers);
         LOGI("[Stats] forts handled=%u captured=%u dropped=%u tx=%u txFail=%u rx=%u rxDrop=%u pending=%d replayed=%u replayFail=%u noGhost=%u test=%u towers=%d census towers=%d forts=%d actions=%u capTx=%u capRx=%u capOwn=%u capApplied=%u capFail=%u\n",
