@@ -11,6 +11,9 @@
 #   S-boot writes into every test ini, though a Release build has no pilot. Fixed before run 3: only DevTools builds read it.
 #   Run 3 (da8c8b5 build E4803803): FAIL (B3, B4): the pad was on, press start fired, the tile was never confirmed. The pilot
 #   also answers XInputGetCapabilities (pad 0 a connected gamepad); the boot pad now does too, and logs its polls (run 4).
+#   Run 4 (c7c4d68 build CB87D3D0): FAIL (B3, B4): the pad answered 0 polls: the game polls XInput only while it believes it
+#   has the focus, and the rig's windows are in the background (the pilot fakes the focus too). The pad now answers
+#   GetForegroundWindow / GetActiveWindow with the game's window inside its boot window (run 5).
 #   tools\scenarios\S-release.ps1 -Asi bin\v2\Release\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

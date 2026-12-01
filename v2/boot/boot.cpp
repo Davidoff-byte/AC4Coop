@@ -134,6 +134,23 @@ DWORD WINAPI BootGetCaps(DWORD idx, DWORD flags, void* caps) {
     }
     return g_realGetCaps ? g_realGetCaps(idx, flags, caps) : ERROR_DEVICE_NOT_CONNECTED;
 }
+// GetForegroundWindow / GetActiveWindow: the game polls XInput only while it believes it has the focus (S-release run 4: the
+// pad answered 0 polls in two background windows; the pilot's working boot fakes both, KeepFocus). Inside the pad's window
+// both name the game's own top-level window; outside it, the real functions.
+typedef HWND(WINAPI* GetWnd_t)();
+GetWnd_t g_realForeground = nullptr, g_realActive = nullptr;
+HWND g_gameWnd = nullptr;
+BOOL CALLBACK FindGameWnd(HWND w, LPARAM) {
+    DWORD pid = 0; GetWindowThreadProcessId(w, &pid);
+    if (pid == GetCurrentProcessId() && IsWindowVisible(w) && !GetWindow(w, GW_OWNER)) { g_gameWnd = w; return FALSE; }
+    return TRUE;
+}
+bool PadWindow() {
+    return engine::title::StartPressed() && !engine::title::ContinueChosen() && g_padT0 && (LONG)GetTickCount() - g_padT0 < 120000;
+}
+HWND GameWnd() { if (!g_gameWnd || !IsWindow(g_gameWnd)) { g_gameWnd = nullptr; EnumWindows(&FindGameWnd, 0); } return g_gameWnd; }
+HWND WINAPI BootForeground() { if (PadWindow()) if (HWND w = GameWnd()) return w; return g_realForeground ? g_realForeground() : nullptr; }
+HWND WINAPI BootActive()     { if (PadWindow()) if (HWND w = GameWnd()) return w; return g_realActive ? g_realActive() : nullptr; }
 void** FindIatSlotByValue(void* value) {
     const uintptr_t base = (uintptr_t)GetModuleHandleW(nullptr);
     __try {   // pure reads of the PE headers
@@ -156,6 +173,12 @@ unsigned __stdcall BootPadThread(void*) {
         void* realCaps = (void*)GetProcAddress(xi, MAKEINTRESOURCEA(4));
         if (void** cs = realCaps ? FindIatSlotByValue(realCaps) : nullptr)
             hooks::PointerSlot("boot", "BootPad XInputGetCapabilities", cs, (void*)&BootGetCaps, (void**)&g_realGetCaps, (uintptr_t)realCaps);
+        if (HMODULE u = GetModuleHandleA("user32.dll")) {
+            void* fg = (void*)GetProcAddress(u, "GetForegroundWindow");
+            void* ac = (void*)GetProcAddress(u, "GetActiveWindow");
+            if (void** s1 = fg ? FindIatSlotByValue(fg) : nullptr) hooks::PointerSlot("boot", "BootPad GetForegroundWindow", s1, (void*)&BootForeground, (void**)&g_realForeground, (uintptr_t)fg);
+            if (void** s2 = ac ? FindIatSlotByValue(ac) : nullptr) hooks::PointerSlot("boot", "BootPad GetActiveWindow", s2, (void*)&BootActive, (void**)&g_realActive, (uintptr_t)ac);
+        }
         // a report once the save is chosen or the window closed (how many polls the pad answered)
         for (int k = 0; k < 900 && !engine::title::ContinueChosen(); ++k) Sleep(200);
         LOGI("[Boot] boot pad: %ld polls answered, save chosen %d\n", g_padServed, engine::title::ContinueChosen() ? 1 : 0);
