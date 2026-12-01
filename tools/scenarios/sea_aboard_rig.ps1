@@ -92,6 +92,7 @@ $cycle = if ($SoakSec -gt 600) { @(@(0, 'host', 'more'), @(120, 'host', 'more'),
                   @(300, 'host', 'less'), @(330, 'host', 'more'), @(480, 'host', 'less'), @(500, 'host', 'less')) }
 if ($Far) { $cycle = @(@(0, 'host', 'more'), @(15, 'host', 'more')) }   # S-sea-far: full sail, straight off
 if ($Pvp) { $cycle = @() }
+if ($Pvp -and $Follow) { $cycle = @(@(0, 'host', 'more'), @(5, 'guest', 'more')) }   # S-shipfire amendment 1: some sail, so the follow steering moves them
 $events = @()
 for ($c = 0; $c * 600 -lt $SoakSec; ++$c) { foreach ($e in $cycle) { $events += ,@(($e[0] + 600 * $c), $e[1], $e[2]) } }
 $t0 = Get-Date; $done = @{}; $nextTurn = 2; $k = 0; $nextRegroup = if ($RegroupSec -gt 0) { $RegroupSec } else { [int]::MaxValue }

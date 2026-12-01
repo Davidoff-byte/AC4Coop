@@ -10,6 +10,12 @@
 #   C   0 crash contexts;  L  S-link PASS with the L6 reload exception
 #   Reported, not judged: ghost hits dropped, whether cannonballs and smoke show (the owner's eye: no frames in S), the
 #   side numbering of a real pad broadside (the rig fires nothing by pad).
+#   Run 1 (a4638b9 build 72D5D960): FAIL on L and F3. PASS: V, C, F1 20/20 and 20/20, F2 20/20 and 20/20. F3: the guest's
+#   ghost fired 20 of 20; the host's 17 of 20 orders in S (its signal count per order line), none from 507 s on, as the
+#   ships drifted apart with no inputs (the host's ghost was unspawned 581 s, ~1 km). L: L6, the host's map held open 56 s
+#   by sea_route's assumed-target check in ft2 (fixed in dfb92ed: the exit-hint check closes it at once).
+#   Amendment 1 (before run 2; bars unchanged): the rig adds -Follow (each ship steers toward the other beyond 200 m) with
+#   one 'more sail' each at S start, so the ships stay together; sea_route as of dfb92ed.
 #   tools\scenarios\S-shipfire.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -23,7 +29,7 @@ $ErrorActionPreference = 'Stop'
 $runStart = Get-Date   # crash contexts count only when written during this run (pids are reused; S-boot B5 does the same)
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
-$rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', '300', '-Pvp') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
+$rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', '300', '-Pvp', '-Follow') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.PeerShipFire=1', 'Dev.ShipFireTestSec=15', 'Pilot.KeepFocus=1')
 $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
