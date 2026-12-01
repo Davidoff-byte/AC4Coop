@@ -16,6 +16,8 @@
 #   GetForegroundWindow / GetActiveWindow with the game's window inside its boot window (run 5).
 #   Run 5 (b1ff2e1 build 4563D3F4): FAIL (B3, B4): 0 polls again: the focus answer waited for a clock that only GetState
 #   started (never called without the focus). Fixed for run 6: the clock starts at the first answer after press start.
+#   Run 6 (f8ebc96 build C6FFD894): FAIL (B3, B4): 0 polls again: the pilot reports pad 0 connected from the start; a pad
+#   that appears after press start is not polled. Fixed for run 7: connected (idle) from the patch until the save choice.
 #   tools\scenarios\S-release.ps1 -Asi bin\v2\Release\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

@@ -106,20 +106,29 @@ volatile LONG g_padT0 = 0, g_padServed = 0;
 // The pad's window: from the first call after press start (any of the four answers starts the clock; S-release run 5: the
 // focus answer waited for a clock only GetState started, and GetState is never called without the focus) to the save choice,
 // at most 120 s.
+// S-release run 6: still 0 polls: the pilot reports pad 0 connected from the process start; a pad that appears only after
+// press start is not polled (the game decided at start-up). Connected = from the patch until the save choice (at most 300 s);
+// the A pulses only after press start, for at most 120 s.
+volatile LONG g_padOn = 0;   // GetTickCount of the patch
+bool PadConnected() {
+    if (engine::title::ContinueChosen() || !g_padOn) return false;
+    return (LONG)GetTickCount() - g_padOn < 300000;
+}
 bool PadActive() {
-    if (!engine::title::StartPressed() || engine::title::ContinueChosen()) return false;
+    if (!PadConnected() || !engine::title::StartPressed()) return false;
     const LONG now = (LONG)GetTickCount();
     if (!g_padT0) InterlockedCompareExchange(&g_padT0, now ? now : 1, 0);
     return now - g_padT0 < 120000;
 }
 DWORD WINAPI BootGetState(DWORD idx, void* st) {
-    if (idx == 0 && st && PadActive()) {
+    if (idx == 0 && st && PadConnected()) {
+        const bool pulse = PadActive();
         const LONG now = (LONG)GetTickCount(), t0 = g_padT0;
         {
             unsigned char* b = (unsigned char*)st;
             memset(b, 0, 16);
             *(DWORD*)b = (DWORD)(now / 100);                                  // packet number: changes as the state may
-            if ((now - t0) % 1500 < 150) *(WORD*)(b + 4) = 0x1000;            // XINPUT_GAMEPAD_A
+            if (pulse && (now - t0) % 1500 < 150) *(WORD*)(b + 4) = 0x1000;   // XINPUT_GAMEPAD_A
             InterlockedIncrement(&g_padServed);
             return ERROR_SUCCESS;
         }
@@ -131,7 +140,7 @@ DWORD WINAPI BootGetState(DWORD idx, void* st) {
 typedef DWORD(WINAPI* XGetCaps_t)(DWORD, DWORD, void*);
 XGetCaps_t g_realGetCaps = nullptr;
 DWORD WINAPI BootGetCaps(DWORD idx, DWORD flags, void* caps) {
-    if (idx == 0 && caps && PadActive()) {
+    if (idx == 0 && caps && PadConnected()) {
         unsigned char* c = (unsigned char*)caps;
         memset(c, 0, 20);
         c[0] = 1; c[1] = 1;                 // XINPUT_DEVTYPE_GAMEPAD, XINPUT_DEVSUBTYPE_GAMEPAD
@@ -152,8 +161,8 @@ BOOL CALLBACK FindGameWnd(HWND w, LPARAM) {
     return TRUE;
 }
 HWND GameWnd() { if (!g_gameWnd || !IsWindow(g_gameWnd)) { g_gameWnd = nullptr; EnumWindows(&FindGameWnd, 0); } return g_gameWnd; }
-HWND WINAPI BootForeground() { if (PadActive()) if (HWND w = GameWnd()) return w; return g_realForeground ? g_realForeground() : nullptr; }
-HWND WINAPI BootActive()     { if (PadActive()) if (HWND w = GameWnd()) return w; return g_realActive ? g_realActive() : nullptr; }
+HWND WINAPI BootForeground() { if (PadConnected()) if (HWND w = GameWnd()) return w; return g_realForeground ? g_realForeground() : nullptr; }
+HWND WINAPI BootActive()     { if (PadConnected()) if (HWND w = GameWnd()) return w; return g_realActive ? g_realActive() : nullptr; }
 void** FindIatSlotByValue(void* value) {
     const uintptr_t base = (uintptr_t)GetModuleHandleW(nullptr);
     __try {   // pure reads of the PE headers
@@ -171,6 +180,7 @@ unsigned __stdcall BootPadThread(void*) {
         void* real = xi ? (void*)GetProcAddress(xi, MAKEINTRESOURCEA(2)) : nullptr;
         void** slot = real ? FindIatSlotByValue(real) : nullptr;
         if (!slot) continue;
+        InterlockedExchange(&g_padOn, (LONG)GetTickCount() | 1);
         if (hooks::PointerSlot("boot", "BootPad XInputGetState", slot, (void*)&BootGetState, (void**)&g_realGetState, (uintptr_t)real))
             LOGI("[Boot] boot pad on: A pulses on pad 0 between press start and the save choice\n");
         void* realCaps = (void*)GetProcAddress(xi, MAKEINTRESOURCEA(4));
