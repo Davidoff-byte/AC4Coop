@@ -200,6 +200,7 @@ struct Bound {
     void* gcl = nullptr; float hostHull = 0.0f, hostMax = 0.0f; int hostCrip = 0, localCrip = 0; bool localKnown = false;
     float lastTried = 0.0f; bool tried = false;
     bool hostSink = false, sinkPosted = false;   // the host's ship is sinking: ours gets the engine's sink event, once
+    uint64_t gclTryUs = 0;                       // the last GcLShip lookup (retried once a second while it is null)
     // [Coop] Boarding: we board this hull on our copy (boarding: no drive, no mirror, its hits local until the outcome)
     uint32_t st = 0; bool boarding = false, overPending = false; uint64_t overUs = 0;
 };
@@ -367,6 +368,13 @@ void Drive(uint64_t nowUs) {
             b.ent = nullptr; b.driveOff = false; b.ours = false; b.gcl = nullptr; ++g_unbinds; continue;
         }
         if (b.boarding) continue;   // [Coop] Boarding: our copy runs this ship's boarding; the host's pose and hull wait
+        // S-sea-defaults run 1: a hull bound while its GcLShip did not answer yet kept no gcl, so a ramming sink on the
+        // host (150 -> -1250) never reached it: the lookup is retried once a second
+        if (Cfg().naval && !b.gcl && nowUs - b.gclTryUs >= 1000000) {
+            b.gclTryUs = nowUs;
+            b.gcl = engine::ship::Logic(b.ent);
+            if (b.gcl) engine::pvp::SetReplica((int)(&b - g_b), b.gcl, b.ent, b.netId);
+        }
         if (Cfg().naval && b.gcl && b.hostMax > 0.0f) {   // the host's hull, through our hull's own setter (cripple, sink)
             float lh = -1.0f, lm = -1.0f; int lc = -1;
             if (b.hostSink && engine::pvp::ShipHull(b.gcl, b.ent, &lh, &lm, &lc)) {
