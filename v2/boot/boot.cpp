@@ -4,8 +4,10 @@
 #include "../core/log.h"
 #include "../core/mem.h"
 #include "../engine/title.h"
+#include "../core/paths.h"
 
 #include <windows.h>
+#include <process.h>
 #include <cstdint>
 #include <cstring>
 
@@ -92,6 +94,56 @@ char __fastcall MySlotHover(void* self, void*, uint32_t hovered) {
     return r;
 }
 
+// ---- auto-continue's missing step in builds without the DevTools pilot (S-release run 1, 2026-12-01: both Release copies
+// stopped after "press start"): the title's single-player tile has no code callback (TitleMenuRoot's sub_19F4500 registers
+// only news, DLC, multiplayer, shop and exit), so the game needs a confirm press there, which the pilot's boot gives with
+// its virtual pad. XInputGetState (xinput1_3 ordinal 2, read from the main module's IAT by value, as dev/pilot.cpp does)
+// answers pad 0 with A held 150 ms of every 1.5 s while "press start" has fired and no save has been chosen yet, for at
+// most 120 s; every other call goes to the real function.
+typedef DWORD(WINAPI* XGetState_t)(DWORD, void*);
+XGetState_t g_realGetState = nullptr;
+volatile LONG g_padT0 = 0, g_padServed = 0;
+DWORD WINAPI BootGetState(DWORD idx, void* st) {
+    if (idx == 0 && st && engine::title::StartPressed() && !engine::title::ContinueChosen()) {
+        const LONG now = (LONG)GetTickCount();
+        LONG t0 = g_padT0;
+        if (!t0) { InterlockedCompareExchange(&g_padT0, now, 0); t0 = g_padT0; }
+        if (now - t0 < 120000) {
+            unsigned char* b = (unsigned char*)st;
+            memset(b, 0, 16);
+            *(DWORD*)b = (DWORD)(now / 100);                                  // packet number: changes as the state may
+            if ((now - t0) % 1500 < 150) *(WORD*)(b + 4) = 0x1000;            // XINPUT_GAMEPAD_A
+            InterlockedIncrement(&g_padServed);
+            return ERROR_SUCCESS;
+        }
+    }
+    return g_realGetState ? g_realGetState(idx, st) : ERROR_DEVICE_NOT_CONNECTED;
+}
+void** FindIatSlotByValue(void* value) {
+    const uintptr_t base = (uintptr_t)GetModuleHandleW(nullptr);
+    __try {   // pure reads of the PE headers
+        auto* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
+        const IMAGE_DATA_DIRECTORY& d = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        for (auto* imp = (IMAGE_IMPORT_DESCRIPTOR*)(base + d.VirtualAddress); d.VirtualAddress && imp->Name; ++imp)
+            for (auto* t = (IMAGE_THUNK_DATA*)(base + imp->FirstThunk); t->u1.Function; ++t)
+                if ((void*)t->u1.Function == value) return (void**)&t->u1.Function;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return nullptr;
+}
+unsigned __stdcall BootPadThread(void*) {
+    for (int i = 0; i < 300; ++i, Sleep(200)) {   // xinput1_3 is loaded by the game after us: up to 60 s
+        HMODULE xi = GetModuleHandleA("xinput1_3.dll");
+        void* real = xi ? (void*)GetProcAddress(xi, MAKEINTRESOURCEA(2)) : nullptr;
+        void** slot = real ? FindIatSlotByValue(real) : nullptr;
+        if (!slot) continue;
+        if (hooks::PointerSlot("boot", "BootPad XInputGetState", slot, (void*)&BootGetState, (void**)&g_realGetState, (uintptr_t)real))
+            LOGI("[Boot] boot pad on: A pulses on pad 0 between press start and the save choice\n");
+        return 0;
+    }
+    LOGW("[Boot] boot pad: XInputGetState import not found in 60 s\n");
+    return 0;
+}
+
 // The module that owns `p`, as a full path ("" if none). Pure kernel32 queries.
 void ModuleOf(const void* p, wchar_t* path, DWORD cap) {
     HMODULE m = nullptr; path[0] = 0;
@@ -159,6 +211,10 @@ void InstallLate() {
         static const uint8_t kHover[6] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x28 };   // push ebp; mov ebp,esp; sub esp,28h
         hooks::FunctionHook("boot", "TitleStartUpdate", 0x017B4840, kStart, sizeof(kStart), (void*)&MyStartUpdate, (void**)&g_startUpdate);
         hooks::FunctionHook("boot", "TitleSlotHover", 0x018E2390, kHover, sizeof(kHover), (void*)&MySlotHover, (void**)&g_slotHover);
+        // the boot pad, unless the DevTools pilot owns XInput (it patches the same import and drives the boot itself)
+        if (!GetPrivateProfileIntA("Pilot", "Enabled", 0, Paths::Ini())) {
+            if (HANDLE th = (HANDLE)_beginthreadex(nullptr, 0, &BootPadThread, nullptr, 0, nullptr)) CloseHandle(th);
+        }
     }
 }
 

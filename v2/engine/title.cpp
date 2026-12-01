@@ -46,4 +46,7 @@ void TryContinue(void* menu, uint32_t highlighted, int wantSlot) {
     if (slot >= 0) ((int(__thiscall*)(void*, uint32_t))0x018DAC60)(menu, (uint32_t)slot);   // sub_18DAC60
 }
 
+bool StartPressed() { return g_startCalls > 0; }
+bool ContinueChosen() { return g_continueDone != 0; }
+
 }  // namespace v2::engine::title

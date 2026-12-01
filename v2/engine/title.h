@@ -10,5 +10,7 @@ namespace v2::engine::title {
 void TryPressStart(void* component);
 // After sub_18E2390 ran: choose the save once per process (never a new game). wantSlot -1 = the highlighted/first save.
 void TryContinue(void* menu, uint32_t highlighted, int wantSlot);
+bool StartPressed();      // "press start" issued at least once (any thread)
+bool ContinueChosen();    // the save was chosen (any thread)
 
 }  // namespace v2::engine::title

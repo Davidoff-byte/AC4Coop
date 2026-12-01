@@ -2,6 +2,11 @@
 # v2 RELEASE ASI (no DevTools pilot: the boot relies on [Boot] AutoContinue) and the shipped ini as it is, from the Havana
 # boot save, 6 min idle. PASS iff S-link PASSes (B1-B5: build named, hooks, in world, tick rate, alive and no crash;
 # L1-L6: roles, joins, no recovered drops, clock, beats, stream), with the L6 reload exception, and 0 crash contexts.
+#   Run 1 (fbe094f build 28A080A8): FAIL (B3, B4: in world never; L5): AutoContinue pressed start, then both copies stayed
+#   at the single-player / multiplayer tiles, which have no code callback (TitleMenuRoot sub_19F4500); the DevTools runs
+#   got past them only through the pilot's A pulses. No crash; the link held.
+#   Fixed before run 2 (checks unchanged): with AutoContinue and no pilot, a boot pad answers XInputGetState pad 0 with A
+#   pulses between press start and the save choice (at most 120 s).
 #   tools\scenarios\S-release.ps1 -Asi bin\v2\Release\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
