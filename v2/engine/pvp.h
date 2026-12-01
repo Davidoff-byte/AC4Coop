@@ -38,6 +38,10 @@ struct Hit {
 bool Install();                                  // init: the hit handler detour
 void SetGhost(int slot, void* gcl);              // slot 0..3: a partner's ghost GcLShip (null clears)
 void SetSelf(void* shipEnt);                     // our own Jackdaw entity (only its hits are relayed)
+// [Coop] PeerShipFire: drop every hit whose attacker is a registered ghost's entity (GcLShip +0xA4) unless we queued it
+// (Apply): the ghost's broadsides here are for the look, their hits are the partner's copy's
+void SetGhostShotDrop(bool on);
+uint32_t GhostShotsDropped();
 bool TakeHit(int* slot, Hit* h);                 // game tick: a hit of ours on a ghost
 struct Stats { uint32_t ghostEvents, captured, dropped; };
 Stats GetStats();

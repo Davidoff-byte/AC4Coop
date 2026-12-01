@@ -53,6 +53,7 @@ struct Config {
     int  propCacheGuard;      // PropCacheGuard: crash 0x00539D6E guard (engine/naval)
     int  navNullGuard;        // NavNullGuard: crash 0x01A64ADA guard (engine/naval)
     int  partnerMarker;       // PartnerMarker: the partner on the minimap and world map (sync/marker)
+    int  peerShipFire;        // PeerShipFire: the partner's broadsides are fired by its ghost here, for the look (sync/shipfire)
     int  regroupKey;          // RegroupKey: a virtual-key code; pressed on foot, you go to the partner's side (sync/regroup)
     int  shipRemoveByRequest; // ShipRemoveByRequest: remove the ships we built through their spawning request (crash 0x00539D6E)
     int  pvpShips;            // PvpShips: the players' Jackdaws can damage each other (engine/pvp; the owner applies)     // PeerShipKeepFar: the engine's request unspawn (sub_79B920 mode 4) is refused for the ghost      // PeerShipRangeM: the ghost is kept within this distance of our ship, built within 150 m less       // PeerShipSails: with PeerShip, the partner's SailState goes to its ghost through the engine setter
@@ -71,6 +72,7 @@ struct Config {
     int  devPvpTestHitSec;    // PvpTestHitSec: DevTools, the host sends a synthetic hit on the partner's ghost every N s  // WeatherCycleSec: DevTools, the host requests its next weather preset every N s (S-sea-soak W)
     int  devWorldTimeJumpSec; // WorldTimeJumpSec: DevTools, the host's clock jumps 3 h every N s
     int  devNavalTestHitSec;  // NavalTestHitSec: DevTools, the guest hits one bound AI hull through the host every N s
+    int  devShipFireTestSec;  // ShipFireTestSec: DevTools, each copy orders its own Jackdaw's broadside every N s (sides 0-3 in turn)
     int  devFortTestHitSec;   // FortTestHitSec: DevTools, the host hits the newest tower it saw every N s
     int  devNavalTestHitPct;  // NavalTestHitPct: DevTools, the test hit's damage in % of max (0 = 8)
     int  devBoardTestSec;     // BoardTestSec: DevTools, the guest fakes a boarding of a crippled bound hull N s after it reads crippled

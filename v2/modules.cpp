@@ -15,6 +15,7 @@
 #include "sync/forts.h"
 #include "sync/marker.h"
 #include "sync/regroup.h"
+#include "sync/shipfire.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
 #include "dev/peership_test.h"
@@ -48,6 +49,7 @@ void Init() {
         forts::Init();      // fort tower hits cross copies ([Coop] Forts=1)
         marker::Init();     // the partner on the minimap ([Coop] PartnerMarker=1)
         regroup::Init();    // go to the partner's side ([Coop] RegroupKey)
+        shipfire::Init();   // the partner's broadsides on its ghost ([Coop] PeerShipFire)
     }
 #ifdef AC4COOP_DEVTOOLS
     if (Cfg().pilot) {

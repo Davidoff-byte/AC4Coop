@@ -32,7 +32,7 @@ uint32_t Deref(uintptr_t cellField) {   // a handle cell's object: c[0] & (c[2] 
 
 void Vec3(uintptr_t at, float out[3]) { float v[4] = {}; mem::Read((const void*)at, v, sizeof(v)); out[0] = v[0]; out[1] = v[1]; out[2] = v[2]; }
 
-std::atomic<uint32_t> g_pvpOn{0}, g_selfGcl{0}, g_hostCovers{0};
+std::atomic<uint32_t> g_pvpOn{0}, g_selfGcl{0}, g_hostCovers{0}, g_dropGhostShots{0}, s_ghostShots{0};
 // naval registries (slot = the sync module's table index): host AI ships by entity, guest bound hulls by GcLShip/entity
 std::atomic<uint32_t> g_aiEnt[kSlots], g_aiId[kSlots], g_repGcl[kSlots], g_repEnt[kSlots], g_repId[kSlots];
 std::atomic<uint32_t> s_repEvents{0}, s_repOther{0}, s_toHost{0}, s_aiOnGhost{0}, s_ownDropped{0}, s_navDropped{0};
@@ -102,6 +102,15 @@ int __fastcall MyHit(void* ctx, void*, uint8_t* evt) {
         }
         return 0;   // the ghost's hull is its owner's: nothing applied here (no damage, no ally message)
     }
+    // [Coop] PeerShipFire: a ghost fires the partner's broadsides here for the look; their real hits are the partner's own
+    // copy's (relayed by PvpShips / Naval / Forts), so a hit by a ghost that we did not queue applies nothing here
+    if (g_dropGhostShots.load(std::memory_order_acquire)) {
+        const uint32_t att = Deref((uintptr_t)evt + 0x68);
+        for (int k = 0; att && k < 4; ++k) {
+            const uint32_t g = g_ghost[k].load(std::memory_order_acquire);
+            if (g && mem::ReadOr<uint32_t>(g + 0xA4, 0) == att) { s_ghostShots.fetch_add(1, std::memory_order_relaxed); return 0; }
+        }
+    }
     if (const int r = Find(g_repGcl, ship); r >= 0) {   // guest: a bound hull is the host's ship
         s_repEvents.fetch_add(1, std::memory_order_relaxed);
         const uint32_t att = Deref((uintptr_t)evt + 0x68);
@@ -127,6 +136,8 @@ bool Install() {
 
 void SetGhost(int slot, void* gcl) { if (slot >= 0 && slot < 4) g_ghost[slot].store((uint32_t)(uintptr_t)gcl, std::memory_order_release); }
 void SetSelf(void* shipEnt) { g_self.store((uint32_t)(uintptr_t)shipEnt, std::memory_order_release); }
+void SetGhostShotDrop(bool on) { g_dropGhostShots.store(on ? 1u : 0u, std::memory_order_release); }
+uint32_t GhostShotsDropped() { return s_ghostShots.load(std::memory_order_acquire); }
 
 bool TakeHit(int* slot, Hit* h) {
     Lock();

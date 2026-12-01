@@ -1869,6 +1869,15 @@
    "size": 155,
    "status": "unknown"
   },
+  "011D4A50": {
+   "addr": "011D4A50",
+   "claimed_at": null,
+   "name": "scripted ship fire order (cdecl GcLShip*, side, char force): posts a NavalOrderEvent (pool sub_10828B0) type +0x34 0, +0x48 2, +0x44 side, +0xC3 force on bus sub_128C950; the GcLShip handler sub_122DF00 case 0 fires that side through sub_18FC890 (ambient fire sub_1231A30 passes a random side 0-3); called by sync/shipfire on the partner ghost",
+   "owner": null,
+   "receipts": [],
+   "size": 240,
+   "status": "unknown"
+  },
   "011D9380": {
    "addr": "011D9380",
    "claimed_at": null,
@@ -2446,6 +2455,15 @@
    "owner": null,
    "receipts": [],
    "size": 686,
+   "status": "unknown"
+  },
+  "018FC890": {
+   "addr": "018FC890",
+   "claimed_at": null,
+   "name": "ship broadside fire signal (thiscall int* statechart (*(*(ent+0xE8)+0x1C)), side, 5, 2, force, flag, int* out; retn 18h): dispatches signal dword_4E21BCC; callers the player naval controller sub_1962290 (side = ship vfunc 140) and GcLShip order case 0; detoured by engine/shipfire",
+   "owner": null,
+   "receipts": [],
+   "size": 154,
    "status": "unknown"
   },
   "0199A160": {

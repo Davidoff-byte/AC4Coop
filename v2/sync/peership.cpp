@@ -451,7 +451,7 @@ void Sails(uint8_t peer, Ghost& g, const FSnap* fs, uint64_t nowUs) {
     g.ghostSail = engine::ship::RequestedRaw(g.ent, &g.raw) ? (int)g.raw.sail : -1;
     if (void* gcl = GhostGcl(g, nowUs)) {
         g.ghostCapt = engine::ship::CaptainAtWheel(gcl);
-        if (Cfg().pvpShips || Cfg().naval) {   // the ghost takes no local damage (engine/pvp) and shows its owner's hull
+        if (Cfg().pvpShips || Cfg().naval || Cfg().peerShipFire) {   // the ghost takes no local damage (engine/pvp) and shows its owner's hull
             engine::pvp::SetGhost((int)peer, gcl);
             if (Cfg().naval) engine::naval::SetPartnerShip((int)peer, g.ent);   // crippled ships near it are kept
             if (g.hull >= 0.0f) engine::pvp::SetHull(gcl, g.hull);
@@ -764,10 +764,10 @@ void Init() {
         LOGE("[PeerShip] SetRequestedState slot refused: the ghost's sails stay its own\n");
     if (engine::ship::InstallRemoveProbe()) LOGI("[PeerShip] world-remove probe on (DevTools)\n");
     if (Cfg().peerShipKeepFar && !engine::ship::InstallKeepFar()) LOGE("[PeerShip] keep-far detour refused: the engine unspawns the ghost ~1.3 km out\n");
-    if (Cfg().pvpShips || Cfg().naval) {   // either: the ghost's hull is its owner's (engine/pvp detour)
+    if (Cfg().pvpShips || Cfg().naval || Cfg().peerShipFire) {   // either: the ghost's hull is its owner's (engine/pvp detour)
         engine::pvp::SetPvp(Cfg().pvpShips != 0);
-        if (engine::pvp::InstallOnce()) LOGI("[Pvp] on (pvp %d naval %d): hits on a partner's ghost go to its owner (ship damage handler 0x012295A0)\n",
-                                             Cfg().pvpShips, Cfg().naval);
+        if (engine::pvp::InstallOnce()) LOGI("[Pvp] on (pvp %d naval %d fire %d): hits on a partner's ghost go to its owner (ship damage handler 0x012295A0)\n",
+                                             Cfg().pvpShips, Cfg().naval, Cfg().peerShipFire);
         else LOGE("[Pvp] ship damage handler detour refused: no PvP, no naval hits\n");
         if (Cfg().pvpShips) net::OnEventType(wire::kPvpHit, &OnPvpHit);
     }
