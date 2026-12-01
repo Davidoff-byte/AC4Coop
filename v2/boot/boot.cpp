@@ -211,8 +211,14 @@ void InstallLate() {
         static const uint8_t kHover[6] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x28 };   // push ebp; mov ebp,esp; sub esp,28h
         hooks::FunctionHook("boot", "TitleStartUpdate", 0x017B4840, kStart, sizeof(kStart), (void*)&MyStartUpdate, (void**)&g_startUpdate);
         hooks::FunctionHook("boot", "TitleSlotHover", 0x018E2390, kHover, sizeof(kHover), (void*)&MySlotHover, (void**)&g_slotHover);
-        // the boot pad, unless the DevTools pilot owns XInput (it patches the same import and drives the boot itself)
-        if (!GetPrivateProfileIntA("Pilot", "Enabled", 0, Paths::Ini())) {
+        // the boot pad, unless the DevTools pilot owns XInput (it patches the same import and drives the boot itself);
+        // a build without the pilot ignores [Pilot] Enabled (S-release run 2: S-boot's test ini sets it, the pad stood down)
+#ifdef AC4COOP_DEVTOOLS
+        const bool pilotOwnsPad = GetPrivateProfileIntA("Pilot", "Enabled", 0, Paths::Ini()) != 0;
+#else
+        const bool pilotOwnsPad = false;
+#endif
+        if (!pilotOwnsPad) {
             if (HANDLE th = (HANDLE)_beginthreadex(nullptr, 0, &BootPadThread, nullptr, 0, nullptr)) CloseHandle(th);
         }
     }

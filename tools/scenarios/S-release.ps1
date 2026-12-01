@@ -7,6 +7,8 @@
 #   got past them only through the pilot's A pulses. No crash; the link held.
 #   Fixed before run 2 (checks unchanged): with AutoContinue and no pilot, a boot pad answers XInputGetState pad 0 with A
 #   pulses between press start and the save choice (at most 120 s).
+#   Run 2 (494735a build 19E0EDAB): FAIL (B3, B4): the boot pad never started: it stood down for [Pilot] Enabled=1, which
+#   S-boot writes into every test ini, though a Release build has no pilot. Fixed before run 3: only DevTools builds read it.
 #   tools\scenarios\S-release.ps1 -Asi bin\v2\Release\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
