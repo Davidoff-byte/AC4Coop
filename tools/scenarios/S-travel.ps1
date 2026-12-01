@@ -24,7 +24,9 @@ $runStart = Get-Date   # crash contexts count only when written during this run 
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = Join-Path $env:TEMP 'stravel_rig.log'
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'travel_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set @('Coop.TravelFollow=2', 'Coop.RegroupKey=117', 'Coop.PartnerMarker=1', 'Pilot.KeepFocus=1')
+# S-link refusing to start (the shared rig taken by another run) must not leave our rig driving that run's copies (ee45acf)
+try { $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set @('Coop.TravelFollow=2', 'Coop.RegroupKey=117', 'Coop.PartnerMarker=1', 'Pilot.KeepFocus=1') }
+catch { if ($rig -and -not $rig.HasExited) { $rig | Stop-Process -Force }; throw }
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
