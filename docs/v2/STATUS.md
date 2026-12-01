@@ -29,7 +29,7 @@ here has run on two machines yet.
 | crash guards | `NavNullGuard=1` (0x01A64ADA), `PropCacheGuard=1` (0x00539D6E) | built; in the defaults soak (PropCacheGuard took 80 releases without harm; NavNullGuard has not fired yet) |
 | the partner on the HUD, minimap and world map | `PartnerMarker=1` | S-marker run 1 PASS; seen (marker look 3: a blue ring with the distance, e.g. "60 m") |
 | go to the partner (a key) | `RegroupKey=117` (F6) | on foot: S-regroup run 2 PASS (7/7 moves 1.2 m beside the partner, held); at your wheel at sea: your Jackdaw goes 80 m beside the partner's ship (S-regroup-sea pending). The key itself is UNVERIFIED (the rig presses through the test pilot) |
-| the partner's broadsides fired by its ship on your screen | `PeerShipFire=1` (needs `PeerShip`) | S-shipfire run 1: capture 20/20 and relay 20/20 both ways, the ghost fired 20/20 and 17/20 (FAIL: the ships drifted 1 km apart, a rig map stall); run 2 pending. Not seen yet: the cannonballs and smoke |
+| the partner's broadsides fired by its ship on your screen | `PeerShipFire=1` (needs `PeerShip`) | S-shipfire run 3 PASS (captured 20/20 and relayed 20/20 each way, the ghosts fired 20/20 and 19/20; runs 1-2 FAIL on drift and a stuck menu). Not seen yet: the cannonballs and smoke |
 | fort tower hits cross copies | `Forts=1` (needs `PeerShip`) | built, not run (no fort reachable by the test rig) |
 | join by code, UPnP / STUN host, F7 copy / F8 join | `[Net] Mode=host|join`, `JoinCode`, `Upnp`, `StunServer` | unit tests and a loopback harness; not run on a real router or two machines |
 
