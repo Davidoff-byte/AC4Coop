@@ -127,7 +127,24 @@ void* WeaponOf(void* human) {
     return local ? (void*)HandleEnt(mem::ReadOr<uintptr_t>(local + 0x60, 0)) : nullptr;
 }
 
-int Replay(void* attacker, void* target, void* weapon, uint32_t weaponType, uint8_t a3, uint8_t a5) {
+namespace {
+// StartFX(&h, src, tgt, getter): the FX resource comes from src's HumanFXPack (0x01260540: a component of src, its +0xF0
+// handle, type-checked by 0x01217460) and is attached to tgt (0x0124FEC0 -> 0x00692C70). Bit 1: an FX instance (it has a
+// manager) got the hit position.
+int StartAt(void* src, void* tgt, uint32_t getter, float* pos) {
+    uint32_t h = 0;
+    ((void*(__cdecl*)(void*, void*, void*, uint32_t))0x01260540)(&h, src, tgt, getter);
+    if (!h) return 0;
+    int done = 0;
+    AddRef(h);
+    void* mgr = ((void*(__cdecl*)(uint32_t))0x006802B0)(h);
+    if (mgr) { AddRef(h); ((void(__thiscall*)(void*, uint32_t, uint32_t, float*))0x0067CE70)(mgr, h, kFxPosition, pos); done = 1; }
+    Release(h);
+    return done;
+}
+}  // namespace
+
+int Replay(void* attacker, void* target, void* weapon, uint32_t weaponType, uint8_t a3, uint8_t a5, void* packFallback) {
     if (!attacker || !target) return 0;
     int done = 0;
     // pos = GetFXPositionOnTarget (0x0181DD20): the target's global matrix translation (its `e+0x10` matrix when e+8 is
@@ -135,14 +152,11 @@ int Replay(void* attacker, void* target, void* weapon, uint32_t weaponType, uint
     alignas(16) float pos[4] = {};
     if (!npc::Position(target, pos)) return 0;
     pos[2] += 1.4f; pos[3] = 0.0f;
-    uint32_t h = 0;
-    ((void*(__cdecl*)(void*, void*, void*, uint32_t))0x01260540)(&h, target, target, a3 ? kGetTargetKill : kGetTarget);
-    if (h) {
-        AddRef(h);
-        void* mgr = ((void*(__cdecl*)(uint32_t))0x006802B0)(h);
-        if (mgr) { AddRef(h); ((void(__thiscall*)(void*, uint32_t, uint32_t, float*))0x0067CE70)(mgr, h, kFxPosition, pos); done |= 1; }
-        Release(h);
-    }
+    const uint32_t getter = a3 ? kGetTargetKill : kGetTarget;
+    done |= StartAt(target, target, getter, pos);   // as SpawnBlood: the target's own pack
+    // FX relay 2 (2026-12-01): a puppet target gave no FX instance from its own pack (4 of 4); the caller's fallback (our
+    // own player: the same character's pack the native hit used) supplies it, attached to the same target
+    if (!(done & 1) && packFallback && packFallback != target && StartAt(packFallback, target, getter, pos)) done |= 1 | 8;
     if (a5) {
         alignas(16) uint32_t si[8] = {};
         ((void(__thiscall*)(void*))0x006F79A0)(si);
@@ -156,10 +170,10 @@ int Replay(void* attacker, void* target, void* weapon, uint32_t weaponType, uint
             si[4] = mem::ReadOr<uint32_t>(base + 0x10, 0);
             si[5] = mem::ReadOr<uint32_t>(base + 0x14, 0);
             done |= 4;
+            ((void(__thiscall*)(void*, void*))0x006FC9A0)(si, target);   // only with a set (relay 2: no set, nothing to play)
+            done |= 2;
         }
-        ((void(__thiscall*)(void*, void*))0x006FC9A0)(si, target);
         ((void(__thiscall*)(void*))0x006F8E80)(si);
-        done |= 2;
     }
     return done;
 }

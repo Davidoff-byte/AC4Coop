@@ -77,11 +77,13 @@ void OnHitFx(const net::InEvent& in) {
         return;
     }
     void* weapon = engine::hitfx::WeaponOf(engine::npc::HumanOf(att));
-    const int done = engine::hitfx::Replay(att, tgt, weapon, wt, a3, a5);
+    // a player target (our player or a puppet): our own player's pack is that character's (relay 2: the puppet had none)
+    const bool playerTarget = (tRef & 0xFF000000u) == kPlayerRef;
+    const int done = engine::hitfx::Replay(att, tgt, weapon, wt, a3, a5, playerTarget ? me : nullptr);
     ++s_replayed; if (done & 1) ++s_fx; if (done & 2) ++s_sound; if (done & 4) ++s_soundSet;
-    if (s_lines < kLineCap) { ++s_lines; LOGI("[FX] replay from peer %u: attacker %s target %s wt %u a3 %u a5 %u weapon %p: fx %d sound %d set %d host %llu us\n",
-                                              in.peer, RefName(aRef, b1), RefName(tRef, b2), wt, a3, a5, weapon, done & 1, (done >> 1) & 1, (done >> 2) & 1,
-                                              (unsigned long long)net::HostNowUs()); }
+    if (s_lines < kLineCap) { ++s_lines; LOGI("[FX] replay from peer %u: attacker %s target %s wt %u a3 %u a5 %u weapon %p pack %s: fx %d sound %d set %d host %llu us\n",
+                                              in.peer, RefName(aRef, b1), RefName(tRef, b2), wt, a3, a5, weapon, (done & 8) ? "ours" : "target",
+                                              done & 1, (done >> 1) & 1, (done >> 2) & 1, (unsigned long long)net::HostNowUs()); }
 }
 
 void Tick(void*, uint64_t nowUs) {

@@ -33,7 +33,8 @@ uint32_t HitTotal();                 // StartFX calls with a hit getter, any bod
 
 // The tick: SpawnBlood's normal-hit FX on `target` (bit 1) and, with a5, its hit sound on `target` (bit 2: played; bit 4:
 // the sound set resolved). `weapon` may be null (the attacker stands in, as the engine does for types 0 and 11).
-int  Replay(void* attacker, void* target, void* weapon, uint32_t weaponType, uint8_t a3, uint8_t a5);
+// packFallback: an entity whose HumanFXPack supplies the FX when the target's own gives none (bit 8 set when used).
+int  Replay(void* attacker, void* target, void* weapon, uint32_t weaponType, uint8_t a3, uint8_t a5, void* packFallback);
 
 // The weapon entity a body's own fight scope would use: handle at *(*(Human+0x720)+8)+0x60. The scope ctor 0x01D47180
 // copies {+0, +4, +8} from the FSM's 0x1C block (fsm+0x10), which HumanGround slot 11 (0x01D2EEF0) fills with
