@@ -27,7 +27,7 @@ here has run on two machines yet.
 | naval combat by ownership (AI ships' hulls, cripple, sink, AI hits on players) | `Naval=1` (needs `PeerShip`) | S-naval run 4 PASS (relay 15/15, mirror 418/427, 3/3 sinks shown, AI hits 23/23) after runs 1-3 FAIL (each fixed) |
 | boarding crosses copies | `Boarding=1` (needs `Naval`) | S-board run 3 PASS (start 25 ms, the host holds its ship, outcome applied in 10 ms); a plumbing test: a real boarding (prompt, fight, capture menu) is untested |
 | crash guards | `NavNullGuard=1` (0x01A64ADA), `PropCacheGuard=1` (0x00539D6E) | built; in the defaults soak (PropCacheGuard took 80 releases without harm; NavNullGuard has not fired yet) |
-| the partner on the minimap | `PartnerMarker=1` | built (the engine's follow icon); S-marker pending; not seen yet |
+| the partner on the minimap | `PartnerMarker=1` | S-marker run 1 PASS (the follow icon added on both copies, no failure); the icon not seen on screen yet |
 | fort tower hits cross copies | `Forts=1` (needs `PeerShip`) | built, not run (no fort reachable by the test rig) |
 | join by code, UPnP / STUN host, F7 copy / F8 join | `[Net] Mode=host|join`, `JoinCode`, `Upnp`, `StunServer` | unit tests and a loopback harness; not run on a real router or two machines |
 
