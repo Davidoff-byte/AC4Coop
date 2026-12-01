@@ -71,7 +71,19 @@ this session; UNVERIFIED = inference; LIVE = seen in a run (with the run named).
 
 ## 5. S-forts (pre-registered 2026-12-01 before run 1: `tools/scenarios/S-forts.ps1`, judge `tools/forts_judge.py`)
 The park is outside the fort's range (host 678 m, guest 674 m from its centre), every tower within 1 km of the host.
-Bars: see the scenario header (V, T1-T4, N0, C, L).
+Bars: see the scenario header (V, T1-T4, N0, C, L); runs and amendments there and in
+`docs/v2/evidence/forts-2026-12-01.md`. What the runs established (LIVE):
+- The replay works: run 4 sent and replayed 78/78 hits (lag ~9 ms), the 7 normal towers fell on both copies with the
+  same health (0.00, disabled 1), and the guest's towers never lost health without a replay (N0, every run).
+- **The engine's end of the naval fight is not FortIsDestroyed on a lasting manager:** on both copies the fort's
+  FortTowerManager and all 8 towers (the 1,000,000-health core tower too) leave the world within ~6 s of the 7th normal
+  tower's fall (run 4), with the ships ~900 m away. The HUD counts 7 ("fort defenses destroyed 0/7"); the core tower is
+  not hit by the player. The build now watches each manager every tick (FortIsDestroyed 0 -> 1, the manager's vtable
+  gone) and T4 reads that end (amendment 4).
+- The ghost of the partner's Jackdaw is rebuilt constantly at this spot (run 2: 75 builds, 74 lost at ~46 m), so a
+  replay cannot rely on it: 79 of 82 replays in run 3 landed without an attacker.
+- The Jackdaws drift (under sail) 80-170 m per 10-20 s after the travel; a copy whose ship is ~1.3 km from the fort
+  unloads its towers (run 3). The rig keeps them parked.
 
 ## 6. The land capture (static map; an agent's IDA pass, the load-bearing parts re-read by me)
 Full notes with every address: the session notes `forts-land-capture-re.md` (side-session notes folder of this task).
@@ -113,3 +125,9 @@ guarantee for the part the engine tests:
   applied capture when the fort streams out and back in (the census would see it hostile again; not re-sent).
 - Oracle: S-fortcapture (`tools/scenarios/S-fortcapture.ps1`, judge `tools/fortcapture_judge.py`), pre-registered
   before its first run.
+- After S-forts run 4 (the naval fort's manager leaves the world when its defences fall) the capture may not show on a
+  manager at all. Two more signals are built: the census sends a capture when it finds a fort friendly that it saw
+  hostile (a new manager at the same place, e.g. allied defences rebuilt by the data), and the world map's fort icons
+  (MapIconFort, found once by a worker-thread scan of read-write pages; vtable and the ctor's +0x54 / +0x58 pair) are
+  logged within 3 km every census with their settings handle (+0x20), flag bits (+0x2C), key (+0x3C) and
+  PlayerAtLocation (+0x50), and "CHANGED" when any moves: S-fortcapture run 1 shows what a capture changes there.
