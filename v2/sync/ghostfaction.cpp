@@ -53,7 +53,7 @@ void NeutralTick(uint64_t nowUs) {
     }
     if (nowUs - g_lastNeutralStatsUs >= 30000000) {
         g_lastNeutralStatsUs = nowUs;
-        LOGI("[Stats] ghostneutral on=%d neutralized=%u\n", g_neutralLogged ? 1 : 0, engine::faction::Neutralized());
+        LOGI("[Stats] ghostneutral on=%d neutralized=%u fireBlocked=%u\n", g_neutralLogged ? 1 : 0, engine::faction::Neutralized(), engine::faction::FireBlocked());
     }
 }
 

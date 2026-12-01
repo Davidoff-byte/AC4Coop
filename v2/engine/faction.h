@@ -37,5 +37,8 @@ bool InstallNeutral();
 void SetGhostEnt(int slot, void* ent);   // slot 0-3, null clears
 void SetNeutral(bool on);
 uint32_t Neutralized();                  // EnemyOf answers turned to 0 so far
+// The same switch also drops the AI's fire-at-target orders aimed at a ghost (sub_18FC930, the GcLShip order handler's case 0
+// with a target: S-ghostneutral run 2, EnemyOf alone halved the hits). FireBlocked: orders dropped so far.
+uint32_t FireBlocked();
 
 }  // namespace v2::engine::faction

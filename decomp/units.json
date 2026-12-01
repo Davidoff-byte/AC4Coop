@@ -2475,6 +2475,15 @@
    "size": 154,
    "status": "unknown"
   },
+  "018FC930": {
+   "addr": "018FC930",
+   "claimed_at": null,
+   "name": "ship fire-at-target signal (thiscall int* statechart, int* targetHandleField, 4 args, int* out; retn 18h): dispatches signal dword_4E21BD0; called only by the GcLShip NavalOrderEvent handler sub_122DF00 case 0 with the order target (+0x68); detoured by engine/faction (GhostNeutral)",
+   "owner": null,
+   "receipts": [],
+   "size": 154,
+   "status": "unknown"
+  },
   "0199A160": {
    "addr": "0199A160",
    "claimed_at": null,

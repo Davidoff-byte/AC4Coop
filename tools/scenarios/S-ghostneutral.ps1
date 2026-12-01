@@ -12,6 +12,10 @@
 #   Run 1 (a82787c build 28F0CE79): FAIL, not informative: the switch never went on (on=0): the guest sat in a menu at S+158 s
 #   (the rig's B), its stream paused, the host rebuilt the ghost, and each rebuild restarted the 300 s timer. Fixed before run
 #   2 (checks unchanged): the timer counts from the first ghost only.
+#   Run 2 (7605658 build F360F5E2): FAIL on GF2 (GF1, V, C PASS; L5 / L6 FAIL): the switch went on at 490 s; AI hits on the
+#   ghost 15.6/min before, 7.7/min after (bar 20 %): EnemyOf answered 0 only 48 times, so most of the AI's targeting does not
+#   ask it about the ghost. Amendment 1 (before run 3; bars unchanged): the switch also drops the AI's fire-at-target orders
+#   aimed at a ghost (sub_18FC930, the GcLShip order handler's case 0 target).
 #   tools\scenarios\S-ghostneutral.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

@@ -83,10 +83,33 @@ int __cdecl MyEnemyOf(void* a, void* b) {
 }
 }  // namespace
 
+// The fire-at-target signal sub_18FC930 (thiscall int* statechart, int* targetHandleField, 4 args, int* out; retn 18h), called
+// only by the GcLShip NavalOrderEvent handler sub_122DF00 case 0 with the order's target field (+0x68): an order aimed at a
+// ghost is not dispatched (S-ghostneutral run 2: EnemyOf alone halved the AI's hits on the ghost, 15.6 -> 7.7 per minute)
+using FireAtFn = int(__thiscall*)(int*, int*, int, int, int, int, int*);
+FireAtFn g_origFireAt = nullptr;
+std::atomic<uint32_t> s_fireBlocked{0};
+uint32_t CellObject(const int* field) {   // a handle field's object: c[0] & (c[2] >> 31)
+    uint32_t c = 0, o = 0; int32_t f = 0;
+    if (!field || !mem::Read((uintptr_t)field, &c) || !c || !mem::Read(c, &o) || !mem::Read(c + 8, &f)) return 0;
+    return f < 0 ? o : 0;
+}
+int __fastcall MyFireAt(int* sc, void*, int* target, int a, int b, int c, int d, int* out) {
+    if (g_neutralOn.load(std::memory_order_acquire) && IsGhost((void*)(uintptr_t)CellObject(target))) {
+        s_fireBlocked.fetch_add(1, std::memory_order_relaxed);
+        return 3;   // the dispatcher's own "nothing handled" result (sub_18FC930 returns 3 when no receiver takes it)
+    }
+    return g_origFireAt(sc, target, a, b, c, d, out);
+}
+
 bool InstallNeutral() {
     static const uint8_t kPro[6] = { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08 };   // push ebp; mov ebp,esp; mov eax,[ebp+8]
-    return hooks::FunctionHook("faction", "EnemyOf 17114C0 (ghost neutral)", 0x017114C0, kPro, sizeof(kPro), (void*)&MyEnemyOf, (void**)&g_origEnemyOf);
+    static const uint8_t kFire[9] = { 0x53, 0x8B, 0xDC, 0x83, 0xEC, 0x08, 0x83, 0xE4, 0xF0 };   // 0x018FC930, re-read 2026-12-01
+    const bool a = hooks::FunctionHook("faction", "EnemyOf 17114C0 (ghost neutral)", 0x017114C0, kPro, sizeof(kPro), (void*)&MyEnemyOf, (void**)&g_origEnemyOf);
+    const bool b = hooks::FunctionHook("faction", "fire-at-target 18FC930 (ghost neutral)", 0x018FC930, kFire, sizeof(kFire), (void*)&MyFireAt, (void**)&g_origFireAt);
+    return a && b;
 }
+uint32_t FireBlocked() { return s_fireBlocked.load(std::memory_order_acquire); }
 void SetGhostEnt(int slot, void* ent) { if (slot >= 0 && slot < 4) g_ghostEnt[slot].store((uint32_t)(uintptr_t)ent, std::memory_order_release); }
 void SetNeutral(bool on) { g_neutralOn.store(on ? 1u : 0u, std::memory_order_release); }
 uint32_t Neutralized() { return s_neutralized.load(std::memory_order_acquire); }
