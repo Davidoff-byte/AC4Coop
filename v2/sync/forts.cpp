@@ -203,7 +203,7 @@ void Tick(void*, uint64_t nowUs) {
         bool at = mine && engine::ship::Pose(mine, mp, mq);
         if (!at) {   // ashore (the land capture): around the player
             HookMath::Transform pm;
-            void* pl = engine::world::LocalPlayerEntity();
+            void* pl = engine::LocalPlayerEntity();
             if (pl && engine::ship::EntityMatrix(pl, &pm)) { mp[0] = pm.M41; mp[1] = pm.M42; mp[2] = pm.M43; at = true; }
         }
         if (at) nf = engine::fort::Census(mp, 1500.0f, forts, 8, &nt);
