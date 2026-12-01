@@ -1,0 +1,31 @@
+# S-release: the shipped build boots, links and stays up. Pre-registered 2026-12-01, before its first run. S-link with the
+# v2 RELEASE ASI (no DevTools pilot: the boot relies on [Boot] AutoContinue) and the shipped ini as it is, from the Havana
+# boot save, 6 min idle. PASS iff S-link PASSes (B1-B5: build named, hooks, in world, tick rate, alive and no crash;
+# L1-L6: roles, joins, no recovered drops, clock, beats, stream), with the L6 reload exception, and 0 crash contexts.
+#   tools\scenarios\S-release.ps1 -Asi bin\v2\Release\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
+param(
+  [Parameter(Mandatory)][string]$Asi,
+  [Parameter(Mandatory)][string]$Ini,
+  [Parameter(Mandatory)][string]$SaveFrom,
+  [int]$Minutes = 6,
+  [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
+)
+$ErrorActionPreference = 'Stop'
+$here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here
+$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom
+$link | Select-Object -Last 12
+$m = $link | Select-String '^host (\d+) join (\d+)' | Select-Object -First 1
+if (-not $m) { 'S-release FAIL (no S-link roles)'; return }
+$hid = $m.Matches[0].Groups[1].Value; $gid = $m.Matches[0].Groups[2].Value
+$lh = Join-Path $GameDir "phase1_log_$hid.txt"; $lj = Join-Path $GameDir "phase1_log_$gid.txt"
+Select-String -Path $lh, $lj -Pattern '\[Build\]' | ForEach-Object { "$(Split-Path $_.Path -Leaf): $($_.Line)" }
+$crash = @(Get-ChildItem $GameDir -Filter 'AC4Coop_crashctx_*.txt' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "AC4Coop_crashctx_$hid`_*" -or $_.Name -like "AC4Coop_crashctx_$gid`_*" }).Count
+$r = [ordered]@{ L = [bool]($link | Select-String '^S-link PASS') }
+$ll = "$($link | Select-String '^S-link L: ' | Select-Object -Last 1)"
+if (-not $r.L -and $ll -match 'L6=False' -and $ll -notmatch 'L[1-5]=False') {
+  $l6r = @(& py -3.14 (Join-Path $tools 'link_l6_reload.py') $lh $lj); $l6r
+  $r.L = "$($l6r | Select-Object -Last 1)" -match '^L6R=True'
+}
+$r.C = $crash -eq 0
+"S-release L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ') + " (crash contexts $crash)"
+"S-release " + $(if ($r.L -and $r.C) { 'PASS' } else { 'FAIL' })
