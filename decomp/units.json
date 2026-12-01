@@ -1878,6 +1878,15 @@
    "size": 240,
    "status": "unknown"
   },
+  "011D9220": {
+   "addr": "011D9220",
+   "claimed_at": null,
+   "name": "entity logic of the faction-bearing type (cdecl ent, char; walks the logic list for sub_11C1550's class, temp array): sub_11DDD60's first faction source, handle cell at +0x150; used by engine/faction (GhostFaction)",
+   "owner": null,
+   "receipts": [],
+   "size": 338,
+   "status": "unknown"
+  },
   "011D9380": {
    "addr": "011D9380",
    "claimed_at": null,

@@ -16,6 +16,7 @@
 #include "sync/marker.h"
 #include "sync/regroup.h"
 #include "sync/shipfire.h"
+#include "sync/ghostfaction.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
 #include "dev/peership_test.h"
@@ -50,6 +51,7 @@ void Init() {
         marker::Init();     // the partner on the minimap ([Coop] PartnerMarker=1)
         regroup::Init();    // go to the partner's side ([Coop] RegroupKey)
         shipfire::Init();   // the partner's broadsides on its ghost ([Coop] PeerShipFire)
+        ghostfaction::Init();   // the partner's ghost takes our ship's faction ([Coop] GhostFaction)
     }
 #ifdef AC4COOP_DEVTOOLS
     if (Cfg().pilot) {
