@@ -41,6 +41,7 @@ here has run on two machines yet.
   `NavNullGuard` returns the handler's own skip result (has not fired in a soak yet).
 - Crash 0x00520FFC (soak run 4): the partner's body built 2 km away lost its component list; fixed in 12715fd (body kept within 800 m, a body with no component list forgotten), not yet re-run.
 - The partner's body far from the ghost's deck (engine LOD), the wheel's spin, the ghost's range limit (~975 m), the body's range (800 m, 12715fd).
-- AI ships fire at the partner's ghost on the host's screen (cosmetic since 12715fd: no damage relayed unless the partner hit them).
+- AI ships fire at the partner's ghost on the host's screen. Since 12715fd no damage is relayed unless the partner hit them, but their shots still hit the host's own ship when it sails beside the ghost (soak run 6: the host sank). Not faction: S-faction run 1 found both ships with the same faction and the same EnemyOf. Next test: the player-ship byte (S-ghostflag, an experiment).
+- The Release build does not yet boot unattended past the title's single-player tile (S-release runs 1-3); the boot pad (A pulses at the title) is being fixed (run 4 queued). The game is playable by pressing A by hand.
 - The land capture of a fort (commander, flag): not mapped.
 - The two-machine run.
