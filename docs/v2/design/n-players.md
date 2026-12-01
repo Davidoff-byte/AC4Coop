@@ -50,9 +50,9 @@ lobby (UPnP/STUN on the host only) does not have; every guest already has a work
   link to the host goes down, the other guests go down with it; when the host leaves, they leave.
 - **Gate**: `Relay()` is the host's `[Coop] Players > 2` (a joiner learns it from WELCOME). `Players` is capped at 4
   (`net::kMaxPlayers`, net.cpp) because the ship modules keep partners' ghosts in slots 0..3 (s3).
-- **Cost** (from the 60 s lossy unit run and the record sizes): each guest's stream crosses the host twice (in, and out
-  once per other guest). Four players with the avatar stream (~214 B records each tick): the host sends each guest the
-  host's own stream plus two forwarded ones.
+- **Cost**: each guest's stream crosses the host twice (in, and out once per other guest). Measured in S-three run 1
+  (three copies, 10 min, idle in Havana): the host forwarded 82,400 STATEFWD datagrams (443,073 records) and 1,144
+  events, ~137 forwards a second; it sent each guest ~104-106k datagrams against ~54k received from each.
 - Stats: `[Stats] net relay host=<0|1> live=<mask> fwdState fwdRecords fwdEvents held routedIn badRoute rosterTx rosterRx
   staleFwd unknownFwd` every 5 s while the relay is on.
 
@@ -89,7 +89,10 @@ over every live peer; AI hits to the hit ghost's owner), `weather` / `worldtime`
 - **Ships**: one engine-built Jackdaw ghost per partner (PeerShip): 2-3 ghosts at once on one copy are untested in game
   (UNVERIFIED); boarding #8.
 - **Combat 3c** #7.
-- **Same-PC rig**: at most 4 copies (#11); memory measured in the three-copy run (evidence file).
+- **Same-PC rig**: at most 4 copies (#11). Three copies: at most 792 MB private each, 2362 MB together, median tick
+  49.4-50 Hz (S-three run 1).
+- **Not run with three players yet**: guards and fights (ownership hand-over between two guests), ships, a guest or the
+  host leaving mid-session (unit tests only).
 
 ## 5. Verification
 
@@ -100,4 +103,5 @@ over every live peer; AI hits to the hit ghost's owner), `weather` / `worldtime`
   `owners_random_walk_four_star`. Negative control: with `Relay()` forced false, 6 of the 7 session relay tests fail
   (the seventh is the two-slot test, which must pass either way).
 - Gates: `tools/spine_gate.py`, `tools/v2_ini_check.py`.
-- In game: S-three (`tools/scenarios/S-three.ps1`, oracle pre-registered in its header and in the evidence file).
+- In game: S-three (`tools/scenarios/S-three.ps1`, oracle pre-registered in its header and in the evidence file): run 1
+  PASS (link held with 0 drops, each of the three copies drew both partners' bodies, no crash).
