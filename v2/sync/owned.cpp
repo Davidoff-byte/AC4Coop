@@ -172,6 +172,9 @@ Entry* ById(uint32_t id) { for (Entry& e : g_e) if (e.used && e.id == id) return
 Entry* ByEnt(void* ent) { for (Entry& e : g_e) if (e.used && e.ent == ent) return &e; return nullptr; }
 Entry* NewEntry() { for (Entry& e : g_e) if (!e.used) return &e; ++s_full; return nullptr; }
 uint32_t s_killLines = 0;
+// 3E AssassinPair counters (AssassinTick, OnAssassin; the "[Stats] asn" line)
+uint32_t s_asnSeen = 0, s_asnTests = 0, s_asnOurs = 0, s_asnTx = 0, s_asnRx = 0, s_asnNoBody = 0, s_asnReplayOk = 0, s_asnReplayNo = 0,
+         s_asnLines = 0;
 uint32_t s_rebodyPaired = 0;   // OwnRebody: our own NetIds another machine owns that got a body here by pairing
 uint32_t s_detects = 0, s_detectOurs = 0, s_detectNoEntry = 0, s_detectLatched = 0, s_detectDropped = 0;   // detection starts (DetectTick)
 std::atomic<uint32_t> s_blinded{0};   // ReplicaBlind: sight answers withheld from replica bodies (engine threads)
@@ -869,6 +872,9 @@ void LogStats(uint64_t nowUs) {
          (unsigned long long)t.grantsStale, (unsigned long long)t.takeovers, (unsigned long long)t.damageForwarded,
          (unsigned long long)t.damageDropped, (unsigned long long)t.outcomesSent, (unsigned long long)t.outcomesApplied,
          (unsigned long long)t.deaths, (unsigned long long)t.badEvents, (unsigned long long)t.postFails);
+    if (Cfg().assassinPair || Cfg().logDetect)
+        LOGI("[Stats] asn seen=%u tests=%u ours=%u tx=%u rx=%u noBody=%u replayOk=%u replayNo=%u\n", s_asnSeen, s_asnTests, s_asnOurs,
+             s_asnTx, s_asnRx, s_asnNoBody, s_asnReplayOk, s_asnReplayNo);
     s_tx = s_rx = s_pairFail = 0;
     if (Cfg().ownNear || Cfg().logDetect || Cfg().replicaBlind)
         LOGI("[Stats] ownnear blinded=%u on=%d claims=%llu grants=%llu held=%llu | detect starts=%u ours=%u latched=%u noEntry=%u dropped=%u\n", s_blinded.load(std::memory_order_relaxed), Cfg().ownNear,
@@ -1193,7 +1199,6 @@ void DetectTick() {
 // to the owner but the write is not blocked), and every peer gets kAssassin. A peer's body of that NetId (replica or
 // owner) is released and plays the victim's half with our puppet as the killer (engine::assassin::Replay).
 constexpr uint64_t kPairUs = 10000000;   // a pair that has not killed its body in 10 s goes back to the normal path
-uint32_t s_asnSeen = 0, s_asnOurs = 0, s_asnTx = 0, s_asnRx = 0, s_asnNoBody = 0, s_asnReplayOk = 0, s_asnReplayNo = 0, s_asnLines = 0;
 
 void OnAssassin(const net::InEvent& in) {
     if (!Cfg().assassinPair) return;
@@ -1227,6 +1232,7 @@ void AssassinTick() {
     for (int i = 0; i < n; ++i) {
         const engine::assassin::Seen& s = seen[i];
         ++s_asnSeen;
+        if (s.p.b11) { ++s_asnTests; continue; }   // a test (the AssassinTask asks while it shows the prompt): counted only
         Entry* e = ByEnt(s.victim);
         const bool ours = me && s.killer == me;
         if ((Cfg().logDetect || Cfg().assassinPair) && s_asnLines < 200) {
