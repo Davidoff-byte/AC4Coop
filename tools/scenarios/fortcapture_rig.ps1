@@ -11,7 +11,7 @@
 # Prints "phase K|S|F at ... guestLogLine N hostLogLine M", "ashore: ...", "kill <ent> ...".
 param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$LockTag, [Parameter(Mandatory)][double]$ParkX, [Parameter(Mandatory)][double]$ParkY,
       [Parameter(Mandatory)][double]$FortX, [Parameter(Mandatory)][double]$FortY,
-      [double]$ShoreX = -6470, [double]$ShoreY = 1150, [double]$HopM = 1500, [double]$GuestOffsetM = 60, [int]$DestroyWaitSec = 480, [double]$KillR = 130, [int]$ObserveSec = 150)
+      [double]$ShoreX = -6470, [double]$ShoreY = 1150, [double]$HopM = 1500, [double]$GuestOffsetM = 60, [int]$DestroyWaitSec = 480, [double]$KillR = 80, [int]$ObserveSec = 150)
 $tools = Join-Path $Repo 'tools'
 $gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
@@ -104,25 +104,32 @@ Focus $hostId
 "  host ship to ($ShoreX, $ShoreY): $(P --pid $hostId teleport $ShoreX $ShoreY 0 --ship | Select-Object -First 1)"
 Start-Sleep 8
 P --pid $hostId tap B --sec 1.5 | Out-Null; Start-Sleep 3
-$g = "$(P --pid $hostId ground $FortX $FortY 60)"
-"  ground at the centre: $g"
-$gm = [regex]::Match($g, 'ground z=([-\d.]+)')
-if ($gm.Success) { $tz = [double]$gm.Groups[1].Value + 0.5; $tx = $FortX; $ty = $FortY }
-else {
-  $tw = @(Select-String -Path $hostLog -Pattern '\[Fort\] track tower at ([-\d.]+) ([-\d.]+) ([-\d.]+) ' | Select-Object -Last 8 | ForEach-Object {
-    [pscustomobject]@{ X = [double]$_.Matches[0].Groups[1].Value; Y = [double]$_.Matches[0].Groups[2].Value; Z = [double]$_.Matches[0].Groups[3].Value } })
-  $best = $tw | Sort-Object { [math]::Pow($_.X - $FortX, 2) + [math]::Pow($_.Y - $FortY, 2) } | Select-Object -First 1
-  $tx = $best.X; $ty = $best.Y; $tz = $best.Z + 1.5
+# amendment 1 (S-fortcapture run 1): the probe searches z 0..80 (run 1 asked 57..63 m, pilot ground's --half 3, and
+# found nothing); candidates: the fort's centre, then each tower's spot (the census' last positions), nearest first
+$cands = @(,@($FortX, $FortY))
+$tw = @(Select-String -Path $hostLog -Pattern '\[Fort\] track tower at ([-\d.]+) ([-\d.]+) ([-\d.]+) ' | Select-Object -Last 8 | ForEach-Object {
+  ,@([double]$_.Matches[0].Groups[1].Value, [double]$_.Matches[0].Groups[2].Value) })
+$cands += @($tw | Sort-Object { [math]::Pow($_[0] - $FortX, 2) + [math]::Pow($_[1] - $FortY, 2) })
+$tx = $null
+foreach ($c in $cands) {
+  $g = "$(P --pid $hostId ground $c[0] $c[1] 40 --half 40)"
+  "  ground at ($($c[0]), $($c[1])): $g"
+  $gm = [regex]::Match($g, 'ground z=([-\d.]+)')
+  if ($gm.Success -and [double]$gm.Groups[1].Value -gt 1.0) { $tx = $c[0]; $ty = $c[1]; $tz = [double]$gm.Groups[1].Value + 1.0; break }
 }
-"  Edward to ($tx, $ty, $tz): $(P --pid $hostId teleport $tx $ty $tz | Select-Object -Last 1)"
+$reloads0 = @(Select-String -Path $hostLog -SimpleMatch '[Tick] left world').Count
+if ($null -eq $tx) { "  no ground found at the fort: Edward stays aboard" }
+else { "  Edward to ($tx, $ty, $tz): $(P --pid $hostId teleport $tx $ty $tz | Select-Object -Last 1)" }
 Start-Sleep 5
 "ashore: host pos=($((Pos $hostId) -join ', '))"
-for ($round = 1; $round -le 3; ++$round) {
+for ($round = 1; $round -le 3 -and $null -ne $tx; ++$round) {
   $scan = @(P --pid $hostId scan --r $KillR)
   "  round ${round}: $($scan | Select-Object -First 1)"
   foreach ($line in $scan) {
     $m = [regex]::Match($line, '^\s*([\d.]+) m\s+ent=([0-9A-F]{8}) kind=(\d) role=(\d+)\((\w+)\)')
     if (-not $m.Success -or $line -match '<PLAYER>') { continue }
+    if ($m.Groups[5].Value -in @('Pirate', 'NavalNPC')) { continue }   # our own crew (run 1 killed ours)
+    if (@(Select-String -Path $hostLog -SimpleMatch '[Tick] left world').Count -ne $reloads0) { "  the host's world reloaded: no more kills"; $round = 99; break }
     KeepParked $guestId 'guest'
     "  kill $($m.Groups[2].Value) at $($m.Groups[1].Value) m kind $($m.Groups[3].Value) role $($m.Groups[5].Value): $(P --pid $hostId lifehit $($m.Groups[2].Value) 100000 | Select-Object -Last 1)"
   }

@@ -17,6 +17,15 @@
 # or did not capture the fort on the host: the data chain wanted something the rig did not do).
 # Reported, not judged: every ActionFortTowerManager::Execute on each copy, which path made the guest friendly, the
 # kills, the HUD of each copy after F (frames %TEMP%\sfortcapture_host|guest.png, after the measured phase).
+#   Run 1 (3e9602c build 2C9DC791): FAIL on C (3 crash contexts) and K1-K3 (no capture); K0 held (the host's watch
+#   logged the fort leaving the world, dist 711). The land phase never reached the fort: pilot ground at z 60 +-3 m found
+#   no ground (the fort's centre is at z 32.8), the fallback teleport onto a tower spot was followed 10 s later by a
+#   world reload (Edward back at Dry Tortuga), round 1 "killed" the host's own crew (Pirate) by our ship, and three of
+#   those queued test kills ran on bodies the reload freed (crash contexts at eip 0x006F5F88 from the pilot's command
+#   runner, the copy alive); round 2 killed 25 NPCs at Dry Tortuga. The fort icons logged two kinds: settings 0F5EAD98 /
+#   flags 23081009 (Dry Tortuga, (2577, 348)) and 0F5EADAC / 23081809 (the hostile ones, ours included).
+#   Amendment 1 (before run 2; bars unchanged): the ground probe searches z 0..80 at the centre, then at each tower's
+#   spot; kills skip Pirate / NavalNPC (our crew) and stay within 80 m of Edward; no kill after a world reload.
 #   tools\scenarios\S-fortcapture.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
