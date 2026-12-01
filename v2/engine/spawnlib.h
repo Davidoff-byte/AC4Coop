@@ -58,6 +58,17 @@ bool TakeBuiltShip(uint32_t* tag, uint32_t* cls, void** ent);   // game tick: on
 // entity goes to TakeJackdaw, never to the AI-ship binding. Game tick.
 bool  WantJackdaw(uint32_t tag);
 void* TakeJackdaw(uint32_t* tag);
+// [Coop] PeerShipLook (docs/v2/design/ghost-appearance.md): the template step above frees and clears params+0x14 (the
+// RowSelector that picks the Jackdaw's parts; sub_469CC0 0x00469CEB / 0x00469D02); the engine's player path then sets its
+// own (0x01309671). For a Jackdaw build, `fn(tag)` may return a fresh engine RowSelector (engine/shiplook MakeSelector):
+// it goes to params+0x14 the same way, and the build's template step copies it into params+0x3C (sub_46D6F0 0x0046D8B7).
+// Game tick. nullptr = none (the ghost builds with no selector, as before).
+using JackLookFn = uintptr_t (*)(uint32_t tag, uint32_t* hash);
+void SetJackLook(JackLookFn fn);
+// The last Jackdaw build's read-back: the keys of the RowSelector the engine copied into the clone's params+0x3C, read at
+// the build job (OnBuiltJob, the request still owns its clone). seq counts Jackdaw builds; n -1 = unreadable. Game tick.
+struct JackReadback { uint32_t seq = 0, tag = 0, setHash = 0; void* ent = nullptr; bool selSet = false; int n = -1; uint32_t keys[52] = {}; };
+const JackReadback& LastJackReadback();
 struct ShipStats { uint32_t lib, libCls, wants, noSpec, throttle, gaveUp, fired, submitFail, built, classMiss, timeouts, badSpec, unarmed, busy,
                    ownerSwap, ownerSwapMiss, lateRestore, bwRestored, bwKept, bwEarly, redir, redirFail, redirOwned, infLive,
                    infDead, reqDtor, adopt4, adopt10, released19,

@@ -4,6 +4,7 @@
 #include "spawnlib.h"
 #include "npc.h"
 #include "ship.h"
+#include "shiplook.h"
 #include "spawnkey.h"
 #include "scimitar/DuplicationManager.h"
 #include "../core/config.h"
@@ -232,6 +233,14 @@ struct ShipFly { volatile uintptr_t req; uintptr_t req0, spec, src, ent; uint32_
 ShipFly g_sfly = {};
 struct ShipWant { uint32_t cls, tag; uint64_t tUs; bool jack; };
 uintptr_t g_jackEnt = 0; uint32_t g_jackTag = 0;
+// [Coop] PeerShipLook: the selector provider, the clone spec of the Jackdaw build in flight (set on the tick before its
+// submit, read by OnBuiltJob on the job thread) and that build's read-back (written by the job, published by the tick).
+JackLookFn g_jackLook = nullptr;
+volatile uintptr_t g_jackSpec = 0;
+volatile LONG g_jackRbReady = 0;
+int g_jackRbN = -1; uint32_t g_jackRbKeys[shiplook::kMaxKeys] = {};
+bool g_jackSelSet = false; uint32_t g_jackSetHash = 0;
+JackReadback g_jackRb;
 ShipWant g_sq[kShipQ]; int g_sqN = 0;
 struct ShipDone { uint32_t tag, cls; void* ent; };
 ShipDone g_sdone[kShipDone]; int g_sdoneN = 0;
@@ -257,6 +266,12 @@ void OnBuiltJob(uintptr_t req, uintptr_t) {   // spawnkey DetSet entry, manager 
     InfGuard gd;
     for (Inf& f : g_inf) {
         if (f.req != req) continue;
+        if (f.spec && f.spec == g_jackSpec) {   // [Coop] PeerShipLook read-back: memory reads only (spec +0x2C -> params)
+            const uintptr_t arr = mem::ReadOr<uintptr_t>(f.spec + 0x2C, 0);
+            const uintptr_t params = arr ? mem::ReadOr<uintptr_t>(arr, 0) : 0;
+            g_jackRbN = params ? shiplook::SelectorKeys(params + 0x3C, g_jackRbKeys, shiplook::kMaxKeys) : -1;
+            InterlockedExchange(&g_jackRbReady, 1);
+        }
         const uintptr_t po = (uintptr_t)(g_foObj + 8);
         if ((uintptr_t)InterlockedCompareExchange((volatile LONG*)(req + 0x0C), (LONG)po, (LONG)f.realOwner) == f.realOwner) InterlockedIncrement(&s_ownerSwap);
         else InterlockedIncrement(&s_ownerSwapMiss);
@@ -478,7 +493,7 @@ bool SpawnsNear(const ShipLibE& e) {
     return dx * dx + dy * dy < g_avoidR2;
 }
 // 4b-E: the player ship's template into the clone's SpawnShipParams (spawnlib.h). False: nothing changed.
-bool SetJackTemplate(uintptr_t clone) {
+bool SetJackTemplate(uintptr_t clone, uint32_t tag) {
     const uintptr_t arr = mem::ReadOr<uintptr_t>(clone + 0x2C, 0);
     const uintptr_t params = arr ? mem::ReadOr<uintptr_t>(arr, 0) : 0;
     const uintptr_t psm = mem::ReadOr<uintptr_t>(0x04DEEDDCu, 0);
@@ -503,6 +518,18 @@ bool SetJackTemplate(uintptr_t clone) {
     const uint32_t after = mem::ReadOr<uint32_t>(params + 0x10, 0);
     LOGI("[Spawn] jackdaw template on params %08X: hc %08X (object %08X vt %08X), +0x10 %08X -> %08X, +0x0C %08X\n", (uint32_t)params,
          (uint32_t)hc, obj, mem::ReadOr<uint32_t>(obj, 0), before, after, mem::ReadOr<uint32_t>(params + 0x0C, 0));
+    // [Coop] PeerShipLook: sub_469CC0 just freed and cleared +0x14; the engine's player path sets its RowSelector next
+    // (0x01309651..0x01309671). The provider's selector (the partner's group tags) goes there the same way.
+    g_jackSelSet = false; g_jackSetHash = 0;
+    if (g_jackLook && after == (uint32_t)hc) {
+        uint32_t h = 0;
+        if (const uintptr_t rs = g_jackLook(tag, &h)) {
+            shiplook::SetSelector(params, rs);
+            g_jackSelSet = mem::ReadOr<uintptr_t>(params + 0x14, 0) == rs; g_jackSetHash = h;
+            LOGI("[Spawn] jackdaw selector %08X on params %08X for tag %08X: set %d hash %08X\n", (uint32_t)rs, (uint32_t)params, tag,
+                 g_jackSelSet ? 1 : 0, h);
+        }
+    }
     return after == (uint32_t)hc;
 }
 
@@ -536,7 +563,13 @@ void ShipTick(uint64_t nowUs) {
         if (g_sfly.ent) {
             const uint32_t got = ship::ClassOf((void*)g_sfly.ent);
             if (got != g_sfly.cls) { ++s_sClassMiss; NoteShipFail(g_sfly.cls, nowUs); }   // v1: a miss counts toward give-up
-            if (g_sfly.jack) { g_jackEnt = g_sfly.ent; g_jackTag = g_sfly.tag; }   // 4b-E: never to the AI-ship binding
+            if (g_sfly.jack) {   // 4b-E: never to the AI-ship binding
+                g_jackEnt = g_sfly.ent; g_jackTag = g_sfly.tag;
+                ++g_jackRb.seq; g_jackRb.tag = g_sfly.tag; g_jackRb.ent = (void*)g_sfly.ent; g_jackRb.selSet = g_jackSelSet;
+                g_jackRb.setHash = g_jackSetHash;
+                if (InterlockedExchange(&g_jackRbReady, 0)) { g_jackRb.n = g_jackRbN; if (g_jackRbN > 0) memcpy(g_jackRb.keys, g_jackRbKeys, 4u * (size_t)g_jackRbN); }
+                else g_jackRb.n = -2;   // the build job never saw this clone
+            }
             else if (g_sdoneN < kShipDone) g_sdone[g_sdoneN++] = ShipDone{ g_sfly.tag, got, (void*)g_sfly.ent };
             ++s_sBuilt; g_sfly.active = false; g_sfly.req = 0;
             ship::WatchShip((void*)g_sfly.ent);
@@ -613,7 +646,8 @@ void ShipTick(uint64_t nowUs) {
              (uint32_t)mem::ReadOr<uintptr_t>(clone + 0x1C, 0), (uint32_t)mem::ReadOr<uintptr_t>(clone + 0x3C, 0));
         return;
     }
-    if (w.jack && !SetJackTemplate(clone)) { ++s_sCloneFail; return; }   // leaked, never submitted
+    if (w.jack) g_jackSpec = clone;   // OnBuiltJob reads this build's selector back
+    if (w.jack && !SetJackTemplate(clone, w.tag)) { ++s_sCloneFail; return; }   // leaked, never submitted
     ((void(__thiscall*)(uintptr_t, uintptr_t))0x006B0570)(container, clone);
     if (!SpecArmed(clone)) { ++s_sCloneFail; NoteShipFail(w.cls, nowUs); LOGW("[Spawn] ship clone %08X not armed after registration\n", (uint32_t)clone); return; }
     g_pendShip = PendShip{ true, clone, 0, e.owner, w.cls, nowUs, false };
@@ -757,6 +791,10 @@ bool WantJackdaw(uint32_t tag) {
     ++s_sWants;
     return true;
 }
+
+void SetJackLook(JackLookFn fn) { g_jackLook = fn; }
+const JackReadback& LastJackReadback() { return g_jackRb; }
+static_assert(sizeof(JackReadback::keys) / 4 == shiplook::kMaxKeys, "JackReadback holds a full selection");
 
 void* TakeJackdaw(uint32_t* tag) {
     if (!g_jackEnt) return nullptr;

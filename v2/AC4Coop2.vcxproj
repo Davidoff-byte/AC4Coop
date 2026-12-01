@@ -89,6 +89,7 @@
     <ClCompile Include="sync\owned.cpp" />
     <ClCompile Include="sync\ships.cpp" />
     <ClCompile Include="sync\peership.cpp" />
+    <ClCompile Include="sync\shiplook.cpp" />
     <ClCompile Include="sync\weather.cpp" />
     <ClCompile Include="sync\worldtime.cpp" />
     <ClCompile Include="engine\weather.cpp" />
@@ -111,6 +112,7 @@
     <ClCompile Include="engine\ship.cpp" />
     <ClCompile Include="engine\spawnkey.cpp" />
     <ClCompile Include="engine\spawnlib.cpp" />
+    <ClCompile Include="engine\shiplook.cpp" />
     <ClCompile Include="engine\avatar.cpp" />
     <ClCompile Include="engine\buildlock.cpp" />
     <ClCompile Include="engine\puppet.cpp" />
