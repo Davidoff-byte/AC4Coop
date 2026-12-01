@@ -33,7 +33,11 @@ if (Test-Path $lock) { throw "rig locked: $(Get-Content $lock)" }
 $asiHash = (Get-FileHash $Asi -Algorithm SHA256).Hash.ToLower()
 $bk = "D:\AC4-RE\deploy-backups\$(Get-Date -Format yyyyMMdd-HHmmss)-S-boot"
 New-Item -ItemType Directory -Force $bk | Out-Null
-Set-Content $lock "S-boot $Asi $(Get-Date -Format s)"
+# Taken atomically (create-new fails if it exists): several sessions wait for the rig, and a Test-Path then a write lets two
+# waiters released together both start (2026-12-01: 9 sessions queued on one rig)
+try { $fs = [IO.File]::Open($lock, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write); $sw = New-Object IO.StreamWriter($fs); $sw.Write("S-boot $Asi $(Get-Date -Format s)"); $sw.Close() }
+catch { throw "rig locked (taken by another run just now): $(Get-Content $lock -ErrorAction SilentlyContinue)" }
+if (Get-Process AC4BFSP -ErrorAction SilentlyContinue) { Remove-Item $lock -ErrorAction SilentlyContinue; throw 'AC4BFSP already running' }
 $results = [ordered]@{}; $ids = @()
 $awake = Start-Process powershell -ArgumentList @('-NoProfile', '-File', (Join-Path $tools 'keep_awake.ps1'), '-Minutes', ($Minutes + 20)) -WindowStyle Hidden -PassThru
 try {
