@@ -31,6 +31,14 @@
 #   Jackdaw was rebuilt 75 times (lost 74, destroyed at ~46 m; a PeerShip matter, not forts).
 #   Amendment 2 (before run 3; bars unchanged): the dev test starts 30 s after the host's census first sees towers (the
 #   guest's ship arrives ~16 s after the host's); a replay with no ghost lands without an attacker (since ab8fea3).
+#   Run 3 (e41b4e6 build 27348120, amendment 2): FAIL on T2 17/19, T3 and T4: L, C, A, V, T1 19/19 and N0 held, and the 7
+#   normal towers fell on both copies with the same health (0, disabled). The guest's Jackdaw drifted ~550 m north in
+#   5 min and its copy unloaded the towers (census 0 from ~1.29 km), so its last 2 replays (the 1,000,000 tower, whose
+#   dev hits began 1 s after the 7th fell) found no tower; the host drifted too. FortIsDestroyed stayed 0 on both (the
+#   core tower). 79 of 82 replays landed with no ghost (PeerShip churn), which the no-attacker path carried.
+#   Amendment 3 (before run 4; bars unchanged): the rig keeps each ship within 80 m of its park point (teleports back,
+#   checked every 10 s in W and S); the dev test hits a core tower (max >= 100,000) only 60 s after it is the last one
+#   standing, to report whether the engine fells it by itself.
 #   tools\scenarios\S-forts.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

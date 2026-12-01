@@ -37,6 +37,20 @@ function Pos($id) {
   $m = [regex]::Match("$(P --pid $id status)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')
   if ($m.Success) { @([double]$m.Groups[1].Value, [double]$m.Groups[2].Value, [double]$m.Groups[3].Value) } else { $null }
 }
+# Amendment 3 (S-forts run 3: the guest's Jackdaw drifted ~550 m in 5 min and its copy unloaded the towers): a ship whose
+# player is more than 80 m from its park point is teleported back to it (checked every 10 s in D, and for the guest in K and S)
+$parked = @{}
+function KeepParked([int]$id, [string]$who) {
+  if (-not $parked.ContainsKey($id)) { return }
+  $t = $parked[$id]; $p = Pos $id
+  if (-not $p) { return }
+  $d = [math]::Sqrt([math]::Pow($p[0] - $t[0], 2) + [math]::Pow($p[1] - $t[1], 2))
+  if ($d -gt 80) { "  $(Get-Date -Format HH:mm:ss) $who drifted $([int]$d) m: ship back to ($($t[0]), $($t[1])): $(& py -3.14 $pilotPy --pid $id teleport $t[0] $t[1] 0 --ship 2>&1 | Select-Object -First 1)" }
+}
+function WaitParked([int]$sec, [int[]]$ids) {
+  $end = (Get-Date).AddSeconds($sec)
+  while ((Get-Date) -lt $end) { foreach ($i in $ids) { KeepParked $i $(if ($i -eq $hostId) { 'host' } else { 'guest' }) }; Start-Sleep 10 }
+}
 "fortcapture_rig: host $hostId guest $guestId at $(Get-Date -Format HH:mm:ss)"
 foreach ($id in $hostId, $guestId) { P --pid $id stick 0 0.3 --sec 0.4 | Out-Null; Start-Sleep 1 }
 try { Add-Type -AssemblyName Microsoft.VisualBasic; Focus $guestId } catch {}
@@ -56,6 +70,7 @@ for ($try = 1; $try -le 2 -and $miss.Count; ++$try) {
 }
 foreach ($r in @(@('guest', $guestId, $GuestOffsetM), @('host', $hostId, 0.0))) {   # the guest first: the host's census starts the hits
   $id = $r[1]; $tx = $ParkX + $r[2]; $ty = $ParkY
+  $parked[$id] = @($tx, $ty)
   $p = Pos $id
   if (-not $p) { "  $($r[0]): no position, no hops"; continue }
   $dx = $tx - $p[0]; $dy = $ty - $p[1]; $d = [math]::Sqrt($dx * $dx + $dy * $dy); $n = [math]::Max(1, [math]::Ceiling($d / $HopM))
@@ -75,10 +90,11 @@ foreach ($r in @(@('host', $hostId, 0.0), @('guest', $guestId, $GuestOffsetM))) 
 $t0 = Get-Date; $destroyed = $false
 while (((Get-Date) - $t0).TotalSeconds -lt $DestroyWaitSec) {
   if (Select-String -Path $hostLog -Pattern '\[Fort\] fort .* destroyed 1 ' -Quiet) { $destroyed = $true; break }
+  foreach ($i in $hostId, $guestId) { KeepParked $i $(if ($i -eq $hostId) { 'host' } else { 'guest' }) }
   Start-Sleep 5
 }
 "towers down on the host: $(if ($destroyed) { 'yes' } else { 'no' }) after $([int]((Get-Date) - $t0).TotalSeconds) s"
-Start-Sleep 15
+WaitParked 15 @($hostId, $guestId)
 "phase K at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
 Focus $hostId
 "  host ship to ($ShoreX, $ShoreY): $(P --pid $hostId teleport $ShoreX $ShoreY 0 --ship | Select-Object -First 1)"
@@ -99,16 +115,17 @@ Start-Sleep 5
 "ashore: host pos=($((Pos $hostId) -join ', '))"
 for ($round = 1; $round -le 3; ++$round) {
   $scan = @(P --pid $hostId scan --r $KillR)
-  "  round $round: $($scan | Select-Object -First 1)"
+  "  round ${round}: $($scan | Select-Object -First 1)"
   foreach ($line in $scan) {
     $m = [regex]::Match($line, '^\s*([\d.]+) m\s+ent=([0-9A-F]{8}) kind=(\d) role=(\d+)\((\w+)\)')
     if (-not $m.Success -or $line -match '<PLAYER>') { continue }
+    KeepParked $guestId 'guest'
     "  kill $($m.Groups[2].Value) at $($m.Groups[1].Value) m kind $($m.Groups[3].Value) role $($m.Groups[5].Value): $(P --pid $hostId lifehit $($m.Groups[2].Value) 100000 | Select-Object -Last 1)"
   }
   Start-Sleep 10
 }
 "phase S at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
-Start-Sleep $ObserveSec
+WaitParked $ObserveSec @($guestId)
 "phase F at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
 foreach ($r in @(@('host', $hostId), @('guest', $guestId))) { "end $($r[0]) pos=($((Pos $r[1]) -join ', '))" }
 foreach ($r in @(@('host', $hostId), @('guest', $guestId))) { P --pid $r[1] frame --out (Join-Path $env:TEMP "sfortcapture_$($r[0]).png") | Out-Null }

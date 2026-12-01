@@ -20,7 +20,8 @@ constexpr uint64_t kRetryUs = 1000000, kRetryForUs = 30000000;   // a hit on a t
 struct In { uint8_t peer; engine::fort::TowerHit h; uint64_t firstUs, nextUs; };
 In       g_in[32]; int g_inN = 0;   // received hits not replayed yet (game tick only: net::TickDrain dispatches OnHit)
 uint32_t s_tx = 0, s_txFail = 0, s_rx = 0, s_rxDrop = 0, s_replayed = 0, s_replayFail = 0, s_noGhost = 0, s_test = 0;
-uint64_t g_lastStatsUs = 0, g_testUs = 0, g_nearSinceUs = 0;
+uint64_t g_lastStatsUs = 0, g_testUs = 0, g_nearSinceUs = 0, g_coreWaitUs = 0;
+constexpr float kCoreMax = 100000.0f;   // a "core" tower (S-forts run 3: max 1,000,000, not in the HUD's "x/7" count)
 
 // [Coop] FortCapture: a partner's capture waits 10 s for this copy's own data chain, then (still hostile here) is set
 // through the same writer; a fort not found within 1 km of its position is retried every 2 s for 60 s
@@ -166,6 +167,15 @@ void Tick(void*, uint64_t nowUs) {
                 const float dx = m.M41 - mp[0], dy = m.M42 - mp[1];
                 if (dx * dx + dy * dy > 1000000.0f || (best >= 0 && mx >= bestMax)) continue;
                 best = k; bestMax = mx; bestHp = hp; bestM = m;
+            }
+            // a core tower is hit only 60 s after it is the last one standing, so a run shows whether the engine
+            // fells it by itself (S-forts amendment 3)
+            if (best >= 0 && bestMax >= kCoreMax) {
+                if (!g_coreWaitUs) {
+                    g_coreWaitUs = nowUs;
+                    LOGI("[Fort] dev test: only the core tower (max %.0f) is left: waiting 60 s host %llu us\n", bestMax, (unsigned long long)net::HostNowUs());
+                }
+                if (nowUs - g_coreWaitUs < 60000000) best = -1;
             }
             if (best >= 0) {
                 engine::fort::TowerHit t{};

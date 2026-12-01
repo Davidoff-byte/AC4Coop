@@ -3,7 +3,7 @@
 #   T  each copy's Jackdaw is moved by the test pilot (`pilot.py teleport X Y 0 --ship`) to the park point (-ParkX, -ParkY)
 #      in hops of at most -HopM metres, 8 s apart (the host at the point, the guest -GuestOffsetM metres east of it);
 #      "at fort host|guest: yes|no" = the player within 150 m of its target after the last hop
-#   W  -WaitSec s: the ghosts build, the census sees the fort
+#   W  -WaitSec s: the ghosts build, the census sees the fort (amendment 3: each ship kept within 80 m of its park point)
 #   S  -SoakSec s measured, no inputs (a copy whose player frames stall 20 s gets B, as sea_aboard_rig -Follow)
 #   F  end marker
 # Prints "phase S|F at ... guestLogLine N hostLogLine M".
@@ -32,6 +32,20 @@ function Pos($id) {
   $m = [regex]::Match("$(& py -3.14 $pilotPy --pid $id status 2>&1)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')
   if ($m.Success) { @([double]$m.Groups[1].Value, [double]$m.Groups[2].Value) } else { $null }
 }
+# Amendment 3 (S-forts run 3: the guest's Jackdaw drifted ~550 m in 5 min and its copy unloaded the towers): a ship whose
+# player is more than 80 m from its park point is teleported back to it (checked every 10 s in W and S)
+$parked = @{}
+function KeepParked([int]$id, [string]$who) {
+  if (-not $parked.ContainsKey($id)) { return }
+  $t = $parked[$id]; $p = Pos $id
+  if (-not $p) { return }
+  $d = [math]::Sqrt([math]::Pow($p[0] - $t[0], 2) + [math]::Pow($p[1] - $t[1], 2))
+  if ($d -gt 80) { "  $(Get-Date -Format HH:mm:ss) $who drifted $([int]$d) m: ship back to ($($t[0]), $($t[1])): $(& py -3.14 $pilotPy --pid $id teleport $t[0] $t[1] 0 --ship 2>&1 | Select-Object -First 1)" }
+}
+function WaitParked([int]$sec, [int[]]$ids) {
+  $end = (Get-Date).AddSeconds($sec)
+  while ((Get-Date) -lt $end) { foreach ($i in $ids) { KeepParked $i $(if ($i -eq $hostId) { 'host' } else { 'guest' }) }; Start-Sleep 10 }
+}
 "forts_rig: host $hostId guest $guestId at $(Get-Date -Format HH:mm:ss)"
 foreach ($id in $hostId, $guestId) { & py -3.14 $pilotPy --pid $id stick 0 0.3 --sec 0.4 2>&1 | Out-Null; Start-Sleep 1 }
 try { Add-Type -AssemblyName Microsoft.VisualBasic; Focus $guestId } catch {}
@@ -51,6 +65,7 @@ for ($try = 1; $try -le 2 -and $miss.Count; ++$try) {
 }
 foreach ($r in @(@('host', $hostId, 0.0), @('guest', $guestId, $GuestOffsetM))) {
   $id = $r[1]; $tx = $ParkX + $r[2]; $ty = $ParkY
+  $parked[$id] = @($tx, $ty)
   $p = Pos $id
   if (-not $p) { "  $($r[0]): no position, no hops"; continue }
   $dx = $tx - $p[0]; $dy = $ty - $p[1]; $d = [math]::Sqrt($dx * $dx + $dy * $dy); $n = [math]::Max(1, [math]::Ceiling($d / $HopM))
@@ -67,7 +82,7 @@ foreach ($r in @(@('host', $hostId, 0.0), @('guest', $guestId, $GuestOffsetM))) 
   $ok = $p -and [math]::Sqrt([math]::Pow($p[0] - $tx, 2) + [math]::Pow($p[1] - $ParkY, 2)) -lt 150
   "at fort $($r[0]): $(if ($ok) { 'yes' } else { 'no' }) pos=($(if ($p) { $p -join ', ' }))"
 }
-"phase W at $(Get-Date -Format HH:mm:ss)"; Start-Sleep $WaitSec
+"phase W at $(Get-Date -Format HH:mm:ss)"; WaitParked $WaitSec @($hostId, $guestId)
 "phase S at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
 $t0 = Get-Date; $nextStallCheck = 5; $lastFrame = @{}; $stallN = @{ $hostId = 0; $guestId = 0 }
 while (((Get-Date) - $t0).TotalSeconds -lt $SoakSec) {
@@ -75,6 +90,7 @@ while (((Get-Date) - $t0).TotalSeconds -lt $SoakSec) {
   if (-not ((Get-Process -Id $hostId -ErrorAction SilentlyContinue) -and (Get-Process -Id $guestId -ErrorAction SilentlyContinue))) { "  S+$([int]$s) s: a copy is gone"; break }
   if ($s -ge $nextStallCheck) {
     $nextStallCheck = $s + 10
+    foreach ($id in $hostId, $guestId) { KeepParked $id $(if ($id -eq $hostId) { 'host' } else { 'guest' }) }
     foreach ($id in $hostId, $guestId) {
       $fm = [regex]::Match("$(& py -3.14 $pilotPy --pid $id status 2>&1)", 'frame=(\d+)')
       $fr = if ($fm.Success) { [long]$fm.Groups[1].Value } else { -1 }
