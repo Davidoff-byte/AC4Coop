@@ -1890,10 +1890,10 @@
   "011D9380": {
    "addr": "011D9380",
    "claimed_at": null,
-   "name": "GetFortFromEntity",
+   "name": "GetFortFromEntity (cdecl entity, char 0): the GcLNavalFort through the entity's GameplayCoordinator, null without one (0x011D938A); engine/fort Census",
    "owner": null,
    "receipts": [],
-   "size": 0,
+   "size": 338,
    "status": "unknown"
   },
   "011FE840": {

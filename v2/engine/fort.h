@@ -16,6 +16,7 @@
 namespace v2::engine::fort {
 
 struct TowerHit { float towerPos[3], pos[3], dir[3]; float damage; uint32_t ammo, volley; uint8_t flag; };
+constexpr int kKnownTowers = 32;
 
 bool  Install();                       // init: the tower handler detour
 void  SetSelf(void* shipEnt);          // our own Jackdaw entity
@@ -23,11 +24,32 @@ bool  TakeHit(TowerHit* h);            // game tick: a hit of ours, captured
 struct Stats { uint32_t handled, captured, dropped; };
 Stats GetStats();
 // Game tick: the tower at h.towerPos (an entity within 4 m whose sub_1092CD0 tower has it at +0x174) gets the engine's
-// own DamageTower event with `attacker` as its Attacker. *health: the tower's health before (-1 unread).
+// own DamageTower event with `attacker` as its Attacker (null: none, the damage still lands). *health: the tower's
+// health before (-1 unread).
 bool  Replay(const TowerHit& h, void* attacker, float* health);
-float Health(void* tower, float* maxHealth);   // -1 when unread
-int   KnownTowers(void** out, int cap);        // towers the handler saw (newest first; DevTools test)
+float Health(void* tower, float* maxHealth, float* minHealth = nullptr);   // -1 when unread
+bool  Disabled(void* tower);                   // GcLNavalTowerACGA +0x2E3 IsFortTowerDisabled (reflection, fort-fields)
+int   KnownTowers(void** out, int cap);        // towers the handler or the census saw (newest first)
 void* TowerEntity(void* tower);                // *(tower+0x174), null when unread
 bool  Post(void* towerEnt, void* attacker, const TowerHit& h);   // game tick: the engine's own event (DevTools test)
+
+// A fort as the census sees it. The towers belong to a FortTowerManager component (classinfo 0x02A911C0; reflection,
+// ops/tools/cidump.py): +0x08 its entity (the fort's centre; LIVE scouting 2026-12-01), +0x0C FortRange, +0x2C
+// RuntimeTowers (SmallArray<ObjectPtr> of GcLNavalTowerACGA, u16 count +0x32), +0x3C NumPlayerCannonballsHitFort, +0x40
+// AccumulatedDamageFromPlayer, +0x60 RuntimeTargetParams (u32 target type first), +0x81 PlayerShipInFortRange, +0x83
+// FortIsDestroyed. sub_1BA0500 (its Update) sets +0x83 when every runtime tower is null or in state 6 (0x01BA0541..
+// 0x01BA058E). Found with GetComponentByType (0x005200C0, thiscall entity, classinfo *0x02A8BFC4 = 0x02A911C0, the
+// getter sub_1B6FC30). A GcLNavalFort (classinfo 0x02A18520; sub_11D9380(e, 0), cdecl, null without one, 0x011D938A) is
+// read when one exists: +0x10C TowersRemaining (sub_18A2D00 case 8 signals the fort's statechart from 1 to 0). LIVE
+// (scouting 2026-12-01, the fort at (-6452.6, 797.0)): no object with the GcLNavalFort vtable 0x026FD400 existed in or
+// out of the fort's range; its manager and 8 towers did.
+struct FortInfo {
+    void* mgr; void* ent; float pos[3]; float range; uint8_t inRange, destroyed; uint16_t towers; uint32_t target, hits; float acc;
+    void* naval; uint32_t remaining;   // a GcLNavalFort on the same entity, when any (remaining: its TowersRemaining)
+};
+// Game tick: every world entity within `radius` m (2D) of `center`: a tower (sub_1092CD0(e, 0) with +0x174 == e) joins
+// the known towers (the list is rebuilt by each census); an entity with a FortTowerManager is returned once.
+// *towers: the towers seen by this scan. Returns the number of forts written.
+int   Census(const float center[3], float radius, FortInfo* out, int cap, int* towers);
 
 }  // namespace v2::engine::fort

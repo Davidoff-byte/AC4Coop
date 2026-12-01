@@ -16,10 +16,11 @@ namespace v2::forts {
 namespace {
 
 constexpr uint64_t kStatsUs = 5000000;
-struct In { uint8_t peer; engine::fort::TowerHit h; };
-In       g_in[32]; int g_inN = 0;
-uint32_t s_tx = 0, s_txFail = 0, s_rx = 0, s_replayed = 0, s_replayFail = 0, s_noGhost = 0, s_test = 0;
-uint64_t g_lastStatsUs = 0, g_testUs = 0;
+constexpr uint64_t kRetryUs = 1000000, kRetryForUs = 30000000;   // a hit on a tower not loaded here: every 1 s for 30 s
+struct In { uint8_t peer; engine::fort::TowerHit h; uint64_t firstUs, nextUs; };
+In       g_in[32]; int g_inN = 0;   // received hits not replayed yet (game tick only: net::TickDrain dispatches OnHit)
+uint32_t s_tx = 0, s_txFail = 0, s_rx = 0, s_rxDrop = 0, s_replayed = 0, s_replayFail = 0, s_noGhost = 0, s_test = 0;
+uint64_t g_lastStatsUs = 0, g_testUs = 0, g_nearSinceUs = 0;
 
 void Write(net::Writer& w, const engine::fort::TowerHit& h) {
     for (float f : h.towerPos) w.F32(f);
@@ -38,7 +39,7 @@ void OnHit(const net::InEvent& in) {
     x.h.damage = r.F32(); x.h.ammo = r.U8(); x.h.flag = r.U8(); x.h.volley = r.U32();
     if (!r.ok()) return;
     ++s_rx;
-    if (g_inN < 32) g_in[g_inN++] = x;
+    if (g_inN < 32) g_in[g_inN++] = x; else ++s_rxDrop;
 }
 
 void Send(const engine::fort::TowerHit& h, const char* what) {
@@ -57,58 +58,89 @@ void Tick(void*, uint64_t nowUs) {
     engine::fort::SetSelf(mine);
     engine::fort::TowerHit h{};
     while (engine::fort::TakeHit(&h)) Send(h, "hit sent");
+    int keep = 0;
     for (int i = 0; i < g_inN; ++i) {
-        const In& x = g_in[i];
-        void* attacker = peership::GhostEntity(x.peer);   // our ghost of the shooter's Jackdaw
-        if (!attacker) { ++s_noGhost; LOGW("[Fort] hit from peer %u: no ghost of its Jackdaw here, not replayed\n", x.peer); continue; }
+        In x = g_in[i];
+        if (!x.firstUs) x.firstUs = nowUs;
+        if (nowUs < x.nextUs) { g_in[keep++] = x; continue; }
+        // our ghost of the shooter's Jackdaw is the attacker; without one (beyond its range) the hit lands without an
+        // attacker, so the tower still takes it
+        void* attacker = peership::GhostEntity(x.peer);
         float before = -1.0f;
         const bool ok = engine::fort::Replay(x.h, attacker, &before);
+        if (!ok && nowUs - x.firstUs < kRetryForUs) { x.nextUs = nowUs + kRetryUs; g_in[keep++] = x; continue; }   // its tower is not here (yet)
         if (ok) ++s_replayed; else ++s_replayFail;
-        LOGI("[Fort] hit replayed from peer %u: tower at %.1f %.1f %.1f damage %.2f volley %08X ok %d health before %.2f host %llu us\n", x.peer,
-             x.h.towerPos[0], x.h.towerPos[1], x.h.towerPos[2], x.h.damage, x.h.volley, ok ? 1 : 0, before, (unsigned long long)net::HostNowUs());
+        if (!attacker) ++s_noGhost;
+        LOGI("[Fort] hit replayed from peer %u: tower at %.1f %.1f %.1f damage %.2f volley %08X attacker %s waited %u ms ok %d health before %.2f host %llu us\n",
+             x.peer, x.h.towerPos[0], x.h.towerPos[1], x.h.towerPos[2], x.h.damage, x.h.volley, attacker ? "ghost" : "none",
+             (unsigned)((nowUs - x.firstUs) / 1000), ok ? 1 : 0, before, (unsigned long long)net::HostNowUs());
     }
-    g_inN = 0;
+    g_inN = keep;
 #ifdef AC4COOP_DEVTOOLS
-    // [Dev] FortTestHitSec: the host posts a DamageTower hit (10 % of max) by its own Jackdaw on the newest tower its
-    // handler saw within 1 km, every N s: the detour captures it as ours and the partner must replay it (S-fort)
-    if (const int sec = Cfg().devFortTestHitSec; sec > 0 && net::IsHost() && mine && net::LivePeers() > 0) {
+    // [Dev] FortTestHitSec: the host posts a DamageTower hit (10 % of max) by its own Jackdaw on the live tower with the
+    // lowest max within 1 km, every N s, once the partner's ghost has been within 1 km for 20 s (so the partner is at the
+    // fort too): the detour captures it as ours and the partner must replay it (S-forts)
+    float gp[3], gq[4], sp[3], sq[4];
+    void* ghost = peership::GhostEntity(1);
+    const bool partnerNear = ghost && mine && engine::ship::Pose(ghost, gp, gq) && engine::ship::Pose(mine, sp, sq) &&
+                      (gp[0] - sp[0]) * (gp[0] - sp[0]) + (gp[1] - sp[1]) * (gp[1] - sp[1]) <= 1000000.0f;
+    g_nearSinceUs = partnerNear ? (g_nearSinceUs ? g_nearSinceUs : nowUs) : 0;
+    if (const int sec = Cfg().devFortTestHitSec; sec > 0 && net::IsHost() && mine && net::LivePeers() > 0 && g_nearSinceUs && nowUs - g_nearSinceUs >= 20000000) {
         if (!g_testUs) g_testUs = nowUs;
         if (nowUs - g_testUs >= (uint64_t)sec * 1000000) {
             g_testUs = nowUs;
-            void* towers[16]; const int n = engine::fort::KnownTowers(towers, 16);
+            void* towers[engine::fort::kKnownTowers]; const int n = engine::fort::KnownTowers(towers, engine::fort::kKnownTowers);
             float mp[3], mq[4];
-            for (int k = 0; k < n && engine::ship::Pose(mine, mp, mq); ++k) {
+            int best = -1; float bestMax = 0.0f, bestHp = 0.0f; HookMath::Transform bestM{};
+            for (int k = 0; k < n && engine::ship::Pose(mine, mp, mq); ++k) {   // the live tower with the lowest max within 1 km
                 void* te = engine::fort::TowerEntity(towers[k]);
-                float mx = -1.0f; const float hp = engine::fort::Health(towers[k], &mx);
-                engine::fort::TowerHit t{};
-                if (!te || hp <= 0.0f || mx <= 0.0f) continue;
+                float mx = -1.0f, mn = -1.0f; const float hp = engine::fort::Health(towers[k], &mx, &mn);
+                if (!te || mx <= 0.0f || hp <= mn + 0.001f || engine::fort::Disabled(towers[k])) continue;   // a disabled tower takes no more
                 HookMath::Transform m;
                 if (!engine::ship::EntityMatrix(te, &m)) continue;
                 const float dx = m.M41 - mp[0], dy = m.M42 - mp[1];
-                if (dx * dx + dy * dy > 1000000.0f) continue;
-                t.towerPos[0] = m.M41; t.towerPos[1] = m.M42; t.towerPos[2] = m.M43;
+                if (dx * dx + dy * dy > 1000000.0f || (best >= 0 && mx >= bestMax)) continue;
+                best = k; bestMax = mx; bestHp = hp; bestM = m;
+            }
+            if (best >= 0) {
+                engine::fort::TowerHit t{};
+                const float dx = bestM.M41 - mp[0], dy = bestM.M42 - mp[1];
+                t.towerPos[0] = bestM.M41; t.towerPos[1] = bestM.M42; t.towerPos[2] = bestM.M43;
                 memcpy(t.pos, t.towerPos, sizeof(t.pos));
                 const float l = sqrtf(dx * dx + dy * dy);
                 t.dir[0] = l > 0.5f ? dx / l : 0.0f; t.dir[1] = l > 0.5f ? dy / l : 0.0f;
-                t.damage = 0.1f * mx; t.ammo = 0; t.volley = 0x7E5C0000u + (++s_test);
-                const bool ok = engine::fort::Post(te, mine, t);
-                LOGI("[Fort] dev test hit on tower %p (health %.2f / %.2f) ok %d host %llu us\n", towers[k], hp, mx, ok ? 1 : 0, (unsigned long long)net::HostNowUs());
-                break;
+                t.damage = 0.1f * bestMax; t.ammo = 0; t.volley = 0x7E5C0000u + (++s_test);
+                const bool ok = engine::fort::Post(engine::fort::TowerEntity(towers[best]), mine, t);
+                LOGI("[Fort] dev test hit on tower %p at %.1f %.1f %.1f (health %.2f / %.2f) volley %08X ok %d host %llu us\n", towers[best], t.towerPos[0],
+                     t.towerPos[1], t.towerPos[2], bestHp, bestMax, t.volley, ok ? 1 : 0, (unsigned long long)net::HostNowUs());
             }
         }
     }
 #endif
     if (nowUs - g_lastStatsUs >= kStatsUs) {
         g_lastStatsUs = nowUs;
+        // the census (S-forts): the towers and forts within 1.5 km of our Jackdaw, so the dev test and the judge see
+        // every tower, hit or not (the towers get no NavalFortEvent before a hit: the fort's own events, sub_189D510
+        // types 0 / 10, carry the fort at +0x3C, not a tower)
+        float mp[3], mq[4]; int nt = 0, nf = 0;
+        engine::fort::FortInfo forts[8];
+        if (mine && engine::ship::Pose(mine, mp, mq)) nf = engine::fort::Census(mp, 1500.0f, forts, 8, &nt);
         const engine::fort::Stats s = engine::fort::GetStats();
-        void* towers[16]; const int n = engine::fort::KnownTowers(towers, 16);
-        LOGI("[Stats] forts handled=%u captured=%u dropped=%u tx=%u txFail=%u rx=%u replayed=%u replayFail=%u noGhost=%u test=%u towers=%d\n", s.handled,
-             s.captured, s.dropped, s_tx, s_txFail, s_rx, s_replayed, s_replayFail, s_noGhost, s_test, n);
-        for (int k = 0; k < n && k < 4; ++k) {
-            float mx = -1.0f; const float hp = engine::fort::Health(towers[k], &mx);
+        void* towers[engine::fort::kKnownTowers]; const int n = engine::fort::KnownTowers(towers, engine::fort::kKnownTowers);
+        LOGI("[Stats] forts handled=%u captured=%u dropped=%u tx=%u txFail=%u rx=%u rxDrop=%u pending=%d replayed=%u replayFail=%u noGhost=%u test=%u towers=%d census towers=%d forts=%d\n",
+             s.handled, s.captured, s.dropped, s_tx, s_txFail, s_rx, s_rxDrop, g_inN, s_replayed, s_replayFail, s_noGhost, s_test, n, nt, nf);
+        for (int k = 0; k < nf; ++k) {
+            const engine::fort::FortInfo& f = forts[k];
+            LOGI("[Fort] fort %p at %.1f %.1f %.1f range %.0f towers %u inRange %u destroyed %u target %u playerHits %u playerDamage %.1f naval %p remaining %d host %llu us\n",
+                 f.mgr, f.pos[0], f.pos[1], f.pos[2], f.range, f.towers, f.inRange, f.destroyed, f.target, f.hits, f.acc, f.naval,
+                 f.naval ? (int)f.remaining : -1, (unsigned long long)net::HostNowUs());
+        }
+        for (int k = 0; k < n; ++k) {
+            float mx = -1.0f, mn = -1.0f; const float hp = engine::fort::Health(towers[k], &mx, &mn);
             HookMath::Transform m;
             if (engine::ship::EntityMatrix(engine::fort::TowerEntity(towers[k]), &m))
-                LOGI("[Fort] track tower at %.1f %.1f %.1f health %.2f / %.2f host %llu us\n", m.M41, m.M42, m.M43, hp, mx, (unsigned long long)net::HostNowUs());
+                LOGI("[Fort] track tower at %.1f %.1f %.1f health %.2f / %.2f min %.2f disabled %d host %llu us\n", m.M41, m.M42, m.M43, hp, mx, mn,
+                     engine::fort::Disabled(towers[k]) ? 1 : 0, (unsigned long long)net::HostNowUs());
         }
     }
 }
