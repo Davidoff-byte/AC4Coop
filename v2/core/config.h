@@ -47,6 +47,7 @@ struct Config {
     int  peerShipDeck;        // PeerShipDeck: with PeerShip, the partner's body is drawn on its ghost's deck (deck pose x ghost pose)
     int  peerShipWater;       // PeerShipWater: with PeerShip, the ghost's height and tilt come from the local water (+ its draft)
     int  worldWeather;        // WorldWeather: the guest's weather follows the host's (sync/weather)
+    int  sharedNotoriety;     // SharedNotoriety: one land and one naval wanted level for the pair (sync/notoriety)
     int  peerShipSails;
     int  peerShipRangeM;
     int  peerShipKeepFar;

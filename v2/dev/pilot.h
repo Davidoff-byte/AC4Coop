@@ -64,9 +64,10 @@ namespace Pilot
     enum { kCmdTeleport = 1, kCmdFpsCap = 2, kCmdRay = 3, kCmdGround = 4, kCmdNavPoint = 5, kCmdNavLine = 6, kCmdEdges = 7, kCmdSense = 8,
            kCmdIntent = 9, kCmdGoto = 10, kCmdStop = 11, kCmdClimbIntent = 12, kCmdHgCall = 13, kCmdLifeHit = 14, kCmdFrame = 15, kCmdStim = 16, kCmdFightIntent = 17,
            kCmdNotoriety = 18, kCmdRegroup = 19 };
-    // kCmdNotoriety (S-stealth, phase 3D): f0 = 1 land max (level 3, type 0) / 0 land clear, on this copy's own player
-    // (engine/notoriety). res[0] land level before, res[1] after, res[2] the manager's enabled byte (+572), res[3] the naval
-    // level, rcount 4 (int32 bits). Before 2026-11-30 (runs B-1, 1, B-2) it set the naval level (type 1) to 4.
+    // kCmdNotoriety (S-stealth, phase 3D; S-notoriety): f0 = 1 land max (level 3, type 0) / 0 land clear / 2 read only /
+    // 3 naval max (level 4, type 1) / 4 naval clear, on this copy's own player (engine/notoriety). res[0] land level before,
+    // res[1] after, res[2] the manager's enabled byte (+572), res[3] the naval level after, res[4] the land points after,
+    // res[5] the naval level before, rcount 6 (int32 bits). Before 2026-11-30 (runs B-1, 1, B-2) it set the naval level to 4.
     // kCmdLifeHit (S9 test): f0 = entity (u32 bits), f1 = damage (u32 bits). Calls CSrvNPCHealth::SetLife(life - damage) on
     // that entity's health service from the player's frame, unmarked (as a combat hit would). res[0] life before,
     // res[1] life after the call, rcount 2. On a linked copy with [Coop] OwnerDamage the write is blocked and requested.

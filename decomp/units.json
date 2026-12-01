@@ -1986,6 +1986,15 @@
    "size": 159,
    "status": "unknown"
   },
+  "01271A30": {
+   "addr": "01271A30",
+   "claimed_at": null,
+   "name": "NotorietyCanChange: the manager's validator for a natural change of a type (thiscall on dword_4DECBE0, (type), retn 4): sub-object, mgr+571 on, mgr+377 not locked, land mgr+580 == 0, naval the player's ship context; asked by sub_1276A10 / sub_127A120 / sub_127D9A0",
+   "owner": null,
+   "receipts": [],
+   "size": 134,
+   "status": "unknown"
+  },
   "0128C890": {
    "addr": "0128C890",
    "claimed_at": null,
@@ -2101,6 +2110,15 @@
    "owner": null,
    "receipts": [],
    "size": 58,
+   "status": "unknown"
+  },
+  "013CEB80": {
+   "addr": "013CEB80",
+   "claimed_at": null,
+   "name": "NotorietyLogic set points (thiscall on *(mgr+0x0C), (points, type), retn 8): a points-only change, the crime paths' route (sub_1276C30 / sub_127A120); points >= the level's threshold steps the level (sub_13CC960)",
+   "owner": null,
+   "receipts": [],
+   "size": 158,
    "status": "unknown"
   },
   "013E2230": {

@@ -14,6 +14,8 @@ constexpr uint8_t kShip = 5;         // sync/ships: host AI ship class u8 | pos 
 constexpr uint8_t kWorldTime = 8;    // sync/worldtime: host -> guest, hours f32 (1 Hz)
 constexpr uint8_t kWeather = 7;      // sync/weather: host -> guest, presets u16 | cur i8 | goal i8 | beaufort f32 (1 Hz)
 constexpr uint8_t kPeerShip = 6;     // sync/peership: the sender's own Jackdaw pos f32x3 | quat f32x4 (20 Hz, while it has one)
+constexpr uint8_t kNotoriety = 12;  // sync/notoriety ([Coop] SharedNotoriety): every copy -> every peer, on change + 2 Hz: format u8 (1) |
+                                     // land, naval: ver u32 | level i32 | points i32 | flags u8 (1 have, 2 free)
 
 // EVENTS types (< 64)
 constexpr uint16_t kBeat = 1;        // sync/presence: a counter every second (reliable-channel oracle)
