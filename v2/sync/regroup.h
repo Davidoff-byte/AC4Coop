@@ -17,4 +17,7 @@ void Init();
 // Any thread (the DevTools pilot's regroup command, S-regroup): one press handled at the next tick as if the key went
 // down (the key and focus check aside: a background rig cannot give the game the foreground). False: the module is off.
 bool TestPress();
+// Game tick (sync/travel): one press at the next tick, after a cross-world regroup travel arrived in the partner's world
+// (S-travel run 1: the travel lands at the partner's fast-travel point, which its ship had sailed 300 m from).
+bool PressAfterTravel();
 }

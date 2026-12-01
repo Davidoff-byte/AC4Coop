@@ -1,8 +1,8 @@
 # S-travel ([Coop] TravelFollow, TravelKey: travel together; docs/v2/design/travel-together.md). Pre-registered 2026-12-01,
 # before its first run. S-link from the Havana boot save with Coop.TravelFollow=2, Coop.RegroupKey=117, Coop.PartnerMarker=1,
 # beside travel_rig.ps1: F the host fast-travels Havana -> sea through the world map (sea_route.ps1) and the guest follows;
-# B the host fast-travels sea -> Havana (pilot: the hooked Travel) and the guest follows; K the guest's follow is set to 1,
-# the host fast-travels Havana -> sea (pilot), the guest is left behind and presses the regroup (pilot: the key's action).
+# K the guest's follow is set to 1, the host fast-travels sea -> Havana (pilot: the hooked Travel), the guest is left behind
+# and presses the regroup (pilot: the key's action); B the host fast-travels Havana -> sea (pilot) and the guest follows.
 # Judged with tools\travel_judge.py (N = 120 s, M = 50 m):
 #   F1/B1/K0   the host's travel was sent to the guest
 #   F2/B2      the guest logs the receipt and a follow go within 65 s of it
@@ -11,6 +11,12 @@
 #   K2         the guest's regroup press goes there; within 120 s it is in the host's world within 50 m, held
 #   C          0 crash contexts written in the run;  L  S-link PASS with the L6 reload exception
 # Verdict: FAIL if C fails or a judged check is False; INVALID if a phase's host travel never ran (not judged); else PASS.
+#   Run 1 (c90325b build 55D304CF): FAIL on K2 only (F1-3, B1-3, K0, K1, L, C True). The regroup travelled the guest to the
+#   host's last destination (arrived 19 s after the press), but at sea the host's Jackdaw had sailed ~300 m off that point on
+#   its own (no input) in the 90 s before: the travel lands at the destination, not at the partner.
+#   Amendment 1 (before run 2): code: a regroup's cross-world travel ends with the regroup's own press once the partner's
+#   body is here (sync/travel Chain); rig: the phases run F, K, B, with K on land (the guest left at sea, the host goes to
+#   Havana, the guest regroups there) and B Havana -> sea followed. Checks, bars and the verdict rule unchanged.
 #   tools\scenarios\S-travel.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

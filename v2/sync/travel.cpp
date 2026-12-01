@@ -3,6 +3,7 @@
 #include "avatar.h"
 #include "kinds.h"
 #include "travel_wire.h"
+#include "regroup.h"
 #include "../core/config.h"
 #include "../core/log.h"
 #include "../core/tick.h"
@@ -38,6 +39,11 @@ std::atomic<DWORD> g_tickThread{0};
 std::atomic<uint32_t> g_txSeq{0}, s_sentDetour{0}, s_sendFail{0};
 Last     g_last[net::kMaxPeers];
 Pending  g_pend;
+// A regroup's cross-world travel ends with the regroup's own press once the partner's body is here (S-travel run 1: the
+// travel lands at the partner's fast-travel point; its ship had sailed 300 m from it in the 90 s before we arrived)
+struct Chain { bool on = false; int peer = -1; uint64_t sinceUs = 0, fromWorld = 0, bodyUs = 0; };
+Chain    g_chain;
+constexpr uint64_t kChainUs = 90000000, kChainSettleUs = 3000000;
 bool     g_keyDown = false, g_elsewhere[net::kMaxPeers] = {};
 uint64_t g_lastKeyUs = 0, g_lastStatsUs = 0, g_world = 0, g_peerWorld[net::kMaxPeers] = {};
 engine::mapicon::Key g_icon{};
@@ -230,6 +236,21 @@ void Tick(void*, uint64_t nowUs) {
     if (down && !g_keyDown && (!g_lastKeyUs || nowUs - g_lastKeyUs >= kKeyCooldownUs)) { g_lastKeyUs = nowUs; ++s_keys; GoToPartner("key"); }
     g_keyDown = down;
     Icon(peer, pw);
+    if (g_chain.on) {
+        float p[3] = {}, f[2] = {}; int ctx = 0; bool aboard = false;
+        if (host - g_chain.sinceUs > kChainUs) {
+            g_chain.on = false;
+            LOGW("[Travel] regroup after the travel dropped: no partner body here within 90 s host %llu us\n", (unsigned long long)host);
+        } else if (g_world && g_world != g_chain.fromWorld && avatar::PeerStand((unsigned char)g_chain.peer, p, f, &ctx, &aboard)) {
+            if (!g_chain.bodyUs) g_chain.bodyUs = host;
+            else if (host - g_chain.bodyUs >= kChainSettleUs) {   // let our own arrival settle (the regroup on foot wants context 4)
+                g_chain.on = false;
+                const bool ok = regroup::PressAfterTravel();
+                LOGI("[Travel] arrived in the partner's world, its body here: the regroup's own press %s (our context %d) host %llu us\n",
+                     ok ? "posted" : "refused (regroup off)", avatar::LocalContext(), (unsigned long long)host);
+            }
+        }
+    }
     if (nowUs - g_lastStatsUs < kStatsUs) return;
     g_lastStatsUs = nowUs;
     float me[3] = {}, pp[3] = {};
@@ -262,13 +283,16 @@ bool GoToPartner(const char* why) {
     et::Entry e;
     // its last destination while it is still in that world; else the one entry into its world (Havana has one; the open
     // sea has many, and none of them says where in it the partner is)
-    if (l.have && (!knowW || StillThere(l, pw)) && et::FindByRef(l.refId, &e)) return GoEntry(e, peer, why, "its last destination");
-    if (knowW) {
+    bool ok = false;
+    if (l.have && (!knowW || StillThere(l, pw)) && et::FindByRef(l.refId, &e)) ok = GoEntry(e, peer, why, "its last destination");
+    else if (knowW) {
         const int n = et::FindByWorld(pw, &e);
-        if (n == 1) return GoEntry(e, peer, why, "the one entry into its world");
-        if (n > 1) return Refuse(why, "its world has several fast-travel points and its last destination is not in it", n);
-    }
-    return Refuse(why, "no fast travel known to the partner's world");
+        if (n == 1) ok = GoEntry(e, peer, why, "the one entry into its world");
+        else if (n > 1) return Refuse(why, "its world has several fast-travel points and its last destination is not in it", n);
+        else return Refuse(why, "no fast travel known to the partner's world");
+    } else return Refuse(why, "no fast travel known to the partner's world");
+    if (ok && strcmp(why, "regroup") == 0) { g_chain = Chain{}; g_chain.on = true; g_chain.peer = peer; g_chain.sinceUs = net::HostNowUs(); g_chain.fromWorld = g_world; }
+    return ok;
 }
 
 void Init() {

@@ -138,7 +138,10 @@ void Tick(void*, uint64_t nowUs) {
     const bool edge = down && !g_down;
     g_down = down;
     if (edge && (!g_lastUs || nowUs - g_lastUs >= kCooldownUs)) { g_lastUs = nowUs; Go(); }
-    else if (g_testReq.exchange(0, std::memory_order_acq_rel)) { LOGI("[Regroup] test press (pilot)\n"); g_lastUs = nowUs; Go(); }
+    else if (const int req = g_testReq.exchange(0, std::memory_order_acq_rel)) {
+        LOGI(req == 2 ? "[Regroup] press after the travel (sync/travel)\n" : "[Regroup] test press (pilot)\n");
+        g_lastUs = nowUs; Go();
+    }
     if (nowUs - g_lastStatsUs >= kStatsUs) {
         g_lastStatsUs = nowUs;
         float me[3] = {};
@@ -166,6 +169,12 @@ void Init() {
     tick::Register("regroup", 305, &Tick);   // after avatar (300): this tick's capture and samples
     g_on = true;
     LOGI("[Regroup] on: key %d (on foot: go to the partner's side)\n", Cfg().regroupKey);
+}
+
+bool PressAfterTravel() {
+    if (!g_on) return false;
+    g_testReq.store(2, std::memory_order_release);
+    return true;
 }
 
 bool TestPress() {

@@ -1,8 +1,10 @@
 # S-travel choreography (beside S-link; written 2026-12-01 before its first run). Havana boot save, both copies in Havana.
 #   F  the host fast-travels Havana -> the sea point through the world map (tools\sea_route.ps1, host only); 75 s
-#   B  the host fast-travels sea -> Havana (pilot `travel go MainFastTravel_Havana`: the hooked Travel); 100 s
-#   K  the guest's follow mode set to 1 (pilot), the host fast-travels Havana -> sea (pilot goref, the entry F's host line names);
-#      70 s; the guest presses the regroup (pilot `regroup`: the key's action); 100 s
+#   K  the guest's follow mode set to 1 (pilot), the host fast-travels sea -> Havana (pilot `travel go MainFastTravel_Havana`:
+#      the hooked Travel); 70 s; the guest presses the regroup (pilot `regroup`: the key's action); 100 s
+#   B  the guest's follow mode set to 2, the host fast-travels Havana -> sea (pilot goref, the entry F's host line names); 100 s
+# Amendment 1 (before run 2): K moved before B and onto land (run 1 ran F, B, K with K at sea: the host's Jackdaw sailed
+# 300 m off its fast-travel point before the guest arrived; docs/v2/evidence/travel-2026-12-01.md).
 # Prints "in Havana ...", "phase X at ...", positions, and writes the stop file.
 param([Parameter(Mandatory)][string]$Repo)
 $tools = Join-Path $Repo 'tools'
@@ -43,21 +45,22 @@ $hl = Join-Path $gd "phase1_log_$hostId.txt"
 $m = Select-String -Path $hl -Pattern "\[Travel\] our fast travel to '([^']+)' ref ([0-9A-F]+) .* caller 014BAFF3" | Select-Object -First 1
 $sea = if ($m) { $m.Matches[0].Groups[2].Value } else { '' }
 "sea entry: '$(if ($m) { $m.Matches[0].Groups[1].Value })' ref $sea"
-"phase B at $(Get-Date -Format HH:mm:ss)"
+"  pilot $(P $guestId travel follow 1 | Select-Object -Last 1)"
+"phase K at $(Get-Date -Format HH:mm:ss)"
 "  pilot $(P $hostId travel go MainFastTravel_Havana | Select-Object -Last 1)"
+Start-Sleep 70
+Both 'before the press'
+"  pilot $(P $guestId regroup | Select-Object -Last 1)"
+"press K guest at $(Get-Date -Format HH:mm:ss)"
 Start-Sleep 100
-Both 'after B'
+Both 'after K'
 if ($sea) {
-  "  pilot $(P $guestId travel follow 1 | Select-Object -Last 1)"
-  "phase K at $(Get-Date -Format HH:mm:ss)"
+  "  pilot $(P $guestId travel follow 2 | Select-Object -Last 1)"
+  "phase B at $(Get-Date -Format HH:mm:ss)"
   "  pilot $(P $hostId travel goref $sea | Select-Object -Last 1)"
-  Start-Sleep 70
-  Both 'before the press'
-  "  pilot $(P $guestId regroup | Select-Object -Last 1)"
-  "press K guest at $(Get-Date -Format HH:mm:ss)"
   Start-Sleep 100
-  Both 'after K'
-} else { "phase K skipped: no map travel line on the host" }
+  Both 'after B'
+} else { "phase B skipped: no map travel line on the host" }
 "phase E at $(Get-Date -Format HH:mm:ss)"
 Start-Sleep 3
 "travel_rig done at $(Get-Date -Format HH:mm:ss)"

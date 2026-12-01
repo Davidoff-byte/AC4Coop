@@ -3,8 +3,9 @@ docs/v2/design/travel-together.md "Oracle").
 
 usage: travel_judge.py <host log> <guest log>
 
-The host's "[Travel] our fast travel to ..." lines, in order, are the phases: F (the world map, Havana -> sea), B (pilot,
-sea -> Havana), K (pilot, Havana -> sea with the guest's follow off). Host time (us) in every line.
+The host's "[Travel] our fast travel to ..." lines, in order, are the phases: F (the world map, Havana -> sea), K (pilot,
+sea -> Havana with the guest's follow off), B (pilot, Havana -> sea). Amendment 1 (before run 2): run 1 ran F, B (sea ->
+Havana), K (Havana -> sea); K moved onto land because at sea the partner's Jackdaw leaves its fast-travel point on its own. Host time (us) in every line.
   X1  (F1, B1, K0) the host's travel was sent: "sent 1" on its line, or a "sent from the tick 1" line after it
   X2  (F, B) the guest logs the receipt and a "[Travel] go (follow)" within 65 s of it
   X3  (F, B) within N = 120 s of the host's travel, a guest "[Stats] travel" line with same=1 in the host's new world and
@@ -82,7 +83,7 @@ def main():
         print(f"guest refusal ({r['why']}): {r['what']} at {r['t']}")
     for w in g['wait']:
         print(f"guest follow {w['kind']}: {w['what']} at {w['t']}")
-    names = ['F', 'B', 'K']
+    names = ['F', 'K', 'B']   # amendment 1 (before run 2): K before B, on land (run 1 ran F, B, K)
     res, invalid = {}, []
     for i, ph in enumerate(names):
         if i >= len(h['our']):

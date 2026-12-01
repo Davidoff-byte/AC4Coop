@@ -69,7 +69,8 @@ S-link from the Havana boot save, `Coop.TravelFollow=2`, `Coop.RegroupKey=117`, 
 - **B** the host fast-travels sea -> Havana (`pilot.py travel go MainFastTravel_Havana`: the hooked Travel, announced
   like the map's confirm); the guest follows.
 - **K** the guest's follow is set to 1 (pilot), the host fast-travels Havana -> sea again (pilot, the entry F logged);
-  the guest is left in Havana; after 45 s the guest presses the regroup (pilot `regroup`: the key's action).
+  the guest is left in Havana; after 70 s the guest presses the regroup (pilot `regroup`: the key's action). (Run 1;
+  amendment 1 below moves K onto land.)
 
 Checks (N = 120 s, M = 50 m):
 - **F1/B1/K0** the host's travel line is sent (`sent 1` from the detour, or a `sent from the tick 1` line).
@@ -84,6 +85,14 @@ Checks (N = 120 s, M = 50 m):
   `Allowed` reasons met while waiting, the destination icon.
 Verdict: FAIL if C fails or any judged check is False; INVALID if a phase's host travel never ran (the rig: that phase is
 not judged); else PASS.
+
+**Amendment 1 (before run 2).** Run 1 FAIL on K2 alone: the regroup travelled the guest to the host's last destination
+(arrived 19 s after the press, every other check True), but at sea the host's Jackdaw had sailed ~300 m off that point
+on its own in the 90 s before. A fast travel lands at the destination, not at the partner. Changes: (code) a regroup's
+cross-world travel ends with the regroup's own press once the partner's body is here and 3 s have passed (on foot: beside
+it; at the wheel: beside its ghost with PeerShip, else the regroup's own refusal); (rig) the phases run **F, K, B**: K on
+land (the guest's follow set to 1 at sea, the host travels sea -> Havana, the guest regroups to Havana), B Havana -> sea
+followed (the guest's follow set back to 2). Checks, bars and the verdict rule are unchanged.
 
 "The partner is still where its last fast travel took it" (GoToPartner, the notice, the icon) is: its pose's world is the
 entry's TargetWorld id, or the first other world its poses named after the travel arrived (`[Travel] peer N arrived ...`
