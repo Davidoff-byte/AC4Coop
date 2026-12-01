@@ -3,11 +3,13 @@
 
 #include "regroup.h"
 #include "avatar.h"
+#include "peership.h"
 #include "../core/config.h"
 #include "../core/log.h"
 #include "../core/tick.h"
 #include "../engine/HookMath.h"
 #include "../engine/npc.h"
+#include "../engine/ship.h"
 #include "../engine/world.h"
 #include "../net/net.h"
 
@@ -20,11 +22,12 @@ namespace {
 constexpr int      kGroundCtx = 4;                  // AIActor::GetCurrentContextID(1) on the ground (engine/avatar.h)
 constexpr float    kSideM = 1.2f, kProbeUpM = 0.9f, kProbeHalfM = 1.5f, kFloorTolM = 1.0f, kMaxM = 2000.0f;
 constexpr uint64_t kCooldownUs = 2000000, kStatsUs = 5000000;
+constexpr float    kShipSideM = 80.0f, kShipNearM = 150.0f;   // sea mode: 80 m off the partner's ghost; refused within 150 m
 
 bool     g_down = false, g_on = false;
 std::atomic<int> g_testReq{0};
 uint64_t g_lastUs = 0, g_lastStatsUs = 0;
-uint32_t s_press = 0, s_done = 0, s_refused = 0;
+uint32_t s_press = 0, s_done = 0, s_refused = 0, s_shipDone = 0;
 
 bool GameHasFocus() {
     HWND fg = GetForegroundWindow();
@@ -38,8 +41,48 @@ void Refuse(const char* why, int a = 0) {
     LOGI("[Regroup] refused: %s (%d) host %llu us\n", why, a, (unsigned long long)net::HostNowUs());
 }
 
+// At sea: we hold our Jackdaw's wheel (CaptainAtWheel 1 on its GcLShip).
+void* AtHelm() {
+    void* s = engine::ship::PlayerShip();
+    void* gcl = s ? engine::ship::Logic(s) : nullptr;
+    return gcl && engine::ship::CaptainAtWheel(gcl) == 1 ? s : nullptr;
+}
+
+void* FirstGhost(int* peerOut) {
+    for (int id = 0; id < net::kMaxPeers; ++id)
+        if (id != net::SelfId() && net::PeerLive((uint8_t)id))
+            if (void* g = peership::GhostEntity((unsigned char)id)) { *peerOut = id; return g; }
+    return nullptr;
+}
+
+// Our Jackdaw goes kShipSideM off the partner's ghost's side (its matrix row 0), with the ghost's rotation and our own
+// height (Entity::SetGlobalMatrixInternal with physics, engine/ship Drive, as the AI-ship drive writes hulls).
+void GoShip(void* mine) {
+    int peer = -1;
+    void* ghost = FirstGhost(&peer);
+    if (!ghost) return Refuse("the partner's ship is not here (no ghost)");
+    HookMath::Transform gm, om;
+    if (!engine::ship::EntityMatrix(ghost, &gm) || !engine::ship::EntityMatrix(mine, &om)) return Refuse("no ship matrix");
+    const float dist = hypotf(gm.M41 - om.M41, gm.M42 - om.M42);
+    if (dist < kShipNearM) return Refuse("already beside the partner's ship, m", (int)dist);
+    float rx = gm.M11, ry = gm.M12;
+    const float rl = hypotf(rx, ry);
+    if (rl < 0.1f) return Refuse("the partner's ship has no heading");
+    rx /= rl; ry /= rl;
+    HookMath::Transform m = gm;
+    m.M41 = gm.M41 + rx * kShipSideM; m.M42 = gm.M42 + ry * kShipSideM; m.M43 = om.M43; m.M44 = 1.0f;
+    engine::ship::Drive(mine, m, true);
+    HookMath::Transform after;
+    engine::ship::EntityMatrix(mine, &after);
+    ++s_done; ++s_shipDone;
+    LOGI("[Regroup] ship moved beside peer %d: from (%.2f, %.2f, %.2f) to (%.2f, %.2f, %.2f) (read %.2f, %.2f, %.2f), its ship at "
+         "(%.2f, %.2f, %.2f) %.1f m away host %llu us\n", peer, om.M41, om.M42, om.M43, m.M41, m.M42, m.M43, after.M41, after.M42,
+         after.M43, gm.M41, gm.M42, gm.M43, dist, (unsigned long long)net::HostNowUs());
+}
+
 void Go() {
     ++s_press;
+    if (void* ship = AtHelm()) return GoShip(ship);   // at our wheel: the ship goes (2026-12-01, sea mode)
     void* me = engine::LocalPlayerEntity();
     float mine[3] = {};
     if (!me || !engine::npc::Position(me, mine)) return Refuse("no player");
@@ -94,6 +137,17 @@ void Tick(void*, uint64_t nowUs) {
         const bool have = avatar::LocalPos(me);
         LOGI("[Stats] regroup press=%u done=%u refused=%u ctx=%d self=(%.2f, %.2f, %.2f) have=%d host %llu us\n", s_press, s_done,
              s_refused, avatar::LocalContext(), me[0], me[1], me[2], have ? 1 : 0, (unsigned long long)net::HostNowUs());
+        if (void* ship = engine::ship::PlayerShip()) {   // sea mode: our ship, our wheel, the partner's ghost (S-regroup-sea)
+            HookMath::Transform om, gm;
+            int peer = -1;
+            void* ghost = FirstGhost(&peer);
+            void* gcl = engine::ship::Logic(ship);
+            const bool haveO = engine::ship::EntityMatrix(ship, &om), haveG = ghost && engine::ship::EntityMatrix(ghost, &gm);
+            LOGI("[Stats] regroupsea shipDone=%u captain=%d ship=(%.2f, %.2f, %.2f) ghost=(%.2f, %.2f, %.2f) haveGhost=%d dist=%.1f host %llu us\n",
+                 s_shipDone, gcl ? engine::ship::CaptainAtWheel(gcl) : -1, haveO ? om.M41 : 0.0f, haveO ? om.M42 : 0.0f, haveO ? om.M43 : 0.0f,
+                 haveG ? gm.M41 : 0.0f, haveG ? gm.M42 : 0.0f, haveG ? gm.M43 : 0.0f, haveG ? 1 : 0,
+                 haveO && haveG ? hypotf(gm.M41 - om.M41, gm.M42 - om.M42) : -1.0f, (unsigned long long)net::HostNowUs());
+        }
     }
 }
 

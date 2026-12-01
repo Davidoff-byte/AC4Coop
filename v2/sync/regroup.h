@@ -7,6 +7,8 @@
 //   loaded ground (engine::GroundZ, from 0.9 m above the partner's feet down 1.5 m either way) is within 1 m of the
 //   partner's feet. None: refused (the partner's area is not loaded here, or a wall).
 // - The move: Entity::SetGlobalMatrixInternal on our player (engine::npc::Drive, physics on), facing the partner's way.
+// - At sea, holding our Jackdaw's wheel (CaptainAtWheel 1): our ship goes 80 m off the side of the partner's ghost (its
+//   matrix row 0), with the ghost's rotation and our height (engine/ship Drive); refused within 150 m or with no ghost.
 // Every press logs its result or its refusal reason; "[Stats] regroup" every 5 s. Game tick only.
 namespace v2::regroup {
 void Init();
