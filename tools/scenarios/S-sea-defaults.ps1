@@ -55,6 +55,8 @@
 #   Amendment 7 (before run 5; bars unchanged; code fixes in the build): the partner's body is kept within 800 m (built
 #   within 700 m) and a body whose component list is gone is forgotten without an engine call; an AI ship's hit on a
 #   partner's ghost is relayed only while that partner has hit that ship within 180 s. Reported: aiGated, farDrops.
+#   Amendment 8 (before run 5; bars unchanged): with -Follow the rig checks each copy's player frames every 10 s and taps B
+#   on a copy stalled 20 s (S-shipfire run 2: the host sat in a menu 6 min of S, its tick stopped; B closed it).
 #   tools\scenarios\S-sea-defaults.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

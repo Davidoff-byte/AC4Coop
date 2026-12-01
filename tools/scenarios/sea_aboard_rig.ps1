@@ -95,6 +95,7 @@ if ($Pvp) { $cycle = @() }
 if ($Pvp -and $Follow) { $cycle = @(@(0, 'host', 'more'), @(5, 'guest', 'more')) }   # S-shipfire amendment 1: some sail, so the follow steering moves them
 $events = @()
 for ($c = 0; $c * 600 -lt $SoakSec; ++$c) { foreach ($e in $cycle) { $events += ,@(($e[0] + 600 * $c), $e[1], $e[2]) } }
+$nextStallCheck = 5; $lastFrame = @{}; $stallN = @{ $hostId = 0; $guestId = 0 }
 $t0 = Get-Date; $done = @{}; $nextTurn = 2; $k = 0; $nextRegroup = if ($RegroupSec -gt 0) { $RegroupSec } else { [int]::MaxValue }
 while (((Get-Date) - $t0).TotalSeconds -lt $SoakSec) {
   $s = ((Get-Date) - $t0).TotalSeconds
@@ -118,6 +119,20 @@ while (((Get-Date) - $t0).TotalSeconds -lt $SoakSec) {
     $rr = @(& (Join-Path $tools 'sea_route.ps1') $guestId 2>&1); $rr | ForEach-Object { "  regroup route: $_" }
     "  S+$([int]$s) s: guest regroup travel (world reloads now $(Reloads $guestId))"
     $nextTurn = ((Get-Date) - $t0).TotalSeconds + 2
+  }
+  if ($Follow -and $s -ge $nextStallCheck) {   # amendment 8 / S-shipfire amendment 2: a copy whose player frames stop gets B
+    $nextStallCheck = $s + 10
+    foreach ($id in $hostId, $guestId) {
+      $fm = [regex]::Match("$(& py -3.14 $pilotPy --pid $id status 2>&1)", 'frame=(\d+)')
+      $fr = if ($fm.Success) { [long]$fm.Groups[1].Value } else { -1 }
+      if ($fr -ge 0 -and $fr -eq $lastFrame[$id]) { $stallN[$id] = 1 + $stallN[$id] } else { $stallN[$id] = 0 }
+      $lastFrame[$id] = $fr
+      if ($stallN[$id] -ge 2) {
+        "  S+$([int]$s) s: $(if ($id -eq $hostId) { 'host' } else { 'guest' }) stalled (frame $fr for 20 s, a menu): B"
+        Focus $id; & py -3.14 $pilotPy --pid $id tap B --sec 0.15 2>&1 | Out-Null
+        $stallN[$id] = 0
+      }
+    }
   }
   if ($Follow -and $s -ge $nextTurn) {   # amendment 6: alternate ships; beyond 200 m steer toward the other, else circle left
     ++$k; $nextTurn += 10

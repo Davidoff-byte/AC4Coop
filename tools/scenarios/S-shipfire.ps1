@@ -17,6 +17,10 @@
 #   Amendment 1 (before run 2; bars unchanged): the rig adds -Follow (each ship steers toward the other beyond 200 m) with
 #   one 'more sail' each at S start, so the ships stay together; sea_route as of dfb92ed; S-link 20 min (run 1's 15 min
 #   ended during ft3: 'both alive False' was S-link closing the copies, no crash).
+#   Run 2 (5f6c781 build F9102076, amendment 1): FAIL, not informative: the host's game sat in a menu from S+47 s for 6 min
+#   (only its net thread logged; sea_route's B closed it in F), so the host fired 3 tests and the guest ordered 3. The guest
+#   side held: F1 20/20. -Follow kept the ships 31-359 m apart.
+#   Amendment 2 (before run 3; bars unchanged): the rig taps B on a copy whose player frames stall 20 s in S.
 #   tools\scenarios\S-shipfire.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
