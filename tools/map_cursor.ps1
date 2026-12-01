@@ -36,3 +36,11 @@ function Get-MapCursor([int]$Id) {
   if (-not (Test-Path $lbl)) { return $null }
   ConvertFrom-MapLabel (Read-LabelText (Resolve-Path $lbl).Path)
 }
+function Test-MapOpen([int]$Id) {   # the map's "B exit" hint is on screen (pilot.py frame --label writes its crop)
+  $out = Join-Path $env:TEMP "map_cursor_$Id.png"
+  $ex = Join-Path $env:TEMP "map_cursor_${Id}_exit.png"
+  Remove-Item $ex -ErrorAction SilentlyContinue
+  py -3.14 $script:mcPilot --pid $Id frame --out $out --label 2>&1 | Out-Null
+  if (-not (Test-Path $ex)) { return $false }
+  (Read-LabelText (Resolve-Path $ex).Path) -match 'exit'
+}

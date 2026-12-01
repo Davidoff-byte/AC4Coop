@@ -42,7 +42,9 @@
 #   not this run's; none written in it.
 #   Amendment 6 (before run 4; bars unchanged): (a) the rig's sea_route steers on from where the last pulse should have
 #   put the cursor while an icon hides the label (run 3's frames: the label's last digits under an icon, OCR empty), and
-#   checks an assumed target by the game running again 35 s later (else it closes the map); (b) -Follow replaces the fixed
+#   reads the label as near-white pixels only (the icon is yellow: 3 of 4 saved failing frames read again), and checks every
+#   confirm by the map's own exit hint 4 s later (still open: closed at once; S-shipfire run 1's frame check left a map
+#   open 56 s); (b) -Follow replaces the fixed
 #   turns and the regroup travels: every 10 s one ship (alternating) steers toward the other beyond 200 m, else circles; (c)
 #   C counts only crash contexts written during the run (as S-boot B5 already did).
 #   tools\scenarios\S-sea-defaults.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>

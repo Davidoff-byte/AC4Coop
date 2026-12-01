@@ -423,9 +423,19 @@ def cmd_frame(p, a):
         w, h = im.size
         box = (w // 2 - 130, h // 2 - 16, w // 2 - 30, h // 2 + 12)
         c = im.convert('RGB').crop(box).resize(((box[2] - box[0]) * 4, (box[3] - box[1]) * 4), Image.LANCZOS)
-        g = c.convert('L').point(lambda v: 0 if v > 170 else 255).convert('RGB')
+        # text = near-white pixels only (min channel > 170): S-sea-defaults run 3 / S-shipfire run 1, a yellow map icon over
+        # the label's digits made the luminance threshold keep it and the OCR read nothing (3 of 4 saved frames read again)
+        from PIL import ImageChops
+        r_, g_, b_ = c.split()
+        g = ImageChops.darker(ImageChops.darker(r_, g_), b_).point(lambda v: 0 if v > 170 else 255).convert('RGB')
         pad = Image.new('RGB', (g.size[0] + 80, g.size[1] + 80), 'white'); pad.paste(g, (40, 40))
         pad.save(out[:-4] + '_lbl.png')
+        # the map's own "B exit" hint, bottom left: present only while the map is open (tools/map_cursor.ps1 Test-MapOpen)
+        eb = (int(w * 0.04), int(h * 0.89), int(w * 0.13), int(h * 0.97))
+        e = im.convert('RGB').crop(eb).resize(((eb[2] - eb[0]) * 4, (eb[3] - eb[1]) * 4), Image.LANCZOS)
+        e = e.convert('L').point(lambda v: 0 if v > 150 else 255).convert('RGB')
+        pad = Image.new('RGB', (e.size[0] + 80, e.size[1] + 80), 'white'); pad.paste(e, (40, 40))
+        pad.save(out[:-4] + '_exit.png')
     print(out)
     return 0
 

@@ -12,7 +12,6 @@
 # pulses steer it onto (235,649) (the fast-travel point; up to 14 steps), and a copy whose map is still open after the
 # confirm, or whose cursor never got there, has its map closed (B twice) so it is not left paused.
 param([Parameter(Mandatory = $true, ValueFromRemainingArguments = $true)][int[]]$Pids)
-$assumedPids = @()
 $pilot = Join-Path $PSScriptRoot 'pilot.py'
 . (Join-Path $PSScriptRoot 'map_cursor.ps1')
 $target = @(235, 649)
@@ -91,17 +90,11 @@ foreach ($p in $Pids) {
     if (-not $script:onTarget) { "cursor $p never on ($($target -join ',')): map closed"; Close-Map $p; continue }
     py -3.14 $pilot --pid $p tap X --sec 0.15 | Out-Null; Start-Sleep 1.5           # "fast travel"
     py -3.14 $pilot --pid $p tap A --sec 0.15 | Out-Null; Start-Sleep 4             # confirm
-    $after = Get-MapCursor $p
-    if ($after) { "cursor $p map still open after the confirm at ($($after -join ',')): map closed"; Close-Map $p }
-    elseif ($script:assumed) { $assumedPids += $p }
+    # the map's own exit hint, not the cursor label (an icon can hide the label; S-shipfire run 1 left an assumed target's
+    # map open 56 s): still open 4 s after the confirm = no travel, closed at once
+    if (Test-MapOpen $p) { "cursor $p map still open after the confirm: map closed"; Close-Map $p }
 }
 Start-Sleep 35
-foreach ($p in $assumedPids) {   # amendment 6: an assumed target is checked by the game running again (player frames advance)
-    $f1 = Get-Frame $p; Start-Sleep 1; $f2 = Get-Frame $p
-    if ($f2 -gt $f1) { continue }
-    Start-Sleep 20; $f1 = Get-Frame $p; Start-Sleep 1; $f2 = Get-Frame $p
-    if ($f2 -le $f1) { "cursor $p frames stalled 56 s after an assumed confirm (map still open): map closed"; Close-Map $p }
-}
 foreach ($p in $Pids) {
     $pos = Get-Pos $p
     $atSea = $pos -and $pos[0] -lt -4300 -and $pos[0] -gt -4700 -and $pos[1] -gt 2300 -and $pos[1] -lt 2700
