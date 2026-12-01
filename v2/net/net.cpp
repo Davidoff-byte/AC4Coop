@@ -223,6 +223,14 @@ void LogStats(uint64_t now, uint64_t& last) {
              (long long)st.offsetUs, st.clockSynced ? 1 : 0, st.pendingEvents, (unsigned long long)st.resentEvents,
              g_outDropped.load(), g_inDropped.load(), g_idleDropped.load(), (unsigned long long)g_sink.sendErr);
     }
+    if (g_session->Relay()) {   // N players (docs/v2/design/n-players.md s2): the host relays between guests
+        const RelayStats& r = g_session->Relayed();
+        LOGI("[Stats] net relay host=%d live=%08X fwdState=%llu fwdRecords=%llu fwdEvents=%llu held=%llu routedIn=%llu badRoute=%llu "
+             "rosterTx=%llu rosterRx=%llu staleFwd=%llu unknownFwd=%llu\n", g_session->IsHost() ? 1 : 0, g_liveMask.load(),
+             (unsigned long long)r.fwdStateDatagrams, (unsigned long long)r.fwdRecords, (unsigned long long)r.fwdEvents,
+             (unsigned long long)r.heldEvents, (unsigned long long)r.deliveredRouted, (unsigned long long)r.badRoute,
+             (unsigned long long)r.rosterTx, (unsigned long long)r.rosterRx, (unsigned long long)r.staleFwd, (unsigned long long)r.unknownFwd);
+    }
 }
 
 unsigned __stdcall NetThread(void*) {
@@ -321,7 +329,9 @@ bool Start() {
     SessionConfig sc;
     sc.host = host;
     sc.hostAddr.ip = peerIp; sc.hostAddr.port = peerPort;   // 0:0 = idle (no valid JoinCode)
-    sc.players = (uint8_t)(c.players < 2 ? 2 : c.players > kMaxPeers ? kMaxPeers : c.players);
+    sc.players = (uint8_t)(c.players < 2 ? 2 : c.players > kMaxPlayers ? kMaxPlayers : c.players);
+    if (c.players > kMaxPlayers)
+        LOGW("[Net] [Coop] Players=%d: capped at %d (the ship modules keep partners' ghosts in slots 0..3)\n", c.players, kMaxPlayers);
     LARGE_INTEGER q; QueryPerformanceCounter(&q);
     sc.nonce = (uint32_t)q.QuadPart ^ (GetCurrentProcessId() << 16) ^ GetTickCount();
     if (!sc.nonce) sc.nonce = 1;

@@ -44,8 +44,11 @@ bool AddRecord(Writer& w, const Record& rec) {
 }
 
 bool AddEvent(Writer& w, const Event& ev) {
-    if (ev.len > kMaxEventPayload || w.room() < kEventOverhead + ev.len) return false;
-    w.U16(ev.type); w.U32(ev.netId); w.U8(ev.len); w.Bytes(ev.data, ev.len);
+    if (ev.len > kMaxEventPayload || w.room() < EventBytes(ev)) return false;
+    w.U16(ev.type); w.U32(ev.netId);
+    if (ev.Routed()) { w.U8((uint8_t)(ev.len | kRoutedLen)); w.U8(ev.origin); w.U8(ev.dest); }
+    else w.U8(ev.len);
+    w.Bytes(ev.data, ev.len);
     return w.ok();
 }
 
@@ -61,8 +64,36 @@ bool ReadRecord(Reader& r, Record& rec) {
 
 bool ReadEvent(Reader& r, Event& ev) {
     ev.type = r.U16(); ev.netId = r.U32(); ev.len = r.U8();
+    ev.origin = ev.dest = kNoPeer;
+    if (ev.len & kRoutedLen) {
+        ev.len = (uint8_t)(ev.len & ~kRoutedLen);
+        ev.origin = r.U8(); ev.dest = r.U8();
+        if (ev.origin == kNoPeer && ev.dest == kNoPeer) return false;   // a route that names nobody is malformed
+    }
     if (!r.ok() || ev.len > kMaxEventPayload) return false;
     r.Bytes(ev.data, ev.len);
+    return r.ok();
+}
+
+size_t BeginStateFwd(Writer& w, uint8_t origin, uint32_t fseq, uint64_t stampUs) {
+    w.U8(origin); w.U32(fseq);
+    return BeginState(w, stampUs);
+}
+
+bool ReadStateFwdHead(Reader& r, uint8_t& origin, uint32_t& fseq, uint64_t& stampUs, uint8_t& count) {
+    origin = r.U8(); fseq = r.U32();
+    return ReadStateHead(r, stampUs, count);
+}
+
+void WriteRoster(Writer& w, const RosterEntry* e, uint8_t n) {
+    w.U8(n);
+    for (uint8_t i = 0; i < n; ++i) { w.U8(e[i].id); w.U8(e[i].flags); w.U8(e[i].gen); }
+}
+
+bool ReadRoster(Reader& r, RosterEntry* e, uint8_t cap, uint8_t& n) {
+    n = r.U8();
+    if (!r.ok() || n > cap) return false;
+    for (uint8_t i = 0; i < n; ++i) { e[i].id = r.U8(); e[i].flags = r.U8(); e[i].gen = r.U8(); }
     return r.ok();
 }
 

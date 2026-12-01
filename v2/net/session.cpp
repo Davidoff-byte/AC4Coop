@@ -13,6 +13,8 @@ void Session::Start(const SessionConfig& c, SessionSink* sink, uint64_t nowUs) {
     self_ = cfg_.host ? 0 : kNoPeer;
     session_ = cfg_.host ? ((cfg_.nonce * 2654435761u) | 1u) : 0;   // the host's session id: non-zero, per process start
     lastHelloUs = 0;
+    hostPlayers_ = 0; fwdSeq_ = 0; lastRosterUs_ = 0; rosterDirty_ = false; relay_ = RelayStats{};
+    for (Remote& m : remote_) m = Remote{};
     (void)nowUs;
 }
 
@@ -53,7 +55,11 @@ void Session::Leave(Peer& p) {
     if (!p.used) return;
     p.used = false;
     sink_->OnPeer(p.id, false, session_);
-    if (!cfg_.host && p.id == 0) { self_ = kNoPeer; session_ = 0; lastHelloUs = 0; }   // the joiner says HELLO again
+    if (cfg_.host) rosterDirty_ = true;
+    if (!cfg_.host && p.id == 0) {   // the joiner says HELLO again; the guests it reached through the host are gone too
+        for (uint8_t id = 1; id < kMaxPeers; ++id) DropRemote(id);
+        self_ = kNoPeer; session_ = 0; lastHelloUs = 0; hostPlayers_ = 0;
+    }
 }
 
 void Session::OnHello(uint64_t nowUs, const Addr& from, Reader& r) {
@@ -71,6 +77,7 @@ void Session::OnHello(uint64_t nowUs, const Addr& from, Reader& r) {
         }
         p = &peers_[id];
         Reset(*p, (uint8_t)id, from, hl.nonce, nowUs);
+        ++gen_[id]; rosterDirty_ = true;
         sink_->OnPeer(p->id, true, session_);
     }
     Welcome wl; wl.nonce = hl.nonce; wl.peerId = p->id; wl.players = cfg_.players; wl.session = session_;
@@ -85,7 +92,7 @@ void Session::OnWelcome(uint64_t nowUs, const Addr& from, Reader& r) {
         if (wl.session == session_ && wl.peerId == self_) return;   // a duplicate WELCOME
         Leave(peers_[0]);                                          // a new host session replaces the old one
     }
-    self_ = wl.peerId; session_ = wl.session;
+    self_ = wl.peerId; session_ = wl.session; hostPlayers_ = wl.players;
     Reset(peers_[0], 0, from, 0, nowUs);
     sink_->OnPeer(0, true, session_);
 }
@@ -104,7 +111,7 @@ void Session::OnDatagram(uint64_t nowUs, const Addr& from, const uint8_t* data, 
     }
     Peer& p = *pp;
     if (h.sender != p.id) return;   // stale traffic of an earlier session from the same address
-    if (!p.live) { p.live = true; sink_->OnLink(p.id, true, (uint32_t)((nowUs - p.lastRxUs) / 1000)); }
+    if (!p.live) { p.live = true; if (cfg_.host) rosterDirty_ = true; sink_->OnLink(p.id, true, (uint32_t)((nowUs - p.lastRxUs) / 1000)); }
     p.lastRxUs = nowUs; ++p.rx;
     if (h.seq > p.rxSeqMax) { if (p.rxSeqMax && h.seq > p.rxSeqMax + 1) p.lost += h.seq - p.rxSeqMax - 1; p.rxSeqMax = h.seq; }
     else { ++p.late; if (p.lost) --p.lost; }   // reordered: it fills a gap counted as lost
@@ -128,7 +135,27 @@ void Session::OnDatagram(uint64_t nowUs, const Addr& from, const uint8_t* data, 
         p.rxStateSeq = h.seq;
         uint64_t stamp = 0; uint8_t count = 0;
         if (!ReadStateHead(r, stamp, count)) return;
+        if (cfg_.host && Relay()) ForwardState(p.id, data + kHeaderBytes, n - kHeaderBytes, nowUs);   // to the other guests
         for (uint8_t i = 0; i < count; ++i) { Record rec; if (!ReadRecord(r, rec)) break; sink_->OnRecord(p.id, stamp, rec); }
+        return;
+    }
+    case Type::StateFwd: {   // guest: another guest's records, relayed by the host
+        if (cfg_.host || p.id != 0) return;
+        uint8_t origin = 0, count = 0; uint32_t fseq = 0; uint64_t stamp = 0;
+        if (!ReadStateFwdHead(r, origin, fseq, stamp, count) || origin == 0 || origin >= kMaxPeers || origin == self_) { ++relay_.badRoute; return; }
+        Remote& m = remote_[origin];
+        if (!m.known) { ++relay_.unknownFwd; return; }   // before the roster named it: nobody to hand it to yet
+        if (fseq < m.fseq) { ++relay_.staleFwd; return; }   // older than one delivered (pieces of one body share fseq)
+        m.fseq = fseq;
+        for (uint8_t i = 0; i < count; ++i) { Record rec; if (!ReadRecord(r, rec)) break; sink_->OnRecord(origin, stamp, rec); }
+        return;
+    }
+    case Type::Roster: {
+        if (cfg_.host || p.id != 0) return;
+        RosterEntry e[kMaxPeers]; uint8_t cnt = 0;
+        if (!ReadRoster(r, e, kMaxPeers, cnt)) return;
+        ++relay_.rosterRx;
+        ApplyRoster(e, cnt);
         return;
     }
     case Type::Events: {
@@ -137,7 +164,18 @@ void Session::OnDatagram(uint64_t nowUs, const Addr& from, const uint8_t* data, 
         for (uint8_t i = 0; i < count; ++i) {
             Event e;
             if (!ReadEvent(r, e)) break;
-            if (p.in.Accept(first + i)) sink_->OnEvent(p.id, e);
+            // A guest's routed event waits unacked (the guest sends it again) while a guest it goes to has a full window:
+            // the relay never drops a reliable event.
+            if (cfg_.host && e.Routed() && first + i == p.in.Expected() && !RouteRoom(p.id, e)) { ++relay_.heldEvents; break; }
+            if (!p.in.Accept(first + i)) continue;
+            if (!e.Routed()) { sink_->OnEvent(p.id, e); continue; }
+            if (cfg_.host) { Route(p.id, e); continue; }
+            // guest: the host relays another guest's event; its origin is that guest
+            if (p.id != 0 || e.origin == 0 || e.origin >= kMaxPeers || e.origin == self_ || !remote_[e.origin].known) { ++relay_.badRoute; continue; }
+            const uint8_t origin = e.origin;
+            e.origin = e.dest = kNoPeer;
+            ++relay_.deliveredRouted;
+            sink_->OnEvent(origin, e);
         }
         if (count && !p.ackOwed) { p.ackOwed = true; p.ackOwedUs = nowUs; }
         return;
@@ -157,6 +195,8 @@ void Session::PollPeer(Peer& p, uint64_t nowUs) {
     if (p.live && !live) {
         p.live = false; ++p.downs; p.downSinceUs = p.lastRxUs;
         sink_->OnLink(p.id, false, (uint32_t)((nowUs - p.lastRxUs) / 1000));
+        if (cfg_.host) rosterDirty_ = true;
+        else if (p.id == 0) RemotesDown();   // the guests behind the host are unreachable while it is
     }
     if (!p.live && nowUs - p.lastRxUs >= (cfg_.host ? kDropPeerUs : kRehelloUs)) { Leave(p); return; }
     if (nowUs - p.lastPingUs >= kPingEveryUs) {
@@ -191,9 +231,21 @@ void Session::Poll(uint64_t nowUs) {
         return;
     }
     for (Peer& p : peers_) if (p.used) PollPeer(p, nowUs);
+    if (cfg_.host && Relay() && (rosterDirty_ || nowUs - lastRosterUs_ >= kRosterEveryUs)) SendRoster(nowUs);
 }
 
 bool Session::PostEvent(uint8_t peer, const Event& e) {
+    if (!cfg_.host && Relay() && self_ != kNoPeer && peer != 0) {
+        // N players: a guest reaches the other guests through the host, so an event for one of them, or for everyone,
+        // goes to the host routed (codec.h Event). An id the roster does not name: nothing to deliver.
+        if (peer != kAllPeers && (peer >= kMaxPeers || !remote_[peer].known)) return true;
+        Peer* h = ById(0);
+        if (!h) return true;
+        if (h->out.Pending() >= ReliableTx::kWindow) return false;
+        Event r = e; r.origin = self_; r.dest = peer;
+        h->out.Push(r);
+        return true;
+    }
     // All or nothing: a retry after "false" must not hand a second copy to the peers that took the first one.
     for (Peer& p : peers_)
         if (p.used && (peer == kAllPeers || p.id == peer) && p.out.Pending() >= ReliableTx::kWindow) return false;
@@ -220,6 +272,101 @@ bool Session::Retarget(const Addr& host) {
 
 bool Session::HostClockSynced() const { return cfg_.host || (peers_[0].used && peers_[0].clock.Synced()); }
 int64_t Session::HostOffsetUs() const { return cfg_.host || !peers_[0].used ? 0 : peers_[0].clock.OffsetUs(); }
+
+// ---- N players: the host relays between guests (docs/v2/design/n-players.md s2) ------------------------------------------
+
+void Session::ForwardState(uint8_t origin, const uint8_t* body, size_t n, uint64_t nowUs) {
+    bool any = false;
+    for (const Peer& q : peers_) if (q.used && q.id != origin && q.id != 0) any = true;
+    if (!any) return;
+    Reader in(body, n);
+    uint64_t stamp = 0; uint8_t count = 0;
+    if (!ReadStateHead(in, stamp, count)) return;
+    const uint32_t fseq = ++fwdSeq_;
+    uint8_t buf[kMaxDatagram - kHeaderBytes];
+    Writer w(buf, sizeof(buf));
+    size_t off = BeginStateFwd(w, origin, fseq, stamp);
+    uint8_t k = 0;
+    auto flush = [&] {
+        if (!k) return;
+        EndCount(w, off, k);
+        for (Peer& q : peers_) if (q.used && q.id != origin && q.id != 0) SendTo(q, Type::StateFwd, buf, w.size(), nowUs);
+        ++relay_.fwdStateDatagrams; relay_.fwdRecords += k;
+        w = Writer(buf, sizeof(buf)); off = BeginStateFwd(w, origin, fseq, stamp); k = 0;
+    };
+    for (uint8_t i = 0; i < count; ++i) {
+        Record rec;
+        if (!ReadRecord(in, rec)) break;
+        if (k == 255 || !AddRecord(w, rec)) { flush(); if (!AddRecord(w, rec)) break; }   // a record always fits a fresh body
+        ++k;
+    }
+    flush();
+}
+
+bool Session::RouteRoom(uint8_t from, const Event& e) const {
+    for (const Peer& q : peers_) {
+        if (!q.used || q.id == 0 || q.id == from) continue;
+        if ((e.dest == kAllPeers || e.dest == q.id) && q.out.Pending() >= ReliableTx::kWindow) return false;
+    }
+    return true;
+}
+
+void Session::Route(uint8_t from, const Event& in) {
+    Event e = in;
+    e.origin = e.dest = kNoPeer;
+    if (in.dest == kAllPeers || in.dest == 0) { ++relay_.deliveredRouted; sink_->OnEvent(from, e); }   // the host is a target
+    if (in.dest == 0) return;
+    e.origin = from; e.dest = in.dest;   // the host names the origin: a guest cannot speak for another
+    bool sent = false;
+    for (Peer& q : peers_) {
+        if (!q.used || q.id == 0 || q.id == from || (in.dest != kAllPeers && in.dest != q.id)) continue;
+        if (q.out.Push(e)) { ++relay_.fwdEvents; sent = true; }   // RouteRoom checked the window before the accept
+    }
+    if (!sent && in.dest != kAllPeers) ++relay_.badRoute;   // a guest the host does not hold (it left meanwhile)
+}
+
+void Session::SendRoster(uint64_t nowUs) {
+    RosterEntry e[kMaxPeers]; uint8_t n = 0;
+    for (const Peer& q : peers_) if (q.used && q.id != 0) e[n++] = RosterEntry{ q.id, (uint8_t)(q.live ? kRosterLive : 0), gen_[q.id] };
+    uint8_t b[1 + 3 * kMaxPeers]; Writer w(b, sizeof(b)); WriteRoster(w, e, n);
+    for (Peer& q : peers_) if (q.used && q.id != 0) { SendTo(q, Type::Roster, b, w.size(), nowUs); ++relay_.rosterTx; }
+    lastRosterUs_ = nowUs; rosterDirty_ = false;
+}
+
+void Session::ApplyRoster(const RosterEntry* e, uint8_t n) {
+    bool listed[kMaxPeers] = {};
+    const bool hostLive = peers_[0].used && peers_[0].live;
+    for (uint8_t i = 0; i < n; ++i) {
+        const uint8_t id = e[i].id;
+        if (id == 0 || id >= kMaxPeers || id == self_) continue;
+        listed[id] = true;
+        Remote& m = remote_[id];
+        const bool live = (e[i].flags & kRosterLive) && hostLive;
+        if (m.known && m.gen != e[i].gen) DropRemote(id);   // that slot left and a new guest took it between rosters
+        if (!m.known) {
+            if (!live) continue;   // joined at the host but silent: it joins here once the host hears it
+            m = Remote{}; m.known = true; m.live = true; m.gen = e[i].gen;
+            sink_->OnPeer(id, true, session_);
+        } else if (m.live != live) {
+            m.live = live;
+            sink_->OnLink(id, live, 0);
+        }
+    }
+    for (uint8_t id = 1; id < kMaxPeers; ++id) if (remote_[id].known && !listed[id]) DropRemote(id);
+}
+
+void Session::DropRemote(uint8_t id) {
+    if (id >= kMaxPeers || !remote_[id].known) return;
+    remote_[id] = Remote{};
+    sink_->OnPeer(id, false, session_);
+}
+
+void Session::RemotesDown() {
+    for (uint8_t id = 1; id < kMaxPeers; ++id) {
+        Remote& m = remote_[id];
+        if (m.known && m.live) { m.live = false; sink_->OnLink(id, false, 0); }
+    }
+}
 
 bool Session::Stats(uint8_t peer, PeerStats& o) const {
     if (peer >= kMaxPeers || !peers_[peer].used) return false;

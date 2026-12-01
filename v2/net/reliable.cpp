@@ -23,7 +23,7 @@ uint8_t ReliableTx::Fill(Writer& w, uint64_t nowUs, uint64_t rtoUs) {
     if (o.sentUs && nowUs - o.sentUs >= rtoUs && cursor_ > oldest) { cursor_ = oldest; ++rewinds_; }   // go back N
     if (cursor_ >= next_) return 0;
     const uint32_t start = cursor_;
-    if (w.room() < kEventsHead + kEventOverhead + ring_[start % kWindow].e.len) return 0;
+    if (w.room() < kEventsHead + EventBytes(ring_[start % kWindow].e)) return 0;
     const size_t countOff = BeginEvents(w, start);
     uint8_t n = 0;
     for (uint32_t s = start; s < next_ && n < 255; ++s) {
