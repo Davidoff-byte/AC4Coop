@@ -2,7 +2,8 @@
 #   0  both copies to the sea point (sea_route), each Jackdaw teleported to the park point (as forts_rig.ps1)
 #   D  the towers fall (the host's dev test; Dev.FortTestHitSec): wait until the host's census says "destroyed 1" for the
 #      fort (at most -DestroyWaitSec s), then 15 s
-#   K  "phase K": the host goes ashore: its Jackdaw to (-FortX, -FortY + 300), B held 1.5 s (leave the wheel), the ground
+#   K  "phase K": the host goes ashore: its Jackdaw to (-ShoreX, -ShoreY) (water in the scouting run, ~355 m north of the
+#      fort's centre), B held 1.5 s (leave the wheel), the ground
 #      under the fort's centre (pilot ground) and Edward teleported onto it (+0.5 m; no ground hit: onto the tower nearest
 #      the centre, +1.5 m); then 3 rounds, 10 s apart: every character within -KillR m of Edward that is not the player is
 #      given pilot lifehit <ent> 100000
@@ -10,7 +11,7 @@
 # Prints "phase K|S|F at ... guestLogLine N hostLogLine M", "ashore: ...", "kill <ent> ...".
 param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][double]$ParkX, [Parameter(Mandatory)][double]$ParkY,
       [Parameter(Mandatory)][double]$FortX, [Parameter(Mandatory)][double]$FortY,
-      [double]$HopM = 1500, [double]$GuestOffsetM = 60, [int]$DestroyWaitSec = 480, [double]$KillR = 130, [int]$ObserveSec = 150)
+      [double]$ShoreX = -6470, [double]$ShoreY = 1150, [double]$HopM = 1500, [double]$GuestOffsetM = 60, [int]$DestroyWaitSec = 480, [double]$KillR = 130, [int]$ObserveSec = 150)
 $tools = Join-Path $Repo 'tools'
 $gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
@@ -80,7 +81,7 @@ while (((Get-Date) - $t0).TotalSeconds -lt $DestroyWaitSec) {
 Start-Sleep 15
 "phase K at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
 Focus $hostId
-"  host ship to ($FortX, $($FortY + 300)): $(P --pid $hostId teleport $FortX ($FortY + 300) 0 --ship | Select-Object -First 1)"
+"  host ship to ($ShoreX, $ShoreY): $(P --pid $hostId teleport $ShoreX $ShoreY 0 --ship | Select-Object -First 1)"
 Start-Sleep 8
 P --pid $hostId tap B --sec 1.5 | Out-Null; Start-Sleep 3
 $g = "$(P --pid $hostId ground $FortX $FortY 60)"
