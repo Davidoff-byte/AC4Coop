@@ -1,9 +1,11 @@
 // engine/faction (faction.h).
 #include "faction.h"
 #include "npc.h"
+#include "../core/hooks.h"
 #include "../core/mem.h"
 
 #include <windows.h>
+#include <atomic>
 
 namespace v2::engine::faction {
 namespace {
@@ -63,6 +65,31 @@ char Copy(void* dst, void* src) {
     }
     return 0;
 }
+
+// ---- GhostNeutral: EnemyOf answers "no" for a pair with a registered ghost on either side --------------------------------
+namespace {
+using EnemyOfFn = int(__cdecl*)(void*, void*);
+EnemyOfFn g_origEnemyOf = nullptr;
+std::atomic<uint32_t> g_ghostEnt[4];
+std::atomic<uint32_t> g_neutralOn{0}, s_neutralized{0};
+bool IsGhost(void* e) {
+    if (!e) return false;
+    for (auto& g : g_ghostEnt) if (g.load(std::memory_order_acquire) == (uint32_t)(uintptr_t)e) return true;
+    return false;
+}
+int __cdecl MyEnemyOf(void* a, void* b) {
+    if (g_neutralOn.load(std::memory_order_acquire) && (IsGhost(a) || IsGhost(b))) { s_neutralized.fetch_add(1, std::memory_order_relaxed); return 0; }
+    return g_origEnemyOf(a, b);
+}
+}  // namespace
+
+bool InstallNeutral() {
+    static const uint8_t kPro[6] = { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08 };   // push ebp; mov ebp,esp; mov eax,[ebp+8]
+    return hooks::FunctionHook("faction", "EnemyOf 17114C0 (ghost neutral)", 0x017114C0, kPro, sizeof(kPro), (void*)&MyEnemyOf, (void**)&g_origEnemyOf);
+}
+void SetGhostEnt(int slot, void* ent) { if (slot >= 0 && slot < 4) g_ghostEnt[slot].store((uint32_t)(uintptr_t)ent, std::memory_order_release); }
+void SetNeutral(bool on) { g_neutralOn.store(on ? 1u : 0u, std::memory_order_release); }
+uint32_t Neutralized() { return s_neutralized.load(std::memory_order_acquire); }
 
 bool SetPlayerShipFlag(void* gcl, void* ent) {
     if (!gcl || !ent || !npc::Alive(ent) || !mem::Readable(gcl, 0x39C) || mem::ReadOr<uint32_t>((uintptr_t)gcl, 0) != 0x026A34E8u ||

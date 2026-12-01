@@ -30,4 +30,12 @@ char Copy(void* dst, void* src);
 // vtable 0x026A34E8 and +0xA4 == ent. Game tick.
 bool SetPlayerShipFlag(void* gcl, void* ent);
 
+// [Coop] GhostNeutral: a detour on EnemyOf (sub_17114C0, cdecl(a, b)) answers 0 when a or b is a registered ghost entity
+// and the switch is on (S-faction run 1: the AI rated the ghost hostile through EnemyOf; S-ghostflag run 1: the player-ship
+// byte did not spare it). Raw compares only in the detour (any thread).
+bool InstallNeutral();
+void SetGhostEnt(int slot, void* ent);   // slot 0-3, null clears
+void SetNeutral(bool on);
+uint32_t Neutralized();                  // EnemyOf answers turned to 0 so far
+
 }  // namespace v2::engine::faction

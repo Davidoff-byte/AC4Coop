@@ -54,6 +54,7 @@ struct Config {
     int  navNullGuard;        // NavNullGuard: crash 0x01A64ADA guard (engine/naval)
     int  partnerMarker;       // PartnerMarker: the partner on the minimap and world map (sync/marker)
     int  peerShipFire;        // PeerShipFire: the partner's broadsides are fired by its ghost here, for the look (sync/shipfire)
+    int  ghostNeutral;        // GhostNeutral: EnemyOf answers no for any pair with a partner's ghost (engine/faction)
     int  ghostFaction;        // GhostFaction: a partner's ghost takes our ship's faction (sync/ghostfaction)
     int  regroupKey;          // RegroupKey: a virtual-key code; pressed on foot, you go to the partner's side (sync/regroup)
     int  shipRemoveByRequest; // ShipRemoveByRequest: remove the ships we built through their spawning request (crash 0x00539D6E)
@@ -74,6 +75,7 @@ struct Config {
     int  devWorldTimeJumpSec; // WorldTimeJumpSec: DevTools, the host's clock jumps 3 h every N s
     int  devNavalTestHitSec;  // NavalTestHitSec: DevTools, the guest hits one bound AI hull through the host every N s
     int  devFactionProbeSec;  // FactionProbeSec: DevTools, faction sources and EnemyOf around our ship every N s
+    int  devGhostNeutralAfterSec;   // GhostNeutralAfterSec: DevTools, the switch goes on N s after a ghost appears (S-ghostneutral)
     int  devGhostPlayerFlagAfterSec;   // GhostPlayerFlagAfterSec: DevTools, the ghost's player-ship byte set N s after it appears (S-ghostflag)
     int  devGhostFactionAfterSec;   // GhostFactionAfterSec: DevTools, the faction copy waits N s after the ghost appears (A/B)
     int  devShipFireTestSec;  // ShipFireTestSec: DevTools, each copy orders its own Jackdaw's broadside every N s (sides 0-3 in turn)

@@ -9,6 +9,8 @@
 #   GF1  the flag was set on the host inside S
 #   GF2  the host's AI hits on the ghost per minute after the flag <= 20 % of before (judged when before >= 1/min, else NA)
 #   C    0 crash contexts written in the run;  L  S-link PASS with the L6 reload exception
+#   Run 1 (f87eb73 build A6404EA1): FAIL on GF2 (GF1, L, C, V PASS): AI hits on the ghost 17.0/min before the byte, 14.5/min
+#   after: the AI does not spare the player's ship by its player-ship byte. Next: S-ghostneutral (EnemyOf for ghosts).
 #   tools\scenarios\S-ghostflag.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

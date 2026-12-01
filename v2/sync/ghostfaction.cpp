@@ -30,6 +30,32 @@ void LogInfo(const char* who, void* ent) {
          i.faction, i.factionVt, i.path, i.ai, i.aiFac, i.logic1, i.cell1, i.logic2, i.cell2);
 }
 
+bool     g_neutralLogged = false;
+uint64_t g_lastNeutralStatsUs = 0;
+
+// [Coop] GhostNeutral: every ghost is registered with the EnemyOf detour; the switch goes on 2 s after a ghost first
+// appears ([Dev] GhostNeutralAfterSec: N s, the A/B of S-ghostneutral)
+void NeutralTick(uint64_t nowUs) {
+    for (int p = 0; p < 4 && p < net::kMaxPeers; ++p) {
+        void* ghost = p == net::SelfId() ? nullptr : peership::GhostEntity((unsigned char)p);
+        engine::faction::SetGhostEnt(p, ghost);
+        if (!ghost || g_neutralLogged || !g_seenUs[p]) continue;
+        uint64_t waitUs = 2000000;
+#ifdef AC4COOP_DEVTOOLS
+        if (Cfg().devGhostNeutralAfterSec > 0) waitUs = (uint64_t)Cfg().devGhostNeutralAfterSec * 1000000;
+#endif
+        if (nowUs - g_seenUs[p] < waitUs) continue;
+        engine::faction::SetNeutral(true);
+        g_neutralLogged = true;
+        LOGI("[Faction] ghost of peer %d %p neutral on: ok 1 (EnemyOf answers 0 for any pair with a ghost) host %llu us\n", p, ghost,
+             (unsigned long long)net::HostNowUs());
+    }
+    if (nowUs - g_lastNeutralStatsUs >= 30000000) {
+        g_lastNeutralStatsUs = nowUs;
+        LOGI("[Stats] ghostneutral on=%d neutralized=%u\n", g_neutralLogged ? 1 : 0, engine::faction::Neutralized());
+    }
+}
+
 void Tick(void*, uint64_t nowUs) {
     void* mine = engine::ship::PlayerShip();
     for (int p = 0; p < 4 && p < net::kMaxPeers; ++p) {
@@ -50,6 +76,7 @@ void Tick(void*, uint64_t nowUs) {
              (unsigned long long)net::HostNowUs());
         LogInfo("ghost after", ghost);
     }
+    if (Cfg().ghostNeutral) NeutralTick(nowUs);
 #ifdef AC4COOP_DEVTOOLS
     // [Dev] GhostPlayerFlagAfterSec (S-ghostflag, an experiment): N s after a ghost appears its GcLShip's player-ship byte
     // (+0x398, read by IsPlayerShip = vfunc 184 sub_121F100 `mov al,[ecx+398h]`) is set, to learn whether the AI's sparing
@@ -100,8 +127,9 @@ void Init() {
 #ifdef AC4COOP_DEVTOOLS
     probe = Cfg().devFactionProbeSec > 0 || Cfg().devGhostPlayerFlagAfterSec > 0;
 #endif
-    if (!Cfg().ghostFaction && !probe) return;
+    if (!Cfg().ghostFaction && !Cfg().ghostNeutral && !probe) return;
     if (!Cfg().peerShip) { LOGW("[Faction] GhostFaction needs PeerShip: off\n"); return; }
+    if (Cfg().ghostNeutral && !engine::faction::InstallNeutral()) LOGE("[Faction] EnemyOf detour refused: no GhostNeutral\n");
     tick::Register("ghostfaction", 248, &Tick);   // after peership (245) and shipfire (246)
     LOGI("[Faction] on (copy %d): a partner's ghost takes our ship's faction (ResolveFaction 0x0133A4C0)\n", Cfg().ghostFaction);
 }
