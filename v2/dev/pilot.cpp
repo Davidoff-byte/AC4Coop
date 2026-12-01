@@ -14,6 +14,7 @@
 #include "../engine/Hook.h"
 #include "../engine/stim.h"
 #include "../engine/notoriety.h"
+#include "../sync/regroup.h"
 #include "../net/net.h"
 #include "../sync/combat.h"
 #include "../engine/scimitar/Entity.h"
@@ -685,6 +686,8 @@ void RunCommand(Entity* pl)
         const v2::engine::notoriety::Info after = v2::engine::notoriety::Get();
         const int32_t r[4] = { before.level, after.level, after.enabled, after.naval }; memcpy(c->res, r, sizeof(r)); c->rcount = 4;
         status = ok ? 0 : -1;
+    } else if (c->cmd == kCmdRegroup) {
+        status = v2::regroup::TestPress() ? 0 : -4;   // S-regroup: the key's action (sync/regroup), the key path aside
     } else if (c->cmd == kCmdStop) {
         g_goto.on = false; g_intentUntil = 0; g_climbUntil = 0; if (c->reserved[0] == 1) c->reserved[0] = 4;
     } else if (c->cmd >= kCmdRay && c->cmd <= kCmdSense) {

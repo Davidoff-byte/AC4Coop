@@ -447,6 +447,13 @@ def cmd_notoriety(p, a):
     return 0 if st == 0 else 3
 
 
+def cmd_regroup(p, a):
+    """S-regroup (kCmdRegroup 19): the regroup key's own action on this copy, as one press (the key path is not used)."""
+    st = p.ctl_send(19, [])
+    print(f'regroup press: status {st}')
+    return 0 if st == 0 else 3
+
+
 def cmd_lifehit(p, a):
     """S9 test (kCmdLifeHit 14): CSrvNPCHealth::SetLife(life - dmg) on ENT from the player's frame, unmarked like a combat
     hit. On a linked copy with [Coop] OwnerDamage the write is blocked (life unchanged) and sent to the host as a request."""
@@ -717,6 +724,7 @@ def main():
     x = sub.add_parser('lifehit'); x.add_argument('ent'); x.add_argument('dmg', type=int)
     x = sub.add_parser('stim'); x.add_argument('ent'); x.add_argument('--id', type=int, default=257)
     x = sub.add_parser('notoriety'); x.add_argument('mode', choices=['max', 'clear'])
+    sub.add_parser('regroup')
     x = sub.add_parser('fi'); x.add_argument('op', choices=['enter', 'attack', 'exit']); x.add_argument('ent', nargs='?', default='0')
     x = sub.add_parser('route'); x.add_argument('x', type=float); x.add_argument('y', type=float)
     x = sub.add_parser('boot'); x.add_argument('--pulses', type=int, default=6); x.add_argument('--wait', type=float, default=5)

@@ -10,4 +10,7 @@
 // Every press logs its result or its refusal reason; "[Stats] regroup" every 5 s. Game tick only.
 namespace v2::regroup {
 void Init();
+// Any thread (the DevTools pilot's regroup command, S-regroup): one press handled at the next tick as if the key went
+// down (the key and focus check aside: a background rig cannot give the game the foreground). False: the module is off.
+bool TestPress();
 }

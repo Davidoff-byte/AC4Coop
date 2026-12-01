@@ -35,6 +35,7 @@ param(
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
 $ErrorActionPreference = 'Stop'
+$runStart = Get-Date   # crash contexts count only when written during this run (pids are reused; S-boot B5 does the same)
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'ghost_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
@@ -61,7 +62,7 @@ $r.B3 = [bool](Select-String -Path $lj -SimpleMatch '[Ghost] oracle build 2: PAS
 $wc = "$($rigOut | Where-Object { $_ -like 'world change:*' })"
 $travelled = $wc -match 'fast travel confirmed True'
 $r.B4 = $travelled -and $wc -match 'guest alive True'
-$crash = @(Get-ChildItem $GameDir -Filter 'AC4Coop_crashctx_*.txt' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "AC4Coop_crashctx_$hid`_*" -or $_.Name -like "AC4Coop_crashctx_$gid`_*" }).Count
+$crash = @(Get-ChildItem $GameDir -Filter 'AC4Coop_crashctx_*.txt' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "AC4Coop_crashctx_$hid`_*" -or $_.Name -like "AC4Coop_crashctx_$gid`_*" } | Where-Object LastWriteTime -ge $runStart).Count
 $r.C = $crash -eq 0
 "S-ghost-build L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ') + " (crash contexts $crash)"
 $verdict = if (-not $r.C) { 'FAIL' } elseif (-not $r.V) { 'INVALID (not at sea)' } elseif ($r.L -and $r.B1 -and $r.B2 -and $r.B3 -and -not $travelled) { 'INVALID (the world change did not happen)' } elseif ($r.Values -contains $false) { 'FAIL' } else { 'PASS' }

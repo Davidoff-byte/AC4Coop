@@ -12,6 +12,7 @@
 # pulses steer it onto (235,649) (the fast-travel point; up to 14 steps), and a copy whose map is still open after the
 # confirm, or whose cursor never got there, has its map closed (B twice) so it is not left paused.
 param([Parameter(Mandatory = $true, ValueFromRemainingArguments = $true)][int[]]$Pids)
+$assumedPids = @()
 $pilot = Join-Path $PSScriptRoot 'pilot.py'
 . (Join-Path $PSScriptRoot 'map_cursor.ps1')
 $target = @(235, 649)
@@ -26,13 +27,22 @@ function Open-Map([int]$p) {
     }
 }
 function Steer-Cursor([int]$p) {   # sets $script:onTarget when the label reads the target; its log lines go to output
-    $script:onTarget = $false; $k = 60.0; $prev = $null; $dur = 0; $floor = 0.03
+    $script:onTarget = $false; $script:assumed = $false; $k = 60.0; $prev = $null; $dur = 0; $floor = 0.03; $est = $null
     for ($i = 0; $i -lt 14; ++$i) {
         $xy = Get-MapCursor $p
-        if (-not $xy) { "cursor $p step $i no label"; Start-Sleep 0.5; continue }
+        $read = [bool]$xy
+        if (-not $xy) {
+            # S-sea-defaults run 3 (amendment 6): a map icon drawn over the label's last digits (frame sea_route_7404.png)
+            # leaves the OCR empty while the cursor still moves; steer on, from where the last pulse should have put it
+            if (-not $est) { "cursor $p step $i no label"; Start-Sleep 0.5; continue }
+            $xy = @([int][math]::Round($est[0]), [int][math]::Round($est[1]))
+            $ed = [math]::Sqrt([math]::Pow($target[0] - $xy[0], 2) + [math]::Pow($target[1] - $xy[1], 2))
+            if ($ed -le 3) { "cursor $p step $i no label, estimated ($($xy -join ',')) within 3 of the target: taken as on it (the cursor snaps to the fast-travel point)"; $script:onTarget = $true; $script:assumed = $true; return }
+            "cursor $p step $i no label, estimated ($($xy -join ','))"
+        }
         $dx = $target[0] - $xy[0]; $dy = $target[1] - $xy[1]
         if ($dx -eq 0 -and $dy -eq 0) { "cursor $p on target after $i steps"; $script:onTarget = $true; return }
-        if ($prev -and $dur -gt 0) {   # adapt the map units per second at stick magnitude 0.6 from the last pulse
+        if ($read -and $prev -and $dur -gt 0) {   # adapt the map units per second at stick magnitude 0.6 from the last pulse
             $moved = [math]::Sqrt([math]::Pow($xy[0] - $prev[0], 2) + [math]::Pow($xy[1] - $prev[1], 2))
             if ($moved -gt 0) { $k = [math]::Min(400, [math]::Max(10, 0.5 * $k + 0.5 * $moved / $dur)) }
             else { $floor = [math]::Min(0.3, 2 * $floor + 0.05) }   # S-sea-aboard run 2: 0.069 s pulses left it 4 units short
@@ -42,8 +52,15 @@ function Steer-Cursor([int]$p) {   # sets $script:onTarget when the label reads 
         $sx = [math]::Round(0.6 * $dx / $d, 3); $sy = [math]::Round(0.6 * $dy / $d, 3)
         "cursor $p step $i at ($($xy -join ',')) stick $sx $sy for $dur s (k $([math]::Round($k)))"
         py -3.14 $pilot --pid $p stick $sx $sy --sec $dur | Out-Null; Start-Sleep 0.7
-        $prev = $xy
+        $step = [math]::Min($d, $k * $dur)
+        $est = @(($xy[0] + $step * $dx / $d), ($xy[1] + $step * $dy / $d))
+        $prev = if ($read) { $xy } else { $null }
     }
+}
+function Get-Frame([int]$p) {   # the pilot's frame counter (stalls while the game is paused in a menu or loading)
+    $s = py -3.14 $pilot --pid $p status 2>&1 | Select-String 'frame=' | ForEach-Object { $_.Line }
+    if ($s -match 'frame=(\d+)') { return [long]$Matches[1] }
+    return -1
 }
 function Get-Pos([int]$p) {
     $s = py -3.14 $pilot --pid $p status 2>&1 | Select-String 'pos=' | ForEach-Object { $_.Line }
@@ -76,8 +93,15 @@ foreach ($p in $Pids) {
     py -3.14 $pilot --pid $p tap A --sec 0.15 | Out-Null; Start-Sleep 4             # confirm
     $after = Get-MapCursor $p
     if ($after) { "cursor $p map still open after the confirm at ($($after -join ',')): map closed"; Close-Map $p }
+    elseif ($script:assumed) { $assumedPids += $p }
 }
 Start-Sleep 35
+foreach ($p in $assumedPids) {   # amendment 6: an assumed target is checked by the game running again (player frames advance)
+    $f1 = Get-Frame $p; Start-Sleep 1; $f2 = Get-Frame $p
+    if ($f2 -gt $f1) { continue }
+    Start-Sleep 20; $f1 = Get-Frame $p; Start-Sleep 1; $f2 = Get-Frame $p
+    if ($f2 -le $f1) { "cursor $p frames stalled 56 s after an assumed confirm (map still open): map closed"; Close-Map $p }
+}
 foreach ($p in $Pids) {
     $pos = Get-Pos $p
     $atSea = $pos -and $pos[0] -lt -4300 -and $pos[0] -gt -4700 -and $pos[1] -gt 2300 -and $pos[1] -lt 2700

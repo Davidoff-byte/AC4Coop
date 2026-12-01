@@ -16,6 +16,7 @@ param(
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
 $ErrorActionPreference = 'Stop'
+$runStart = Get-Date   # crash contexts count only when written during this run (pids are reused; S-boot B5 does the same)
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', "$SoakSec", '-Far') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
@@ -38,5 +39,5 @@ foreach ($id in $hid, $gid) {
   "wheel lines: $(@(Select-String -Path $l -SimpleMatch '[PeerShip] wheel self').Count)"
   Select-String -Path $l -SimpleMatch '[PeerShip] wheel self' | Select-Object -First 3 | ForEach-Object { $_.Line }
 }
-$crash = @(Get-ChildItem $GameDir -Filter 'AC4Coop_crashctx_*.txt' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "AC4Coop_crashctx_$hid`_*" -or $_.Name -like "AC4Coop_crashctx_$gid`_*" }).Count
+$crash = @(Get-ChildItem $GameDir -Filter 'AC4Coop_crashctx_*.txt' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "AC4Coop_crashctx_$hid`_*" -or $_.Name -like "AC4Coop_crashctx_$gid`_*" } | Where-Object LastWriteTime -ge $runStart).Count
 "S-sea-far done (crash contexts $crash)"

@@ -14,7 +14,9 @@
 #   E  60 s after F3 (both rebuild their ghost)
 # Prints "at sea host|guest: yes|no", "phase S|F|E at ... guestLogLine N hostLogLine M", "ft<k> <who>: ...".
 # -Pvp (S-sea-pvp): S has no inputs at all - both stay at their helms, no sail change, no turn; the mod's test hits act.
-param([Parameter(Mandatory)][string]$Repo, [string]$FrameDir = $(Join-Path $env:TEMP 'sseaaboard_frames'), [int]$SoakSec = 600, [switch]$Far, [switch]$Pvp, [int]$EWaitSec = 5, [switch]$GuestTurns, [int]$RegroupSec = 0)
+param([Parameter(Mandatory)][string]$Repo, [string]$FrameDir = $(Join-Path $env:TEMP 'sseaaboard_frames'), [int]$SoakSec = 600, [switch]$Far, [switch]$Pvp, [int]$EWaitSec = 5, [switch]$GuestTurns, [int]$RegroupSec = 0, [switch]$Follow)
+# -Follow (S-sea-defaults amendment 6): instead of the fixed turns, every 10 s one ship (alternating) steers toward the
+# other when they are over 200 m apart (left / right 1-8 s by the bearing error), else circles left 4 s
 # -RegroupSec N (S-sea-defaults amendment 5): every N s of S the guest fast-travels back to the sea point (sea_route)
 # -GuestTurns (S-sea-defaults amendment 4): the turns alternate, host then guest, so both ships circle near the start
 $tools = Join-Path $Repo 'tools'
@@ -40,6 +42,23 @@ function Reloads($id) { @(Select-String -Path (Join-Path $gd "phase1_log_$id.txt
 function Focus($id) { try { [Microsoft.VisualBasic.Interaction]::AppActivate($id) } catch {} }
 function Stick($id, $x, $y, $sec) { & py -3.14 $pilotPy --pid $id stick $x $y --sec $sec 2>&1 | Out-Null }
 function Frame($id, $name) { & py -3.14 $pilotPy --pid $id frame --out (Join-Path $FrameDir "$name.png") 2>&1 | Out-Null }
+# -Follow: a ship's position and heading: the heading from its motion since its last sample (when it moved > 10 m),
+# else the player's matrix row 1 (the facing; at the helm it faces the bow, UNVERIFIED)
+$navLast = @{}
+function ShipNav($id) {
+  $t = "$(& py -3.14 $pilotPy --pid $id status 2>&1)"
+  $m = [regex]::Match($t, 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)\s+row0=\([-\d.]+,[-\d.]+,[-\d.]+\) row1=\(([-\d.]+),([-\d.]+),[-\d.]+\)')
+  if (-not $m.Success) { return $null }
+  $x = [double]$m.Groups[1].Value; $y = [double]$m.Groups[2].Value; $hx = [double]$m.Groups[4].Value; $hy = [double]$m.Groups[5].Value; $src = 'facing'
+  $l = $navLast[$id]
+  if ($l -and ((Get-Date) - $l.T).TotalSeconds -lt 30) {
+    $mx = $x - $l.X; $my = $y - $l.Y; $mv = [math]::Sqrt($mx * $mx + $my * $my)
+    if ($mv -gt 10) { $hx = $mx / $mv; $hy = $my / $mv; $src = 'motion' }
+  }
+  $navLast[$id] = @{ X = $x; Y = $y; T = (Get-Date) }
+  $hl = [math]::Sqrt($hx * $hx + $hy * $hy); if ($hl -lt 0.1) { return $null }
+  [pscustomobject]@{ X = $x; Y = $y; Hx = $hx / $hl; Hy = $hy / $hl; Src = $src }
+}
 "sea_aboard_rig: host $hostId guest $guestId at $(Get-Date -Format HH:mm:ss)"
 foreach ($id in $hostId, $guestId) { Stick $id 0 0.3 0.4; Start-Sleep 1 }
 try { Add-Type -AssemblyName Microsoft.VisualBasic; Focus $guestId } catch {}
@@ -99,7 +118,23 @@ while (((Get-Date) - $t0).TotalSeconds -lt $SoakSec) {
     "  S+$([int]$s) s: guest regroup travel (world reloads now $(Reloads $guestId))"
     $nextTurn = ((Get-Date) - $t0).TotalSeconds + 2
   }
-  if (-not $Far -and -not $Pvp -and $s -ge $nextTurn) {
+  if ($Follow -and $s -ge $nextTurn) {   # amendment 6: alternate ships; beyond 200 m steer toward the other, else circle left
+    ++$k; $nextTurn += 10
+    $me = if (($k % 2) -eq 1) { $hostId } else { $guestId }; $ot = if ($me -eq $hostId) { $guestId } else { $hostId }
+    $a = ShipNav $me; $b = ShipNav $ot
+    if ($a -and $b) {
+      $dx = $b.X - $a.X; $dy = $b.Y - $a.Y; $dist = [math]::Sqrt($dx * $dx + $dy * $dy)
+      if ($dist -gt 200) {
+        $ang = [math]::Atan2($a.Hx * $dy - $a.Hy * $dx, $a.Hx * $dx + $a.Hy * $dy) * 180 / [math]::PI   # + = the other is to the left
+        if ([math]::Abs($ang) -gt 15) {
+          $sec = [math]::Round([math]::Min(8, 1 + [math]::Abs($ang) / 30), 1)
+          Focus $me; Stick $me $(if ($ang -gt 0) { -1 } else { 1 }) 0 $sec
+          $followLog = "steer $(if ($ang -gt 0) { 'left' } else { 'right' }) $sec s"
+        } else { $followLog = 'hold' }
+      } else { Focus $me; Stick $me -1 0 4; $followLog = 'circle left 4 s' }
+      if ($k % 6 -lt 2) { "  S+$([int]$s) s: follow $(if ($me -eq $hostId) { 'host' } else { 'guest' }) dist $([int]$dist) m heading $($a.Src): $followLog" }
+    }
+  } elseif (-not $Far -and -not $Pvp -and $s -ge $nextTurn) {
     ++$k; $nextTurn += 10
     if ($GuestTurns -and ($k % 2) -eq 0) { Focus $guestId; Stick $guestId -1 0 8 } else { Focus $hostId; Stick $hostId -1 0 8 }
   }

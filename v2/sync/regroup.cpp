@@ -11,6 +11,7 @@
 #include "../engine/world.h"
 #include "../net/net.h"
 
+#include <atomic>
 #include <cmath>
 
 namespace v2::regroup {
@@ -20,7 +21,8 @@ constexpr int      kGroundCtx = 4;                  // AIActor::GetCurrentContex
 constexpr float    kSideM = 1.2f, kProbeUpM = 0.9f, kProbeHalfM = 1.5f, kFloorTolM = 1.0f, kMaxM = 2000.0f;
 constexpr uint64_t kCooldownUs = 2000000, kStatsUs = 5000000;
 
-bool     g_down = false;
+bool     g_down = false, g_on = false;
+std::atomic<int> g_testReq{0};
 uint64_t g_lastUs = 0, g_lastStatsUs = 0;
 uint32_t s_press = 0, s_done = 0, s_refused = 0;
 
@@ -85,6 +87,7 @@ void Tick(void*, uint64_t nowUs) {
     const bool edge = down && !g_down;
     g_down = down;
     if (edge && (!g_lastUs || nowUs - g_lastUs >= kCooldownUs)) { g_lastUs = nowUs; Go(); }
+    else if (g_testReq.exchange(0, std::memory_order_acq_rel)) { LOGI("[Regroup] test press (pilot)\n"); g_lastUs = nowUs; Go(); }
     if (nowUs - g_lastStatsUs >= kStatsUs) {
         g_lastStatsUs = nowUs;
         float me[3] = {};
@@ -99,7 +102,14 @@ void Tick(void*, uint64_t nowUs) {
 void Init() {
     if (Cfg().regroupKey <= 0) return;
     tick::Register("regroup", 305, &Tick);   // after avatar (300): this tick's capture and samples
+    g_on = true;
     LOGI("[Regroup] on: key %d (on foot: go to the partner's side)\n", Cfg().regroupKey);
+}
+
+bool TestPress() {
+    if (!g_on) return false;
+    g_testReq.store(1, std::memory_order_release);
+    return true;
 }
 
 }  // namespace v2::regroup

@@ -8,6 +8,11 @@
 #   G3  each copy counted exactly the presses sent to its own window (the key acts only with focus)
 #   C   0 crash contexts;  L  S-link PASS with the L6 reload exception
 #   Reported: refusal reasons, the spot used (0 behind, 1-2 beside, 3 the partner's own).
+#   Run 1 (5bd00d9 build 5859DFD2): FAIL (G1-G3): 0 of 7 real F6 presses seen on either copy (`[Stats] regroup press=0`):
+#   a hidden background rig cannot give a game window the foreground, which the key check requires. L, C PASS.
+#   Amendment 1 (before run 2; bars unchanged): each press is the DevTools pilot's regroup command (`pilot.py regroup`:
+#   sync/regroup TestPress, the key's own action at the next tick); G3 counts those. The key path itself (foreground +
+#   GetAsyncKeyState) is UNVERIFIED: the owner's manual test.
 #   tools\scenarios\S-regroup.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -17,6 +22,7 @@ param(
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
 $ErrorActionPreference = 'Stop'
+$runStart = Get-Date   # crash contexts count only when written during this run (pids are reused; S-boot B5 does the same)
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = Join-Path $env:TEMP 'sregroup_rig.log'
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'regroup_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
@@ -28,7 +34,7 @@ $m = $link | Select-String '^host (\d+) join (\d+)' | Select-Object -First 1
 if (-not $m) { 'S-regroup FAIL (no S-link roles)'; return }
 $hid = $m.Matches[0].Groups[1].Value; $gid = $m.Matches[0].Groups[2].Value
 $lh = Join-Path $GameDir "phase1_log_$hid.txt"; $lj = Join-Path $GameDir "phase1_log_$gid.txt"
-$crash = @(Get-ChildItem $GameDir -Filter 'AC4Coop_crashctx_*.txt' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "AC4Coop_crashctx_$hid`_*" -or $_.Name -like "AC4Coop_crashctx_$gid`_*" }).Count
+$crash = @(Get-ChildItem $GameDir -Filter 'AC4Coop_crashctx_*.txt' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "AC4Coop_crashctx_$hid`_*" -or $_.Name -like "AC4Coop_crashctx_$gid`_*" } | Where-Object LastWriteTime -ge $runStart).Count
 $r = [ordered]@{ L = [bool]($link | Select-String '^S-link PASS') }
 $ll = "$($link | Select-String '^S-link L: ' | Select-Object -Last 1)"
 if (-not $r.L -and $ll -match 'L6=False' -and $ll -notmatch 'L[1-5]=False') {

@@ -1,6 +1,8 @@
 # S-regroup choreography (beside S-link; written 2026-12-01 before its first run). Havana boot save, both on foot.
 #   1-6  the host teleports to a street spot (top surface < 12 m) 35-60 m from its last one, 8 s, then the guest's window
 #        gets focus and a real F6 key press (keybd_event, held 0.25 s), 6 s
+#        (amendment 1, before run 2: the press is the DevTools pilot's regroup command, the key's own action; run 1 sent
+#        real F6 presses that no copy saw: a hidden background rig cannot give a window the foreground)
 #   7    the guest teleports to a street spot 35-60 m from the host, 8 s, then the host's window gets focus and F6, 6 s
 # Prints "press <k> <who> at HH:mm:ss" per key press and "regroup_rig done".
 param([Parameter(Mandatory)][string]$Repo)
@@ -23,6 +25,7 @@ Add-Type -AssemblyName Microsoft.VisualBasic
 Add-Type -Namespace RegroupRig -Name Keys -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra);'
 function P { param([Parameter(ValueFromRemainingArguments)]$a) & py -3.14 $pilot --pid $a[0] @($a | Select-Object -Skip 1) 2>&1 }
 function Focus($id) { try { [Microsoft.VisualBasic.Interaction]::AppActivate($id) } catch {} }
+function Press($id) { $o = P $id regroup | Select-Object -Last 1; "  pilot $o" }   # amendment 1: the key's action through the DevTools pilot
 function F6($id) { Focus $id; Start-Sleep -Milliseconds 700; [RegroupRig.Keys]::keybd_event(0x75, 0x40, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 250; [RegroupRig.Keys]::keybd_event(0x75, 0x40, 2, [UIntPtr]::Zero) }
 function Pos($id) { $m = [regex]::Match("$(P $id status)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)'); if ($m.Success) { @([double]$m.Groups[1].Value, [double]$m.Groups[2].Value, [double]$m.Groups[3].Value) } else { $null } }
 function Top($id, $x, $y) { $m = [regex]::Match("$(P $id ground $x $y 30 --half 30 | Select-Object -Last 1)", 'ground z=([-\d.]+)'); if ($m.Success) { [double]$m.Groups[1].Value } else { $null } }
@@ -47,7 +50,7 @@ for ($k = 1; $k -le 6; ++$k) {
   if (-not $s) { "  no street spot for cycle $k"; continue }
   "  cycle $k host -> ($(($s | ForEach-Object { [math]::Round($_, 2) }) -join ', ')): $(P $hostId teleport $s[0] $s[1] $s[2] | Select-Object -Last 1)"
   Start-Sleep 8
-  F6 $guestId
+  Press $guestId
   "press $k guest at $(Get-Date -Format HH:mm:ss)"
   Start-Sleep 6
   $g = Pos $guestId; $h = Pos $hostId
@@ -59,7 +62,7 @@ $s = if ($h) { Street $guestId $h[0] $h[1] 35 60 $null } else { $null }
 if ($s) {
   "  cycle 7 guest -> ($(($s | ForEach-Object { [math]::Round($_, 2) }) -join ', ')): $(P $guestId teleport $s[0] $s[1] $s[2] | Select-Object -Last 1)"
   Start-Sleep 8
-  F6 $hostId
+  Press $hostId
   "press 7 host at $(Get-Date -Format HH:mm:ss)"
   Start-Sleep 6
   $g = Pos $guestId; $h = Pos $hostId

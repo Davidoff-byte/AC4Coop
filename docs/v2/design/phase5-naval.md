@@ -81,3 +81,25 @@ entities within a few metres, `sub_1092CD0`, tower+0x174 == ent), with our ghost
 both copies run the native tower -> fort cascade from the same hits; the player-only counters stay with the shooter's
 copy. The land capture rides the existing guard and kill sync (UNVERIFIED for the commander). A live test needs a fort
 reachable by the rig (none known near the Havana sea point).
+
+Lead (2026-12-01, the soak's regroup frame `%TEMP%\sea_route_<pid>.png`, game-only): the world map around the Havana
+sea point (map label (235,649)) shows three red fort icons within ~2 screens (one ~130 px north of the cursor at the
+default zoom). Two label/position pairs give ~14-17 m per map unit (UNVERIFIED: (235,649) ~ (-4410, 2455) arrivals,
+(203,639) ~ (-4884, 2286) at map open). A fort test needs its world position: read the label on the icon, then a ship
+teleport (pilot `teleport --ship`, UNVERIFIED at sea) or a sail.
+
+## 5d: the partner's broadsides on the ghost (`PeerShipFire`, built 2026-12-01)
+Static map (IDA, this session):
+- `sub_1962290` is the player's naval fire handler: it posts a NavalOrderEvent (pool `sub_10828B0`, +0x34 type 0,
+  +0x48 1, +0x44 side = the ship's vfunc 140, its aim side) and calls the fire signal `sub_18FC890(&statechart, side, 5,
+  2, 0, 1, &out)` itself.
+- `sub_11D4A50(GcLShip*, side, char force)` is the scripted fire order (11 callers; ambient fire `sub_1231A30` passes a
+  random side 0-3): a NavalOrderEvent with +0x48 2; the GcLShip handler `sub_122DF00` case 0 (event ship == itself, +0x48
+  != 1) calls `sub_18FC890(side, 5, 2, force, +0xC2)`.
+- `sub_18FC890` (thiscall int* statechart = `*(*(ent+0xE8)+0x1C)`, 6 args, retn 18h) dispatches signal `dword_4E21BCC`;
+  the cannons then fire per cannon through `sub_1CB4930` -> `sub_1CB29B0` (projectiles `sub_1548620`; cannon +0x38 bank,
+  bank +0x64 ship entity).
+Built: the detour on `sub_18FC890` relays our own ship's calls (side, force, flag); the other copy calls `sub_11D4A50` on
+its ghost. Hits by a ghost apply nothing (engine/pvp). S-shipfire pre-registered (F1 capture, F2 relay, F3 the ghost's
+own signal). UNVERIFIED: that a pad broadside's side means the same to the order path, that the engine-built ghost has
+cannons.

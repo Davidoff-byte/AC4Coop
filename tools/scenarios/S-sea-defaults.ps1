@@ -35,6 +35,16 @@
 #   V, F, P2, P4, R, W, N1-N3 (2122 of 2137); 0 crash contexts. For run 3, bars unchanged: the code takes an AI hit with
 #   no local attacker (the event's own data, +0x156) and corrects time beyond 0.02 h; amendment 5: the guest
 #   fast-travels back to the sea point every 600 s of S (-RegroupSec 600; not in its last 2 min).
+#   Run 3 (ba096b0 build 2BBBF18C): FAIL on L (L6: map pauses of failed travels, no reload to excuse them), F (ft2: the
+#   host's map cursor label unreadable, no travel), P1 (host 0.85 of 159 in-range lines: the engine unspawned the host's
+#   ghost at 973-997 m, 15 rebuilds), R (the host's ghost absent at the end: the host stayed 1.5 km off after ft2). PASS:
+#   V, P2, P4, W 0.97, N1-N3, N5, T2 464/469. Printed C=False: 3 crash contexts from 2026-11-25 of a reused pid (7404),
+#   not this run's; none written in it.
+#   Amendment 6 (before run 4; bars unchanged): (a) the rig's sea_route steers on from where the last pulse should have
+#   put the cursor while an icon hides the label (run 3's frames: the label's last digits under an icon, OCR empty), and
+#   checks an assumed target by the game running again 35 s later (else it closes the map); (b) -Follow replaces the fixed
+#   turns and the regroup travels: every 10 s one ship (alternating) steers toward the other beyond 200 m, else circles; (c)
+#   C counts only crash contexts written during the run (as S-boot B5 already did).
 #   tools\scenarios\S-sea-defaults.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -45,9 +55,10 @@ param(
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
 $ErrorActionPreference = 'Stop'
+$runStart = Get-Date   # crash contexts count only when written during this run (pids are reused; S-boot B5 does the same)
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
-$rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', '1800', '-EWaitSec', '120', '-GuestTurns', '-RegroupSec', '600') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
+$rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', '1800', '-EWaitSec', '120', '-Follow') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.Naval=1', 'Coop.Boarding=1', 'Coop.WorldTime=1', 'Coop.WorldWeather=1', 'Coop.NavNullGuard=1', 'Coop.PropCacheGuard=1',
          'Dev.WeatherCycleSec=600', 'Dev.NavalTestHitSec=60', 'Dev.NavalAiHitSec=60', 'Pilot.KeepFocus=1')
 $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
@@ -58,7 +69,7 @@ $m = $link | Select-String '^host (\d+) join (\d+)' | Select-Object -First 1
 if (-not $m) { 'S-sea-defaults FAIL (no S-link roles)'; return }
 $hid = $m.Matches[0].Groups[1].Value; $gid = $m.Matches[0].Groups[2].Value
 $lh = Join-Path $GameDir "phase1_log_$hid.txt"; $lj = Join-Path $GameDir "phase1_log_$gid.txt"
-$crash = @(Get-ChildItem $GameDir -Filter 'AC4Coop_crashctx_*.txt' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "AC4Coop_crashctx_$hid`_*" -or $_.Name -like "AC4Coop_crashctx_$gid`_*" }).Count
+$crash = @(Get-ChildItem $GameDir -Filter 'AC4Coop_crashctx_*.txt' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "AC4Coop_crashctx_$hid`_*" -or $_.Name -like "AC4Coop_crashctx_$gid`_*" } | Where-Object LastWriteTime -ge $runStart).Count
 function PhaseLines($name) { [regex]::Match("$($rigOut | Where-Object { $_ -like "phase $name at*" })", 'guestLogLine (\d+) hostLogLine (\d+)') }
 $s = PhaseLines 'S'; $f = PhaseLines 'F'; $e = PhaseLines 'E'
 $r = [ordered]@{ L = [bool]($link | Select-String '^S-link PASS') }
