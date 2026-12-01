@@ -45,7 +45,9 @@ uint32_t GhostShotsDropped();
 bool TakeHit(int* slot, Hit* h);                 // game tick: a hit of ours on a ghost
 struct Stats { uint32_t ghostEvents, captured, dropped; };
 Stats GetStats();
-bool  Apply(void* ownShipEnt, void* attackerEnt, const Hit& h);   // game tick: queue the engine's own event on our ship
+bool  Apply(void* ownShipEnt, void* attackerEnt, const Hit& h, bool mine = true);   // game tick: queue the engine's own event on
+// our ship. mine = false (DevTools, [Coop] SharedRewards): the event is not marked as ours, so the detour treats it as a
+// real hit (a bound hull's hit by our Jackdaw is captured and relayed, not applied here)
 float Hull(void* gcl, float* maxHull);           // -1 when unread
 void  SetHull(void* gcl, float hp);              // raw +0xD0 / +0x520, no events (the ghost mirror)
 void  SetPvp(bool on);                           // our hits on a ghost are captured for TakeHit ([Coop] PvpShips)
@@ -71,6 +73,15 @@ NavalStats GetNavalStats();
 // *0x04DEAD5C) at max x settings+0x58 and the sink event (*0x04DEADE0) at <= 0; then +0xD0, sub_1220B60, hull event 6.
 // Checked: vtable and +0xA4 == ent. Game tick only.
 bool SetHullEngine(void* gcl, void* ent, float hp);
+// [Coop] SharedRewards: the time (GetTickCount ms) of our own Jackdaw's last hit on each registered ship (the detour above
+// sees every ShipDamageEvent: DamageSourceEntity +0x68 == our ship; host: a streamed AI ship, guest: a bound hull, whose
+// hit is relayed). Reset when a slot gets another ship. Any thread: atomics only.
+void     SetNoteHits(bool on);                         // init: record them (off: the detour records nothing)
+uint32_t LocalHitAgeMs(uint32_t netId);                // 0xFFFFFFFF: no hit of ours on that ship while it was registered
+uint32_t NetIdOf(void* gcl, void* ent);                // host: a streamed AI ship by entity; guest: a bound hull by GcLShip
+uint32_t NewestLocalHit(uint32_t* ageMs);              // the ship we hit last (0 none)
+void*    AiEntity(int slot, uint32_t* netId);          // host: the streamed AI ship in a slot (null when free)
+void*    ReplicaShip(int slot, void** gcl, uint32_t* netId);   // guest: the bound hull in a slot (null when free)
 // Hull, max and the cripple flag (+0x7C0, set by sub_1225A10 at 0x1225C21; UNVERIFIED name) of a checked GcLShip.
 bool ShipHull(void* gcl, void* ent, float* hp, float* maxHull, int* crippled);
 

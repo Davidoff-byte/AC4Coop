@@ -59,6 +59,8 @@ struct Config {
     int  regroupKey;          // RegroupKey: a virtual-key code; pressed on foot, you go to the partner's side (sync/regroup)
     int  shipRemoveByRequest; // ShipRemoveByRequest: remove the ships we built through their spawning request (crash 0x00539D6E)
     int  pvpShips;            // PvpShips: the players' Jackdaws can damage each other (engine/pvp; the owner applies)     // PeerShipKeepFar: the engine's request unspawn (sub_79B920 mode 4) is refused for the ghost      // PeerShipRangeM: the ghost is kept within this distance of our ship, built within 150 m less       // PeerShipSails: with PeerShip, the partner's SailState goes to its ghost through the engine setter
+    int  sharedRewards;       // SharedRewards: the engine's own sink drops / capture plunder for both players who hit the ship (sync/rewards)
+    int  sharedRewardsWindowSec;   // SharedRewardsWindowSec: "hit the ship" = our own hit within this many s
     int  puppetDelayMs, guardDelayMs, aiShipDelayMs, peerShipDelayMs;
     int  syncRadiusM, shipSyncRadiusM;
     char alertIds[32];        // AlertIds
@@ -83,6 +85,9 @@ struct Config {
     int  devNavalTestHitPct;  // NavalTestHitPct: DevTools, the test hit's damage in % of max (0 = 8)
     int  devBoardTestSec;     // BoardTestSec: DevTools, the guest fakes a boarding of a crippled bound hull N s after it reads crippled
     int  devNavalAiHitSec;    // NavalAiHitSec: DevTools, the host's nearest AI ship hits each partner's ghost every N s
+    int  devRewardHostHitSec; // RewardHostHitSec: DevTools, the host hits every other ship the guest engages every N s (S-rewards)
+    int  devRewardPlunderTestSec;   // RewardPlunderTestSec: DevTools, each copy sends a synthetic 100-reales plunder twice every N s
+    int  devRewardGuestHitSec;      // RewardGuestHitSec: DevTools, the guest's Jackdaw hits one bound hull (a real engine event) every N s
     int  devPeerShipTest;     // PeerShipTest: phase 4b-E first-build test on the guest (dev/peership_test)
     int  devPuppetStress;     // PuppetStress: N build/add/remove cycles of a puppet body (0 = off)
 };

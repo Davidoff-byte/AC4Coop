@@ -10,8 +10,13 @@
 //    GuestNoShipTraffic, T1 PASS), so every AI ship there is a host ship.
 // Measures (5 s "[Stats] ships"): bound / unbound / guest-only hulls within 1 km, frames over 15 m/s^2, steps over 1 m;
 // "[Ship] track" lines (2 Hz, the 8 ships nearest our player) for tools/ship_judge.py.
+#include <cstdint>
+
 namespace v2::ships {
 
 void Init();
+// [Coop] SharedRewards (sync/rewards): the ship whose boarding ran on our copy ([Coop] Boarding: the host's localBoard /
+// the guest's boarding), while it runs and for 30 s after its end; 0 none. Game tick only.
+uint32_t LocalBoardingNetId(uint64_t nowUs);
 
 }  // namespace v2::ships
