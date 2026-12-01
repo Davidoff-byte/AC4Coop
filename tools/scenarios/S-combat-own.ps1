@@ -66,8 +66,11 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 . (Join-Path $here 'old_defaults.ps1')   # keys a run does not set keep their pre-2026-11-29 default
+# Shared rig (2026-12-01, combat3e): start nothing while another run holds it; the rig acts only on copies whose rig.lock
+# names this run's ASI
+if (@(Get-Process AC4BFSP -ErrorAction SilentlyContinue).Count -or (Test-Path 'D:\AC4-RE\rig.lock')) { 'S-combat-own NOT RUN (the rig is busy)'; return }
 $rigLog = "$Out`_rig.log"
-$rigArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'combat_own_rig.ps1')`"", '-Repo', "`"$repo`"")
+$rigArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'combat_own_rig.ps1')`"", '-Repo', "`"$repo`"", '-Owner', "`"$Asi`"")
 if ($Swap) { $rigArgs += '-Swap' }
 if ($Native) { $rigArgs += '-Native' }
 $rig = Start-Process powershell -ArgumentList $rigArgs -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru

@@ -25,8 +25,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
+# Shared rig (2026-12-01, combat3e): start nothing while another run holds it; the rig acts only on copies whose rig.lock
+# names this run's ASI (another session's S-boot once took the rig between a check and this script's start)
+if (@(Get-Process AC4BFSP -ErrorAction SilentlyContinue).Count -or (Test-Path 'D:\AC4-RE\rig.lock')) { 'S-assassin NOT RUN (the rig is busy)'; return }
 $rigLog = "$Out`_rig.log"
-$rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'assassin_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
+$rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'assassin_rig.ps1')`"", '-Repo', "`"$repo`"", '-Owner', "`"$Asi`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $set = @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', 'Coop.OwnCombat=1', 'Coop.OwnConflict=1',
          'Coop.ReplicaAliasKeep=1', 'Coop.ReplicaHold=1', 'Coop.OwnRebody=1', "Coop.OwnNear=$Near", 'Coop.ReplicaBlind=1', "Coop.AssassinPair=$Pair", 'Log.Detect=1', 'Log.HitFx=1', 'Pilot.KeepFocus=1')
 $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set

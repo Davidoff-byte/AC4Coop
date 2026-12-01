@@ -8,7 +8,7 @@
 #       (v3, 2026-12-01: the pilot's assassinate command instead of the X taps; see phase S below)
 #   E   the guest goes back to its phase-A spot
 # Prints "phase S at ... guestLogLine N hostLogLine M", "guest tap X at ...", "phase E at ...".
-param([Parameter(Mandatory)][string]$Repo)
+param([Parameter(Mandatory)][string]$Repo, [string]$Owner = '')
 $pilot = Join-Path $Repo 'tools\pilot.py'
 $gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
@@ -23,6 +23,8 @@ while ((Get-Date) -lt $deadline) {
   Start-Sleep 3
 }
 if ($ps.Count -ne 2) { "assassin_rig: no two copies in the world"; Set-Content $stopFile "assassin_rig: no two copies"; return }
+# Shared rig (2026-12-01): act only on copies started for this run (rig.lock names its ASI), never on another session's
+if ($Owner -and "$(Get-Content 'D:\AC4-RE\rig.lock' -ErrorAction SilentlyContinue)" -notlike "*$Owner*") { "assassin_rig: ABORT (rig.lock is not this run's)"; return }
 Start-Sleep 15
 function P { param([Parameter(ValueFromRemainingArguments)]$a) & py -3.14 $pilot --pid $a[0] @($a | Select-Object -Skip 1) 2>&1 }
 $hostId = $ps[0].Id; $guestId = $ps[1].Id
