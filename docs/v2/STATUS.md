@@ -24,8 +24,10 @@ here has run on two machines yet.
 | weather follows the host | `WorldWeather=1` | soak W PASS (290 of 291 lines) |
 | time of day follows the host | `WorldTime=1` | S-world run 1 PASS (13/13 jumps, 74/74 held) |
 | PvP: the two Jackdaws damage each other | `PvpShips=1` | S-sea-pvp run 1 PASS (12/12, mirror 465/471); real cannon fire untested |
-| naval combat by ownership (AI ships' hulls, cripple, sink, AI hits on players) | `Naval=1` (needs `PeerShip`) | S-naval runs 1-2 FAIL (bug fixed; N4 needed stronger hits); run 3 pending |
-| boarding crosses copies | `Boarding=1` (needs `Naval`) | S-board run 2: start crosses in 25 ms; the host's timeout sink and the end detection fixed after; run 3 pending; a real boarding is untested |
+| naval combat by ownership (AI ships' hulls, cripple, sink, AI hits on players) | `Naval=1` (needs `PeerShip`) | S-naval run 4 PASS (relay 15/15, mirror 418/427, 3/3 sinks shown, AI hits 23/23) after runs 1-3 FAIL (each fixed) |
+| boarding crosses copies | `Boarding=1` (needs `Naval`) | S-board run 3 PASS (start 25 ms, the host holds its ship, outcome applied in 10 ms); a plumbing test: a real boarding (prompt, fight, capture menu) is untested |
+| crash guards | `NavNullGuard=1` (0x01A64ADA), `PropCacheGuard=1` (0x00539D6E) | built; in the defaults soak (PropCacheGuard took 80 releases without harm; NavNullGuard has not fired yet) |
+| the partner on the minimap | `PartnerMarker=1` | built (the engine's follow icon); S-marker pending; not seen yet |
 | fort tower hits cross copies | `Forts=1` (needs `PeerShip`) | built, not run (no fort reachable by the test rig) |
 | join by code, UPnP / STUN host, F7 copy / F8 join | `[Net] Mode=host|join`, `JoinCode`, `Upnp`, `StunServer` | unit tests and a loopback harness; not run on a real router or two machines |
 
