@@ -9,6 +9,8 @@
 #   pulses between press start and the save choice (at most 120 s).
 #   Run 2 (494735a build 19E0EDAB): FAIL (B3, B4): the boot pad never started: it stood down for [Pilot] Enabled=1, which
 #   S-boot writes into every test ini, though a Release build has no pilot. Fixed before run 3: only DevTools builds read it.
+#   Run 3 (da8c8b5 build E4803803): FAIL (B3, B4): the pad was on, press start fired, the tile was never confirmed. The pilot
+#   also answers XInputGetCapabilities (pad 0 a connected gamepad); the boot pad now does too, and logs its polls (run 4).
 #   tools\scenarios\S-release.ps1 -Asi bin\v2\Release\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

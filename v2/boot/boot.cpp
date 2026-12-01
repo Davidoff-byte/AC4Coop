@@ -119,6 +119,21 @@ DWORD WINAPI BootGetState(DWORD idx, void* st) {
     }
     return g_realGetState ? g_realGetState(idx, st) : ERROR_DEVICE_NOT_CONNECTED;
 }
+// XInputGetCapabilities (ordinal 4): pad 0 reads as a connected gamepad in the same window, as dev/pilot.cpp FakeGetCaps
+// answers (S-release run 3: with GetState alone the pad was on, the game never confirmed the tile)
+typedef DWORD(WINAPI* XGetCaps_t)(DWORD, DWORD, void*);
+XGetCaps_t g_realGetCaps = nullptr;
+DWORD WINAPI BootGetCaps(DWORD idx, DWORD flags, void* caps) {
+    if (idx == 0 && caps && engine::title::StartPressed() && !engine::title::ContinueChosen() && g_padT0 &&
+        (LONG)GetTickCount() - g_padT0 < 120000) {
+        unsigned char* c = (unsigned char*)caps;
+        memset(c, 0, 20);
+        c[0] = 1; c[1] = 1;                 // XINPUT_DEVTYPE_GAMEPAD, XINPUT_DEVSUBTYPE_GAMEPAD
+        *(WORD*)(c + 4) = 0xF3FF;           // every button
+        return ERROR_SUCCESS;
+    }
+    return g_realGetCaps ? g_realGetCaps(idx, flags, caps) : ERROR_DEVICE_NOT_CONNECTED;
+}
 void** FindIatSlotByValue(void* value) {
     const uintptr_t base = (uintptr_t)GetModuleHandleW(nullptr);
     __try {   // pure reads of the PE headers
@@ -138,6 +153,12 @@ unsigned __stdcall BootPadThread(void*) {
         if (!slot) continue;
         if (hooks::PointerSlot("boot", "BootPad XInputGetState", slot, (void*)&BootGetState, (void**)&g_realGetState, (uintptr_t)real))
             LOGI("[Boot] boot pad on: A pulses on pad 0 between press start and the save choice\n");
+        void* realCaps = (void*)GetProcAddress(xi, MAKEINTRESOURCEA(4));
+        if (void** cs = realCaps ? FindIatSlotByValue(realCaps) : nullptr)
+            hooks::PointerSlot("boot", "BootPad XInputGetCapabilities", cs, (void*)&BootGetCaps, (void**)&g_realGetCaps, (uintptr_t)realCaps);
+        // a report once the save is chosen or the window closed (how many polls the pad answered)
+        for (int k = 0; k < 900 && !engine::title::ContinueChosen(); ++k) Sleep(200);
+        LOGI("[Boot] boot pad: %ld polls answered, save chosen %d\n", g_padServed, engine::title::ContinueChosen() ? 1 : 0);
         return 0;
     }
     LOGW("[Boot] boot pad: XInputGetState import not found in 60 s\n");
