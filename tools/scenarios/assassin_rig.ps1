@@ -5,6 +5,7 @@
 #   A2  the host steps back to 20 m from T; 5 s
 #   S   the guest teleports 1.2 m from T (its "[Pilot] teleport ... host t us" line), waits 3 s (with OwnNear=1 the near
 #       rule hands T to the guest after 1 s), taps X (attack: an assassination on an unaware guard), waits 10 s
+#       (v3, 2026-12-01: the pilot's assassinate command instead of the X taps; see phase S below)
 #   E   the guest goes back to its phase-A spot
 # Prints "phase S at ... guestLogLine N hostLogLine M", "guest tap X at ...", "phase E at ...".
 param([Parameter(Mandatory)][string]$Repo)
@@ -69,11 +70,21 @@ $p1 = GroundNear $guestId $gt 1.2
 "phase S at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId): target $($gt.Ent) at ($($gt.X), $($gt.Y), $($gt.Z)) on the guest"
 if ($p8) { Go $guestId $p8 'guest'; Start-Sleep 2.5 } else { "  guest: no ground 8 m from the target" }
 if ($p1) { Go $guestId $p1 'guest' } else { "  guest: no ground 1.2 m from the target" }
-# Run 1 (2026-11-30): one 0.12 s tap left the guest's own alias at 0x30 (idle) throughout: the input did not act. From
-# run 2: the pad counters before and after, and three 0.3 s taps 1 s apart.
-for ($k = 1; $k -le 3; ++$k) { "guest tap X $k at $(Get-Date -Format HH:mm:ss): $(P $guestId tap X --sec 0.3 | Select-Object -Last 1)"; Start-Sleep -Milliseconds 700 }
-"guest pad after: $((P $guestId status | Select-String 'pad index') -join ' ')"
-Start-Sleep 8
+# Run 1 (2026-11-30): one 0.12 s tap left the guest's own alias at 0x30 (idle) throughout: the input did not act. Runs 2-3:
+# three 0.3 s taps 1 s apart, the pad served, still idle.
+# v3 (2026-12-01, pre-registered in docs/v2/evidence/combat3e-2026-12-01.md before its first run): the pilot's assassinate
+# command (kCmdAssassinate, engine/assassin: the AI's own CanAssassinate / victim request / DoAssassinate) with the guest's
+# player as the killer and its body of the target as the victim, on the player frame. Up to 3 tries 0.6 s apart; after a
+# refusal the guest is put 0.9 m from the target first.
+for ($k = 1; $k -le 3; ++$k) {
+  $ar = "$(P $guestId assassinate $gt.Ent | Select-Object -Last 1)"
+  "guest assassinate $k at $(Get-Date -Format HH:mm:ss): $ar"
+  if ($ar -match 'step 0 ') { break }
+  Start-Sleep -Milliseconds 600
+  $p09 = GroundNear $guestId $gt 0.9
+  if ($p09) { Go $guestId $p09 'guest' }
+}
+Start-Sleep 10
 "phase E at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
 Go $guestId $g40 'guest'
 Start-Sleep 5

@@ -9,6 +9,15 @@
    "size": 114,
    "status": "unknown"
   },
+  "004096F0": {
+   "addr": "004096F0",
+   "claimed_at": null,
+   "name": "HandleTemp_FromEntity (thiscall(out, entity): out = entity+0xC8 handle, ref++; v2 engine/assassin MakeSituation, as sub_14BE2A0 0x014BE6C5)",
+   "owner": null,
+   "receipts": [],
+   "size": 46,
+   "status": "unknown"
+  },
   "0040D0C0": {
    "addr": "0040D0C0",
    "claimed_at": null,
@@ -710,6 +719,15 @@
    "size": 205,
    "status": "unknown"
   },
+  "0060EA40": {
+   "addr": "0060EA40",
+   "claimed_at": null,
+   "name": "Situation_SetHandleAt4 (thiscall(obj, Handle*), retn 4: xchg obj+4, ref++ new, release old; v2 engine/assassin, as 0x014BE6CE)",
+   "owner": null,
+   "receipts": [],
+   "size": 64,
+   "status": "unknown"
+  },
   "0061D270": {
    "addr": "0061D270",
    "claimed_at": null,
@@ -735,6 +753,15 @@
    "owner": null,
    "receipts": [],
    "size": 34,
+   "status": "unknown"
+  },
+  "006283B0": {
+   "addr": "006283B0",
+   "claimed_at": null,
+   "name": "Situation_SetHandleAt28 (thiscall(obj, Handle*), retn 4: xchg obj+0x28; v2 engine/assassin, as 0x014BE6EB)",
+   "owner": null,
+   "receipts": [],
+   "size": 64,
    "status": "unknown"
   },
   "00630600": {
@@ -1032,6 +1059,24 @@
    "size": 303,
    "status": "claimed"
   },
+  "0067CE70": {
+   "addr": "0067CE70",
+   "claimed_at": null,
+   "name": "FXManager_SetFXConstantValue (thiscall(mgr, FXHandle by value consumed, id, void*); SpawnBlood passes id 0x466780C0 + the hit position; v2 engine/hitfx)",
+   "owner": null,
+   "receipts": [],
+   "size": 97,
+   "status": "unknown"
+  },
+  "006802B0": {
+   "addr": "006802B0",
+   "claimed_at": null,
+   "name": "FXManager_FromFXHandle (cdecl(FXHandle by value, consumed): the FX's manager or 0; PS3 GetFXManagerFromFXHandle; v2 engine/hitfx, as SpawnBlood 0x0182C55E)",
+   "owner": null,
+   "receipts": [],
+   "size": 122,
+   "status": "unknown"
+  },
   "00681980": {
    "addr": "00681980",
    "claimed_at": "2026-11-08T12:43:50Z",
@@ -1087,6 +1132,33 @@
    "owner": null,
    "receipts": [],
    "size": 29,
+   "status": "unknown"
+  },
+  "006F79A0": {
+   "addr": "006F79A0",
+   "claimed_at": null,
+   "name": "SoundInstance_ctor (thiscall; +0 = 0x78000, +4 init, +0x14 = 0; v2 engine/hitfx, as SpawnBlood 0x0182C5EC)",
+   "owner": null,
+   "receipts": [],
+   "size": 28,
+   "status": "unknown"
+  },
+  "006F8E80": {
+   "addr": "006F8E80",
+   "claimed_at": null,
+   "name": "SoundInstance_dtor (thiscall; v2 engine/hitfx)",
+   "owner": null,
+   "receipts": [],
+   "size": 8,
+   "status": "unknown"
+  },
+  "006FC9A0": {
+   "addr": "006FC9A0",
+   "claimed_at": null,
+   "name": "SoundInstance_PlayOn (thiscall(si, Entity*); PS3 SoundInstance::PlaySoundInstance(Entity*); v2 engine/hitfx, as SpawnBlood 0x0182C64A)",
+   "owner": null,
+   "receipts": [],
+   "size": 96,
    "status": "unknown"
   },
   "00703090": {
@@ -1695,6 +1767,15 @@
    "size": 88,
    "status": "unknown"
   },
+  "00F9DDA0": {
+   "addr": "00F9DDA0",
+   "claimed_at": null,
+   "name": "WeaponSoundSet_Get (cdecl(weaponType, weapon or attacker, attacker): type 0 -> sub_1487690, 11 -> the global set, else sub_F968F0(weapon, attacker); v2 engine/hitfx)",
+   "owner": null,
+   "receipts": [],
+   "size": 53,
+   "status": "unknown"
+  },
   "00FA3260": {
    "addr": "00FA3260",
    "claimed_at": null,
@@ -1851,6 +1932,24 @@
    "size": 175,
    "status": "unknown"
   },
+  "0114A6A0": {
+   "addr": "0114A6A0",
+   "claimed_at": null,
+   "name": "AssassinationSituation_dtor (thiscall; releases +0x2C, +0x28, +4; v2 engine/assassin)",
+   "owner": null,
+   "receipts": [],
+   "size": 77,
+   "status": "unknown"
+  },
+  "01155700": {
+   "addr": "01155700",
+   "claimed_at": null,
+   "name": "AssassinationSituation_ctor (thiscall, vt 0x02689554, handles +4 / +0x28 / +0x2C empty; 0x30 bytes; called by v2 engine/assassin; IDA 2026-12-01 combat3e)",
+   "owner": null,
+   "receipts": [],
+   "size": 156,
+   "status": "unknown"
+  },
   "011AFCF0": {
    "addr": "011AFCF0",
    "claimed_at": null,
@@ -1975,6 +2074,15 @@
    "owner": null,
    "receipts": [],
    "size": 64,
+   "status": "unknown"
+  },
+  "01260540": {
+   "addr": "01260540",
+   "claimed_at": null,
+   "name": "HumanFxPackStartFX (cdecl(FXHandle* out, Entity* src, Entity* tgt, HumanFXPack getter), PS3 0x01517B04; 127 call sites; v2 engine/hitfx calls it and hooks it observe-only)",
+   "owner": null,
+   "receipts": [],
+   "size": 91,
    "status": "unknown"
   },
   "0126FAC0": {
@@ -2153,6 +2261,15 @@
    ],
    "size": 457,
    "status": "claimed"
+  },
+  "01411E80": {
+   "addr": "01411E80",
+   "claimed_at": null,
+   "name": "AssassinationRequestVictim (cdecl, 13 args, `add esp,34h`: fills the global AssassinationInteractionData sub_140EAC0, hands it to the victim's AI sub_1769090, whose handler 0x01ABD8F0 calls the victim's iface-94 Can/DoGetAssassinated; returns its answer 1/2; arg 11 = test; v2 engine/assassin calls it and hooks it observe-only)",
+   "owner": null,
+   "receipts": [],
+   "size": 316,
+   "status": "unknown"
   },
   "014ACD10": {
    "addr": "014ACD10",
@@ -2398,6 +2515,15 @@
    "owner": null,
    "receipts": [],
    "size": 206,
+   "status": "unknown"
+  },
+  "0182C0F0": {
+   "addr": "0182C0F0",
+   "claimed_at": null,
+   "name": "FightScope_SpawnBlood (thiscall(scope, bool a3, bool a4, bool a5), PS3 fsm_humanground::FightScope::SpawnBlood: the attacker's hit FX (getters 0x017FCBD0/0x017FCBE0/0x017FCBF0) and hit sound on the target; v2 engine/hitfx hooks it observe-only)",
+   "owner": null,
+   "receipts": [],
+   "size": 1507,
    "status": "unknown"
   },
   "018480F0": {
@@ -2712,6 +2838,15 @@
    "size": 125,
    "status": "unknown"
   },
+  "01D5E370": {
+   "addr": "01D5E370",
+   "claimed_at": null,
+   "name": "HumanGround_iface94_CanAssassinate (vt 0x026E7998 slot 0, thiscall, 8 args, PS3 HumanGround::CanAssassinate(AssassinationSituation const&, bool, V4&, V4&, uint&, bool, bool, bool); v2 engine/assassin, checked by vtable)",
+   "owner": null,
+   "receipts": [],
+   "size": 129,
+   "status": "unknown"
+  },
   "01D5E6E0": {
    "addr": "01D5E6E0",
    "claimed_at": null,
@@ -2755,6 +2890,15 @@
    "owner": null,
    "receipts": [],
    "size": 113,
+   "status": "unknown"
+  },
+  "01D790F0": {
+   "addr": "01D790F0",
+   "claimed_at": null,
+   "name": "HumanGround_iface94_DoAssassinate (vt 0x026E7998 slot 1, thiscall, 4 args, PS3 HumanGround::DoAssassinate(AssassinationSituation const&, uint, bool, bool); v2 engine/assassin, checked by vtable)",
+   "owner": null,
+   "receipts": [],
+   "size": 105,
    "status": "unknown"
   },
   "01D79A50": {

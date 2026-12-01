@@ -6,12 +6,19 @@
 #           kills its own guard natively and the host shows a replica
 #   -Near 0: the soldier stays the host's; the guest's assassination lands on a replica (a damage request to the host)
 # No verdict: the numbers decide whether 3E needs code for the pair. L (S-link PASS, reload exception for L6) is reported.
+# Amended 2026-12-01 (pre-registered in docs/v2/evidence/combat3e-2026-12-01.md before its first run; runs 1-3 stand as
+# judged): the rig starts the assassination with the pilot's assassinate command (assassin_rig.ps1 v3; pad X never did),
+# -Pair 0|1 sets [Coop] AssassinPair (0 = the control), Log.HitFx=1 adds the FX lines, and the verdict is
+# tools\assassin_judge.py's VERDICT2 (A, V, N >= 2, Ma >= 0.8 N, -0.5 <= Mb <= 1.5 s, Mc) with L:
+#   PASS = L and VERDICT2 PASS; INVALID when A or V is false (no assassination started, or no kill).
+#   tools\scenarios\S-assassin.ps1 -Asi bin\v2\combat3e\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save> -Pair 1 [-Near 0]
 #   tools\scenarios\S-assassin.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save> [-Near 0]
 param(
   [Parameter(Mandatory)][string]$Asi,
   [Parameter(Mandatory)][string]$Ini,
   [Parameter(Mandatory)][string]$SaveFrom,
   [ValidateSet(0, 1)][int]$Near = 1,
+  [ValidateSet(0, 1)][int]$Pair = 0,
   [int]$Minutes = 7,
   [string]$Out = $(Join-Path $env:TEMP 'sassassin'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
@@ -21,7 +28,7 @@ $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $rep
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'assassin_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $set = @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', 'Coop.OwnCombat=1', 'Coop.OwnConflict=1',
-         'Coop.ReplicaAliasKeep=1', 'Coop.ReplicaHold=1', 'Coop.OwnRebody=1', "Coop.OwnNear=$Near", 'Coop.ReplicaBlind=1', 'Log.Detect=1', 'Pilot.KeepFocus=1')
+         'Coop.ReplicaAliasKeep=1', 'Coop.ReplicaHold=1', 'Coop.OwnRebody=1', "Coop.OwnNear=$Near", 'Coop.ReplicaBlind=1', "Coop.AssassinPair=$Pair", 'Log.Detect=1', 'Log.HitFx=1', 'Pilot.KeepFocus=1')
 $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
@@ -32,5 +39,14 @@ $lh = Join-Path $GameDir "phase1_log_$($m.Matches[0].Groups[1].Value).txt"; $lj 
 $s = [regex]::Match("$($rigOut | Where-Object { $_ -like 'phase S at*' })", 'guestLogLine (\d+) hostLogLine (\d+)')
 $e = [regex]::Match("$($rigOut | Where-Object { $_ -like 'phase E at*' })", 'guestLogLine (\d+) hostLogLine (\d+)')
 if (-not $s.Success -or -not $e.Success) { 'S-assassin INVALID (the rig did not reach phases S and E)'; return }
-& py -3.14 (Join-Path $tools 'assassin_judge.py') $lh $lj $s.Groups[2].Value $e.Groups[2].Value $s.Groups[1].Value $e.Groups[1].Value
-"S-assassin near=$Near L: $([bool]($link | Select-String '^S-link PASS'))"
+$j = @(& py -3.14 (Join-Path $tools 'assassin_judge.py') $lh $lj $s.Groups[2].Value $e.Groups[2].Value $s.Groups[1].Value $e.Groups[1].Value); $j
+$L = [bool]($link | Select-String '^S-link PASS')
+$ll = "$($link | Select-String '^S-link L: ' | Select-Object -Last 1)"
+if (-not $L -and $ll -match 'L6=False' -and $ll -notmatch 'L[1-5]=False') {
+  $l6r = @(& py -3.14 (Join-Path $tools 'link_l6_reload.py') $lh $lj); $l6r
+  $L = "$($l6r | Select-Object -Last 1)" -match '^L6R=True'
+}
+$v2 = "$($j | Where-Object { $_ -like 'VERDICT2*' } | Select-Object -Last 1)"
+"S-assassin near=$Near pair=$Pair L: $L | $v2"
+$verdict = if (-not $L) { 'FAIL' } elseif ($v2 -notmatch 'A=True' -or $v2 -notmatch 'V=True') { 'INVALID (no assassination or no kill)' } elseif ($v2 -match 'PASS=True') { 'PASS' } else { 'FAIL' }
+"S-assassin near=$Near pair=$Pair " + $verdict

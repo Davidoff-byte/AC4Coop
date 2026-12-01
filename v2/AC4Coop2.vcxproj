@@ -100,12 +100,15 @@
     <ClCompile Include="sync\marker.cpp" />
     <ClCompile Include="sync\regroup.cpp" />
     <ClCompile Include="sync\shipfire.cpp" />
+    <ClCompile Include="sync\hitfx.cpp" />
     <ClCompile Include="engine\shipfire.cpp" />
     <ClCompile Include="engine\faction.cpp" />
     <ClCompile Include="sync\ghostfaction.cpp" />
     <ClCompile Include="engine\stim.cpp" />
     <ClCompile Include="engine\notoriety.cpp" />
     <ClCompile Include="engine\fight.cpp" />
+    <ClCompile Include="engine\assassin.cpp" />
+    <ClCompile Include="engine\hitfx.cpp" />
     <ClCompile Include="engine\sense.cpp" />
     <ClCompile Include="engine\npc.cpp" />
     <ClCompile Include="engine\ship.cpp" />
