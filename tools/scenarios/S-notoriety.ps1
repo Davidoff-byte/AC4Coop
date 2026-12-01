@@ -24,11 +24,15 @@ $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $rep
 if (Get-Process AC4BFSP -ErrorAction SilentlyContinue) { 'S-notoriety INVALID (AC4BFSP already running: not ours)'; return }
 if (Test-Path 'D:\AC4-RE\rig.lock') { "S-notoriety INVALID (rig locked: $(Get-Content 'D:\AC4-RE\rig.lock'))"; return }
 $rigLog = "$Out`_rig.log"
+# amended 2026-12-01 before the first run (rig safety, no check changed): the rig drives only copies whose log carries this
+# ASI's hash, and is stopped when S-link cannot start (the shared rig taken by another session: ee45acf)
+$asiHash = (Get-FileHash $Asi -Algorithm SHA256).Hash.ToLower()
 $rigArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'notoriety_rig.ps1')`"", '-Repo', "`"$repo`"",
-             '-After', "`"$($runStart.ToString('o'))`"")
+             '-After', "`"$($runStart.ToString('o'))`"", '-AsiHash', $asiHash)
 $rig = Start-Process powershell -ArgumentList $rigArgs -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $set = @("Coop.SharedNotoriety=$Arm", 'Pilot.KeepFocus=1')
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
+try { $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set }
+catch { if ($rig -and -not $rig.HasExited) { $rig | Stop-Process -Force }; throw }
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut

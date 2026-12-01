@@ -9,17 +9,18 @@
 #   S5  guest `notoriety clear`; poll the host until it reads 0, or 6 s                    -> "F4 ..."
 #   S6  5 s, then one sample of both                                                       -> "H2 ..."
 # A follow time is wall time from the leader's pilot command returning to the first follower read at the target.
-param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][datetime]$After)
+param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][datetime]$After, [Parameter(Mandatory)][string]$AsiHash)
 $pilot = Join-Path $Repo 'tools\pilot.py'
 $gd = if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" }
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
 $deadline = (Get-Date).AddMinutes(8)
 $ps = @()
 while ((Get-Date) -lt $deadline) {
-  # only copies started by this run (S-boot refuses to start while any AC4BFSP runs, so these are ours)
+  # only copies started by this run with this run's ASI (its "[Build] asi=<sha256>" line, as S-boot's B1): another session's
+  # copies never match, even when S-link refused to start ours
   $ps = @(Get-Process AC4BFSP -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -ge $After } | Sort-Object StartTime)
   if ($ps.Count -eq 2) {
-    $inw = @($ps | Where-Object { $l = Join-Path $gd "phase1_log_$($_.Id).txt"; (Test-Path $l) -and (Select-String -Path $l -SimpleMatch '[Tick] in world' -Quiet) })
+    $inw = @($ps | Where-Object { $l = Join-Path $gd "phase1_log_$($_.Id).txt"; (Test-Path $l) -and (Select-String -Path $l -SimpleMatch "[Build] asi=$AsiHash" -Quiet) -and (Select-String -Path $l -SimpleMatch '[Tick] in world' -Quiet) })
     if ($inw.Count -eq 2) { break }
   }
   Start-Sleep 3
