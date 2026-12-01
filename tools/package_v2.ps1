@@ -41,8 +41,10 @@ Connect ([Net] in AC4Coop.ini):
 
 On by default: the partner's body, guards by ownership (combat, kills, stealth), the host's AI ships on the guest.
 Built but off ([Coop], set to 1 to try; each one's state is written next to it in the ini and in docs/v2/STATUS.md):
-  PeerShip (the partner's Jackdaw), Naval (+ Boarding), WorldWeather, WorldTime, PvpShips, PartnerMarker, Forts,
+  PeerShip (the partner's Jackdaw), Naval (+ Boarding), WorldWeather, WorldTime, PvpShips, PartnerMarker (the partner
+  on the HUD, minimap and map), PeerShipFire (the partner's broadsides on your screen; needs PeerShip), Forts,
   PeerShipDeck / PeerShipWater / PeerShipSails, NavNullGuard / PropCacheGuard (crash guards).
+  RegroupKey=117 (F6): on foot, go to the partner's side; at your wheel, your Jackdaw goes beside the partner's ship.
 
 AC4Coop.asi sha256 $hash
 "@ | Set-Content -Encoding ascii (Join-Path $pkg "README.txt")
