@@ -29,7 +29,9 @@ $runStart = Get-Date   # crash contexts count only when written during this run 
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = Join-Path $env:TEMP 'sboardghost_rig.log'
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'board_ghost_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.PeerShipDeck=1', 'Coop.PeerShipWater=1', 'Coop.PeerShipSails=1', 'Coop.WalkPartnerShip=1', 'Pilot.KeepFocus=1')
+# the rig waits for any two copies in the world: if S-link cannot start (the shared rig taken by another session's run),
+# stop it at once, or it would drive that run's copies (shared-rig-race-2026-12-01; the ee45acf pattern; before run 1)
+try { $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.PeerShipDeck=1', 'Coop.PeerShipWater=1', 'Coop.PeerShipSails=1', 'Coop.WalkPartnerShip=1', 'Pilot.KeepFocus=1') } catch { if ($rig -and -not $rig.HasExited) { $rig | Stop-Process -Force }; throw }
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
