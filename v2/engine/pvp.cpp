@@ -37,6 +37,7 @@ std::atomic<uint32_t> g_pvpOn{0}, g_selfGcl{0}, g_hostCovers{0}, g_dropGhostShot
 // naval registries (slot = the sync module's table index): host AI ships by entity, guest bound hulls by GcLShip/entity
 std::atomic<uint32_t> g_aiEnt[kSlots], g_aiId[kSlots], g_repGcl[kSlots], g_repEnt[kSlots], g_repId[kSlots];
 std::atomic<uint32_t> s_repEvents{0}, s_repOther{0}, s_toHost{0}, s_aiOnGhost{0}, s_ownDropped{0}, s_navDropped{0};
+std::atomic<uint32_t> g_lastGhostAtt{0};   // [Dev] TargetProbe
 NavalHit g_nring[32];
 int      g_nhead = 0, g_nn = 0;
 
@@ -89,6 +90,7 @@ int __fastcall MyHit(void* ctx, void*, uint8_t* evt) {
         if (g_ghost[k].load(std::memory_order_acquire) != ship) continue;
         s_ghostEvents.fetch_add(1, std::memory_order_relaxed);
         const uint32_t att = Deref((uintptr_t)evt + 0x68);
+        if (att && att != g_self.load(std::memory_order_acquire)) g_lastGhostAtt.store(att, std::memory_order_release);
         if (att && att == g_self.load(std::memory_order_acquire)) {
             if (g_pvpOn.load(std::memory_order_acquire)) {
                 Slot s{}; s.slot = k; ReadHit(evt, s.h);
@@ -135,6 +137,7 @@ bool Install() {
     return hooks::FunctionHook("pvp", "ship damage event handler 12295A0", 0x012295A0, kPro, sizeof(kPro), (void*)&MyHit, (void**)&g_orig);
 }
 
+uint32_t LastGhostAttacker() { return g_lastGhostAtt.load(std::memory_order_acquire); }
 void SetGhost(int slot, void* gcl) { if (slot >= 0 && slot < 4) g_ghost[slot].store((uint32_t)(uintptr_t)gcl, std::memory_order_release); }
 void SetSelf(void* shipEnt) { g_self.store((uint32_t)(uintptr_t)shipEnt, std::memory_order_release); }
 void SetGhostShotDrop(bool on) { g_dropGhostShots.store(on ? 1u : 0u, std::memory_order_release); }

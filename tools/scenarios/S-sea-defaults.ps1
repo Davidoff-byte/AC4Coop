@@ -62,6 +62,10 @@
 #   cleared list). Before it the host's ghost of the guest was built and destroyed by the engine 3 times (811-925 m).
 #   Amendment 9 (before run 6; bars unchanged; code in the build): every engine call on a ship, tower or body we did not just
 #   build checks npc::Alive (its handle decodes to it and its component list is set); a ghost build is asked within 750 m.
+#   Run 6 (2ae74ca build CBB78FEE): FAIL on L (L6: the guest stalled 651-677 s, no reload) and P1 (in range on 157 / 155 of
+#   360 / 353 lines). PASS: C (0 crash contexts in 55 min), V, F, P2, P4, R, W 0.93, N1-N3, N5, T2 463/476. The host's AI
+#   ships fired at the guest's ghost (aiOnGhost 220, 162 gated) and sank the host's own ship beside it (no ship at 1081 s,
+#   the sink reload at 1089 s); the host had no ship at sea until its travel at 2216 s, which is P1's shortfall.
 #   tools\scenarios\S-sea-defaults.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -78,7 +82,9 @@ $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', '1800', '-EWaitSec', '120', '-Follow') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.Naval=1', 'Coop.Boarding=1', 'Coop.WorldTime=1', 'Coop.WorldWeather=1', 'Coop.NavNullGuard=1', 'Coop.PropCacheGuard=1',
          'Dev.WeatherCycleSec=600', 'Dev.NavalTestHitSec=60', 'Dev.NavalAiHitSec=60', 'Pilot.KeepFocus=1')
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
+# the rig waits for any two copies in the world: if S-link cannot start (the shared rig taken by another session's run),
+# stop it at once, or it would drive that run's copies (2026-12-01, S-ghoststealth run 1's first try)
+try { $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set } catch { if ($rig -and -not $rig.HasExited) { $rig | Stop-Process -Force }; throw }
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut

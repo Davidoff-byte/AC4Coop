@@ -42,6 +42,8 @@ void SetSelf(void* shipEnt);                     // our own Jackdaw entity (only
 // (Apply): the ghost's broadsides here are for the look, their hits are the partner's copy's
 void SetGhostShotDrop(bool on);
 uint32_t GhostShotsDropped();
+// The attacker entity of the latest hit on a ghost by anyone but us (raw, any thread; 0 = none yet): [Dev] TargetProbe.
+uint32_t LastGhostAttacker();
 bool TakeHit(int* slot, Hit* h);                 // game tick: a hit of ours on a ghost
 struct Stats { uint32_t ghostEvents, captured, dropped; };
 Stats GetStats();

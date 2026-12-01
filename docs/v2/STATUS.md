@@ -1,4 +1,4 @@
-# AC4Coop v2: status (2026-12-01, updated 06:55)
+# AC4Coop v2: status (2026-12-01, updated 11:40)
 
 Branch `rewrite/v2` (fork). The v2 ASI is `bin\v2\Release\AC4Coop.asi` (from `v2\AC4Coop2.vcxproj`); DevTools builds
 add the test pilot and the `[Dev]` keys. Settings: `v2\AC4Coop.ini` (every key documented in `v2\core\config.cpp`; a
@@ -15,6 +15,7 @@ here has run on two machines yet.
 | guards by ownership, combat, kills both ways, stealth hand-over | `Guards=2`, `OwnCombat`, `OwnConflict`, `ReplicaAliasKeep`, `ReplicaHold`, `OwnRebody`, `ReplicaBlind`, `OwnNear`, `ReplicaSpawn`, `GuardKeyBind` | S-handover, S-combat-own, S-kills-own, S-stealth, S-shipped (`shipped-2026-11-29.md`) |
 | the host's AI ships on the guest (binding, replay, smooth drive) | `AiShips`, `ShipReplay`, `BuildLock` | S-sea-ai runs 18 / 28 (`sea-ai-2026-11-30.md`) |
 | the guest declines its own naval traffic in the shared area | `GuestShipTraffic=0` | v1 T1 |
+| boot straight into the save, no hand needed (the Release ASI) | `[Boot] AutoContinue=1` | S-release run 7 PASS (the boot pad answers XInput pad 0 from start-up to the save choice) |
 
 ## Built, default off (turn on in `[Coop]`)
 | feature | key | state |
@@ -41,7 +42,6 @@ here has run on two machines yet.
   `NavNullGuard` returns the handler's own skip result (has not fired in a soak yet).
 - Crash 0x00520FFC (soak run 4): the partner's body built 2 km away lost its component list; fixed in 12715fd (body kept within 800 m, a body with no component list forgotten), not yet re-run.
 - The partner's body far from the ghost's deck (engine LOD), the wheel's spin, the ghost's range limit (~975 m), the body's range (800 m, 12715fd).
-- AI ships fire at the partner's ghost on the host's screen. Since 12715fd no damage is relayed unless the partner hit them, but their shots still hit the host's own ship when it sails beside the ghost (soak run 6: the host sank). Not faction: S-faction run 1 found both ships with the same faction and the same EnemyOf. Next test: the player-ship byte (S-ghostflag, an experiment).
-- The Release build does not yet boot unattended past the title's single-player tile (S-release runs 1-3); the boot pad (A pulses at the title) is being fixed (run 4 queued). The game is playable by pressing A by hand.
+- AI ships fire at the partner's ghost on the host's screen. Since 12715fd no damage is relayed unless the partner hit them, but their shots still hit the host's own ship when it sails beside the ghost (soak run 6: the host sank at 1081 s and was off the sea for 19 min, which also failed P1). Not faction (S-faction run 1: same faction, same EnemyOf for both ships), not the player-ship byte (S-ghostflag run 1: 17.0 -> 14.5 hits/min). Not EnemyOf or the targeted fire order either (S-ghostneutral run 3: the game never asked EnemyOf about the ghost and sent it no targeted order; `GhostNeutral` stays 0). Next: S-ghoststealth (the mission action that sets a ship's detection, on the ghost, and a probe for the AI's target field).
 - The land capture of a fort (commander, flag): not mapped.
 - The two-machine run.
