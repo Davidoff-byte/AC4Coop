@@ -14,7 +14,8 @@
 #   E  60 s after F3 (both rebuild their ghost)
 # Prints "at sea host|guest: yes|no", "phase S|F|E at ... guestLogLine N hostLogLine M", "ft<k> <who>: ...".
 # -Pvp (S-sea-pvp): S has no inputs at all - both stay at their helms, no sail change, no turn; the mod's test hits act.
-param([Parameter(Mandatory)][string]$Repo, [string]$FrameDir = $(Join-Path $env:TEMP 'sseaaboard_frames'), [int]$SoakSec = 600, [switch]$Far, [switch]$Pvp, [int]$EWaitSec = 5, [switch]$GuestTurns)
+param([Parameter(Mandatory)][string]$Repo, [string]$FrameDir = $(Join-Path $env:TEMP 'sseaaboard_frames'), [int]$SoakSec = 600, [switch]$Far, [switch]$Pvp, [int]$EWaitSec = 5, [switch]$GuestTurns, [int]$RegroupSec = 0)
+# -RegroupSec N (S-sea-defaults amendment 5): every N s of S the guest fast-travels back to the sea point (sea_route)
 # -GuestTurns (S-sea-defaults amendment 4): the turns alternate, host then guest, so both ships circle near the start
 $tools = Join-Path $Repo 'tools'
 $gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
@@ -74,7 +75,7 @@ if ($Far) { $cycle = @(@(0, 'host', 'more'), @(15, 'host', 'more')) }   # S-sea-
 if ($Pvp) { $cycle = @() }
 $events = @()
 for ($c = 0; $c * 600 -lt $SoakSec; ++$c) { foreach ($e in $cycle) { $events += ,@(($e[0] + 600 * $c), $e[1], $e[2]) } }
-$t0 = Get-Date; $done = @{}; $nextTurn = 2; $k = 0
+$t0 = Get-Date; $done = @{}; $nextTurn = 2; $k = 0; $nextRegroup = if ($RegroupSec -gt 0) { $RegroupSec } else { [int]::MaxValue }
 while (((Get-Date) - $t0).TotalSeconds -lt $SoakSec) {
   $s = ((Get-Date) - $t0).TotalSeconds
   foreach ($e in $events) {
@@ -90,6 +91,13 @@ while (((Get-Date) - $t0).TotalSeconds -lt $SoakSec) {
       }
     }
     "  S+$([int]$s) s: $($e[1]) $($e[2])"
+  }
+  if ($s -ge $nextRegroup -and $s + 120 -lt $SoakSec) {   # not in the last 2 min of S
+    $nextRegroup += $RegroupSec
+    Focus $guestId; Start-Sleep 1
+    $rr = @(& (Join-Path $tools 'sea_route.ps1') $guestId 2>&1); $rr | ForEach-Object { "  regroup route: $_" }
+    "  S+$([int]$s) s: guest regroup travel (world reloads now $(Reloads $guestId))"
+    $nextTurn = ((Get-Date) - $t0).TotalSeconds + 2
   }
   if (-not $Far -and -not $Pvp -and $s -ge $nextTurn) {
     ++$k; $nextTurn += 10

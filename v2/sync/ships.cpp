@@ -607,7 +607,7 @@ void NavalTick(uint64_t nowUs) {
         }
         if (!target) ++n_noShip;
         if (!attacker) ++n_noAttacker;
-        const bool ok = target && attacker && engine::pvp::Apply(target, attacker, n.h);
+        const bool ok = target && engine::pvp::Apply(target, attacker, n.h);   // attacker may be null (engine/pvp Apply)
         if (ok) ++n_applied; else ++n_applyFail;
         LOGI("[Naval] %s %08X from peer %u: volley %08X damage %.1f ok %d (target %p attacker %p) hull %.1f/%.1f crip %d host %llu us\n",
              host ? "hit applied on host ship" : "ai hit applied from", n.netId, n.peer, n.h.volley, n.h.damage, ok ? 1 : 0, target, attacker,

@@ -29,6 +29,12 @@
 #   off. Every other check PASS (L, C, V, F, P2, P4, R, W 0.98, N1-N3, N5, T2 462/473); 0 crash contexts in 55 min.
 #   Amendment 4 (before run 2; checks and bars unchanged): the rig's turns alternate host / guest (-GuestTurns), so both
 #   ships circle near the start; the guest's sail steps stay.
+#   Run 2 (bf7e1d1 build B037B676): FAIL on P1 (in range on 164 of 357 lines), N5 (10 of 14 AI test hits applied: the
+#   attacking AI ship had no bound hull on the guest and Apply refused a hit without an attacker) and T2 (437 of 473:
+#   the guest corrected only beyond 0.05 h, the bar itself, so drift between corrections read 0.052-0.07). PASS: L, C,
+#   V, F, P2, P4, R, W, N1-N3 (2122 of 2137); 0 crash contexts. For run 3, bars unchanged: the code takes an AI hit with
+#   no local attacker (the event's own data, +0x156) and corrects time beyond 0.02 h; amendment 5: the guest
+#   fast-travels back to the sea point every 600 s of S (-RegroupSec 600; not in its last 2 min).
 #   tools\scenarios\S-sea-defaults.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -41,7 +47,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
-$rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', '1800', '-EWaitSec', '120', '-GuestTurns') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
+$rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', '1800', '-EWaitSec', '120', '-GuestTurns', '-RegroupSec', '600') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.Naval=1', 'Coop.Boarding=1', 'Coop.WorldTime=1', 'Coop.WorldWeather=1', 'Coop.NavNullGuard=1', 'Coop.PropCacheGuard=1',
          'Dev.WeatherCycleSec=600', 'Dev.NavalTestHitSec=60', 'Dev.NavalAiHitSec=60', 'Pilot.KeepFocus=1')
 $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set

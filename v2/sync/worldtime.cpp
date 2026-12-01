@@ -14,7 +14,7 @@ namespace {
 
 constexpr uint64_t kSendUs = 1000000, kStatsUs = 5000000;
 constexpr uint8_t  kRecLen = 4;
-constexpr float    kEps = 0.05f;   // hours
+constexpr float    kEps = 0.02f;   // hours (S-sea-defaults run 2: at 0.05, the S-world bar itself, drift between corrections read 0.052-0.07 at the 5 s samples)
 
 float Diff(float a, float b) { return fmodf(a - b + 36.0f, 24.0f) - 12.0f; }   // a - b on the 24 h circle, in [-12, 12)
 

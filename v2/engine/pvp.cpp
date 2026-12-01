@@ -139,15 +139,20 @@ bool TakeHit(int* slot, Hit* h) {
 Stats GetStats() { return Stats{ s_ghostEvents.load(), s_captured.load(), s_dropped.load() }; }
 
 bool Apply(void* own, void* attacker, const Hit& h) {
-    if (!own || !attacker || !mem::Readable(own, 0xD0) || !mem::Readable(attacker, 0xD0)) return false;
-    if (!mem::ReadOr<uint32_t>((uintptr_t)own + 0xC8, 0) || !mem::ReadOr<uint32_t>((uintptr_t)attacker + 0xC8, 0)) return false;
+    // attacker may be null (S-sea-defaults run 2: the AI ship that hit our ghost on the host had no bound hull here, 4 of
+    // 14 test hits lost): the handler then needs +0x156 (0x12295CE: no source and +0x156 clear = no hit); with the
+    // override (+0x154) the base stays +0x40, and the attacker-only rules (faction multiplier, cripple) see no attacker
+    if (!own || !mem::Readable(own, 0xD0) || !mem::ReadOr<uint32_t>((uintptr_t)own + 0xC8, 0)) return false;
+    if (attacker && (!mem::Readable(attacker, 0xD0) || !mem::ReadOr<uint32_t>((uintptr_t)attacker + 0xC8, 0))) attacker = nullptr;
+    if (!attacker && !(h.flags & 4)) return false;   // no base without an override when there is no attacker
     using AllocFn = uint8_t*(__cdecl*)();
     using SetFn = void(__thiscall*)(void*, void*);
     uint8_t* e = ((AllocFn)0x011D0E00u)();
     if (!e) return false;
     ((SetFn)0x0159B1E0u)(e, (uint8_t*)own + 0xC8);        // +0x60 TargetShip
     ((SetFn)0x01CE8600u)(e, (uint8_t*)own + 0xC8);        // +0x64 IntendedTarget
-    ((SetFn)0x013242F0u)(e, (uint8_t*)attacker + 0xC8);   // +0x68 DamageSourceEntity
+    if (attacker) ((SetFn)0x013242F0u)(e, (uint8_t*)attacker + 0xC8);   // +0x68 DamageSourceEntity
+    else e[0x156] = 1;                                                 // no source: the event's own data (see above)
     float v[4] = { h.pos[0], h.pos[1], h.pos[2], 1.0f }; memcpy(e + 0x10, v, 16);
     float d[4] = { h.dir[0], h.dir[1], h.dir[2], 0.0f }; memcpy(e + 0x20, d, 16);
     float n[4] = { h.normal[0], h.normal[1], h.normal[2], 0.0f }; memcpy(e + 0x30, n, 16);
