@@ -3,8 +3,8 @@
 usage: regroup_sea_judge.py <host log> <guest log> <guest presses sent>
 
 Per guest "[Regroup] ship moved beside peer" line at host time T:
-  SR2  the guest's "[Stats] regroupsea" lines: the first in [T+3 s, T+9 s] and the first in [T+10 s, T+16 s] both have the
-       host's ghost (haveGhost=1) within 150 m of the guest's own ship
+  SR2  (amendment 1) the first "[Stats] regroupsea" line within 6 s has the host's ghost within 150 m (arrived beside), and
+       the first lines in [T+3 s, T+9 s] and [T+10 s, T+16 s] have the guest's ship within 60 m of its written spot (held: no snap-back)
   SR3  on those two lines captain=1 (the guest still holds its wheel), and the guest's player ("[Stats] regroup ... self",
        printed with it) within 20 m (planar) of its own ship: the player went with the ship
   SR4  the host's first "[Stats] regroupsea" line in [T+5 s, T+20 s] has its ghost of the guest (haveGhost=1) within 200 m
@@ -65,10 +65,16 @@ def main():
         lines = [first_in(gs, t + 3_000_000, t + 9_000_000), first_in(gs, t + 10_000_000, t + 16_000_000)]
         ok2 = ok3 = True
         notes = []
+        # amendment 1 (before run 2): arrived beside = the first line within 6 s has the ghost within 150 m; held = on the
+        # +3 s and +10 s lines our ship is within 60 m of its written spot: no snap-back (that would read ~the old distance, 917 m in run 1); its own drift read 19 m / 31 m in run 1 (run 1's SR2 read the partner's own sailing away)
+        arr = first_in(gs, t, t + 6_000_000)
+        ok2 &= bool(arr and arr['have'] and 0 <= arr['dist'] <= 150)
+        notes.append(f'arrived: {"dist %.0f m ghost %d" % (arr["dist"], int(arr["have"])) if arr else "no line"}')
         for ln in lines:
             if ln is None:
                 ok2 = ok3 = False; notes.append('no line'); continue
-            ok2 &= ln['have'] and 0 <= ln['dist'] <= 150
+            ok2 &= planar(ln['ship'], mv['to']) <= 60
+            notes.append(f'ship {planar(ln["ship"], mv["to"]):.1f} m from its spot')
             me = min(gself, key=lambda s: abs(s['t'] - ln['t'])) if gself else None
             pd = planar(me['pos'], ln['ship']) if me and me['have'] and abs(me['t'] - ln['t']) < 1_000_000 else 1e9
             ok3 &= ln['capt'] == 1 and pd <= 20

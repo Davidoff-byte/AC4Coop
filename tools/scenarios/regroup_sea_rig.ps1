@@ -1,7 +1,7 @@
 # S-regroup-sea choreography (beside S-link; written 2026-12-01 before its first run). Havana boot save.
 #   0     both copies fast travel to the sea point (tools\sea_route.ps1), each arrives at its helm; "at sea host|guest"
 #   W     60 s (each builds the other's ghost)
-#   1-3   the host turns left 6 s (rounds 2, 3), raises full sail (A twice), sails 75 s, then the guest presses the regroup
+#   1-3   the host turns left 6 s (rounds 2, 3), raises sail one step (A; amendment 1, was full sail 75 s), sails 60 s, then the guest presses the regroup
 #         action (DevTools pilot `regroup`: the key's own action), 20 s, the host lowers sail one step (B), 10 s
 # Prints "at sea ...", "phase R at ... guestLogLine N hostLogLine M", "press <k> guest at HH:mm:ss" and writes the stop file.
 param([Parameter(Mandatory)][string]$Repo)
@@ -37,8 +37,8 @@ foreach ($r in @(@('host', $hostId), @('guest', $guestId))) {
 "phase R at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
 for ($k = 1; $k -le 3; ++$k) {
   if ($k -gt 1) { P $hostId stick -1 0 --sec 6 | Out-Null }
-  foreach ($n in 1, 2) { P $hostId tap A --sec 0.15 | Out-Null; Start-Sleep 1 }
-  Start-Sleep 75
+  P $hostId tap A --sec 0.15 | Out-Null   # amendment 1: one step (half sail), 60 s (run 1: full sail 75 s went 918 m, then 2.4 and 5 km)
+  Start-Sleep 60
   $h = Pos $hostId; $g = Pos $guestId
   $d = if ($h -and $g) { [math]::Round([math]::Sqrt(($h[0] - $g[0]) * ($h[0] - $g[0]) + ($h[1] - $g[1]) * ($h[1] - $g[1])), 1) } else { -1 }
   "  round $k before: host ($($h -join ', ')) guest ($($g -join ', ')) planar $d m"

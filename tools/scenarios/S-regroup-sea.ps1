@@ -10,6 +10,13 @@
 #   SR4  5-20 s after each move the host sees the guest's ghost within 200 m of its own ship
 #   C    0 crash contexts written in the run;  L  S-link PASS with the L6 reload exception
 #   Reported: refusals, the distance before each move, the write's read-back.
+#   Run 1 (d034f01 build E53F4F70): FAIL on SR1 (1 of 3 moved) and SR2. The move worked: from 917 m the guest's ship was
+#   written beside the host's ghost exactly, kept its wheel, its player went with it (13.8 m from the ship), the host saw it
+#   (174 m). SR2 failed on the host's own speed (full sail: 153 m at +3 s, 227 m at +10 s). Rounds 2-3: the host was 2.4
+#   and 5 km off at full sail, no ghost: refused, as designed.
+#   Amendment 1 (before run 2): the host raises one sail step and sails 60 s; SR2 becomes: arrived beside (the first line
+#   within 6 s has the ghost within 150 m) and held (on the +3 s and +10 s lines our ship within 60 m of its written spot:
+#   no snap-back; run 1's drift read 19 m / 31 m). Other checks unchanged.
 #   tools\scenarios\S-regroup-sea.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
