@@ -20,6 +20,12 @@
 #   after; fireBlocked 0, and all 56 neutralized EnemyOf answers were our own FactionProbeSec's (8 a minute): the game never
 #   asked EnemyOf about the ghost nor ordered fire at it. Run 2's halving was noise. The hypothesis is refuted; next:
 #   S-ghoststealth (the mission action ActionSetShipDetection on the ghost, and a probe for the AI's target field).
+#   Amendment 2 (2026-12-01, before run 4; checks and bars unchanged): S-ghoststealth run 1's probe found every AI attacker
+#   holding the ghost's handle at GcLShip +0x544 / +0x8D8 / +0x8DC, the target and candidates of the AI target picker
+#   sub_12323D0, whose only test is sub_1232260 (hostility there: sub_11BBEF0, the faction component, not EnemyOf). The
+#   switch now refuses a ghost in sub_1232260 (the EnemyOf and fire-at-target detours are gone). Dev.FactionProbeSec is
+#   dropped (its own EnemyOf calls; lesson 84); Dev.TargetProbe=6 is added (reported only: before the switch, attackers hold
+#   the ghost at +0x544; after it, none should).
 #   tools\scenarios\S-ghostneutral.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -34,8 +40,9 @@ $runStart = Get-Date   # crash contexts count only when written during this run
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', '600', '-Pvp', '-Follow') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.Naval=1', 'Coop.GhostNeutral=1', 'Dev.GhostNeutralAfterSec=300', 'Dev.FactionProbeSec=60', 'Pilot.KeepFocus=1')
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
+$set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.Naval=1', 'Coop.GhostNeutral=1', 'Dev.GhostNeutralAfterSec=300', 'Dev.TargetProbe=6', 'Pilot.KeepFocus=1')
+# stop the rig if S-link cannot start (the shared rig taken by another session's run): it would drive that run's copies
+try { $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set } catch { if ($rig -and -not $rig.HasExited) { $rig | Stop-Process -Force }; throw }
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut

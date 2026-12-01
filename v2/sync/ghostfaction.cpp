@@ -36,7 +36,7 @@ void LogInfo(const char* who, void* ent) {
 bool     g_neutralLogged = false;
 uint64_t g_lastNeutralStatsUs = 0, g_firstSeenUs = 0;
 
-// [Coop] GhostNeutral: every ghost is registered with the EnemyOf detour; the switch goes on 2 s after a ghost first
+// [Coop] GhostNeutral: every ghost is registered with the AI target-filter detour; the switch goes on 2 s after a ghost first
 // appears ([Dev] GhostNeutralAfterSec: N s, the A/B of S-ghostneutral)
 void NeutralTick(uint64_t nowUs) {
     for (int p = 0; p < 4 && p < net::kMaxPeers; ++p) {
@@ -51,17 +51,17 @@ void NeutralTick(uint64_t nowUs) {
         if (nowUs - g_firstSeenUs < waitUs) continue;
         engine::faction::SetNeutral(true);
         g_neutralLogged = true;
-        LOGI("[Faction] ghost of peer %d %p neutral on: ok 1 (EnemyOf answers 0 for any pair with a ghost) host %llu us\n", p, ghost,
+        LOGI("[Faction] ghost of peer %d %p neutral on: ok 1 (the AI target filter refuses a ghost) host %llu us\n", p, ghost,
              (unsigned long long)net::HostNowUs());
     }
     if (nowUs - g_lastNeutralStatsUs >= 30000000) {
         g_lastNeutralStatsUs = nowUs;
-        LOGI("[Stats] ghostneutral on=%d neutralized=%u fireBlocked=%u\n", g_neutralLogged ? 1 : 0, engine::faction::Neutralized(), engine::faction::FireBlocked());
+        LOGI("[Stats] ghostneutral on=%d refused=%u\n", g_neutralLogged ? 1 : 0, engine::faction::Refused());
     }
 }
 
 #ifdef AC4COOP_DEVTOOLS
-// ---- [Dev] TargetProbe and GhostStealthAfterSec (S-ghoststealth) -----------------------------------------------------
+// ---- [Dev] TargetProbe (S-ghoststealth run 1 found the AI's target fields with it) ----------------------------------
 // S-ghostneutral run 3: the game never called EnemyOf about a ghost (all 56 answers were our own probe's 8 calls a minute)
 // and no fire-at-target order aimed at it (fireBlocked 0), so the AI's targeting is elsewhere. The probe looks for where
 // an attacking AI ship holds the ghost: every dword of its entity, GcLShip, components, AI object and services that
@@ -156,36 +156,6 @@ void ProbeTick(void* mine) {
     }
     if (best) ScanShip("control", best, w, nw);
 }
-
-// GhostStealthAfterSec: ActionSetShipDetection's execute (sub_19F3860) on the ghost: GcLShip +0x54C (the byte the debug
-// menu shows as "Naval Invisible: On" when 0, sub_13CB520) set 0, then a pooled NavalOrderEvent (sub_10828B0) type 40
-// (+0x34) with +0xD7 = 0 posted to the ghost entity (sub_64D8C0); the GcLShip order handler sub_122DF00 case 40 counts it
-// and signals dword_4DEADD8 on the first (non-player ships only: gcl +0x398 == 0)
-void* g_stealthEnt[4] = {};
-void StealthTick(uint64_t nowUs) {
-    const int sec = Cfg().devGhostStealthAfterSec;
-    if (sec <= 0) return;
-    for (int p = 0; p < 4 && p < net::kMaxPeers; ++p) {
-        void* ghost = p == net::SelfId() ? nullptr : peership::GhostEntity((unsigned char)p);
-        if (!ghost || g_stealthEnt[p] == ghost || !g_seenUs[p] || nowUs - g_seenUs[p] < (uint64_t)sec * 1000000) continue;
-        g_stealthEnt[p] = ghost;
-        void* gcl = engine::npc::Alive(ghost) ? engine::ship::Logic(ghost) : nullptr;
-        bool ok = false; uint8_t old = 0xFF;
-        if (gcl && mem::ReadOr<uint8_t>((uintptr_t)gcl + 0x398, 1) == 0) {
-            old = *(volatile uint8_t*)((uintptr_t)gcl + 0x54C);
-            *(volatile uint8_t*)((uintptr_t)gcl + 0x54C) = 0;
-            uint8_t* ev = (uint8_t*)((void*(__cdecl*)())0x010828B0u)();
-            if (ev) {
-                *(int32_t*)(ev + 0x34) = 40;
-                *(ev + 0xD7) = 0;
-                ((void(__thiscall*)(void*, void*))0x0064D8C0u)(ev, ghost);
-                ok = true;
-            }
-        }
-        LOGI("[Faction] ghost of peer %d %p stealth on: ok %d (gcl %p detect +54C %u -> 0, order 40) host %llu us\n", p, ghost, ok ? 1 : 0, gcl, old,
-             (unsigned long long)net::HostNowUs());
-    }
-}
 #endif
 
 void Tick(void*, uint64_t nowUs) {
@@ -211,7 +181,6 @@ void Tick(void*, uint64_t nowUs) {
     if (Cfg().ghostNeutral) NeutralTick(nowUs);
 #ifdef AC4COOP_DEVTOOLS
     ProbeTick(mine);
-    StealthTick(nowUs);
     // [Dev] GhostPlayerFlagAfterSec (S-ghostflag, an experiment): N s after a ghost appears its GcLShip's player-ship byte
     // (+0x398, read by IsPlayerShip = vfunc 184 sub_121F100 `mov al,[ecx+398h]`) is set, to learn whether the AI's sparing
     // of the player's ship (S-faction run 1: same faction, same EnemyOf for our ship and the ghost) keys on it
@@ -259,11 +228,11 @@ void Tick(void*, uint64_t nowUs) {
 void Init() {
     bool probe = false;
 #ifdef AC4COOP_DEVTOOLS
-    probe = Cfg().devFactionProbeSec > 0 || Cfg().devGhostPlayerFlagAfterSec > 0 || Cfg().devTargetProbe > 0 || Cfg().devGhostStealthAfterSec > 0;
+    probe = Cfg().devFactionProbeSec > 0 || Cfg().devGhostPlayerFlagAfterSec > 0 || Cfg().devTargetProbe > 0;
 #endif
     if (!Cfg().ghostFaction && !Cfg().ghostNeutral && !probe) return;
     if (!Cfg().peerShip) { LOGW("[Faction] GhostFaction needs PeerShip: off\n"); return; }
-    if (Cfg().ghostNeutral && !engine::faction::InstallNeutral()) LOGE("[Faction] EnemyOf detour refused: no GhostNeutral\n");
+    if (Cfg().ghostNeutral && !engine::faction::InstallNeutral()) LOGE("[Faction] AI target filter detour refused: no GhostNeutral\n");
     tick::Register("ghostfaction", 248, &Tick);   // after peership (245) and shipfire (246)
     LOGI("[Faction] on (copy %d): a partner's ghost takes our ship's faction (ResolveFaction 0x0133A4C0)\n", Cfg().ghostFaction);
 }

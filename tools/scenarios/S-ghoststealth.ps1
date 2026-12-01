@@ -12,6 +12,11 @@
 #   GF1  the sequence ran on the host inside S (ok 1)
 #   GF2  the host's AI hits on the ghost per minute after it <= 20 % of before (judged when before >= 1/min, else NA)
 #   C    0 crash contexts written in the run;  L  S-link PASS with the L6 reload exception
+#   Run 1 (4b3c7c8 build 225C977D): FAIL on GF1, not informative for the stealth arm: the host's ghost was rebuilt at ~450 s
+#   and the stealth timer counted from the rebuild (S-ghostneutral run 1's bug again), so only the guest applied it (501 s).
+#   The probe (reported) found the answer instead: 5 of 5 probed attackers held the ghost's handle at GcLShip +0x544 /
+#   +0x8D8 / +0x8DC (+0x108 / +0x8E0), the AI target picker's fields; the 267 s control held none. Retired: GhostNeutral now
+#   refuses the ghost in that picker's filter (S-ghostneutral amendment 2); Dev.GhostStealthAfterSec is removed.
 #   tools\scenarios\S-ghoststealth.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

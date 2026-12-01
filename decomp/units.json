@@ -1869,6 +1869,15 @@
    "size": 64,
    "status": "unknown"
   },
+  "011BBEF0": {
+   "addr": "011BBEF0",
+   "claimed_at": null,
+   "name": "ship hostility test (cdecl a, b): faction handles from each entity component of class sub_10A9E80 (+128), hostile if sub_19017C0(factionB, factionA + 20); not ResolveFaction / EnemyOf; read only",
+   "owner": null,
+   "receipts": [],
+   "size": 226,
+   "status": "unknown"
+  },
   "011D0E00": {
    "addr": "011D0E00",
    "claimed_at": null,
@@ -1975,6 +1984,24 @@
    "owner": null,
    "receipts": [],
    "size": 19,
+   "status": "unknown"
+  },
+  "01232260": {
+   "addr": "01232260",
+   "claimed_at": null,
+   "name": "AI ship target filter (thiscall GcLShip*, combat manager *(gcl+0x570), candidate entity, char* out, settings, playerShip; retn 14h; prologue 53 8B DC 83 EC 08 83 E4 F0): non-player candidates need sub_11BBEF0(cand, self) hostile and not sub_11BBFE0; called only by the AI target picker sub_12323D0 (3 sites); detoured by engine/faction (GhostNeutral) to refuse a partner ghost",
+   "owner": null,
+   "receipts": [],
+   "size": 360,
+   "status": "unknown"
+  },
+  "012323D0": {
+   "addr": "012323D0",
+   "claimed_at": null,
+   "name": "AI ship target picker (thiscall GcLShip*, manager, settings): target handle at GcLShip +0x544, candidates +0x8D8 / +0x8DC, scans the manager engaged list (+1000, 208-byte entries), validates each through sub_1232260; read only (S-ghoststealth run 1 probe: attackers hold the ghost handle there)",
+   "owner": null,
+   "receipts": [],
+   "size": 1294,
    "status": "unknown"
   },
   "01250230": {
@@ -2487,7 +2514,7 @@
   "018FC930": {
    "addr": "018FC930",
    "claimed_at": null,
-   "name": "ship fire-at-target signal (thiscall int* statechart, int* targetHandleField, 4 args, int* out; retn 18h): dispatches signal dword_4E21BD0; called only by the GcLShip NavalOrderEvent handler sub_122DF00 case 0 with the order target (+0x68); detoured by engine/faction (GhostNeutral)",
+   "name": "ship fire-at-target signal (thiscall int* statechart, int* targetHandleField, 4 args, int* out; retn 18h): dispatches signal dword_4E21BD0; called only by the GcLShip NavalOrderEvent handler sub_122DF00 case 0 with the order target (+0x68); was detoured by GhostNeutral until S-ghostneutral run 3 (2026-12-01) found the game never orders fire at a ghost through it",
    "owner": null,
    "receipts": [],
    "size": 154,
