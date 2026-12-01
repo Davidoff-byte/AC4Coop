@@ -74,6 +74,11 @@ step: give the ghost's params a RowSelector carrying the partner's group tags. A
    clone's `params+0x3C` RowSelector, the copy **the engine** made from `params+0x14` in slot 32. Published to the tick
    with the build; logged `[Look] ghost readback`.
 
+The source array on the stack is safe for that copy: the GroupTag array type (`sub_649E20` returns `*0x02786178` =
+type `0x02788B48`; its copy slot `+0x38` = `0x006602E0`, not a defined function in the IDB) reads only the source's data
+pointer and count (`src+0`, `src+6`), reserves the destination (`sub_A09AB0`) and copies the elements through the element
+type (`sub_A275C0`, type `0x027861FC`); it never reads the source's capacity / ownership bits nor touches its storage.
+
 UNVERIFIED until a live run: that the array elements are the registry's entry pointers (the sender's round trip checks
 it); that `+8` / `+0x10` / `+0x14` taken from our own selector do not override the partner's tags (logged: their
 counts); that the built Jackdaw shows the parts (the frame, the owner's eye); that a ghost RowSelector changes nothing
