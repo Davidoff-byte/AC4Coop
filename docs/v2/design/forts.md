@@ -131,3 +131,11 @@ guarantee for the part the engine tests:
   (MapIconFort, found once by a worker-thread scan of read-write pages; vtable and the ctor's +0x54 / +0x58 pair) are
   logged within 3 km every census with their settings handle (+0x20), flag bits (+0x2C), key (+0x3C) and
   PlayerAtLocation (+0x50), and "CHANGED" when any moves: S-fortcapture run 1 shows what a capture changes there.
+- Live so far (`docs/v2/evidence/forts-2026-12-01.md`): S-fortcapture runs 1-2 could not stage the capture: a teleport
+  of the player onto the fort's ground (a ground hit at z 17.26 by a tower) reloads the world within ~10 s (2 of 2), so
+  the commander was never reached. The fort's icons split into two kinds (settings 0F5EAD98 / flags 23081009 on Dry
+  Tortuga and (2577, 348); 0F5EADAC / 23081809 on the hostile forts): a lead for ownership, UNVERIFIED.
+- Next (the owner's test, both copies with `Forts=1 FortCapture=1 PeerShip=1`): take a fort by hand (sink its 7
+  defences, land, kill the commander) and send the two logs: the `[Fort] action` / `capture` / `icon .. CHANGED` lines
+  say which signal a real capture gives, and whether the partner's copy follows (its own chain through the kill sync,
+  or the sync).
