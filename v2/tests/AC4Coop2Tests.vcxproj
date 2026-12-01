@@ -52,6 +52,7 @@
     <ClCompile Include="test_session.cpp" />
     <ClCompile Include="test_hookmath.cpp" />
     <ClCompile Include="test_avatar_wire.cpp" />
+    <ClCompile Include="test_travel_wire.cpp" />
     <ClCompile Include="test_owners.cpp" />
     <ClCompile Include="test_lobbycode.cpp" />
     <ClCompile Include="test_stun.cpp" />

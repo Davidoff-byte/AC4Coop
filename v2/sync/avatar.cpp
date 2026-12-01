@@ -405,6 +405,14 @@ bool PeerPos(unsigned char peer, float out[3]) {
 
 int LocalContext() { return g_localCtx; }
 
+unsigned long long LocalWorld() { return g_localWorld; }
+
+bool PeerWorld(unsigned char peer, unsigned long long* worldId) {
+    if (peer >= net::kMaxPeers || !g_remote[peer].have) return false;
+    *worldId = g_remote[peer].worldId;
+    return true;
+}
+
 bool PeerStand(unsigned char peer, float pos[3], float facing[2], int* ctx, bool* aboard) {
     if (peer >= net::kMaxPeers) return false;
     const Remote& v = g_remote[peer];

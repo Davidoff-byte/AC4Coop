@@ -38,5 +38,7 @@ constexpr uint16_t kFortHit = 18;       // sync/forts ([Coop] Forts): to every p
 constexpr uint16_t kShipFire = 19;      // sync/shipfire ([Coop] PeerShipFire): to every peer, our Jackdaw fired a broadside: side i32 | kind i32 | mode i32 | force i32 | flag i32
 constexpr uint16_t kBoard = 17;         // sync/ships ([Coop] Boarding): either way, ship netId | phase u8 (1 start, 2 over) | outcome u8 (4 sink, 1 gone, 0 none)
 constexpr uint16_t kNavalAiHit = 16;    // sync/ships ([Coop] Naval): host -> the ghost's owner, AI ship netId hit it (sync/shiphit)
+constexpr uint16_t kTravel = 40;        // sync/travel ([Coop] TravelFollow): to every peer, our fast travel: ReferenceEntity id u64 |
+                                        // TargetWorld id u64 | seq u32 | flags u8 (1 map, 2 script, 4 other) | name len u8 | name (<= 40 B)
 
 }  // namespace v2::wire

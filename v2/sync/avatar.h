@@ -6,6 +6,10 @@ bool LocalPos(float out[3]);
 bool PeerPos(unsigned char peer, float out[3]);
 // Game tick: the local player's context in this tick's capture (AIActor::GetCurrentContextID; 4 = on the ground), -1 none.
 int  LocalContext();
+// Game tick (sync/travel): our world's ObjectID in this tick's capture (0 = none), and a peer's world in its newest pose
+// (false: no pose from it, or silent for 20 s).
+unsigned long long LocalWorld();
+bool PeerWorld(unsigned char peer, unsigned long long* worldId);
 // Game tick: a peer's body here as last sampled (only while it has one in our world): position, facing (matrix row 1 x, y),
 // the peer's context, and whether it stands on its ghost's deck (sync/peership DeckPlan).
 bool PeerStand(unsigned char peer, float pos[3], float facing[2], int* ctx, bool* aboard);

@@ -4,6 +4,7 @@
 #include "regroup.h"
 #include "avatar.h"
 #include "peership.h"
+#include "travel.h"
 #include "../core/config.h"
 #include "../core/log.h"
 #include "../core/tick.h"
@@ -82,6 +83,13 @@ void GoShip(void* mine) {
 
 void Go() {
     ++s_press;
+    // [Coop] TravelFollow >= 1 and the partner in another world: the regroup is a fast travel to it (sync/travel)
+    if (travel::PartnerElsewhere()) {
+        if (!travel::GoToPartner("regroup")) return Refuse("the partner is in another world and no fast travel there is allowed or known");
+        ++s_done;
+        LOGI("[Regroup] the partner is in another world: fast travel there host %llu us\n", (unsigned long long)net::HostNowUs());
+        return;
+    }
     if (void* ship = AtHelm()) return GoShip(ship);   // at our wheel: the ship goes (2026-12-01, sea mode)
     void* me = engine::LocalPlayerEntity();
     float mine[3] = {};

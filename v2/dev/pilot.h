@@ -63,7 +63,11 @@ namespace Pilot
     // 3..8: world queries (src/pilot_world.cpp), results in res[] (rcount items).
     enum { kCmdTeleport = 1, kCmdFpsCap = 2, kCmdRay = 3, kCmdGround = 4, kCmdNavPoint = 5, kCmdNavLine = 6, kCmdEdges = 7, kCmdSense = 8,
            kCmdIntent = 9, kCmdGoto = 10, kCmdStop = 11, kCmdClimbIntent = 12, kCmdHgCall = 13, kCmdLifeHit = 14, kCmdFrame = 15, kCmdStim = 16, kCmdFightIntent = 17,
-           kCmdNotoriety = 18, kCmdRegroup = 19 };
+           kCmdNotoriety = 18, kCmdRegroup = 19, kCmdTravel = 24 };
+    // kCmdTravel (S-travel; sync/travel DevCommand): f[] carries u32 bits: f0 op (1 travel to the entry named by f1..f7 as
+    // ASCII, through the hooked FastTravelEntry::Travel, announced like the map's confirm; 2 follow mode = f1; 3 the travel
+    // key's action; 4 log every entry; 5 as 1 for the entry whose ReferenceEntity id is f2:f1). status 0 ok, -4 module off,
+    // -5 refused / not found.
     // kCmdNotoriety (S-stealth, phase 3D): f0 = 1 land max (level 3, type 0) / 0 land clear, on this copy's own player
     // (engine/notoriety). res[0] land level before, res[1] after, res[2] the manager's enabled byte (+572), res[3] the naval
     // level, rcount 4 (int32 bits). Before 2026-11-30 (runs B-1, 1, B-2) it set the naval level (type 1) to 4.

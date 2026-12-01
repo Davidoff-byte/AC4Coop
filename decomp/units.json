@@ -737,6 +737,15 @@
    "size": 34,
    "status": "unknown"
   },
+  "00623C90": {
+   "addr": "00623C90",
+   "claimed_at": null,
+   "name": "game-state restriction query (thiscall *(0x02AC1E8C)): its +0xC handle's object -> sub_67E760 (the first item of +0x20 [u16 count +0x26] whose byte +0x18 is set, its +0x14; 0 none); read only; non-zero vetoes fast travel in the map's sub_1431E10; called by engine/travel Allowed",
+   "owner": null,
+   "receipts": [],
+   "size": 23,
+   "status": "unknown"
+  },
   "00630600": {
    "addr": "00630600",
    "claimed_at": null,
@@ -2154,6 +2163,15 @@
    "size": 457,
    "status": "claimed"
   },
+  "014256F0": {
+   "addr": "014256F0",
+   "claimed_at": null,
+   "name": "fast-travel veto (thiscall *(0x04DE3788)): +0x350 == 1 or sub_1311540(1) (1 among the +0x354 list, count +0x3C0); read only; the map's sub_1431E10 refuses when it is true and byte +0x300 is clear; called by engine/travel Allowed",
+   "owner": null,
+   "receipts": [],
+   "size": 29,
+   "status": "unknown"
+  },
   "014ACD10": {
    "addr": "014ACD10",
    "claimed_at": null,
@@ -2161,6 +2179,15 @@
    "owner": null,
    "receipts": [],
    "size": 59,
+   "status": "unknown"
+  },
+  "014FE700": {
+   "addr": "014FE700",
+   "claimed_at": null,
+   "name": "flag bit test (thiscall *(0x04E04430)): bit *(u16*)(*(0x029FF4DC)+0x42) of the +0x50 bitset; read only; true vetoes fast travel in the map's sub_1431E10; called by engine/travel Allowed",
+   "owner": null,
+   "receipts": [],
+   "size": 44,
    "status": "unknown"
   },
   "0159B1E0": {
@@ -2531,6 +2558,15 @@
    ],
    "size": 123,
    "status": "claimed"
+  },
+  "01A91BC0": {
+   "addr": "01A91BC0",
+   "claimed_at": null,
+   "name": "FastTravelEntry::Travel (thiscall entry, one stack arg never read; retn 4): TargetWorld and Portal handles to *(0x04E38128)+0x11D8 / +0x11DC, game-state request (2,14) on *(0x02ABEAE4) (sub_447E70); target world current (sub_550D80): portal teleport sub_4965E0 + sub_6F2FE0, else request (0x100,15) = world change; called by the world map's loadFastTravel sub_14BAF40 and ActionFastTravel (sub_1A989C0 / sub_1AAAD80); detoured and called by engine/travel",
+   "owner": null,
+   "receipts": [],
+   "size": 302,
+   "status": "unknown"
   },
   "01B509A0": {
    "addr": "01B509A0",

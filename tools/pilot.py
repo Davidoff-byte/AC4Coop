@@ -464,6 +464,22 @@ def cmd_regroup(p, a):
     return 0 if st == 0 else 3
 
 
+def cmd_travel(p, a):
+    """S-travel (kCmdTravel 24, sync/travel DevCommand): 'go NAME' fast-travels to that FastTravelEntry through the hooked
+    FastTravelEntry::Travel (announced like the map's confirm); 'goref HEX' the same by its ReferenceEntity id; 'follow N'
+    sets this copy's follow mode (0-2); 'key' runs the travel key's action; 'list' logs every entry ([Travel] entry lines in the copy's log)."""
+    op = {'go': 1, 'follow': 2, 'key': 3, 'list': 4, 'goref': 5}[a.op]
+    if a.op == 'go':
+        words = list(struct.unpack('<7I', a.arg.encode('ascii')[:27].ljust(28, bytes(1))))
+    elif a.op == 'goref':
+        ref = int(a.arg, 16); words = [ref & 0xFFFFFFFF, ref >> 32]
+    else:
+        words = [int(a.arg) if a.op == 'follow' else 0]
+    st = p.ctl_send_u32(24, [op] + words)
+    print(f'travel {a.op} {a.arg or ""}: status {st}')
+    return 0 if st == 0 else 3
+
+
 def cmd_lifehit(p, a):
     """S9 test (kCmdLifeHit 14): CSrvNPCHealth::SetLife(life - dmg) on ENT from the player's frame, unmarked like a combat
     hit. On a linked copy with [Coop] OwnerDamage the write is blocked (life unchanged) and sent to the host as a request."""
@@ -735,6 +751,7 @@ def main():
     x = sub.add_parser('stim'); x.add_argument('ent'); x.add_argument('--id', type=int, default=257)
     x = sub.add_parser('notoriety'); x.add_argument('mode', choices=['max', 'clear'])
     sub.add_parser('regroup')
+    x = sub.add_parser('travel'); x.add_argument('op', choices=['go', 'goref', 'follow', 'key', 'list']); x.add_argument('arg', nargs='?', default='')
     x = sub.add_parser('fi'); x.add_argument('op', choices=['enter', 'attack', 'exit']); x.add_argument('ent', nargs='?', default='0')
     x = sub.add_parser('route'); x.add_argument('x', type=float); x.add_argument('y', type=float)
     x = sub.add_parser('boot'); x.add_argument('--pulses', type=int, default=6); x.add_argument('--wait', type=float, default=5)

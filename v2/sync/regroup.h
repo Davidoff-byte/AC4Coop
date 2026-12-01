@@ -9,6 +9,8 @@
 // - The move: Entity::SetGlobalMatrixInternal on our player (engine::npc::Drive, physics on), facing the partner's way.
 // - At sea, holding our Jackdaw's wheel (CaptainAtWheel 1): our ship goes 80 m off the side of the partner's ghost (its
 //   matrix row 0), with the ghost's rotation and our height (engine/ship Drive); refused within 150 m or with no ghost.
+// - With [Coop] TravelFollow >= 1 and the partner in another world (sync/travel PartnerElsewhere): a fast travel to its
+//   last destination (or the one entry into its world) through the engine's FastTravelEntry::Travel (sync/travel).
 // Every press logs its result or its refusal reason; "[Stats] regroup" every 5 s. Game tick only.
 namespace v2::regroup {
 void Init();
