@@ -12,7 +12,7 @@ import re
 import sys
 
 T = r'^\s*([\d.]+)\s'
-FLAG = re.compile(T + r'.*\[Faction\] ghost of peer \d+ \S+ (?:player-ship flag set|neutral on): ok (\d)')   # S-ghostflag / S-ghostneutral
+FLAG = re.compile(T + r'.*\[Faction\] ghost of peer \d+ \S+ (?:player-ship flag set|neutral on|stealth on): ok (\d)')   # S-ghostflag / S-ghostneutral / S-ghoststealth
 NAV = re.compile(T + r'.*\[Stats\] naval host .*aiOnGhost=(\d+) .*self hull ([-\d.]+)/')
 
 

@@ -77,6 +77,8 @@ struct Config {
     int  devFactionProbeSec;  // FactionProbeSec: DevTools, faction sources and EnemyOf around our ship every N s
     int  devGhostNeutralAfterSec;   // GhostNeutralAfterSec: DevTools, the switch goes on N s after a ghost appears (S-ghostneutral)
     int  devGhostPlayerFlagAfterSec;   // GhostPlayerFlagAfterSec: DevTools, the ghost's player-ship byte set N s after it appears (S-ghostflag)
+    int  devGhostStealthAfterSec;   // GhostStealthAfterSec: DevTools, ActionSetShipDetection's sequence on the ghost N s after it appears (S-ghoststealth)
+    int  devTargetProbe;      // TargetProbe: DevTools, scan up to N AI attackers of a ghost (and a control ship) for references to it
     int  devGhostFactionAfterSec;   // GhostFactionAfterSec: DevTools, the faction copy waits N s after the ghost appears (A/B)
     int  devShipFireTestSec;  // ShipFireTestSec: DevTools, each copy orders its own Jackdaw's broadside every N s (sides 0-3 in turn)
     int  devFortTestHitSec;   // FortTestHitSec: DevTools, the host hits the newest tower it saw every N s

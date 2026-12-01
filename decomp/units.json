@@ -1800,6 +1800,15 @@
    "size": 155,
    "status": "claimed"
   },
+  "010828B0": {
+   "addr": "010828B0",
+   "claimed_at": null,
+   "name": "NavalOrderEvent pooled alloc (cdecl, no args): sub_418A80(224,16) + ctor sub_1932A50, registered in the pool list dword_2AC1FBC; used by ActionSetShipDetection sub_19F3860 (type 40 at +0x34, +0xD7) before sub_64D8C0(ev, ent); called by sync/ghostfaction [Dev] GhostStealthAfterSec",
+   "owner": null,
+   "receipts": [],
+   "size": 155,
+   "status": "unknown"
+  },
   "01082950": {
    "addr": "01082950",
    "claimed_at": null,
