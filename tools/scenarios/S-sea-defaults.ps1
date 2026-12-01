@@ -81,7 +81,9 @@ $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', '1800', '-EWaitSec', '120', '-Follow') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.Naval=1', 'Coop.Boarding=1', 'Coop.WorldTime=1', 'Coop.WorldWeather=1', 'Coop.NavNullGuard=1', 'Coop.PropCacheGuard=1',
          'Dev.WeatherCycleSec=600', 'Dev.NavalTestHitSec=60', 'Dev.NavalAiHitSec=60', 'Pilot.KeepFocus=1')
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
+# the rig waits for any two copies in the world: if S-link cannot start (the shared rig taken by another session's run),
+# stop it at once, or it would drive that run's copies (2026-12-01, S-ghoststealth run 1's first try)
+try { $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set } catch { if ($rig -and -not $rig.HasExited) { $rig | Stop-Process -Force }; throw }
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
