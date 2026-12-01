@@ -19,6 +19,7 @@ namespace v2::ghostfaction {
 namespace {
 
 void*    g_doneEnt[4] = {};
+void*    g_flagEnt[4] = {};
 uint64_t g_seenUs[4] = {}, g_lastProbeUs = 0;
 uint32_t s_copies = 0, s_fails = 0;
 
@@ -50,6 +51,20 @@ void Tick(void*, uint64_t nowUs) {
         LogInfo("ghost after", ghost);
     }
 #ifdef AC4COOP_DEVTOOLS
+    // [Dev] GhostPlayerFlagAfterSec (S-ghostflag, an experiment): N s after a ghost appears its GcLShip's player-ship byte
+    // (+0x398, read by IsPlayerShip = vfunc 184 sub_121F100 `mov al,[ecx+398h]`) is set, to learn whether the AI's sparing
+    // of the player's ship (S-faction run 1: same faction, same EnemyOf for our ship and the ghost) keys on it
+    if (const int sec = Cfg().devGhostPlayerFlagAfterSec; sec > 0) {
+        for (int p = 0; p < 4 && p < net::kMaxPeers; ++p) {
+            void* ghost = p == net::SelfId() ? nullptr : peership::GhostEntity((unsigned char)p);
+            if (!ghost || g_flagEnt[p] == ghost || !g_seenUs[p] || nowUs - g_seenUs[p] < (uint64_t)sec * 1000000) continue;
+            g_flagEnt[p] = ghost;
+            void* gcl = engine::ship::Logic(ghost);
+            const bool ok = gcl && engine::faction::SetPlayerShipFlag(gcl, ghost);
+            LOGI("[Faction] ghost of peer %d %p player-ship flag set: ok %d (gcl %p) host %llu us\n", p, ghost, ok ? 1 : 0, gcl,
+                 (unsigned long long)net::HostNowUs());
+        }
+    }
     if (const int sec = Cfg().devFactionProbeSec; sec > 0 && mine && nowUs - g_lastProbeUs >= (uint64_t)sec * 1000000) {
         g_lastProbeUs = nowUs;
         void* ghost = nullptr;
@@ -83,7 +98,7 @@ void Tick(void*, uint64_t nowUs) {
 void Init() {
     bool probe = false;
 #ifdef AC4COOP_DEVTOOLS
-    probe = Cfg().devFactionProbeSec > 0;
+    probe = Cfg().devFactionProbeSec > 0 || Cfg().devGhostPlayerFlagAfterSec > 0;
 #endif
     if (!Cfg().ghostFaction && !probe) return;
     if (!Cfg().peerShip) { LOGW("[Faction] GhostFaction needs PeerShip: off\n"); return; }

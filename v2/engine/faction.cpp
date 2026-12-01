@@ -64,4 +64,11 @@ char Copy(void* dst, void* src) {
     return 0;
 }
 
+bool SetPlayerShipFlag(void* gcl, void* ent) {
+    if (!gcl || !ent || !npc::Alive(ent) || !mem::Readable(gcl, 0x39C) || mem::ReadOr<uint32_t>((uintptr_t)gcl, 0) != 0x026A34E8u ||
+        mem::ReadOr<uint32_t>((uintptr_t)gcl + 0xA4, 0) != (uint32_t)(uintptr_t)ent) return false;
+    *(volatile uint8_t*)((uintptr_t)gcl + 0x398) = 1;
+    return true;
+}
+
 }  // namespace v2::engine::faction

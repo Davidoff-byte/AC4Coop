@@ -9,6 +9,10 @@
 #   FA2  after the copy, enemyOf(ai, ghost) == enemyOf(ai, own) on >= 90 % of >= 10 AI-ship rows (within 600 m)
 #   FA3  the host's AI hits on the ghost per minute after the copy <= 20 % of before (judged when before >= 1/min)
 #   C    0 crash contexts written in the run;  L  S-link PASS with the L6 reload exception
+#   Run 1 (a1da8ae build 0B339AF8): FAIL (FA1, FA2; L), and the hypothesis is refuted: our ship and the ghost resolve to the
+#   same faction (FFADF4C0, vt 027043E0 Faction; path ?: neither ai+0xA4 nor the logic cells), so the copy had nothing to
+#   do (path -), and EnemyOf(ai, own) == EnemyOf(ai, ghost) on 90 of 95 AI rows (83 hostile to both). The AI spares the
+#   player's ship by something else (next: S-ghostflag, the player-ship byte).
 #   tools\scenarios\S-faction.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

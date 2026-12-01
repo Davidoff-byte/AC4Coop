@@ -26,5 +26,8 @@ int  EnemyOf(void* a, void* b);           // game tick: 1 / 0, -1 if either is n
 // Game tick: give dst the faction src resolves to, on the path dst's own faction takes ('a': ai+0xA4 raw; '1' / '2': the
 // handle cell, refcounted as the engine stores handles). Returns the path written, or 0.
 char Copy(void* dst, void* src);
+// DevTools experiment: the GcLShip's player-ship byte (+0x398; IsPlayerShip vfunc 184 = sub_121F100) set to 1, checked
+// vtable 0x026A34E8 and +0xA4 == ent. Game tick.
+bool SetPlayerShipFlag(void* gcl, void* ent);
 
 }  // namespace v2::engine::faction

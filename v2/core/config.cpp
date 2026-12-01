@@ -105,6 +105,7 @@ Key g_keys[] = {
     I("Dev",      "NavalTestHitSec",  devNavalTestHitSec, 0,  "DevTools only: with Naval, the guest sends a synthetic hit (8 % of max) on one bound AI hull to the host every N s (S-naval)"),
     I("Dev",      "FactionProbeSec",  devFactionProbeSec, 0,  "DevTools only: every N s, both ships' faction sources and EnemyOf of the nearest AI ships toward our ship and toward the ghost (S-faction)"),
     I("Dev",      "GhostFactionAfterSec", devGhostFactionAfterSec, 0, "DevTools only: with GhostFaction, the copy waits N s after a ghost appears (the A/B inside one run, S-faction)"),
+    I("Dev",      "GhostPlayerFlagAfterSec", devGhostPlayerFlagAfterSec, 0, "DevTools only: an experiment: N s after a ghost appears its GcLShip's player-ship byte (+0x398, IsPlayerShip) is set, to learn whether the AI spares the player's ship by it (S-ghostflag)"),
     I("Dev",      "ShipFireTestSec",  devShipFireTestSec, 0,  "DevTools only: with PeerShipFire, each copy orders its own Jackdaw's broadside (sub_11D4A50, sides 0-3 in turn) every N s, so the relay and the ghost's fire run without pad input (S-shipfire)"),
     I("Dev",      "FortTestHitSec",   devFortTestHitSec, 0,   "DevTools only: with Forts, the host posts a tower hit (10 % of max) by its Jackdaw on the newest tower it saw within 1 km every N s (S-fort)"),
     I("Dev",      "NavalTestHitPct",  devNavalTestHitPct, 0,  "DevTools only: NavalTestHitSec's damage in % of the ship's max hull (0 = 8)"),
