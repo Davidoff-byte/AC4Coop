@@ -11,8 +11,12 @@ Over phase S of each copy (host-time stamps "host <us> us" on every line):
       peer 0: .. volley <same> ok 1"
   T3  health: at each copy's last track sample in S, every tower tracked on both copies (matched by position <= 2 m)
       has |health(host) - health(guest)| <= 1 % of its max, and >= 1 of them was hit (health < max) on both
-  T4  destroyed: each copy's last census line in S for that fort has destroyed 1 (FortTowerManager +0x83 FortIsDestroyed),
-      and its last track sample of every matched tower says disabled 1
+  T4  destroyed (amendment 4, before run 5; S-forts run 4: the engine takes the fort's manager and all 8 towers out of
+      the world within ~6 s of the 7th normal tower's fall, on both copies, before any census saw FortIsDestroyed): by
+      the end of S each copy logs the fort destroyed, "[Fort] fort .. destroyed (FortIsDestroyed 1)" or "[Fort] fort ..
+      left the world (its manager is gone) dist D" with D <= 1000 (its own ship near, so not a streaming unload); the
+      two copies' first such lines within 30 s of each other; and every matched normal tower (max < 100,000) disabled 1
+      at its last sample on both (the core tower is reported)
   N0  control: on the guest, every track sample from the start of its log to its first replay (>= 1 sample) has health
       = max (+-1 %): its towers do not lose health without a replayed hit
 Reported: towers tracked, hits, replays failed, noGhost, the fort's detection ranges.
@@ -28,11 +32,12 @@ SENT = re.compile(r'\[Fort\] hit sent: tower at ' + F + ' ' + F + ' ' + F + ' da
 REPL = re.compile(r'\[Fort\] hit replayed from peer (\d+): tower at ' + F + ' ' + F + ' ' + F + ' damage ' + F + r' volley ([0-9A-F]+)(?: attacker \S+ waited \d+ ms)? ok (\d) health before ' + F + r' host (\d+) us')
 FORT = re.compile(r'\[Fort\] fort (\S+) at ' + F + ' ' + F + ' ' + F + ' range ' + F + r' towers (\d+) inRange (\d) destroyed (\d) target (\d+)(?: friendly -?\d+)? playerHits (\d+) playerDamage ' + F + r' naval \S+ remaining (-?\d+) host (\d+) us')
 TRACK = re.compile(r'\[Fort\] track tower at ' + F + ' ' + F + ' ' + F + ' health ' + F + ' / ' + F + ' min ' + F + r' disabled (\d) host (\d+) us')
+GONE = re.compile(r'\[Fort\] fort \S+ at ' + F + ' ' + F + ' ' + F + r' (destroyed \(FortIsDestroyed 1\)|left the world \(its manager is gone\)) dist ' + F + r' host (\d+) us')
 STATS = re.compile(r'\[Stats\] forts .*replayFail=(\d+) noGhost=(\d+) ')
 
 
 def read(path, a, b):
-    o = dict(test=[], sent=[], repl=[], fort=[], track=[], stats=[])
+    o = dict(test=[], sent=[], repl=[], fort=[], track=[], stats=[], gone=[])
     with open(path, encoding='utf-8', errors='replace') as f:
         for i, line in enumerate(f, 1):
             if i < a or i > b:
@@ -54,6 +59,9 @@ def read(path, a, b):
             if m:
                 o['track'].append(dict(pos=tuple(map(float, m.group(1, 2, 3))), hp=float(m.group(4)), mx=float(m.group(5)),
                                        mn=float(m.group(6)), dis=m.group(7) == '1', t=int(m.group(8)))); continue
+            m = GONE.search(line)
+            if m:
+                o['gone'].append(dict(pos=tuple(map(float, m.group(1, 2, 3))), what=m.group(4), dist=float(m.group(5)), t=int(m.group(6)))); continue
             m = STATS.search(line)
             if m:
                 o['stats'].append((int(m.group(1)), int(m.group(2))))
@@ -112,13 +120,20 @@ def main():
     for a, b in pairs:
         print(f"    tower ({a['pos'][0]:.1f}, {a['pos'][1]:.1f}, {a['pos'][2]:.1f}) host {a['hp']:.2f}/{a['mx']:.2f} dis {int(a['dis'])}  "
               f"guest {b['hp']:.2f}/{b['mx']:.2f} dis {int(b['dis'])}")
-    def last_fort(o):
-        xs = [x for x in o['fort'] if fort and near(x['pos'], fort, 5.0)]
-        return xs[-1] if xs else None
-    fh, fg = last_fort(h), last_fort(g)
-    r['T4'] = bool(fh and fg and fh['destroyed'] and fg['destroyed'] and pairs and all(a['dis'] and b['dis'] for a, b in pairs))
-    print(f"T4: last FortIsDestroyed host {int(fh['destroyed']) if fh else '-'} guest {int(fg['destroyed']) if fg else '-'}; "
-          f"disabled host {sum(1 for a, _ in pairs if a['dis'])} guest {sum(1 for _, b in pairs if b['dis'])} of {len(pairs)}")
+    hall = read(sys.argv[1], 1, int(sys.argv[4]))   # from the start of each log to F: the fall may come before S
+    gall = read(sys.argv[2], 1, int(sys.argv[6]))
+    def first_down(o):
+        xs = [x for x in o['gone'] if fort and math.dist(x['pos'][:2], fort[:2]) <= 5.0 and (x['what'].startswith('destroyed') or 0 <= x['dist'] <= 1000.0)]
+        return xs[0] if xs else None
+    dh, dg = first_down(hall), first_down(gall)
+    normal = [(a, b) for a, b in pairs if a['mx'] < 100000.0]
+    core = [(a, b) for a, b in pairs if a['mx'] >= 100000.0]
+    r['T4'] = bool(dh and dg and abs(dh['t'] - dg['t']) <= 30000000 and normal and all(a['dis'] and b['dis'] for a, b in normal))
+    for name, d in (('host', dh), ('guest', dg)):
+        print(f"T4: {name} {d['what'] + ' dist %.0f' % d['dist'] + ' at %d' % d['t'] if d else 'no destroyed / left-the-world line within 1 km'}")
+    print(f"T4: {'%.1f s apart' % (abs(dh['t'] - dg['t']) / 1e6) if dh and dg else '-'}; normal towers disabled host "
+          f"{sum(1 for a, _ in normal if a['dis'])} guest {sum(1 for _, b in normal if b['dis'])} of {len(normal)}; core "
+          f"{[(round(a['hp']), int(a['dis']), round(b['hp']), int(b['dis'])) for a, b in core]}")
     # N0
     ga = read(sys.argv[2], 1, int(sys.argv[6]))   # from the start of the guest's log (hits may begin before S)
     first = min((p['t'] for p in ga['repl']), default=None)

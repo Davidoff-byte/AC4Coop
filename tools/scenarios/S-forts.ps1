@@ -39,6 +39,15 @@
 #   Amendment 3 (before run 4; bars unchanged): the rig keeps each ship within 80 m of its park point (teleports back,
 #   checked every 10 s in W and S); the dev test hits a core tower (max >= 100,000) only 60 s after it is the last one
 #   standing, to report whether the engine fells it by itself.
+#   Run 4 (49ac4a5 build 63BFACFB, amendment 3): FAIL on T4 only: L, C, A, V, T1 8/8, T2 8/8 (lag 9 ms), T3 (8 towers,
+#   max |dh| 0) and N0 held; 78/78 hits sent and replayed in the run. Both copies' census lost the fort's manager and all
+#   8 towers within ~6 s of the 7th normal tower's fall (host: last hit 334.2 s, towers seen 335.6 s, none 340.7 s;
+#   guest: last replay 328.3 s, seen 329.0 s, none 334.0 s), with the ships kept within ~250 m of their park points
+#   (~900 m from the fort); FortIsDestroyed was never seen 1 (5 s census), so T4 as written cannot see the engine's end
+#   of the naval fight.
+#   Amendment 4 (before run 5): T4 reads the engine's end as either FortIsDestroyed 1 or the fort's manager leaving the
+#   world within 1 km of the copy's own ship, both watched every tick by the build (judge header); both copies within
+#   30 s of each other, every normal tower disabled on both (the core tower is reported, it leaves with the fort).
 #   tools\scenarios\S-forts.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

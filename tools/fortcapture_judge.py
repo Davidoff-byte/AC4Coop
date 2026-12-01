@@ -5,7 +5,9 @@ usage: fortcapture_judge.py <host log> <guest log> <host K line> <host F line> <
 "Friendly" is the engine's own test of a captured fort (sub_1B84CC0 on its FortTowerManager: its towers spare the
 player), logged by the census ("[Fort] fort .. friendly f") every 5 s and around each ActionFortTowerManager::Execute
 ("[Fort] action .. friendly a -> b"). All times are host time.
-  K0  precondition: before phase K both copies' census says "destroyed 1" for the fort (the towers fell on both)
+  K0  precondition: before phase K both copies log the fort's naval end: "[Fort] fort .. destroyed (FortIsDestroyed 1)"
+      or "[Fort] fort .. left the world (its manager is gone) dist D" with D <= 1000 (S-forts run 4: the engine takes
+      the fort's manager and towers out of the world once the 7 normal towers fall), or a census line "destroyed 1"
   K1  the host captured: in K..F the host logs the fort friendly (an action 0 -> 1 or a census friendly 1); T = the first
   K2  the guest's fort is friendly (census friendly 1, or its capture line "-> 1") at or before T + 30 s
   K3  the guest logged the outcome of the host's capture message ("[Fort] capture from peer 0: .. own chain | applied")
@@ -21,16 +23,17 @@ F = r'(-?[\d.]+)'
 FORT = re.compile(r'\[Fort\] fort (\S+) at ' + F + ' ' + F + ' ' + F + r' range \S+ towers \d+ inRange \d destroyed (\d) target (\d+) friendly (-?\d+) .* host (\d+) us')
 ACT = re.compile(r'\[Fort\] action (\d+) on fort \S+ at ' + F + ' ' + F + ' ' + F + r' applyAll (\d) target type (\d+) factions (\d+) friendly (\d) -> (\d) host (\d+) us')
 SENT = re.compile(r'\[Fort\] capture sent: fort at ' + F + ' ' + F + ' ' + F + r' target type (\d+) factions (\d+) ok (\d) host (\d+) us')
+GONE = re.compile(r'\[Fort\] fort \S+ at ' + F + ' ' + F + ' ' + F + r' (destroyed \(FortIsDestroyed 1\)|left the world \(its manager is gone\)) dist ' + F + r' host (\d+) us')
 OUT = re.compile(r'\[Fort\] capture from peer (\d+): fort at ' + F + ' ' + F + ' ' + F + r' \(here \S+ \S+\) (.*) friendly (-?\d+) -> (-?\d+) after (\d+) ms host (\d+) us')
 
 
 def read(path, a, b):
-    o = dict(fort=[], act=[], sent=[], out=[])
+    o = dict(fort=[], act=[], sent=[], out=[], gone=[])
     with open(path, encoding='utf-8', errors='replace') as f:
         for i, line in enumerate(f, 1):
             if i > b:
                 break
-            for key, rx in (('fort', FORT), ('act', ACT), ('sent', SENT), ('out', OUT)):
+            for key, rx in (('fort', FORT), ('act', ACT), ('sent', SENT), ('out', OUT), ('gone', GONE)):
                 m = rx.search(line)
                 if m:
                     o[key].append((i, m)); break
@@ -46,8 +49,11 @@ def main():
     fort = forts[-1] if forts else None
     def at(m, i0=2):
         return fort and math.dist((float(m.group(i0)), float(m.group(i0 + 1))), fort) <= 50.0
-    dh = any(i < hk and at(m) and m.group(5) == '1' for i, m in h['fort'])
-    dg = any(i < gk and at(m) and m.group(5) == '1' for i, m in g['fort'])
+    def down(o, k):
+        census = any(i < k and at(m) and m.group(5) == '1' for i, m in o['fort'])
+        gone = any(i < k and at(m, 1) and (m.group(4).startswith('destroyed') or 0 <= float(m.group(5)) <= 1000.0) for i, m in o['gone'])
+        return census or gone
+    dh, dg = down(h, hk), down(g, gk)
     r['K0'] = bool(dh and dg)
     print(f"K0: fort {fort}; destroyed before K host {dh} guest {dg}")
     cand = [int(m.group(10)) for i, m in h['act'] if hk <= i <= hf and m.group(8) == '0' and m.group(9) == '1']

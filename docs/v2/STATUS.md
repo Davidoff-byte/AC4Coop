@@ -30,7 +30,8 @@ here has run on two machines yet.
 | the partner on the HUD, minimap and world map | `PartnerMarker=1` | S-marker run 1 PASS; seen (marker look 3: a blue ring with the distance, e.g. "60 m") |
 | go to the partner (a key) | `RegroupKey=117` (F6) | on foot: S-regroup run 2 PASS (7/7 moves 1.2 m beside the partner, held); at your wheel at sea: your Jackdaw goes 80 m beside the partner's ship (S-regroup-sea run 3 PASS: 3/3 from 467-695 m, arrived 82-95 m beside, held). The key itself is UNVERIFIED (the rig presses through the test pilot) |
 | the partner's broadsides fired by its ship on your screen | `PeerShipFire=1` (needs `PeerShip`) | S-shipfire run 3 PASS (captured 20/20 and relayed 20/20 each way, the ghosts fired 20/20 and 19/20; runs 1-2 FAIL on drift and a stuck menu). Not seen yet: the cannonballs and smoke |
-| fort tower hits cross copies | `Forts=1` (needs `PeerShip`) | built, not run (no fort reachable by the test rig) |
+| fort tower hits cross copies | `Forts=1` (needs `PeerShip`) | S-forts runs 1-3 FAIL (a guest crash in the 0x009FF6B3 family; a ghost-based test gate; the ships drifting out of the fort's load range); in run 3 the 7 normal towers fell on both copies with equal health. Rig: the fort at (-6452.6, 797.0) (`docs/v2/design/forts.md`, `docs/v2/evidence/forts-2026-12-01.md`) |
+| a fort captured on one copy is captured on the other | `FortCapture=1` (needs `Forts`) | built; S-fortcapture pre-registered, not run yet |
 | join by code, UPnP / STUN host, F7 copy / F8 join | `[Net] Mode=host|join`, `JoinCode`, `Upnp`, `StunServer` | unit tests and a loopback harness; not run on a real router or two machines |
 
 ## Open
@@ -43,5 +44,5 @@ here has run on two machines yet.
 - The partner's body far from the ghost's deck (engine LOD), the wheel's spin, the ghost's range limit (~975 m), the body's range (800 m, 12715fd).
 - AI ships fire at the partner's ghost on the host's screen. Since 12715fd no damage is relayed unless the partner hit them, but their shots still hit the host's own ship when it sails beside the ghost (soak run 6: the host's hull fell to 318 of 12000). Not faction (S-faction run 1: same faction, same EnemyOf for both ships), not the player-ship byte (S-ghostflag run 1: 17.0 -> 14.5 hits/min). `GhostNeutral=1` (EnemyOf answers no for a ghost) halved the hits (S-ghostneutral run 2: 15.6 -> 7.7/min, bar 20 %); run 3 adds dropping the AI's fire-at-target orders aimed at a ghost (3333cfd).
 - The Release build does not yet boot unattended past the title's single-player tile (S-release runs 1-6: each found one more input the test pilot fakes: XInput caps, focus, a pad present from start-up); run 7 (f3279ae) is queued. The game is playable by pressing A by hand.
-- The land capture of a fort (commander, flag): not mapped.
+- The land capture of a fort: mapped statically (`docs/v2/design/forts.md` s6): no engine capture call and no commander concept in the exe; the capture is the fort's data. `FortCapture` mirrors the engine's own test of a captured fort (its towers spare the player). The map icon, guards' faction and save follow only through the partner's own data chain (UNVERIFIED that the kill sync carries the commander's death).
 - The two-machine run.

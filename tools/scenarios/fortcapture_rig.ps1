@@ -1,7 +1,7 @@
 # S-fortcapture choreography (beside S-link). Written 2026-12-01, before the first S-fortcapture run:
 #   0  both copies to the sea point (sea_route), each Jackdaw teleported to the park point (as forts_rig.ps1)
-#   D  the towers fall (the host's dev test; Dev.FortTestHitSec): wait until the host's census says "destroyed 1" for the
-#      fort (at most -DestroyWaitSec s), then 15 s
+#   D  the towers fall (the host's dev test; Dev.FortTestHitSec): wait until the host logs the fort's naval end (its
+#      FortIsDestroyed, or its manager out of the world, or a census "destroyed 1"; at most -DestroyWaitSec s), then 15 s
 #   K  "phase K": the host goes ashore: its Jackdaw to (-ShoreX, -ShoreY) (water in the scouting run, ~355 m north of the
 #      fort's centre), B held 1.5 s (leave the wheel), the ground
 #      under the fort's centre (pilot ground) and Edward teleported onto it (+0.5 m; no ground hit: onto the tower nearest
@@ -89,7 +89,8 @@ foreach ($r in @(@('host', $hostId, 0.0), @('guest', $guestId, $GuestOffsetM))) 
 "phase D at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
 $t0 = Get-Date; $destroyed = $false
 while (((Get-Date) - $t0).TotalSeconds -lt $DestroyWaitSec) {
-  if (Select-String -Path $hostLog -Pattern '\[Fort\] fort .* destroyed 1 ' -Quiet) { $destroyed = $true; break }
+  # the naval end: FortIsDestroyed 1 or the manager out of the world (S-forts run 4), or a census "destroyed 1"
+  if (Select-String -Path $hostLog -Pattern '\[Fort\] fort .* (destroyed 1 |destroyed \(FortIsDestroyed 1\)|left the world)' -Quiet) { $destroyed = $true; break }
   foreach ($i in $hostId, $guestId) { KeepParked $i $(if ($i -eq $hostId) { 'host' } else { 'guest' }) }
   Start-Sleep 5
 }

@@ -4,6 +4,7 @@
 #include "peership.h"
 #include "../core/config.h"
 #include "../core/log.h"
+#include "../core/mem.h"
 #include "../core/tick.h"
 #include "../engine/fort.h"
 #include "../engine/ship.h"
@@ -30,6 +31,53 @@ constexpr uint64_t kCapGraceUs = 10000000, kCapRetryUs = 2000000, kCapForUs = 60
 struct CapIn { uint8_t peer; float pos[3]; uint32_t ptype, pcount; uint8_t action; uint64_t firstUs, nextUs; };
 CapIn    g_cap[8]; int g_capN = 0;
 uint32_t s_capTx = 0, s_capRx = 0, s_capOwn = 0, s_capApplied = 0, s_capFail = 0, s_actions = 0;
+
+// The forts the census found, watched every tick (S-forts run 4: once the 7 normal towers fell, both copies' census
+// lost the fort's manager and all 8 towers within ~6 s, the 5 s census never saw FortIsDestroyed): FortIsDestroyed
+// (+0x83) 0 -> 1, and the manager leaving the world (its vtable 0x02722048 gone), each logged once with our distance.
+// A fort seen hostile and later friendly (by position, any manager) is our capture too (FortCapture).
+struct Track { float pos[3]; void* mgr; uint8_t destroyed, gone, everHostile, captureSent; };
+Track g_track[8]; int g_trackN = 0;
+
+Track* TrackAt(const float p[3]) {
+    for (int i = 0; i < g_trackN; ++i) {
+        const float dx = g_track[i].pos[0] - p[0], dy = g_track[i].pos[1] - p[1];
+        if (dx * dx + dy * dy <= 2500.0f) return &g_track[i];
+    }
+    if (g_trackN >= 8) return nullptr;
+    Track& t = g_track[g_trackN++];
+    t = Track{};
+    memcpy(t.pos, p, sizeof(t.pos));
+    return &t;
+}
+
+float DistTo(const float p[3], void* mine) {
+    float q[3], r[4];
+    if (mine && engine::ship::Pose(mine, q, r)) return sqrtf((q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1]));
+    HookMath::Transform pm;
+    void* pl = engine::LocalPlayerEntity();
+    if (pl && engine::ship::EntityMatrix(pl, &pm)) return sqrtf((pm.M41 - p[0]) * (pm.M41 - p[0]) + (pm.M42 - p[1]) * (pm.M42 - p[1]));
+    return -1.0f;
+}
+
+void WatchTick(void* mine) {
+    for (int i = 0; i < g_trackN; ++i) {
+        Track& t = g_track[i];
+        if (!t.mgr || t.gone) continue;
+        if (mem::Vtable(t.mgr) != 0x02722048u) {
+            t.gone = 1;
+            LOGI("[Fort] fort %p at %.1f %.1f %.1f left the world (its manager is gone) dist %.0f host %llu us\n", t.mgr, t.pos[0], t.pos[1], t.pos[2],
+                 DistTo(t.pos, mine), (unsigned long long)net::HostNowUs());
+            t.mgr = nullptr;
+            continue;
+        }
+        const uint8_t d = mem::ReadOr<uint8_t>((uintptr_t)t.mgr + 0x83, 0);
+        if (d && !t.destroyed)
+            LOGI("[Fort] fort %p at %.1f %.1f %.1f destroyed (FortIsDestroyed 1) dist %.0f host %llu us\n", t.mgr, t.pos[0], t.pos[1], t.pos[2],
+                 DistTo(t.pos, mine), (unsigned long long)net::HostNowUs());
+        t.destroyed = d;
+    }
+}
 
 void Write(net::Writer& w, const engine::fort::TowerHit& h) {
     for (float f : h.towerPos) w.F32(f);
@@ -82,7 +130,10 @@ void CaptureTick(uint64_t nowUs) {
         ++s_actions;
         LOGI("[Fort] action %u on fort %p at %.1f %.1f %.1f applyAll %u target type %u factions %u friendly %u -> %u host %llu us\n", a.action, a.mgr,
              a.pos[0], a.pos[1], a.pos[2], a.applyAll, a.ptype, a.pcount, a.before, a.after, (unsigned long long)net::HostNowUs());
-        if (a.before == 0 && a.after == 1) SendCapture(a);   // this copy's fort just turned friendly: its capture
+        if (a.before == 0 && a.after == 1) {   // this copy's fort just turned friendly: its capture
+            Track* t = TrackAt(a.pos);
+            if (!t || !t->captureSent) { if (t) t->captureSent = 1; SendCapture(a); }
+        }
     }
     int keep = 0;
     for (int i = 0; i < g_capN; ++i) {
@@ -124,6 +175,7 @@ void Tick(void*, uint64_t nowUs) {
     void* mine = engine::ship::PlayerShip();
     engine::fort::SetSelf(mine);
     if (Cfg().fortCapture) CaptureTick(nowUs);
+    WatchTick(mine);
     engine::fort::TowerHit h{};
     while (engine::fort::TakeHit(&h)) Send(h, "hit sent");
     int keep = 0;
@@ -214,6 +266,18 @@ void Tick(void*, uint64_t nowUs) {
              s_actions, s_capTx, s_capRx, s_capOwn, s_capApplied, s_capFail);
         for (int k = 0; k < nf; ++k) {
             const engine::fort::FortInfo& f = forts[k];
+            if (Track* t = TrackAt(f.pos)) {
+                if (t->mgr != f.mgr) { t->mgr = f.mgr; t->gone = 0; t->destroyed = f.destroyed; }
+                if (f.friendly == 0) t->everHostile = 1;
+                if (f.friendly == 1 && t->everHostile && !t->captureSent && Cfg().fortCapture) {   // turned friendly, seen by the census
+                    t->captureSent = 1;
+                    engine::fort::ActionRec a{};
+                    a.mgr = f.mgr; memcpy(a.pos, f.pos, sizeof(a.pos)); a.ptype = f.target; a.action = 0xFF;
+                    LOGI("[Fort] fort %p at %.1f %.1f %.1f is friendly now (census; target type %u) host %llu us\n", f.mgr, f.pos[0], f.pos[1], f.pos[2], f.target,
+                         (unsigned long long)net::HostNowUs());
+                    SendCapture(a);
+                }
+            }
             LOGI("[Fort] fort %p at %.1f %.1f %.1f range %.0f towers %u inRange %u destroyed %u target %u friendly %d playerHits %u playerDamage %.1f naval %p remaining %d host %llu us\n",
                  f.mgr, f.pos[0], f.pos[1], f.pos[2], f.range, f.towers, f.inRange, f.destroyed, f.target, f.friendly, f.hits, f.acc, f.naval,
                  f.naval ? (int)f.remaining : -1, (unsigned long long)net::HostNowUs());
