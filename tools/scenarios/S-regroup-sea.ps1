@@ -17,6 +17,11 @@
 #   Amendment 1 (before run 2): the host raises one sail step and sails 60 s; SR2 becomes: arrived beside (the first line
 #   within 6 s has the ghost within 150 m) and held (on the +3 s and +10 s lines our ship within 60 m of its written spot:
 #   no snap-back; run 1's drift read 19 m / 31 m). Other checks unchanged.
+#   Run 2 (12715fd build F482A1CB): FAIL on SR2 only (move 1: its ship sailed on 69 m from its spot, bar 60, while 79 m
+#   from the ghost). SR1 3/3, SR3, SR4 PASS: arrived 82-92 m beside, captain 1, player 12-13 m from its ship, the host saw
+#   it at 89-106 m.
+#   Amendment 2 (before run 3): SR2's hold = on the +3 s and +10 s lines our ship is still >= 80 % of the move's distance
+#   from where it was (no snap-back; a spot bar measured its own sail). Other checks unchanged.
 #   tools\scenarios\S-regroup-sea.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

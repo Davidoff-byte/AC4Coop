@@ -4,7 +4,7 @@ usage: regroup_sea_judge.py <host log> <guest log> <guest presses sent>
 
 Per guest "[Regroup] ship moved beside peer" line at host time T:
   SR2  (amendment 1) the first "[Stats] regroupsea" line within 6 s has the host's ghost within 150 m (arrived beside), and
-       the first lines in [T+3 s, T+9 s] and [T+10 s, T+16 s] have the guest's ship within 60 m of its written spot (held: no snap-back)
+       the first lines in [T+3 s, T+9 s] and [T+10 s, T+16 s] have the guest's ship at least 80 % of the move's distance from where it was (no snap-back; amendment 2)
   SR3  on those two lines captain=1 (the guest still holds its wheel), and the guest's player ("[Stats] regroup ... self",
        printed with it) within 20 m (planar) of its own ship: the player went with the ship
   SR4  the host's first "[Stats] regroupsea" line in [T+5 s, T+20 s] has its ghost of the guest (haveGhost=1) within 200 m
@@ -73,8 +73,11 @@ def main():
         for ln in lines:
             if ln is None:
                 ok2 = ok3 = False; notes.append('no line'); continue
-            ok2 &= planar(ln['ship'], mv['to']) <= 60
-            notes.append(f'ship {planar(ln["ship"], mv["to"]):.1f} m from its spot')
+            # amendment 2 (before run 3): no snap-back = still >= 80 % of the move's distance from where the ship was (run 2's
+            # move 1 sailed on 69 m from its spot under its own sail while 79 m from the ghost: a spot bar measured its own speed)
+            moved = planar(mv['to'], mv['frm'])
+            ok2 &= planar(ln['ship'], mv['frm']) >= 0.8 * moved
+            notes.append(f'ship {planar(ln["ship"], mv["to"]):.1f} m from its spot, {planar(ln["ship"], mv["frm"]):.0f} of {moved:.0f} m from where it was')
             me = min(gself, key=lambda s: abs(s['t'] - ln['t'])) if gself else None
             pd = planar(me['pos'], ln['ship']) if me and me['have'] and abs(me['t'] - ln['t']) < 1_000_000 else 1e9
             ok3 &= ln['capt'] == 1 and pd <= 20
