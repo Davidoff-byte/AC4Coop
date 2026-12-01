@@ -62,6 +62,9 @@
 #   cleared list). Before it the host's ghost of the guest was built and destroyed by the engine 3 times (811-925 m).
 #   Amendment 9 (before run 6; bars unchanged; code in the build): every engine call on a ship, tower or body we did not just
 #   build checks npc::Alive (its handle decodes to it and its component list is set); a ghost build is asked within 750 m.
+#   Run 6 (2ae74ca build CBB78FEE): FAIL on L (L6: the guest stalled 651-677 s, no reload) and P1 (in range on 157 / 155 of
+#   360 / 353 lines). PASS: C (0 crash contexts in 55 min), V, F, P2, P4, R, W 0.93, N1-N3, N5, T2 463/476. The host's AI
+#   ships fired at the guest's ghost (aiOnGhost 220, 162 gated) and hit the host's own ship beside it (hull 318/12000).
 #   tools\scenarios\S-sea-defaults.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
