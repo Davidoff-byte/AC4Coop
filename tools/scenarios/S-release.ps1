@@ -14,6 +14,8 @@
 #   Run 4 (c7c4d68 build CB87D3D0): FAIL (B3, B4): the pad answered 0 polls: the game polls XInput only while it believes it
 #   has the focus, and the rig's windows are in the background (the pilot fakes the focus too). The pad now answers
 #   GetForegroundWindow / GetActiveWindow with the game's window inside its boot window (run 5).
+#   Run 5 (b1ff2e1 build 4563D3F4): FAIL (B3, B4): 0 polls again: the focus answer waited for a clock that only GetState
+#   started (never called without the focus). Fixed for run 6: the clock starts at the first answer after press start.
 #   tools\scenarios\S-release.ps1 -Asi bin\v2\Release\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

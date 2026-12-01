@@ -103,12 +103,19 @@ char __fastcall MySlotHover(void* self, void*, uint32_t hovered) {
 typedef DWORD(WINAPI* XGetState_t)(DWORD, void*);
 XGetState_t g_realGetState = nullptr;
 volatile LONG g_padT0 = 0, g_padServed = 0;
+// The pad's window: from the first call after press start (any of the four answers starts the clock; S-release run 5: the
+// focus answer waited for a clock only GetState started, and GetState is never called without the focus) to the save choice,
+// at most 120 s.
+bool PadActive() {
+    if (!engine::title::StartPressed() || engine::title::ContinueChosen()) return false;
+    const LONG now = (LONG)GetTickCount();
+    if (!g_padT0) InterlockedCompareExchange(&g_padT0, now ? now : 1, 0);
+    return now - g_padT0 < 120000;
+}
 DWORD WINAPI BootGetState(DWORD idx, void* st) {
-    if (idx == 0 && st && engine::title::StartPressed() && !engine::title::ContinueChosen()) {
-        const LONG now = (LONG)GetTickCount();
-        LONG t0 = g_padT0;
-        if (!t0) { InterlockedCompareExchange(&g_padT0, now, 0); t0 = g_padT0; }
-        if (now - t0 < 120000) {
+    if (idx == 0 && st && PadActive()) {
+        const LONG now = (LONG)GetTickCount(), t0 = g_padT0;
+        {
             unsigned char* b = (unsigned char*)st;
             memset(b, 0, 16);
             *(DWORD*)b = (DWORD)(now / 100);                                  // packet number: changes as the state may
@@ -124,8 +131,7 @@ DWORD WINAPI BootGetState(DWORD idx, void* st) {
 typedef DWORD(WINAPI* XGetCaps_t)(DWORD, DWORD, void*);
 XGetCaps_t g_realGetCaps = nullptr;
 DWORD WINAPI BootGetCaps(DWORD idx, DWORD flags, void* caps) {
-    if (idx == 0 && caps && engine::title::StartPressed() && !engine::title::ContinueChosen() && g_padT0 &&
-        (LONG)GetTickCount() - g_padT0 < 120000) {
+    if (idx == 0 && caps && PadActive()) {
         unsigned char* c = (unsigned char*)caps;
         memset(c, 0, 20);
         c[0] = 1; c[1] = 1;                 // XINPUT_DEVTYPE_GAMEPAD, XINPUT_DEVSUBTYPE_GAMEPAD
@@ -145,12 +151,9 @@ BOOL CALLBACK FindGameWnd(HWND w, LPARAM) {
     if (pid == GetCurrentProcessId() && IsWindowVisible(w) && !GetWindow(w, GW_OWNER)) { g_gameWnd = w; return FALSE; }
     return TRUE;
 }
-bool PadWindow() {
-    return engine::title::StartPressed() && !engine::title::ContinueChosen() && g_padT0 && (LONG)GetTickCount() - g_padT0 < 120000;
-}
 HWND GameWnd() { if (!g_gameWnd || !IsWindow(g_gameWnd)) { g_gameWnd = nullptr; EnumWindows(&FindGameWnd, 0); } return g_gameWnd; }
-HWND WINAPI BootForeground() { if (PadWindow()) if (HWND w = GameWnd()) return w; return g_realForeground ? g_realForeground() : nullptr; }
-HWND WINAPI BootActive()     { if (PadWindow()) if (HWND w = GameWnd()) return w; return g_realActive ? g_realActive() : nullptr; }
+HWND WINAPI BootForeground() { if (PadActive()) if (HWND w = GameWnd()) return w; return g_realForeground ? g_realForeground() : nullptr; }
+HWND WINAPI BootActive()     { if (PadActive()) if (HWND w = GameWnd()) return w; return g_realActive ? g_realActive() : nullptr; }
 void** FindIatSlotByValue(void* value) {
     const uintptr_t base = (uintptr_t)GetModuleHandleW(nullptr);
     __try {   // pure reads of the PE headers
