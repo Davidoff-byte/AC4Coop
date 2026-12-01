@@ -15,13 +15,14 @@
 #   ships drifted apart with no inputs (the host's ghost was unspawned 581 s, ~1 km). L: L6, the host's map held open 56 s
 #   by sea_route's assumed-target check in ft2 (fixed in dfb92ed: the exit-hint check closes it at once).
 #   Amendment 1 (before run 2; bars unchanged): the rig adds -Follow (each ship steers toward the other beyond 200 m) with
-#   one 'more sail' each at S start, so the ships stay together; sea_route as of dfb92ed.
+#   one 'more sail' each at S start, so the ships stay together; sea_route as of dfb92ed; S-link 20 min (run 1's 15 min
+#   ended during ft3: 'both alive False' was S-link closing the copies, no crash).
 #   tools\scenarios\S-shipfire.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
   [Parameter(Mandatory)][string]$Ini,
   [Parameter(Mandatory)][string]$SaveFrom,
-  [int]$Minutes = 15,
+  [int]$Minutes = 20,
   [string]$Out = $(Join-Path $env:TEMP 'sshipfire'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
