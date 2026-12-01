@@ -74,7 +74,8 @@ $rigArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path
 if ($Swap) { $rigArgs += '-Swap' }
 if ($Native) { $rigArgs += '-Native' }
 $rig = Start-Process powershell -ArgumentList $rigArgs -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set (Add-OldDefaults @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', "Coop.OwnCombat=$Arm", "Coop.OwnConflict=$([int]$Conflict.IsPresent)", "Coop.ReplicaAliasKeep=$([int]$AliasKeep.IsPresent)", "Coop.ReplicaHold=$([int]$Hold.IsPresent)", "Coop.OwnRebody=$([int]$Rebody.IsPresent)", $(if ($GuardDelayMs -gt 0) { "Coop.GuardDelayMs=$GuardDelayMs" } else { 'Coop.Players=2' }), $(if ($PuppetDelayMs -gt 0) { "Coop.PuppetDelayMs=$PuppetDelayMs" } else { 'Coop.Players=2' }), $(if ($HitFx -ge 0) { "Coop.HitFx=$HitFx" } else { 'Coop.Players=2' }), $(if ($HitFx -ge 0) { 'Log.HitFx=1' } else { 'Coop.Players=2' }),'Pilot.KeepFocus=1'))   # KeepFocus: the unfocused copy still takes pad input (run 1: the guest's taps did nothing)
+# if S-link cannot start (the shared rig taken by another session's run), stop the rig at once (rewrite/v2 ee45acf)
+try { $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set (Add-OldDefaults @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', "Coop.OwnCombat=$Arm", "Coop.OwnConflict=$([int]$Conflict.IsPresent)", "Coop.ReplicaAliasKeep=$([int]$AliasKeep.IsPresent)", "Coop.ReplicaHold=$([int]$Hold.IsPresent)", "Coop.OwnRebody=$([int]$Rebody.IsPresent)", $(if ($GuardDelayMs -gt 0) { "Coop.GuardDelayMs=$GuardDelayMs" } else { 'Coop.Players=2' }), $(if ($PuppetDelayMs -gt 0) { "Coop.PuppetDelayMs=$PuppetDelayMs" } else { 'Coop.Players=2' }), $(if ($HitFx -ge 0) { "Coop.HitFx=$HitFx" } else { 'Coop.Players=2' }), $(if ($HitFx -ge 0) { 'Log.HitFx=1' } else { 'Coop.Players=2' }),'Pilot.KeepFocus=1')) } catch { if ($rig -and -not $rig.HasExited) { $rig | Stop-Process -Force }; throw }   # KeepFocus: the unfocused copy still takes pad input (run 1: the guest's taps did nothing)
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
@@ -117,5 +118,5 @@ if ($HitFx -ge 0) {   # the FX check: the watcher is the copy that did not provo
   else { $fx = @(& py -3.14 (Join-Path $tools 'hitfx_judge.py') $lh $lj $s.Groups[2].Value $h.Groups[2].Value $s.Groups[1].Value $h.Groups[1].Value $HitFx) }
   $fx
   $fl = "$($fx | Select-Object -Last 1)"
-  "FX check hitfx=$HitFx: " + $(if ($fl -match 'INVALID') { 'INVALID (fewer than 3 native hits)' } elseif ($HitFx -eq 0) { "control $fl" } elseif ($fl -match 'PASS=True' -and $verdict -eq 'PASS') { 'PASS' } else { 'FAIL' })
+  "FX check hitfx=${HitFx}: " +$(if ($fl -match 'INVALID') { 'INVALID (fewer than 3 native hits)' } elseif ($HitFx -eq 0) { "control $fl" } elseif ($fl -match 'PASS=True' -and $verdict -eq 'PASS') { 'PASS' } else { 'FAIL' })
 }
