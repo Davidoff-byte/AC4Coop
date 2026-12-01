@@ -1,5 +1,6 @@
 // engine/fort (fort.h).
 #include "fort.h"
+#include "npc.h"
 #include "../core/hooks.h"
 #include "../core/mem.h"
 #include "scimitar/World.h"
@@ -133,7 +134,7 @@ int KnownTowers(void** out, int cap) {
 }
 
 bool Post(void* towerEnt, void* attacker, const TowerHit& h) {
-    if (!towerEnt || !attacker || !mem::Readable(towerEnt, 0xD0) || !mem::Readable(attacker, 0xD0)) return false;
+    if (!towerEnt || !attacker || !mem::Readable(towerEnt, 0xD0) || !mem::Readable(attacker, 0xD0) || !npc::Alive(towerEnt) || !npc::Alive(attacker)) return false;
     using AllocFn = uint8_t*(__cdecl*)();
     using SetFn = void(__thiscall*)(void*, void*);
     using BusFn = void*(__cdecl*)();

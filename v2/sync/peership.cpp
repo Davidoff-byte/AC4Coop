@@ -31,7 +31,9 @@ constexpr uint64_t kAskGapUs = 5000000, kAskTimeoutUs = 30000000;
 // the ghost's range from our own ship ([Coop] PeerShipRangeM, default 1150: the engine loses it ~1.25 km away); it is
 // built again within 150 m less
 float KeepM() { return (float)Cfg().peerShipRangeM; }
-float AskM() { return (float)Cfg().peerShipRangeM - 150.0f; }
+// S-sea-defaults run 5: ghosts built at 811-925 m were destroyed by the engine within 0.3 s, three times in 10 s (a build
+// every 5 s churns there); a build is asked only within 750 m (the keep range stays PeerShipRangeM)
+float AskM() { const float a = (float)Cfg().peerShipRangeM - 150.0f; return a < 750.0f ? a : 750.0f; }
 constexpr int64_t  kExtrapUs = 150000;
 constexpr uint8_t  kRecLenV1 = 12 + 16;                        // pos + quat (4b drive, S-sea-ghost run 1)
 constexpr uint8_t  kRecLen = kRecLenV1 + 1 + 12 + 16 + 1 + 8 + 8;   // + flags + deck pose + sail, steer, speed (4b-2) + hull, max hull

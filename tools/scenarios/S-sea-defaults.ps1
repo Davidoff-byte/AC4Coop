@@ -57,6 +57,11 @@
 #   partner's ghost is relayed only while that partner has hit that ship within 180 s. Reported: aiGated, farDrops.
 #   Amendment 8 (before run 5; bars unchanged): with -Follow the rig checks each copy's player frames every 10 s and taps B
 #   on a copy stalled 20 s (S-shipfire run 2: the host sat in a menu 6 min of S, its tick stopped; B closed it).
+#   Run 5 (12715fd build F482A1CB): FAIL, crash: the host at 0x0052111C, S+930 s: the guest's test hit on AI ship 00800001,
+#   which had just sunk and gone, was applied (pvp Apply -> sub_64A020 -> EventListenerFor -> the component lookup on a
+#   cleared list). Before it the host's ghost of the guest was built and destroyed by the engine 3 times (811-925 m).
+#   Amendment 9 (before run 6; bars unchanged; code in the build): every engine call on a ship, tower or body we did not just
+#   build checks npc::Alive (its handle decodes to it and its component list is set); a ghost build is asked within 750 m.
 #   tools\scenarios\S-sea-defaults.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

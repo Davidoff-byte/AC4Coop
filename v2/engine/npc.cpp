@@ -63,6 +63,8 @@ bool StillIs(uint32_t handle, void* ent) {
     return handle && ent && mem::HandleObject((const void*)(uintptr_t)handle) == ent && HandleOf(ent) == handle;
 }
 
+bool Alive(void* ent) { return HandleOf(ent) != 0 && mem::ReadOr<uint32_t>((uintptr_t)ent + 0x60, 0) != 0; }
+
 uint16_t ArchOf(void* ent) {   // pure reads (the component walk Scan / Bodies use)
     bool skel = false; uint32_t bhv = 0;
     if (!ent || !Components((uint32_t)(uintptr_t)ent, skel, bhv) || !bhv) return 0;

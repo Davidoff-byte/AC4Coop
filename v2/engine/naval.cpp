@@ -63,7 +63,7 @@ bool g_statesOk = false;
 
 bool CheckedShip(void* gcl, void* ent) {
     return gcl && ent && mem::Readable(gcl, 0x7C4) && mem::ReadOr<uint32_t>((uintptr_t)gcl, 0) == 0x026A34E8u &&
-           mem::ReadOr<uint32_t>((uintptr_t)gcl + 0xA4, 0) == (uint32_t)(uintptr_t)ent;
+           mem::ReadOr<uint32_t>((uintptr_t)gcl + 0xA4, 0) == (uint32_t)(uintptr_t)ent && npc::Alive(ent);
 }
 
 bool Post(void* gcl, uint32_t eventGlobal) {
@@ -162,7 +162,7 @@ void ProbeTick(uint64_t nowUs) {
 }
 
 bool Despawn(void* ent) {
-    if (!ent || !ship::IsShip(ent)) return false;
+    if (!ent || !ship::IsShip(ent) || !npc::Alive(ent)) return false;
     const uint32_t w = mem::ReadOr<uint32_t>((uintptr_t)ent + 0xE8, 0);
     const uint32_t m = w ? mem::ReadOr<uint32_t>(w + 0x60, 0) : 0;
     if (!m) return false;

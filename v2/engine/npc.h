@@ -42,6 +42,10 @@ void* HumanOf(void* ent);
 // thread. HandleOf: 0 when the handle does not decode back to ent.
 uint32_t HandleOf(void* ent);
 bool     StillIs(uint32_t handle, void* ent);
+// Pure reads: the entity's own handle still decodes to it and its component list (+0x60, the list the component lookup
+// sub_520F80 reads at 0x00520FD3) is set. Crashes 0x00520FFC / 0x0052111C (S-sea-defaults runs 4, 5): engine calls on a
+// body or ship whose component list the engine had already cleared (far deactivation, a sunk ship's teardown).
+bool     Alive(void* ent);
 uint16_t ArchOf(void* ent);                                 // BhvGenericNPC +0x14 & 0xFFFF, 0 = none (pure reads)
 // A guard's awareness markers (v1 guardwatch, X2 round 3 2026-11-10, measured not decoded): BhvGenericNPC u16 +0x7C
 // (4 calm; 12 after a detection from range, 8 for a close detection or a fight; latched) and u16 +0x7E (a pulse, 10 only

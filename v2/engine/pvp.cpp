@@ -1,5 +1,6 @@
 // engine/pvp (pvp.h).
 #include "pvp.h"
+#include "npc.h"
 #include "../core/hooks.h"
 #include "../core/mem.h"
 
@@ -153,8 +154,8 @@ bool Apply(void* own, void* attacker, const Hit& h) {
     // attacker may be null (S-sea-defaults run 2: the AI ship that hit our ghost on the host had no bound hull here, 4 of
     // 14 test hits lost): the handler then needs +0x156 (0x12295CE: no source and +0x156 clear = no hit); with the
     // override (+0x154) the base stays +0x40, and the attacker-only rules (faction multiplier, cripple) see no attacker
-    if (!own || !mem::Readable(own, 0xD0) || !mem::ReadOr<uint32_t>((uintptr_t)own + 0xC8, 0)) return false;
-    if (attacker && (!mem::Readable(attacker, 0xD0) || !mem::ReadOr<uint32_t>((uintptr_t)attacker + 0xC8, 0))) attacker = nullptr;
+    if (!own || !mem::Readable(own, 0xD0) || !npc::Alive(own)) return false;   // S-sea-defaults run 5: a sunk ship mid-teardown
+    if (attacker && (!mem::Readable(attacker, 0xD0) || !npc::Alive(attacker))) attacker = nullptr;
     if (!attacker && !(h.flags & 4)) return false;   // no base without an override when there is no attacker
     using AllocFn = uint8_t*(__cdecl*)();
     using SetFn = void(__thiscall*)(void*, void*);
@@ -231,7 +232,7 @@ NavalStats GetNavalStats() {
 
 bool Checked(void* gcl, void* ent) {
     return gcl && ent && mem::Readable(gcl, 0x7C4) && mem::ReadOr<uint32_t>((uintptr_t)gcl, 0) == 0x026A34E8u &&
-           mem::ReadOr<uint32_t>((uintptr_t)gcl + 0xA4, 0) == (uint32_t)(uintptr_t)ent;
+           mem::ReadOr<uint32_t>((uintptr_t)gcl + 0xA4, 0) == (uint32_t)(uintptr_t)ent && npc::Alive(ent);
 }
 
 bool SetHullEngine(void* gcl, void* ent, float hp) {
