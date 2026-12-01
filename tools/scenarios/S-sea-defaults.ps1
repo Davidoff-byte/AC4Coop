@@ -66,6 +66,11 @@
 #   360 / 353 lines). PASS: C (0 crash contexts in 55 min), V, F, P2, P4, R, W 0.93, N1-N3, N5, T2 463/476. The host's AI
 #   ships fired at the guest's ghost (aiOnGhost 220, 162 gated) and sank the host's own ship beside it (no ship at 1081 s,
 #   the sink reload at 1089 s); the host had no ship at sea until its travel at 2216 s, which is P1's shortfall.
+#   Amendment 10 (2026-12-01, before run 7; checks and bars unchanged): also Coop.GhostNeutral=1 (the AI ships' target filter
+#   refuses a partner's ghost: S-ghostneutral run 4, AI hits on the ghost 16.3 -> 0.00/min), reported (its refused count);
+#   D1 adds GhostNeutral=1 to the flips only if S-ghostneutral also PASSes (run 5, amendment 3). And the rig's watchdog taps
+#   B after 2 s of stopped frames, checked every 2 s (was 20 s / 10 s; S-ghostneutral amendment 3: L6 failed on game menus
+#   left open 20-30 s).
 #   tools\scenarios\S-sea-defaults.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -80,7 +85,7 @@ $runStart = Get-Date   # crash contexts count only when written during this run 
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', '1800', '-EWaitSec', '120', '-Follow') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.Naval=1', 'Coop.Boarding=1', 'Coop.WorldTime=1', 'Coop.WorldWeather=1', 'Coop.NavNullGuard=1', 'Coop.PropCacheGuard=1',
+$set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.Naval=1', 'Coop.Boarding=1', 'Coop.WorldTime=1', 'Coop.WorldWeather=1', 'Coop.NavNullGuard=1', 'Coop.PropCacheGuard=1', 'Coop.GhostNeutral=1',
          'Dev.WeatherCycleSec=600', 'Dev.NavalTestHitSec=60', 'Dev.NavalAiHitSec=60', 'Pilot.KeepFocus=1')
 # the rig waits for any two copies in the world: if S-link cannot start (the shared rig taken by another session's run),
 # stop it at once, or it would drive that run's copies (2026-12-01, S-ghoststealth run 1's first try)

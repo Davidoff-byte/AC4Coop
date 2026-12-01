@@ -26,6 +26,12 @@
 #   switch now refuses a ghost in sub_1232260 (the EnemyOf and fire-at-target detours are gone). Dev.FactionProbeSec is
 #   dropped (its own EnemyOf calls; lesson 84); Dev.TargetProbe=6 is added (reported only: before the switch, attackers hold
 #   the ghost at +0x544; after it, none should).
+#   Run 4 (b64cbe8 build BA95B85C): FAIL on L only (L6: 13 stalls with no reload; GF1, GF2, V, C PASS): AI hits on the ghost
+#   16.3/min before the switch (505 s), 0.00/min after; the filter refused 1848 candidates; host hull 12000 throughout. The
+#   unexcused stalls are game menus (the rig's watchdog: host S+112 s, guest S+180 s, host S+232 s; the host lost the guest's
+#   stream at 430 s), each left open 20-30 s before the watchdog's B.
+#   Amendment 3 (before run 5; checks and bars unchanged): the rig's watchdog checks frames every 2 s and taps B after 2 s
+#   stopped (was 10 s / 20 s).
 #   tools\scenarios\S-ghostneutral.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

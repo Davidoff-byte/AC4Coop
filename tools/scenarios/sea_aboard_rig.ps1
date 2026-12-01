@@ -121,14 +121,16 @@ while (((Get-Date) - $t0).TotalSeconds -lt $SoakSec) {
     $nextTurn = ((Get-Date) - $t0).TotalSeconds + 2
   }
   if ($Follow -and $s -ge $nextStallCheck) {   # amendment 8 / S-shipfire amendment 2: a copy whose player frames stop gets B
-    $nextStallCheck = $s + 10
+    # S-ghostneutral amendment 3 / S-sea-defaults amendment 10 (2026-12-01): checked every 2 s, not 10 s (B after 2 s stopped,
+    # not 20 s): runs failed L6 only on game menus this watchdog left open 20-30 s (S-ghostneutral runs 3-4, soak run 6)
+    $nextStallCheck = $s + 2
     foreach ($id in $hostId, $guestId) {
       $fm = [regex]::Match("$(& py -3.14 $pilotPy --pid $id status 2>&1)", 'frame=(\d+)')
       $fr = if ($fm.Success) { [long]$fm.Groups[1].Value } else { -1 }
       if ($fr -ge 0 -and $fr -eq $lastFrame[$id]) { $stallN[$id] = 1 + $stallN[$id] } else { $stallN[$id] = 0 }
       $lastFrame[$id] = $fr
-      if ($stallN[$id] -ge 2) {
-        "  S+$([int]$s) s: $(if ($id -eq $hostId) { 'host' } else { 'guest' }) stalled (frame $fr for 20 s, a menu): B"
+      if ($stallN[$id] -ge 1) {
+        "  S+$([int]$s) s: $(if ($id -eq $hostId) { 'host' } else { 'guest' }) stalled (frame $fr for 2 s, a menu): B"
         Focus $id; & py -3.14 $pilotPy --pid $id tap B --sec 0.15 2>&1 | Out-Null
         $stallN[$id] = 0
       }
