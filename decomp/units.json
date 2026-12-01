@@ -1281,6 +1281,15 @@
    "size": 192,
    "status": "claimed"
   },
+  "0074F750": {
+   "addr": "0074F750",
+   "claimed_at": null,
+   "name": "PhysicHierarchy update (thiscall PhysicComponent* father, retn): new = the owner entity's matrix (*(father+8)+0x10, or sub_6BC3A0(owner+8)); sub_74EF20(father+0x24, &new) moves each child by the father's motion since the snapshot (child vt[+0x134]; CharacterController 0x7B34C0 adds it to m_ExtraDisplacement); snapshot (+0x30..+0x6F) = new; called by ShipPhysicComponent slot 47 sub_1C80420 and RigidBodyComponent post-sim sub_74F7A0; called by sync/walkship after a ghost write (docs/v2/design/walk-partner-ship.md)",
+   "owner": null,
+   "receipts": [],
+   "size": 72,
+   "status": "unknown"
+  },
   "00758C30": {
    "addr": "00758C30",
    "claimed_at": null,

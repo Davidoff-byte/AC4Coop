@@ -82,11 +82,39 @@ int List(Hull* out, int cap) {
     return got;
 }
 
+namespace {
+std::atomic<uintptr_t> g_ghost[8];
+std::atomic<int>       g_excludeGhosts{0};
+std::atomic<uint32_t>  g_ghostSkips{0};
+std::atomic<uintptr_t> g_lastOwn{0};   // the last own Jackdaw PlayerShip answered (exclusion on only)
+}  // namespace
+
+void GhostSet(int slot, void* ent) { if (slot >= 0 && slot < 8) g_ghost[slot].store((uintptr_t)ent, std::memory_order_release); }
+bool IsGhost(void* ent) {
+    if (!ent) return false;
+    for (std::atomic<uintptr_t>& g : g_ghost) if (g.load(std::memory_order_acquire) == (uintptr_t)ent) return true;
+    return false;
+}
+void ExcludeGhosts(bool on) { g_excludeGhosts.store(on ? 1 : 0, std::memory_order_release); }
+uint32_t GhostExclusions() { return g_ghostSkips.load(std::memory_order_relaxed); }
+
 void* PlayerShip() {
     Human* h = (Human*)LocalPlayerHuman();
     if (!h) return nullptr;
+    const bool ex = g_excludeGhosts.load(std::memory_order_acquire) != 0;
     void* s = Resolve(h->m_IsOnShipEntity);
-    if (!s) s = Resolve(h->m_Data.m_Vehicle);
+    if (ex && IsGhost(s)) { s = nullptr; g_ghostSkips.fetch_add(1, std::memory_order_relaxed); }
+    if (!s) {
+        s = Resolve(h->m_Data.m_Vehicle);
+        if (ex && IsGhost(s)) { s = nullptr; g_ghostSkips.fetch_add(1, std::memory_order_relaxed); }
+    }
+    if (ex) {
+        if (IsShip(s)) g_lastOwn.store((uintptr_t)s, std::memory_order_relaxed);
+        else {   // standing on a ghost: our own Jackdaw is still ours (a ship, not a ghost, the class we sail)
+            void* o = (void*)g_lastOwn.load(std::memory_order_relaxed);
+            s = (IsShip(o) && !IsGhost(o) && ClassOf(o) == kJackdaw) ? o : nullptr;
+        }
+    }
     return IsShip(s) ? s : nullptr;
 }
 
@@ -281,7 +309,55 @@ void* AboardShip() {
     Human* h = (Human*)LocalPlayerHuman();
     if (!h) return nullptr;
     void* s = Resolve(h->m_IsOnShipEntity);
+    if (g_excludeGhosts.load(std::memory_order_acquire) && IsGhost(s)) { g_ghostSkips.fetch_add(1, std::memory_order_relaxed); return nullptr; }
     return IsShip(s) ? s : nullptr;
+}
+
+void* OnShipRaw() {
+    Human* h = (Human*)LocalPlayerHuman();
+    return h ? Resolve(h->m_IsOnShipEntity) : nullptr;
+}
+
+bool LocalSupport(Support* s) {
+    *s = Support{};
+    Human* h = (Human*)LocalPlayerHuman();
+    if (!h || !mem::Readable(&h->m_AIActorDataPtr, 4) || !h->m_AIActorDataPtr) return false;
+    void* cc = (void*)h->GetCharacterComponent();
+    if (!cc || !mem::Readable(cc, 0x5B0) || mem::ReadOr<uint32_t>((uintptr_t)cc, 0) != 0x01E6EE10u) return false;
+    s->cc = cc;
+    uint32_t c = 0, o = 0; int32_t valid = 0;   // sub_73EDB0: (*(c+8) >> 31) & *c, c = *(cc+0x2C)
+    if (!mem::Read((uintptr_t)cc + 0x2C, &c) || !c || !mem::Read(c + 8, &valid) || valid >= 0 || !mem::Read(c, &o) || !o) return true;
+    if (!mem::Readable((void*)(uintptr_t)o, 0x28)) return true;
+    s->father = (void*)(uintptr_t)o;
+    s->fatherVt = mem::ReadOr<uint32_t>(o, 0);
+    s->hier = (void*)(uintptr_t)mem::ReadOr<uint32_t>(o + 0x24, 0);
+    uint32_t e = mem::ReadOr<uint32_t>(o + 8, 0);   // sub_73EDC0: the father's owner entity
+    s->owner = (void*)(uintptr_t)e;
+    for (int k = 0; k < 5 && e && mem::Readable((void*)(uintptr_t)e, 0xA0); ++k) {   // sub_51D580 walks +0x58
+        s->chain[s->n++] = (void*)(uintptr_t)e;
+        e = mem::ReadOr<uint32_t>(e + 0x58, 0);
+    }
+    return true;
+}
+
+bool HierarchyLag(void* father, float* lag) {
+    *lag = -1.0f;
+    if (!father || !mem::Readable(father, 0x28)) return false;
+    const uint32_t hi = mem::ReadOr<uint32_t>((uintptr_t)father + 0x24, 0), e = mem::ReadOr<uint32_t>((uintptr_t)father + 8, 0);
+    if (!hi || !e || mem::ReadOr<uint32_t>(e + 8, 1) != 0) return false;   // owner with an entity father: sub_6BC3A0's matrix
+    float snap[3], now[3];
+    if (!mem::Read((const void*)(uintptr_t)(hi + 0x60), snap, sizeof(snap)) ||
+        !mem::Read((const void*)(uintptr_t)(e + 0x10 + 0x30), now, sizeof(now))) return false;
+    const float dx = snap[0] - now[0], dy = snap[1] - now[1], dz = snap[2] - now[2];
+    *lag = sqrtf(dx * dx + dy * dy + dz * dz);
+    return true;
+}
+
+bool HierarchyUpdate(void* father) {
+    if (!father || !mem::Readable(father, 0x28) || !mem::ReadOr<uint32_t>((uintptr_t)father + 0x24, 0)) return false;
+    using Fn = void(__thiscall*)(void*);
+    __try { ((Fn)0x0074F750u)(father); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    return true;
 }
 
 void* WheelOf(void* gcl) {

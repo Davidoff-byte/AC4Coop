@@ -3,6 +3,7 @@
 #include "avatar.h"
 #include "kinds.h"
 #include "shiphit.h"
+#include "walkship.h"
 #include "../core/clock.h"
 #include "../core/config.h"
 #include "../core/interp.h"
@@ -328,6 +329,7 @@ ReqSlot& SlotOf(const Ghost& g) { return g_rs[&g - g_g]; }
 void Drop(Ghost& g, bool remove) {
     { ReqSlot& s = SlotOf(g); s.on.store(0, std::memory_order_release); s.comp.store(0, std::memory_order_release); }
     engine::ship::KeepFarSet((int)(&g - g_g), nullptr);   // before our own removal: the engine may unspawn it again
+    engine::ship::GhostSet((int)(&g - g_g), nullptr);     // [Coop] WalkPartnerShip: no longer a ghost to skip
     engine::pvp::SetGhost((int)(&g - g_g), nullptr);
     engine::naval::SetPartnerShip((int)(&g - g_g), nullptr);
     if (g.ent && g.gen == tick::WorldGen() && engine::ship::IsShip(g.ent) && remove) {
@@ -358,7 +360,8 @@ void Keep(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
     // range: the engine culls this AI-built Jackdaw ~1.25-1.3 km from our ship (S-sea-aboard run 3: every loss beyond
     // 1245 m, then a rebuild every 5 s); keep it to 1150 m, build it again inside 1000 m
     g.dist = DistToMine(g, mine);
-    if (g.ent && g.dist > KeepM()) {
+    // [Coop] WalkPartnerShip: a ghost we stand on stays (the engine keeps what its player stands on; ours would drop us)
+    if (g.ent && g.dist > KeepM() && !walkship::Riding(peer)) {
         LOGI("[PeerShip] ghost of peer %u removed: %.0f m away (keep %.0f)\n", peer, g.dist, KeepM());
         Drop(g, true); ++s_range;
         return;
@@ -369,6 +372,7 @@ void Keep(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
         if (tag == TagOf(peer)) {
             g.ent = e; g.gen = tick::WorldGen(); g.asked = false; ++s_builds;
             g.driveOff = engine::ship::DriveOff(e, &g.comp, &g.saved);
+            engine::ship::GhostSet((int)(&g - g_g), e);   // PlayerShip / AboardShip skip it ([Coop] WalkPartnerShip)
             float hx = 0, hy = 0; const bool he = engine::ship::HalfExtent(e, &hx, &hy);
             uint32_t lvt = 0, lent = 0;
             void* lg = engine::ship::LogicRaw(e, &lvt, &lent);   // run 6: Logic() refused the ghost's answer; what is it?
@@ -560,7 +564,9 @@ void Drive(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
         g.fallbackUntil = tc + 60; ++s_deckStalls;
         LOGW("[PeerShip] ghost of peer %u: the body's own update applied no plan for 10 ticks, this tick writes the ghost for 1 s\n", peer);
     }
-    const bool ownerOk = deck && tc >= g.fallbackUntil;
+    // [Coop] WalkPartnerShip: a ghost we ride is written by this tick only (the body's update runs on another thread, and
+    // the write moves our CharacterController through the ghost's physics hierarchy)
+    const bool ownerOk = deck && tc >= g.fallbackUntil && !walkship::Riding(peer);
     if (ownerOk && !g.ownerWrote) g.lastAppliedTick = tc;   // a fresh start for the stall count
     if (deck) {
         g.deckW = W; g.deckTick = tick::TickCount(); g.deckReady = true; g.deckTaken = false;
@@ -573,6 +579,7 @@ void Drive(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
         g.deckG = m; g.ownerWrote = true; ++s_deckOwner;
     } else {
         engine::ship::Drive(g.ent, m, true);
+        if (Cfg().walkPartnerShip) walkship::AfterGhostWrite(peer, g.ent);
         g.deckG = HookMath::Transform{}; g.ownerWrote = false; g.lastWUs = nowUs;
         if (deck) ++s_deckFallback;
     }

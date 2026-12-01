@@ -592,6 +592,14 @@ def cmd_boot(p, a):
 
 
 def cmd_teleport(p, a):
+    if getattr(a, 'board', False) or getattr(a, 'ghost', False):   # S-board-ghost: sync/walkship TestBoard (f4 2 / 3)
+        before = p.read()['pos']
+        st = p.ctl_send(1, [a.x, a.y, a.z, float('nan'), 2.0 if a.board else 3.0])
+        time.sleep(0.5)
+        after = p.read()['pos']
+        print(f'teleport {"board" if a.board else "ghost"} status={st} (0 ok, -1 no ghost / player / own ship, None = not executed)')
+        print(f'  before ({before[0]:.2f},{before[1]:.2f},{before[2]:.2f}) -> 0.5 s ({after[0]:.2f},{after[1]:.2f},{after[2]:.2f})')
+        return 0 if st == 0 else 3
     before = p.read()['pos']
     yaw = math.radians(a.yaw) if a.yaw is not None else float('nan')
     st = p.ctl_send(1, [a.x, a.y, a.z, yaw, 1.0 if getattr(a, 'ship', False) else 0.0])
@@ -740,6 +748,8 @@ def main():
     x = sub.add_parser('boot'); x.add_argument('--pulses', type=int, default=6); x.add_argument('--wait', type=float, default=5)
     x.add_argument('--settle', type=float, default=60); x.add_argument('--fps', type=float, default=0)   # 0: no Present patch (cap preceded 4 lost copies in 7 two-copy runs, docs/evidence/s0-two-copy-rig-2026-11-15.md)
     x = sub.add_parser('teleport'); x.add_argument('x', type=float); x.add_argument('y', type=float); x.add_argument('z', type=float); x.add_argument('--ship', action='store_true')
+    x.add_argument('--board', action='store_true', help='[Coop] WalkPartnerShip: our own-ship spot + (x, y, z), on the partner ghost')
+    x.add_argument('--ghost', action='store_true', help='[Coop] WalkPartnerShip: the point (x, y, z) in the partner ghost frame')
     x.add_argument('--yaw', type=float)
     x = sub.add_parser('fps'); x.add_argument('n', type=float, nargs='?')
     x = sub.add_parser('ray')

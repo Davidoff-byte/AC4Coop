@@ -17,6 +17,7 @@
 #include "sync/regroup.h"
 #include "sync/shipfire.h"
 #include "sync/ghostfaction.h"
+#include "sync/walkship.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
 #include "dev/peership_test.h"
@@ -52,6 +53,7 @@ void Init() {
         regroup::Init();    // go to the partner's side ([Coop] RegroupKey)
         shipfire::Init();   // the partner's broadsides on its ghost ([Coop] PeerShipFire)
         ghostfaction::Init();   // the partner's ghost takes our ship's faction ([Coop] GhostFaction)
+        walkship::Init();   // standing on the partner's ghost ([Coop] WalkPartnerShip)
     }
 #ifdef AC4COOP_DEVTOOLS
     if (Cfg().pilot) {

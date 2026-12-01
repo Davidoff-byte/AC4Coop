@@ -101,4 +101,30 @@ bool  HalfExtent(void* ent, float* hx, float* hy);
 // Any entity's m_GlobalMatrix (a pure read; the partner's body too).
 bool  EntityMatrix(void* ent, HookMath::Transform* m);
 
+// ---- [Coop] WalkPartnerShip: standing on the partner's ghost (sync/walkship; docs/v2/design/walk-partner-ship.md) ----
+// The partner ghosts, registered by sync/peership (slot = peer 0..7, null clears). Any thread: atomics.
+void  GhostSet(int slot, void* ent);
+bool  IsGhost(void* ent);
+// On: PlayerShip() and AboardShip() never answer a registered ghost. A player standing on a ghost gets its Human
+// m_IsOnShipEntity set to it by the engine (HumanGround sub_1D45570 -> Human::SetOnShip sub_16B04F0, kind 29 support);
+// then PlayerShip() takes m_Data.m_Vehicle, else the last own Jackdaw it answered (still a ship, not a ghost).
+void  ExcludeGhosts(bool on);
+uint32_t GhostExclusions();   // answers that skipped a ghost (diagnostics)
+void* OnShipRaw();            // Human m_IsOnShipEntity as the engine left it (a ghost too; diagnostics)
+// The local player's physics support (pure reads, game tick). cc = Human::GetCharacterComponent (0x005FC130), accepted
+// only with the CharacterController vtable 0x01E6EE10; father = the object of the handle at cc+0x2C (PhysicComponent
+// m_HierarchyFatherHandle: sub_73EDB0 reads it, sub_7437A0 writes it), valid while *(container+8) < 0; owner = *(father+8)
+// (sub_73EDC0); chain = owner and its parents along entity+0x58 (sub_51D580's walk), at most 5; hier = *(father+0x24)
+// (the PhysicHierarchy AddChild 0x74DAA0 makes).
+struct Support { void* cc; void* father; uint32_t fatherVt; void* owner; void* chain[5]; int n; void* hier; };
+bool  LocalSupport(Support* s);
+// How far the father's PhysicHierarchy snapshot (hier+0x60, the translation row sub_74F750 copies) lags its owner's
+// m_GlobalMatrix translation, in metres. False when unreadable or when the owner has an entity father (*(owner+8) != 0:
+// then sub_74F750 reads sub_6BC3A0, not owner+0x10).
+bool  HierarchyLag(void* father, float* lag);
+// sub_74F750 (thiscall, no stack args, retn; 0x48 B): the engine's hierarchy update for one father. It moves every child
+// by the father's motion since its snapshot (sub_74EF20 -> child vt[+0x134], CharacterController 0x7B34C0 adds it to
+// m_ExtraDisplacement) and takes a new snapshot, so a second call in a row moves nothing. Needs father+0x24. Game tick.
+bool  HierarchyUpdate(void* father);
+
 }  // namespace v2::engine::ship

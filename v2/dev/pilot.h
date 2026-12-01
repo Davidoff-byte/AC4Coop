@@ -64,6 +64,8 @@ namespace Pilot
     enum { kCmdTeleport = 1, kCmdFpsCap = 2, kCmdRay = 3, kCmdGround = 4, kCmdNavPoint = 5, kCmdNavLine = 6, kCmdEdges = 7, kCmdSense = 8,
            kCmdIntent = 9, kCmdGoto = 10, kCmdStop = 11, kCmdClimbIntent = 12, kCmdHgCall = 13, kCmdLifeHit = 14, kCmdFrame = 15, kCmdStim = 16, kCmdFightIntent = 17,
            kCmdNotoriety = 18, kCmdRegroup = 19 };
+    // kCmdTeleport: f0-f2 the point, f3 yaw (NaN keeps it), f4 0 = the player, 1 = its ship (x, y), 2 = the partner's ghost here at
+    // our own-ship spot + (f0, f1, f2), 3 = the partner's ghost here at the point (f0, f1, f2) of its frame (2 and 3: sync/walkship).
     // kCmdNotoriety (S-stealth, phase 3D): f0 = 1 land max (level 3, type 0) / 0 land clear, on this copy's own player
     // (engine/notoriety). res[0] land level before, res[1] after, res[2] the manager's enabled byte (+572), res[3] the naval
     // level, rcount 4 (int32 bits). Before 2026-11-30 (runs B-1, 1, B-2) it set the naval level (type 1) to 4.

@@ -103,6 +103,7 @@
     <ClCompile Include="engine\shipfire.cpp" />
     <ClCompile Include="engine\faction.cpp" />
     <ClCompile Include="sync\ghostfaction.cpp" />
+    <ClCompile Include="sync\walkship.cpp" />
     <ClCompile Include="engine\stim.cpp" />
     <ClCompile Include="engine\notoriety.cpp" />
     <ClCompile Include="engine\fight.cpp" />
