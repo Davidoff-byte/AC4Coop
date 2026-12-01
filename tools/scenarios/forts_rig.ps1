@@ -7,7 +7,7 @@
 #   S  -SoakSec s measured, no inputs (a copy whose player frames stall 20 s gets B, as sea_aboard_rig -Follow)
 #   F  end marker
 # Prints "phase S|F at ... guestLogLine N hostLogLine M".
-param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][double]$ParkX, [Parameter(Mandatory)][double]$ParkY,
+param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$LockTag, [Parameter(Mandatory)][double]$ParkX, [Parameter(Mandatory)][double]$ParkY,
       [double]$HopM = 1500, [double]$GuestOffsetM = 60, [int]$WaitSec = 60, [int]$SoakSec = 600)
 $tools = Join-Path $Repo 'tools'
 $gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
@@ -17,13 +17,16 @@ $deadline = (Get-Date).AddMinutes(8)
 $ps = @()
 while ((Get-Date) -lt $deadline) {
   $ps = @(Get-Process AC4BFSP -ErrorAction SilentlyContinue | Sort-Object StartTime)
-  if ($ps.Count -eq 2) {
+  # only the copies of our own run: S-boot writes the rig lock with its -Asi path (2026-12-01: a forts_rig left behind
+  # when its S-boot lost the lock race drove another session's two copies)
+  $own = $LockTag -and (Test-Path 'D:\AC4-RE\rig.lock') -and ("$(Get-Content 'D:\AC4-RE\rig.lock' -ErrorAction SilentlyContinue)" -like "*$LockTag*")
+  if ($ps.Count -eq 2 -and $own) {
     $inw = @($ps | Where-Object { $l = Join-Path $gd "phase1_log_$($_.Id).txt"; (Test-Path $l) -and (Select-String -Path $l -SimpleMatch '[Tick] in world' -Quiet) })
     if ($inw.Count -eq 2) { break }
   }
   Start-Sleep 3
 }
-if ($ps.Count -ne 2) { "forts_rig: no two copies in the world"; Set-Content $stopFile "forts_rig: no two copies"; return }
+if ($ps.Count -ne 2 -or -not $own) { "forts_rig: no two copies of our run in the world"; if (("$(Get-Content 'D:\AC4-RE\rig.lock' -ErrorAction SilentlyContinue)" -like "*$LockTag*")) { Set-Content $stopFile "forts_rig: no two copies" }; return }
 Start-Sleep 15
 $hostId = $ps[0].Id; $guestId = $ps[1].Id
 function LogLines($id) { @(Get-Content (Join-Path $gd "phase1_log_$id.txt")).Count }
@@ -109,4 +112,4 @@ while (((Get-Date) - $t0).TotalSeconds -lt $SoakSec) {
 foreach ($r in @(@('host', $hostId), @('guest', $guestId))) { "end $($r[0]) pos=($((Pos $r[1]) -join ', '))" }
 Start-Sleep 3
 "forts_rig done at $(Get-Date -Format HH:mm:ss)"
-Set-Content $stopFile "forts_rig done"
+if (("$(Get-Content 'D:\AC4-RE\rig.lock' -ErrorAction SilentlyContinue)" -like "*$LockTag*")) { Set-Content $stopFile "forts_rig done" }   # never end another run

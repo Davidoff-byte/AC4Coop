@@ -9,7 +9,7 @@
 #      given pilot lifehit <ent> 100000
 #   S  "phase S": -ObserveSec s, no inputs; F: end
 # Prints "phase K|S|F at ... guestLogLine N hostLogLine M", "ashore: ...", "kill <ent> ...".
-param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][double]$ParkX, [Parameter(Mandatory)][double]$ParkY,
+param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$LockTag, [Parameter(Mandatory)][double]$ParkX, [Parameter(Mandatory)][double]$ParkY,
       [Parameter(Mandatory)][double]$FortX, [Parameter(Mandatory)][double]$FortY,
       [double]$ShoreX = -6470, [double]$ShoreY = 1150, [double]$HopM = 1500, [double]$GuestOffsetM = 60, [int]$DestroyWaitSec = 480, [double]$KillR = 130, [int]$ObserveSec = 150)
 $tools = Join-Path $Repo 'tools'
@@ -20,13 +20,16 @@ $deadline = (Get-Date).AddMinutes(8)
 $ps = @()
 while ((Get-Date) -lt $deadline) {
   $ps = @(Get-Process AC4BFSP -ErrorAction SilentlyContinue | Sort-Object StartTime)
-  if ($ps.Count -eq 2) {
+  # only the copies of our own run: S-boot writes the rig lock with its -Asi path (2026-12-01: a forts_rig left behind
+  # when its S-boot lost the lock race drove another session's two copies)
+  $own = $LockTag -and (Test-Path 'D:\AC4-RE\rig.lock') -and ("$(Get-Content 'D:\AC4-RE\rig.lock' -ErrorAction SilentlyContinue)" -like "*$LockTag*")
+  if ($ps.Count -eq 2 -and $own) {
     $inw = @($ps | Where-Object { $l = Join-Path $gd "phase1_log_$($_.Id).txt"; (Test-Path $l) -and (Select-String -Path $l -SimpleMatch '[Tick] in world' -Quiet) })
     if ($inw.Count -eq 2) { break }
   }
   Start-Sleep 3
 }
-if ($ps.Count -ne 2) { "fortcapture_rig: no two copies in the world"; Set-Content $stopFile "fortcapture_rig: no two copies"; return }
+if ($ps.Count -ne 2 -or -not $own) { "fortcapture_rig: no two copies of our run in the world"; if (("$(Get-Content 'D:\AC4-RE\rig.lock' -ErrorAction SilentlyContinue)" -like "*$LockTag*")) { Set-Content $stopFile "fortcapture_rig: no two copies" }; return }
 Start-Sleep 15
 $hostId = $ps[0].Id; $guestId = $ps[1].Id
 $hostLog = Join-Path $gd "phase1_log_$hostId.txt"
@@ -132,4 +135,4 @@ foreach ($r in @(@('host', $hostId), @('guest', $guestId))) { "end $($r[0]) pos=
 foreach ($r in @(@('host', $hostId), @('guest', $guestId))) { P --pid $r[1] frame --out (Join-Path $env:TEMP "sfortcapture_$($r[0]).png") | Out-Null }
 Start-Sleep 3
 "fortcapture_rig done at $(Get-Date -Format HH:mm:ss)"
-Set-Content $stopFile "fortcapture_rig done"
+if (("$(Get-Content 'D:\AC4-RE\rig.lock' -ErrorAction SilentlyContinue)" -like "*$LockTag*")) { Set-Content $stopFile "fortcapture_rig done" }   # never end another run

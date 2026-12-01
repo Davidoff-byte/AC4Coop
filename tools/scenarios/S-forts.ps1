@@ -62,10 +62,11 @@ $ErrorActionPreference = 'Stop'
 $runStart = Get-Date
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
-$rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'forts_rig.ps1')`"", '-Repo', "`"$repo`"",
+$rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'forts_rig.ps1')`"", '-Repo', "`"$repo`"", '-LockTag', "`"$Asi`"",
   '-ParkX', "$ParkX", '-ParkY', "$ParkY", '-SoakSec', '300') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.Forts=1', 'Dev.FortTestHitSec=1', 'Pilot.KeepFocus=1')
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
+try { $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set }
+catch { if (-not $rig.HasExited) { $rig | Stop-Process -Force }; "$('S-forts') INVALID (S-link threw: $_)"; return }   # never leave the rig waiting
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
