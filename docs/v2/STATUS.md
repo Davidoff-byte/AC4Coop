@@ -1,4 +1,4 @@
-# AC4Coop v2: status (2026-12-01, updated 06:55)
+﻿# AC4Coop v2: status (2026-12-01, updated 11:40)
 
 Branch `rewrite/v2` (fork). The v2 ASI is `bin\v2\Release\AC4Coop.asi` (from `v2\AC4Coop2.vcxproj`); DevTools builds
 add the test pilot and the `[Dev]` keys. Settings: `v2\AC4Coop.ini` (every key documented in `v2\core\config.cpp`; a
@@ -15,6 +15,7 @@ here has run on two machines yet.
 | guards by ownership, combat, kills both ways, stealth hand-over | `Guards=2`, `OwnCombat`, `OwnConflict`, `ReplicaAliasKeep`, `ReplicaHold`, `OwnRebody`, `ReplicaBlind`, `OwnNear`, `ReplicaSpawn`, `GuardKeyBind` | S-handover, S-combat-own, S-kills-own, S-stealth, S-shipped (`shipped-2026-11-29.md`) |
 | the host's AI ships on the guest (binding, replay, smooth drive) | `AiShips`, `ShipReplay`, `BuildLock` | S-sea-ai runs 18 / 28 (`sea-ai-2026-11-30.md`) |
 | the guest declines its own naval traffic in the shared area | `GuestShipTraffic=0` | v1 T1 |
+| boot straight into the save, no hand needed (the Release ASI) | `[Boot] AutoContinue=1` | S-release run 7 PASS (the boot pad answers XInput pad 0 from start-up to the save choice) |
 
 ## Built, default off (turn on in `[Coop]`)
 | feature | key | state |
@@ -42,6 +43,5 @@ here has run on two machines yet.
 - Crash 0x00520FFC (soak run 4): the partner's body built 2 km away lost its component list; fixed in 12715fd (body kept within 800 m, a body with no component list forgotten), not yet re-run.
 - The partner's body far from the ghost's deck (engine LOD), the wheel's spin, the ghost's range limit (~975 m), the body's range (800 m, 12715fd).
 - AI ships fire at the partner's ghost on the host's screen. Since 12715fd no damage is relayed unless the partner hit them, but their shots still hit the host's own ship when it sails beside the ghost (soak run 6: the host's hull fell to 318 of 12000). Not faction (S-faction run 1: same faction, same EnemyOf for both ships), not the player-ship byte (S-ghostflag run 1: 17.0 -> 14.5 hits/min). `GhostNeutral=1` (EnemyOf answers no for a ghost) halved the hits (S-ghostneutral run 2: 15.6 -> 7.7/min, bar 20 %); run 3 adds dropping the AI's fire-at-target orders aimed at a ghost (3333cfd).
-- The Release build does not yet boot unattended past the title's single-player tile (S-release runs 1-6: each found one more input the test pilot fakes: XInput caps, focus, a pad present from start-up); run 7 (f3279ae) is queued. The game is playable by pressing A by hand.
 - The land capture of a fort (commander, flag): not mapped.
 - The two-machine run.

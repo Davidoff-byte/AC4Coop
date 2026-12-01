@@ -18,6 +18,8 @@
 #   started (never called without the focus). Fixed for run 6: the clock starts at the first answer after press start.
 #   Run 6 (f8ebc96 build C6FFD894): FAIL (B3, B4): 0 polls again: the pilot reports pad 0 connected from the start; a pad
 #   that appears after press start is not polled. Fixed for run 7: connected (idle) from the patch until the save choice.
+#   Run 7 (f3279ae build 413AD613): PASS (B1-B5 and L1-L6 on both, 0 crash contexts): the pad answered 3025 / 3012 polls
+#   and chose the save at 64.9 / 61.3 s, unattended.
 #   tools\scenarios\S-release.ps1 -Asi bin\v2\Release\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
