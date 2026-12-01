@@ -98,6 +98,7 @@
     <ClCompile Include="sync\forts.cpp" />
     <ClCompile Include="engine\mapicon.cpp" />
     <ClCompile Include="sync\marker.cpp" />
+    <ClCompile Include="sync\regroup.cpp" />
     <ClCompile Include="engine\stim.cpp" />
     <ClCompile Include="engine\notoriety.cpp" />
     <ClCompile Include="engine\fight.cpp" />

@@ -4,6 +4,11 @@ void Init();   // init thread, after net::Start: the avatar record handlers and 
 // Game tick: the local player's position as of this tick's capture, and a peer's newest received position.
 bool LocalPos(float out[3]);
 bool PeerPos(unsigned char peer, float out[3]);
+// Game tick: the local player's context in this tick's capture (AIActor::GetCurrentContextID; 4 = on the ground), -1 none.
+int  LocalContext();
+// Game tick: a peer's body here as last sampled (only while it has one in our world): position, facing (matrix row 1 x, y),
+// the peer's context, and whether it stands on its ghost's deck (sync/peership DeckPlan).
+bool PeerStand(unsigned char peer, float pos[3], float facing[2], int* ctx, bool* aboard);
 // Any thread: the entity of a peer's puppet on this machine (null when none). Published on spawn / removal.
 void* PuppetEntity(unsigned char peer);
 void* PuppetHuman(unsigned char peer);

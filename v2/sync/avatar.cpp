@@ -54,6 +54,8 @@ struct Remote {
     uint64_t             worldId = 0, firstRxUs = 0, lastRxUs = 0, retryAtUs = 0;
     int32_t              ctx = 0;             // the peer's context in its newest pose
     float                target[3] = {};      // the last sampled (interpolated) position
+    float                facing[2] = {};      // its matrix row 1 (x, y) at that sample (sync/regroup)
+    bool                 aboard = false;      // that sample stood on its ghost's deck (DeckPlan)
     interp::Buffer       poses;
     AnimSnap             anims[16] = {};
     int                  animHead = 0, animN = 0;
@@ -87,6 +89,7 @@ uint64_t g_lastStatsUs = 0, g_localWorld = 0, g_lastPoseLogUs = 0;
 float    g_localPos[3] = {};
 uint16_t g_localPath[6] = {};   // the local player's HumanGround path this tick (diagnostics: 163 = in a fight)
 bool     g_localHave = false;
+int32_t  g_localCtx = -1;
 
 void OnPose(const net::InRecord& r) {
     if (r.peer >= net::kMaxPeers) return;
@@ -216,6 +219,7 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     if (peership::DeckPlan(id, &m, &ghost, &gm, &planUs)) { p.pos[0] = m.M41; p.pos[1] = m.M42; p.pos[2] = m.M43; }
     static const engine::avatar::Anim kNone{};
     v.target[0] = p.pos[0]; v.target[1] = p.pos[1]; v.target[2] = p.pos[2];
+    v.facing[0] = m.M21; v.facing[1] = m.M22; v.aboard = ghost != nullptr;
     Publish(v, m, a ? *a : kNone, v.ctx, ghost, ghost ? &gm : nullptr, planUs);
 }
 
@@ -268,6 +272,7 @@ void Tick(void*, uint64_t nowUs) {
     { void* me = tick::PlayerHuman(); if (!me || !engine::fight::Path(me, g_localPath)) memset(g_localPath, 0, sizeof(g_localPath)); }
     g_localWorld = captured ? p.worldId : 0;
     g_localHave = captured;
+    g_localCtx = captured ? p.contextId : -1;
     if (captured) memcpy(g_localPos, p.pos, sizeof(g_localPos));
     if (net::LivePeers() > 0) {
         if (captured) {
@@ -376,6 +381,18 @@ bool PeerPos(unsigned char peer, float out[3]) {
     const interp::Snap* s = g_remote[peer].poses.Newest();
     if (!s) return false;
     memcpy(out, s->pose.pos, sizeof(s->pose.pos));
+    return true;
+}
+
+int LocalContext() { return g_localCtx; }
+
+bool PeerStand(unsigned char peer, float pos[3], float facing[2], int* ctx, bool* aboard) {
+    if (peer >= net::kMaxPeers) return false;
+    const Remote& v = g_remote[peer];
+    if (!v.have || !v.ent || v.gen != tick::WorldGen() || !g_localWorld || v.worldId != g_localWorld) return false;
+    memcpy(pos, v.target, sizeof(v.target));
+    facing[0] = v.facing[0]; facing[1] = v.facing[1];
+    *ctx = v.ctx; *aboard = v.aboard;
     return true;
 }
 

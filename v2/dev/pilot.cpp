@@ -600,6 +600,9 @@ void RunCommand(Entity* pl)
     PilotCtl* c = g_ctl;
     if (!c || c->req == c->done) return;
     if (c->cmd == kCmdHgCall) { uint32_t f0; memcpy(&f0, &c->f[0], 4); if (f0 & kHgPuppet) return; }   // served by OnPuppetFrame
+    // the fps and frame commands are served by Poll only (it patches Present first): the marker look (2026-12-01) got
+    // status -4 twice in the world because the player frame took the fps command before Poll saw it
+    if (pl && (c->cmd == kCmdFpsCap || c->cmd == kCmdFrame)) return;
     int32_t status = 0;
     if (c->cmd == kCmdTeleport && c->f[4] == 1.0f) {
         // --ship: move the player's ship (x, y; its own z and rotation kept). UNVERIFIED that the world streams around

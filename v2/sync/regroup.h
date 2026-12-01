@@ -1,0 +1,13 @@
+#pragma once
+// sync/regroup ([Coop] RegroupKey, a virtual-key code, default 0 = off): press it on foot and you go to the partner's
+// side. Edge-triggered, only while this game has focus (GetAsyncKeyState is system-wide), at most once per 2 s.
+// - Both players on the ground (context 4: avatar LocalContext / PeerStand), the partner's body in our world and not on
+//   its ghost's deck.
+// - The spot: 1.2 m behind the partner's body here, else beside it (left, right), else its own spot; the first whose
+//   loaded ground (engine::GroundZ, from 0.9 m above the partner's feet down 1.5 m either way) is within 1 m of the
+//   partner's feet. None: refused (the partner's area is not loaded here, or a wall).
+// - The move: Entity::SetGlobalMatrixInternal on our player (engine::npc::Drive, physics on), facing the partner's way.
+// Every press logs its result or its refusal reason; "[Stats] regroup" every 5 s. Game tick only.
+namespace v2::regroup {
+void Init();
+}

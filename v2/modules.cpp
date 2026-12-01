@@ -14,6 +14,7 @@
 #include "sync/worldtime.h"
 #include "sync/forts.h"
 #include "sync/marker.h"
+#include "sync/regroup.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
 #include "dev/peership_test.h"
@@ -46,6 +47,7 @@ void Init() {
         worldtime::Init();  // the guest's time of day follows the host's ([Coop] WorldTime=1)
         forts::Init();      // fort tower hits cross copies ([Coop] Forts=1)
         marker::Init();     // the partner on the minimap ([Coop] PartnerMarker=1)
+        regroup::Init();    // go to the partner's side ([Coop] RegroupKey)
     }
 #ifdef AC4COOP_DEVTOOLS
     if (Cfg().pilot) {
