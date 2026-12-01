@@ -70,6 +70,15 @@ int   Friendly(void* mgr);                    // sub_1B84CC0: 1 spares the playe
 // Game tick: sub_1B9B3E0(mgr, {type, no factions}, interrupt 1) (thiscall, 12-byte params by value then the flag, retn
 // 10h; it frees the params' array through sub_17EA190 -> sub_1827C60, which frees nothing for a null array, 0x01827CA1).
 bool  ApplyTargetType(void* mgr, uint32_t type);
+
+// The world map's fort icons (MapIconFort, vtable 0x026C3A88; its ctor 0x01454AE0 builds a callback object at +0x54,
+// vtable 0x026CB5F8, +0x58 = the icon; MapIcon reflection: +0x04 Position, +0x20 MapIconSettingsData handle, +0x2C flag
+// bits, +0x3C Key; MapIconFort +0x50 PlayerAtLocation). They exist for every fort whether or not the fort is loaded
+// (scouting 2026-12-01: 11 of them), so a capture that changes the icon shows there. Found once by a scan of committed
+// read-write pages on a worker thread (pure reads); each read checks the vtable again.
+struct Icon { void* icon; float pos[3]; uint32_t settings, flags, key; uint8_t here; };
+void  StartIconScan();                  // once; no-op after
+int   Icons(Icon* out, int cap);        // the icons found (fields re-read now; an icon whose vtable changed is skipped)
 void* ManagerAt(const float pos[3], float radius, float out[3]);   // game tick: the FortTowerManager whose entity is within radius
 
 }  // namespace v2::engine::fort

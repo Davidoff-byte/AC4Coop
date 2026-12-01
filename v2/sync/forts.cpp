@@ -38,6 +38,27 @@ uint32_t s_capTx = 0, s_capRx = 0, s_capOwn = 0, s_capApplied = 0, s_capFail = 0
 // A fort seen hostile and later friendly (by position, any manager) is our capture too (FortCapture).
 struct Track { float pos[3]; void* mgr; uint8_t destroyed, gone, everHostile, captureSent; };
 Track g_track[8]; int g_trackN = 0;
+struct IconSeen { void* icon; uint32_t settings, flags, key; uint8_t here; };
+IconSeen g_iconSeen[16]; int g_iconSeenN = 0;
+
+// the fort icons within 3 km of `at`: logged every census (the fields a capture may change), and at once on a change
+void IconTick(const float at[3], bool census) {
+    engine::fort::StartIconScan();
+    engine::fort::Icon ic[16];
+    const int n = engine::fort::Icons(ic, 16);
+    for (int i = 0; i < n; ++i) {
+        const float dx = ic[i].pos[0] - at[0], dy = ic[i].pos[1] - at[1];
+        if (dx * dx + dy * dy > 9000000.0f) continue;
+        IconSeen* seen = nullptr;
+        for (int k = 0; k < g_iconSeenN; ++k) if (g_iconSeen[k].icon == ic[i].icon) seen = &g_iconSeen[k];
+        const bool changed = seen && (seen->settings != ic[i].settings || seen->flags != ic[i].flags || seen->key != ic[i].key || seen->here != ic[i].here);
+        if (census || changed || !seen)
+            LOGI("[Fort] icon %p at %.1f %.1f %.1f settings %08X flags %08X key %08X playerAt %u%s host %llu us\n", ic[i].icon, ic[i].pos[0], ic[i].pos[1],
+                 ic[i].pos[2], ic[i].settings, ic[i].flags, ic[i].key, ic[i].here, changed ? " CHANGED" : "", (unsigned long long)net::HostNowUs());
+        if (!seen && g_iconSeenN < 16) seen = &g_iconSeen[g_iconSeenN++];
+        if (seen) *seen = IconSeen{ ic[i].icon, ic[i].settings, ic[i].flags, ic[i].key, ic[i].here };
+    }
+}
 
 Track* TrackAt(const float p[3]) {
     for (int i = 0; i < g_trackN; ++i) {
@@ -259,6 +280,7 @@ void Tick(void*, uint64_t nowUs) {
             if (pl && engine::ship::EntityMatrix(pl, &pm)) { mp[0] = pm.M41; mp[1] = pm.M42; mp[2] = pm.M43; at = true; }
         }
         if (at) nf = engine::fort::Census(mp, 1500.0f, forts, 8, &nt);
+        if (at) IconTick(mp, true);
         const engine::fort::Stats s = engine::fort::GetStats();
         void* towers[engine::fort::kKnownTowers]; const int n = engine::fort::KnownTowers(towers, engine::fort::kKnownTowers);
         LOGI("[Stats] forts handled=%u captured=%u dropped=%u tx=%u txFail=%u rx=%u rxDrop=%u pending=%d replayed=%u replayFail=%u noGhost=%u test=%u towers=%d census towers=%d forts=%d actions=%u capTx=%u capRx=%u capOwn=%u capApplied=%u capFail=%u\n",

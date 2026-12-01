@@ -308,4 +308,61 @@ void* ManagerAt(const float c[3], float radius, float out[3]) {
     return nullptr;
 }
 
+// ---- the map icons -------------------------------------------------------------------------------------------------
+namespace {
+volatile LONG g_iconScan = 0;            // 0 not started, 1 running, 2 done
+uint32_t g_icons[16]; volatile LONG g_iconN = 0;
+
+DWORD WINAPI IconScan(void*) {
+    MEMORY_BASIC_INFORMATION mbi;
+    uintptr_t a = 0x10000;
+    int n = 0;
+    static uint8_t buf[0x10000];
+    while (a < 0xFFFF0000u && n < 16 && VirtualQuery((void*)a, &mbi, sizeof(mbi))) {
+        const uintptr_t base = (uintptr_t)mbi.BaseAddress, size = mbi.RegionSize;
+        if (mbi.State == MEM_COMMIT && (mbi.Protect == PAGE_READWRITE || mbi.Protect == PAGE_EXECUTE_READWRITE)) {
+            for (uintptr_t off = 0; off < size && n < 16; off += sizeof(buf)) {
+                const size_t len = (size - off) < sizeof(buf) ? (size_t)(size - off) : sizeof(buf);
+                if (!mem::Read((const void*)(base + off), buf, len)) continue;
+                for (size_t i = 0; i + 0x60 <= len && n < 16; i += 4) {
+                    uint32_t v, cb, self;
+                    memcpy(&v, buf + i, 4);
+                    if (v != 0x026C3A88u) continue;
+                    memcpy(&cb, buf + i + 0x54, 4); memcpy(&self, buf + i + 0x58, 4);
+                    const uint32_t at = (uint32_t)(base + off + i);
+                    if (cb == 0x026CB5F8u && self == at) g_icons[n++] = at;
+                }
+            }
+        }
+        a = base + size;
+        if (!size) break;
+    }
+    InterlockedExchange(&g_iconN, n);
+    InterlockedExchange(&g_iconScan, 2);
+    return 0;
+}
+}  // namespace
+
+void StartIconScan() {
+    if (InterlockedCompareExchange(&g_iconScan, 1, 0) != 0) return;
+    if (HANDLE h = CreateThread(nullptr, 0, &IconScan, nullptr, 0, nullptr)) CloseHandle(h);
+    else InterlockedExchange(&g_iconScan, 0);
+}
+
+int Icons(Icon* out, int cap) {
+    if (g_iconScan != 2) return 0;
+    int k = 0;
+    for (int i = 0; i < g_iconN && k < cap; ++i) {
+        const uint32_t ic = g_icons[i];
+        if (mem::Vtable((void*)(uintptr_t)ic) != 0x026C3A88u) continue;
+        Icon x{};
+        x.icon = (void*)(uintptr_t)ic;
+        if (!mem::Read((const void*)(uintptr_t)(ic + 0x04), x.pos, 12)) continue;
+        x.settings = mem::ReadOr<uint32_t>(ic + 0x20, 0); x.flags = mem::ReadOr<uint32_t>(ic + 0x2C, 0);
+        x.key = mem::ReadOr<uint32_t>(ic + 0x3C, 0); x.here = mem::ReadOr<uint8_t>(ic + 0x50, 0);
+        out[k++] = x;
+    }
+    return k;
+}
+
 }  // namespace v2::engine::fort
