@@ -73,5 +73,43 @@ this session; UNVERIFIED = inference; LIVE = seen in a run (with the run named).
 The park is outside the fort's range (host 678 m, guest 674 m from its centre), every tower within 1 km of the host.
 Bars: see the scenario header (V, T1-T4, N0, C, L).
 
-## 6. The land capture
-(pending: static map)
+## 6. The land capture (static map; an agent's IDA pass, the load-bearing parts re-read by me)
+Full notes with every address: the session notes `forts-land-capture-re.md` (side-session notes folder of this task).
+- **No engine call captures a fort.** The capture is the fort's data (its coordinator / Domino logic and data actions),
+  run after the commander's death. The exe has no commander concept (NEGATIVE, METHOD: the reflected fields of
+  GcLNavalFort 62/62, FortTowerManager 22/22, GcLNavalTowerACGA 37/37 have no NPC handle; the crc32 of
+  Archetype_/IdleSubType_/OutfitType_/BountyVictim_Commander as LE dwords: 0 hits in AC4BFSP.exe and in AC4BFMP.exe;
+  COVERED: those layouts and the whole of both images for those four values; NAMES: not used). The flag: only a prompt
+  type `ControlType_LowerFlag` (enum value 0xB4) exists; whether a fort uses it is data (UNVERIFIED).
+- **What "captured" means to the engine** (VERIFIED, decompile of `sub_1B84CC0`): a fort's towers spare the player when
+  the FortTowerManager's target type (+0x60) is not 0 (PlayerShip) and not 2 (Faction) with the player's faction listed,
+  and no runtime tower's +0x3B0 says so (0x01B84CF4, 0x01B84D29). Its users: the friendly / enemy range voice-over
+  (`sub_1B94710` posts NavalFortEvent 25 PlayerEntersFortRangeFriendly vs 26 Enemy), a ship sunk by a friendly fort
+  (`AAE_PlayerOwnedNavalFortSunkShip`, 0x01235904), the tower's own target test (`sub_17E6310`).
+- **The only writer** of +0x60 besides the init reset (`sub_1B9B230` copies the Initial params and clears +0x83,
+  0x01B9B23D / 0x01B9B367) is `sub_1B9B3E0` (VERIFIED disasm: thiscall, 12-byte params by value then the interrupt
+  flag, `retn 10h`; each runtime tower gets `sub_17FAAF0`, then +0x60 = type (0x01B9B44D) and the faction list copied;
+  the params' array is freed by `sub_17EA190` -> `sub_1827C60`, which frees nothing for a null array, 0x01827CA1). It is
+  reached only from `ActionFortTowerManager::Execute` (`sub_17F8BF0`, VERIFIED: the manager = GetComponentByType(the
+  action's vfunc +0x4C entity, FortTowerManager); case 2 SetTargetParamsOnActiveTowers with ApplyOnAllTowers (+0x40)
+  -> `sub_1B9B3E0`; case 4 DestroyAllTowers -> `sub_1B94670`). Nothing in the exe builds that action: data only.
+- Persistence: the runtime state resets on init, so a capture must be re-applied by the data on load (UNPROVEN which
+  container saves it; the fort's +0x8C "CaptureFort" container only drives the HUD).
+- The other capture effects (guards' faction `ActionFactionSet`, the map icon `MapMarkerSetFactionStateEvent`, fast
+  travel) are data objects too (their vtables are referenced only by their ctors / dtors).
+
+### The sync ([Coop] FortCapture, default 0; built)
+The faithful replay is the cause: the commander's death reaching the partner's copy, whose own data chain then does
+everything (towers, guards, map, save). The kill sync (Guards=2) may already carry it (UNVERIFIED). FortCapture is the
+guarantee for the part the engine tests:
+- The Execute vtable slot (0x026F7A50, `hooks::PointerSlot`, expects 0x017F8BF0) notes every ActionFortTowerManager
+  run with the manager's friendly test before and after. A run that turns our fort friendly (0 -> 1) is our capture:
+  `kFortCapture` (wire 33) carries the fort's position, the target type and the faction count.
+- The partner waits 10 s (its own chain may run from the replicated kill), then, if its copy of that fort (the
+  FortTowerManager within 1 km of the position) is still hostile, calls the same writer `sub_1B9B3E0(mgr, {type, no
+  factions}, interrupt 1)`. A Faction target is applied as None (1): the faction list is not sent, so a captured fort on
+  the partner spares the players but does not shoot at the factions the capturing copy's fort targets.
+- Limits: the map icon, guards' faction and save follow only through the partner's own chain; the init reset undoes an
+  applied capture when the fort streams out and back in (the census would see it hostile again; not re-sent).
+- Oracle: S-fortcapture (`tools/scenarios/S-fortcapture.ps1`, judge `tools/fortcapture_judge.py`), pre-registered
+  before its first run.

@@ -22,6 +22,13 @@ In       g_in[32]; int g_inN = 0;   // received hits not replayed yet (game tick
 uint32_t s_tx = 0, s_txFail = 0, s_rx = 0, s_rxDrop = 0, s_replayed = 0, s_replayFail = 0, s_noGhost = 0, s_test = 0;
 uint64_t g_lastStatsUs = 0, g_testUs = 0, g_nearSinceUs = 0;
 
+// [Coop] FortCapture: a partner's capture waits 10 s for this copy's own data chain, then (still hostile here) is set
+// through the same writer; a fort not found within 1 km of its position is retried every 2 s for 60 s
+constexpr uint64_t kCapGraceUs = 10000000, kCapRetryUs = 2000000, kCapForUs = 60000000;
+struct CapIn { uint8_t peer; float pos[3]; uint32_t ptype, pcount; uint8_t action; uint64_t firstUs, nextUs; };
+CapIn    g_cap[8]; int g_capN = 0;
+uint32_t s_capTx = 0, s_capRx = 0, s_capOwn = 0, s_capApplied = 0, s_capFail = 0, s_actions = 0;
+
 void Write(net::Writer& w, const engine::fort::TowerHit& h) {
     for (float f : h.towerPos) w.F32(f);
     for (float f : h.pos) w.F32(f);
@@ -42,6 +49,64 @@ void OnHit(const net::InEvent& in) {
     if (g_inN < 32) g_in[g_inN++] = x; else ++s_rxDrop;
 }
 
+void OnCapture(const net::InEvent& in) {
+    if (in.ev.type != wire::kFortCapture || !Cfg().fortCapture) return;
+    net::Reader r(in.ev.data, in.ev.len);
+    CapIn x{}; x.peer = in.peer;
+    for (float& f : x.pos) f = r.F32();
+    x.ptype = r.U32(); x.pcount = r.U16(); x.action = r.U8();
+    if (!r.ok()) return;
+    ++s_capRx;
+    LOGI("[Fort] capture from peer %u: fort at %.1f %.1f %.1f target type %u factions %u host %llu us\n", x.peer, x.pos[0], x.pos[1], x.pos[2],
+         x.ptype, x.pcount, (unsigned long long)net::HostNowUs());
+    if (g_capN < 8) g_cap[g_capN++] = x;
+}
+
+void SendCapture(const engine::fort::ActionRec& a) {
+    net::Event e; e.type = wire::kFortCapture; e.netId = 0;
+    net::Writer w(e.data, sizeof(e.data));
+    for (float f : a.pos) w.F32(f);
+    w.U32(a.ptype); w.U16((uint16_t)a.pcount); w.U8((uint8_t)a.action);
+    e.len = (uint8_t)w.size();
+    const bool ok = net::PostEvent(net::kAllPeers, e);
+    if (ok) ++s_capTx;
+    LOGI("[Fort] capture sent: fort at %.1f %.1f %.1f target type %u factions %u ok %d host %llu us\n", a.pos[0], a.pos[1], a.pos[2], a.ptype, a.pcount,
+         ok ? 1 : 0, (unsigned long long)net::HostNowUs());
+}
+
+void CaptureTick(uint64_t nowUs) {
+    engine::fort::ActionRec a{};
+    while (engine::fort::TakeAction(&a)) {
+        ++s_actions;
+        LOGI("[Fort] action %u on fort %p at %.1f %.1f %.1f applyAll %u target type %u factions %u friendly %u -> %u host %llu us\n", a.action, a.mgr,
+             a.pos[0], a.pos[1], a.pos[2], a.applyAll, a.ptype, a.pcount, a.before, a.after, (unsigned long long)net::HostNowUs());
+        if (a.before == 0 && a.after == 1) SendCapture(a);   // this copy's fort just turned friendly: its capture
+    }
+    int keep = 0;
+    for (int i = 0; i < g_capN; ++i) {
+        CapIn x = g_cap[i];
+        if (!x.firstUs) x.firstUs = nowUs;
+        if (nowUs - x.firstUs < kCapGraceUs || nowUs < x.nextUs) { g_cap[keep++] = x; continue; }
+        float at[3] = {};
+        void* mgr = engine::fort::ManagerAt(x.pos, 1000.0f, at);
+        if (!mgr && nowUs - x.firstUs < kCapForUs) { x.nextUs = nowUs + kCapRetryUs; g_cap[keep++] = x; continue; }
+        const int before = engine::fort::Friendly(mgr);
+        bool ok = before == 1;
+        const char* what = "already friendly here (own chain)";
+        if (mgr && before == 0) {
+            const uint32_t type = x.ptype == 2 ? 1u : x.ptype;   // a Faction target becomes None (the factions are not sent)
+            ok = engine::fort::ApplyTargetType(mgr, type) && engine::fort::Friendly(mgr) == 1;
+            what = ok ? "applied" : "apply failed";
+            if (ok) ++s_capApplied; else ++s_capFail;
+        } else if (before == 1) ++s_capOwn;
+        else { ++s_capFail; what = "no fort here"; }
+        LOGI("[Fort] capture from peer %u: fort at %.1f %.1f %.1f (here %.1f %.1f) %s friendly %d -> %d after %u ms host %llu us\n", x.peer, x.pos[0],
+             x.pos[1], x.pos[2], at[0], at[1], what, before, engine::fort::Friendly(mgr), (unsigned)((nowUs - x.firstUs) / 1000),
+             (unsigned long long)net::HostNowUs());
+    }
+    g_capN = keep;
+}
+
 void Send(const engine::fort::TowerHit& h, const char* what) {
     net::Event e; e.type = wire::kFortHit; e.netId = 0;
     net::Writer w(e.data, sizeof(e.data));
@@ -56,6 +121,7 @@ void Send(const engine::fort::TowerHit& h, const char* what) {
 void Tick(void*, uint64_t nowUs) {
     void* mine = engine::ship::PlayerShip();
     engine::fort::SetSelf(mine);
+    if (Cfg().fortCapture) CaptureTick(nowUs);
     engine::fort::TowerHit h{};
     while (engine::fort::TakeHit(&h)) Send(h, "hit sent");
     int keep = 0;
@@ -127,12 +193,13 @@ void Tick(void*, uint64_t nowUs) {
         if (mine && engine::ship::Pose(mine, mp, mq)) nf = engine::fort::Census(mp, 1500.0f, forts, 8, &nt);
         const engine::fort::Stats s = engine::fort::GetStats();
         void* towers[engine::fort::kKnownTowers]; const int n = engine::fort::KnownTowers(towers, engine::fort::kKnownTowers);
-        LOGI("[Stats] forts handled=%u captured=%u dropped=%u tx=%u txFail=%u rx=%u rxDrop=%u pending=%d replayed=%u replayFail=%u noGhost=%u test=%u towers=%d census towers=%d forts=%d\n",
-             s.handled, s.captured, s.dropped, s_tx, s_txFail, s_rx, s_rxDrop, g_inN, s_replayed, s_replayFail, s_noGhost, s_test, n, nt, nf);
+        LOGI("[Stats] forts handled=%u captured=%u dropped=%u tx=%u txFail=%u rx=%u rxDrop=%u pending=%d replayed=%u replayFail=%u noGhost=%u test=%u towers=%d census towers=%d forts=%d actions=%u capTx=%u capRx=%u capOwn=%u capApplied=%u capFail=%u\n",
+             s.handled, s.captured, s.dropped, s_tx, s_txFail, s_rx, s_rxDrop, g_inN, s_replayed, s_replayFail, s_noGhost, s_test, n, nt, nf,
+             s_actions, s_capTx, s_capRx, s_capOwn, s_capApplied, s_capFail);
         for (int k = 0; k < nf; ++k) {
             const engine::fort::FortInfo& f = forts[k];
-            LOGI("[Fort] fort %p at %.1f %.1f %.1f range %.0f towers %u inRange %u destroyed %u target %u playerHits %u playerDamage %.1f naval %p remaining %d host %llu us\n",
-                 f.mgr, f.pos[0], f.pos[1], f.pos[2], f.range, f.towers, f.inRange, f.destroyed, f.target, f.hits, f.acc, f.naval,
+            LOGI("[Fort] fort %p at %.1f %.1f %.1f range %.0f towers %u inRange %u destroyed %u target %u friendly %d playerHits %u playerDamage %.1f naval %p remaining %d host %llu us\n",
+                 f.mgr, f.pos[0], f.pos[1], f.pos[2], f.range, f.towers, f.inRange, f.destroyed, f.target, f.friendly, f.hits, f.acc, f.naval,
                  f.naval ? (int)f.remaining : -1, (unsigned long long)net::HostNowUs());
         }
         for (int k = 0; k < n; ++k) {
@@ -153,6 +220,12 @@ void Init() {
     if (engine::fort::Install()) LOGI("[Fort] on: tower hits cross copies (NavalFortEvent handler 0x017FA3D0)\n");
     else { LOGE("[Fort] tower handler detour refused: off\n"); return; }
     net::OnEventType(wire::kFortHit, &OnHit);
+    if (Cfg().fortCapture) {
+        if (engine::fort::InstallCapture()) {
+            net::OnEventType(wire::kFortCapture, &OnCapture);
+            LOGI("[Fort] capture on: a fort turned friendly here is captured on the partner's copy (ActionFortTowerManager::Execute slot 0x026F7A50)\n");
+        } else LOGE("[Fort] capture: the Execute slot was refused: capture sync off\n");
+    }
     tick::Register("forts", 247, &Tick);
 }
 

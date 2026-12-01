@@ -35,6 +35,7 @@ constexpr uint16_t kPvpHit = 14;      // sync/peership ([Coop] PvpShips): to the
 constexpr uint16_t kShipGone = 13;      // sync/ships: host -> peers, the ship left sync (netId)
 constexpr uint16_t kNavalHit = 15;      // sync/ships ([Coop] Naval): guest -> host, our hit on the host's AI ship netId (sync/shiphit)
 constexpr uint16_t kFortHit = 18;       // sync/forts ([Coop] Forts): to every peer, our hit on a fort tower: tower pos | pos | dir f32x3 each | damage f32 | ammo u8 | flag u8 | volley u32
+constexpr uint16_t kFortCapture = 33;   // sync/forts ([Coop] FortCapture): to every peer, our copy's fort turned friendly: fort pos f32x3 | target type u32 | faction count u16 | action u8
 constexpr uint16_t kShipFire = 19;      // sync/shipfire ([Coop] PeerShipFire): to every peer, our Jackdaw fired a broadside: side i32 | kind i32 | mode i32 | force i32 | flag i32
 constexpr uint16_t kBoard = 17;         // sync/ships ([Coop] Boarding): either way, ship netId | phase u8 (1 start, 2 over) | outcome u8 (4 sink, 1 gone, 0 none)
 constexpr uint16_t kNavalAiHit = 16;    // sync/ships ([Coop] Naval): host -> the ghost's owner, AI ship netId hit it (sync/shiphit)

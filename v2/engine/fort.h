@@ -46,10 +46,30 @@ bool  Post(void* towerEnt, void* attacker, const TowerHit& h);   // game tick: t
 struct FortInfo {
     void* mgr; void* ent; float pos[3]; float range; uint8_t inRange, destroyed; uint16_t towers; uint32_t target, hits; float acc;
     void* naval; uint32_t remaining;   // a GcLNavalFort on the same entity, when any (remaining: its TowersRemaining)
+    int   friendly;                    // Friendly(mgr)
 };
 // Game tick: every world entity within `radius` m (2D) of `center`: a tower (sub_1092CD0(e, 0) with +0x174 == e) joins
 // the known towers (the list is rebuilt by each census); an entity with a FortTowerManager is returned once.
 // *towers: the towers seen by this scan. Returns the number of forts written.
 int   Census(const float center[3], float radius, FortInfo* out, int cap, int* towers);
+
+// ---- the land capture ([Coop] FortCapture; docs/v2/design/forts.md s6) ---------------------------------------------
+// A captured fort is one whose towers spare the player: the engine's own test sub_1B84CC0 (thiscall FortTowerManager,
+// returns al; 0 when the manager's target type +0x60 is 0 PlayerShip, or 2 Faction with the player's faction listed, or
+// any runtime tower's +0x3B0 says so; 1 otherwise, also when the world has no player). The only writer of +0x60 besides
+// the init reset (sub_1B9B230, 0x01B9B23D) is sub_1B9B3E0 (0x01B9B44D), reached only from the data action
+// ActionFortTowerManager::Execute sub_17F8BF0 (vtable 0x026F79F8 slot 22 = 0x026F7A50; this+0x20 the action, 2 =
+// SetTargetParamsOnActiveTowers; +0x28 the params {u32 type; SmallArray<FactionSelector> u16 count +0x32}; +0x40
+// ApplyOnAllTowers; +0x41 interrupt; the manager = GetComponentByType(this->vfunc +0x4C(), FortTowerManager)).
+// Nothing in the exe builds that action (its vtable's only references are its ctor 0x017EEE4A and dtor 0x017F310B): it
+// comes from the fort's data, after the commander's death (forts.md s6, UNVERIFIED which data path).
+struct ActionRec { void* mgr; float pos[3]; uint32_t action, ptype, pcount; uint8_t applyAll, before, after; };
+bool  InstallCapture();                       // init: the Execute vtable slot
+bool  TakeAction(ActionRec* r);               // game tick: an Execute seen by the slot
+int   Friendly(void* mgr);                    // sub_1B84CC0: 1 spares the player, 0 not, -1 no manager
+// Game tick: sub_1B9B3E0(mgr, {type, no factions}, interrupt 1) (thiscall, 12-byte params by value then the flag, retn
+// 10h; it frees the params' array through sub_17EA190 -> sub_1827C60, which frees nothing for a null array, 0x01827CA1).
+bool  ApplyTargetType(void* mgr, uint32_t type);
+void* ManagerAt(const float pos[3], float radius, float out[3]);   // game tick: the FortTowerManager whose entity is within radius
 
 }  // namespace v2::engine::fort

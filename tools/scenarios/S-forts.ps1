@@ -17,12 +17,21 @@
 #   C   0 crash contexts;  L  S-link PASS with the L6 reload exception
 #   Reported, not judged: replays without a ghost, the fort's range flag, whether the 1,000,000-health tower falls by
 #   itself once the other seven are down (the dev test hits the lowest max first).
+#   Run 1 (ab8fea3 build AED83BF6): FAIL on C (and so L, T1-T4). The guest crashed at 0x009FF6B3 (sub_9FF640, a
+#   statechart container walk on a freed object; edi 0xCCCCCCCC) at S+85 s, while it was killing replica NPCs by the
+#   host's ship (00000020/21/24 "hit on replica .. amount 50", then dead): the family of S-sea-ai run 4 (2026-11-30, a
+#   guest, no fort code). Before it: V held (the same fort and 8 towers on both), 4/4 dev hits captured and sent, 4/4
+#   replayed on the guest (lag 6 ms), N0 held (240 guest samples at max before its first replay). Only 4 hits: the dev
+#   test's gate (the partner's ghost within 1 km for 20 s) opened at S+71 s, the ghost being built ~2 min after arrival.
+#   Amendment 1 (before run 2; bars unchanged): Dev.FortTestHitSec 3 -> 1 and S 600 -> 300 s (the towers fall within
+#   ~2 min of the gate, less exposure to the replica crash); the judge's census regex accepts the "friendly" field of
+#   the capture build, which run 2 uses (FortCapture stays 0 here).
 #   tools\scenarios\S-forts.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
   [Parameter(Mandatory)][string]$Ini,
   [Parameter(Mandatory)][string]$SaveFrom,
-  [int]$Minutes = 24,
+  [int]$Minutes = 20,
   [double]$ParkX = -6524, [double]$ParkY = 1471,
   [string]$Out = $(Join-Path $env:TEMP 'sforts'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
@@ -32,8 +41,8 @@ $runStart = Get-Date
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'forts_rig.ps1')`"", '-Repo', "`"$repo`"",
-  '-ParkX', "$ParkX", '-ParkY', "$ParkY", '-SoakSec', '600') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.Forts=1', 'Dev.FortTestHitSec=3', 'Pilot.KeepFocus=1')
+  '-ParkX', "$ParkX", '-ParkY', "$ParkY", '-SoakSec', '300') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
+$set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.Forts=1', 'Dev.FortTestHitSec=1', 'Pilot.KeepFocus=1')
 $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6

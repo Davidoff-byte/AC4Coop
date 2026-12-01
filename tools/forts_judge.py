@@ -26,7 +26,7 @@ F = r'(-?[\d.]+)'
 TEST = re.compile(r'\[Fort\] dev test hit on tower \S+ at ' + F + ' ' + F + ' ' + F + r' \(health ' + F + ' / ' + F + r'\) volley ([0-9A-F]+) ok (\d) host (\d+) us')
 SENT = re.compile(r'\[Fort\] hit sent: tower at ' + F + ' ' + F + ' ' + F + ' damage ' + F + r' ammo \d+ volley ([0-9A-F]+) ok (\d) host (\d+) us')
 REPL = re.compile(r'\[Fort\] hit replayed from peer (\d+): tower at ' + F + ' ' + F + ' ' + F + ' damage ' + F + r' volley ([0-9A-F]+)(?: attacker \S+ waited \d+ ms)? ok (\d) health before ' + F + r' host (\d+) us')
-FORT = re.compile(r'\[Fort\] fort (\S+) at ' + F + ' ' + F + ' ' + F + ' range ' + F + r' towers (\d+) inRange (\d) destroyed (\d) target (\d+) playerHits (\d+) playerDamage ' + F + r' naval \S+ remaining (-?\d+) host (\d+) us')
+FORT = re.compile(r'\[Fort\] fort (\S+) at ' + F + ' ' + F + ' ' + F + ' range ' + F + r' towers (\d+) inRange (\d) destroyed (\d) target (\d+)(?: friendly -?\d+)? playerHits (\d+) playerDamage ' + F + r' naval \S+ remaining (-?\d+) host (\d+) us')
 TRACK = re.compile(r'\[Fort\] track tower at ' + F + ' ' + F + ' ' + F + ' health ' + F + ' / ' + F + ' min ' + F + r' disabled (\d) host (\d+) us')
 STATS = re.compile(r'\[Stats\] forts .*replayFail=(\d+) noGhost=(\d+) ')
 

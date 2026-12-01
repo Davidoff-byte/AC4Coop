@@ -2364,6 +2364,15 @@
    "size": 0,
    "status": "unknown"
   },
+  "017F8BF0": {
+   "addr": "017F8BF0",
+   "claimed_at": null,
+   "name": "ActionFortTowerManager::Execute (thiscall action; vtable 0x026F79F8 slot 22 = 0x026F7A50); engine/fort capture slot",
+   "owner": null,
+   "receipts": [],
+   "size": 358,
+   "status": "unknown"
+  },
   "017FA3D0": {
    "addr": "017FA3D0",
    "claimed_at": null,
@@ -2541,6 +2550,15 @@
    "size": 818,
    "status": "unknown"
   },
+  "01B84CC0": {
+   "addr": "01B84CC0",
+   "claimed_at": null,
+   "name": "FortTowerManager friendly test (thiscall mgr, returns al): 0 when +0x60 target type is PlayerShip / Faction with the player's faction or a runtime tower's +0x3B0 says so; engine/fort Friendly",
+   "owner": null,
+   "receipts": [],
+   "size": 127,
+   "status": "unknown"
+  },
   "01B86E40": {
    "addr": "01B86E40",
    "claimed_at": null,
@@ -2548,6 +2566,15 @@
    "owner": null,
    "receipts": [],
    "size": 332,
+   "status": "unknown"
+  },
+  "01B9B3E0": {
+   "addr": "01B9B3E0",
+   "claimed_at": null,
+   "name": "FortTowerManager set target params on all towers (thiscall mgr, params {u32 type, SmallArray} by value, bool interrupt; retn 10h; +0x60 at 0x01B9B44D); engine/fort ApplyTargetType",
+   "owner": null,
+   "receipts": [],
+   "size": 152,
    "status": "unknown"
   },
   "01B9D030": {

@@ -214,10 +214,98 @@ int Census(const float c[3], float radius, FortInfo* out, int cap, int* towers) 
         for (int k = 0; k < nf; ++k) if (out[k].mgr == (void*)(uintptr_t)m) { dup = true; break; }
         if (dup || !ReadManager(m, e, &out[nf])) continue;
         if (const uint32_t f = ((NavalFn)0x011D9380u)(e, 0)) { out[nf].naval = (void*)(uintptr_t)f; out[nf].remaining = mem::ReadOr<uint32_t>(f + 0x10C, 0xFFFFFFFFu); }
+        out[nf].friendly = Friendly((void*)(uintptr_t)m);
         ++nf;
     }
     if (towers) *towers = nt;
     return nf;
+}
+
+// ---- the land capture -----------------------------------------------------------------------------------------------
+namespace {
+using ExecFn = int(__thiscall*)(void*);
+ExecFn g_origExec = nullptr;
+ActionRec g_act[16]; int g_actHead = 0, g_actN = 0;
+
+uint32_t ActionManager(void* action, uint32_t* ent) {
+    using EntFn = uint32_t(__thiscall*)(void*);
+    using CompFn = uint32_t(__thiscall*)(uint32_t, uint32_t);
+    const uint32_t vt = mem::Vtable(action);
+    uint32_t entFn = 0, ci = 0;
+    if (!vt || !mem::Read(vt + 0x4C, &entFn) || !entFn || !mem::Read(0x02A8BFC4u, &ci) || !ci) return 0;
+    const uint32_t e = ((EntFn)(uintptr_t)entFn)(action);   // what Execute asks first (0x017F8BFD)
+    *ent = e;
+    return e ? ((CompFn)0x005200C0u)(e, ci) : 0;
+}
+
+int __fastcall MyExecute(void* self, void*) {
+    ActionRec r{};
+    uint32_t ent = 0;
+    const uint32_t mgr = ActionManager(self, &ent);
+    r.mgr = (void*)(uintptr_t)mgr;
+    if (mgr) {
+        EntPos(ent, r.pos);
+        r.action = mem::ReadOr<uint32_t>((uintptr_t)self + 0x20, 0xFFFFFFFFu);
+        r.ptype = mem::ReadOr<uint32_t>((uintptr_t)self + 0x28, 0xFFFFFFFFu);
+        r.pcount = mem::ReadOr<uint16_t>((uintptr_t)self + 0x32, 0);
+        r.applyAll = mem::ReadOr<uint8_t>((uintptr_t)self + 0x40, 0);
+        r.before = (uint8_t)Friendly(r.mgr);
+    }
+    const int ret = g_origExec(self);
+    if (mgr) {
+        r.after = (uint8_t)Friendly(r.mgr);
+        Lock();
+        if (g_actN < 16) { g_act[(g_actHead + g_actN) % 16] = r; ++g_actN; }
+        Unlock();
+    }
+    return ret;
+}
+}  // namespace
+
+bool InstallCapture() {
+    return hooks::PointerSlot("fort", "ActionFortTowerManager::Execute slot 0x026F7A50", (void**)0x026F7A50u, (void*)&MyExecute,
+                              (void**)&g_origExec, 0x017F8BF0u);
+}
+
+bool TakeAction(ActionRec* r) {
+    Lock();
+    const bool have = g_actN > 0;
+    if (have) { *r = g_act[g_actHead]; g_actHead = (g_actHead + 1) % 16; --g_actN; }
+    Unlock();
+    return have;
+}
+
+int Friendly(void* mgr) {
+    if (!mgr || !mem::Readable(mgr, 0x84)) return -1;
+    using FriendlyFn = uint8_t(__thiscall*)(void*);
+    return ((FriendlyFn)0x01B84CC0u)(mgr) ? 1 : 0;
+}
+
+bool ApplyTargetType(void* mgr, uint32_t type) {
+    if (!mgr || !mem::Readable(mgr, 0x84) || mem::Vtable(mgr) != 0x02722048u) return false;   // a FortTowerManager
+    using SetFn = void(__thiscall*)(void*, uint32_t, uint32_t, uint32_t, uint32_t);   // {type, array ptr, u16 cap|flags + u16 count}, interrupt
+    ((SetFn)0x01B9B3E0u)(mgr, type, 0u, 0u, 1u);
+    return mem::ReadOr<uint32_t>((uintptr_t)mgr + 0x60, 0xFFFFFFFFu) == type;
+}
+
+void* ManagerAt(const float c[3], float radius, float out[3]) {
+    using CompFn = uint32_t(__thiscall*)(uint32_t, uint32_t);
+    uint32_t mgrCi = 0;
+    if (!mem::Read(0x02A8BFC4u, &mgrCi) || !mgrCi) return nullptr;
+    World* world = World::GetCurrentWorld();
+    if (!world) return nullptr;
+    BigArrayData list;
+    if (!mem::Read(&world->m_EntityManager.m_Entities, &list, sizeof(list)) || !list.m_ArrayData || list.m_Size <= 0) return nullptr;
+    const int nobj = list.m_Size > 20000 ? 20000 : list.m_Size;
+    const float r2 = radius * radius;
+    for (int i = 0; i < nobj; ++i) {
+        uint32_t hc = 0, e = 0; float q[3];
+        if (!mem::Read((uintptr_t)list.m_ArrayData + 4u * i, &hc) || !hc || !mem::Read(hc, &e) || !e || !EntPos(e, q)) continue;
+        const float dx = q[0] - c[0], dy = q[1] - c[1];
+        if (dx * dx + dy * dy > r2) continue;
+        if (const uint32_t m = ((CompFn)0x005200C0u)(e, mgrCi)) { if (out) memcpy(out, q, 12); return (void*)(uintptr_t)m; }
+    }
+    return nullptr;
 }
 
 }  // namespace v2::engine::fort
