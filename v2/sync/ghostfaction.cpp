@@ -31,7 +31,7 @@ void LogInfo(const char* who, void* ent) {
 }
 
 bool     g_neutralLogged = false;
-uint64_t g_lastNeutralStatsUs = 0;
+uint64_t g_lastNeutralStatsUs = 0, g_firstSeenUs = 0;
 
 // [Coop] GhostNeutral: every ghost is registered with the EnemyOf detour; the switch goes on 2 s after a ghost first
 // appears ([Dev] GhostNeutralAfterSec: N s, the A/B of S-ghostneutral)
@@ -39,12 +39,13 @@ void NeutralTick(uint64_t nowUs) {
     for (int p = 0; p < 4 && p < net::kMaxPeers; ++p) {
         void* ghost = p == net::SelfId() ? nullptr : peership::GhostEntity((unsigned char)p);
         engine::faction::SetGhostEnt(p, ghost);
-        if (!ghost || g_neutralLogged || !g_seenUs[p]) continue;
+        if (ghost && !g_firstSeenUs) g_firstSeenUs = nowUs;   // S-ghostneutral run 1: a rebuilt ghost restarted the timer
+        if (!ghost || g_neutralLogged || !g_firstSeenUs) continue;
         uint64_t waitUs = 2000000;
 #ifdef AC4COOP_DEVTOOLS
         if (Cfg().devGhostNeutralAfterSec > 0) waitUs = (uint64_t)Cfg().devGhostNeutralAfterSec * 1000000;
 #endif
-        if (nowUs - g_seenUs[p] < waitUs) continue;
+        if (nowUs - g_firstSeenUs < waitUs) continue;
         engine::faction::SetNeutral(true);
         g_neutralLogged = true;
         LOGI("[Faction] ghost of peer %d %p neutral on: ok 1 (EnemyOf answers 0 for any pair with a ghost) host %llu us\n", p, ghost,

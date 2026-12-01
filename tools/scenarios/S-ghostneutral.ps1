@@ -9,6 +9,9 @@
 #   GF1  the switch went on on the host inside S
 #   GF2  the host's AI hits on the ghost per minute after the switch <= 20 % of before (judged when before >= 1/min, else NA)
 #   C    0 crash contexts written in the run;  L  S-link PASS with the L6 reload exception
+#   Run 1 (a82787c build 28F0CE79): FAIL, not informative: the switch never went on (on=0): the guest sat in a menu at S+158 s
+#   (the rig's B), its stream paused, the host rebuilt the ghost, and each rebuild restarted the 300 s timer. Fixed before run
+#   2 (checks unchanged): the timer counts from the first ghost only.
 #   tools\scenarios\S-ghostneutral.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
