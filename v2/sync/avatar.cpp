@@ -22,6 +22,7 @@
 #include "../net/net.h"
 
 #include <atomic>
+#include <cmath>
 #include <cstring>
 
 namespace v2::avatar {
@@ -32,6 +33,11 @@ constexpr uint64_t kStaleUs = 3000000;      // v1: peer absent > 180 frames (~3 
 constexpr uint64_t kGoneUs = 20000000;      // v2: despawn only after 20 s of silence (a reload takes ~5 s; run 16)
 constexpr uint64_t kSpawnRetryUs = 2000000; // v1: 120 frames between spawn tries (19010)
 constexpr uint64_t kStableUs = 1000000;     // v1: stable > 60 frames before the first spawn
+// S-sea-defaults run 4 (2026-12-01, crash 0x00520FFC): after the guest's fast travel the host built its body 2 km away;
+// 120 s later, in the host's own map pause, that body's component list (entity +0x60) was null and the next drive faulted in
+// SetGlobalMatrixInternal. The body is kept within kFarM of our player and built within kNearM (UNVERIFIED: the distance at
+// which the engine drops a far body's components; the crash case was 2 km).
+constexpr float    kFarM = 800.0f, kNearM = 700.0f;
 
 struct AnimSnap { int64_t stampUs; engine::avatar::Anim anim; };
 
@@ -63,6 +69,7 @@ struct Remote {
     uint32_t             gen = 0;             // tick::WorldGen() when ent was spawned (written before human is published)
     uint32_t             handle = 0;          // ent's own handle once it decodes (engine/npc StillIs), tick only
     uint32_t             forgets = 0;         // bodies the engine freed under us in a reload (tick.h WorldGen)
+    uint32_t             farDrops = 0;        // bodies removed beyond kFarM
     uint32_t             poseN = 0, animRx = 0, aliasChanges = 0, lastAlias = 0, spawns = 0, spawnFails = 0, despawns = 0;
     uint32_t             how[6] = {};
     uint32_t             stallApplies = 0;    // own-update stall detector (tick)
@@ -191,6 +198,18 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     if (how == interp::How::Empty) return;
     ++v.how[(int)how];
     const engine::avatar::Anim* a = AnimAt(v, T);
+    if (v.ent && v.drive.noComponents) {   // the engine took its components: forget it, no engine call (see kFarM)
+        LOGW("[Avatar] puppet of peer %u lost its component list (%u skipped drives): forgotten\n", id, v.drive.noComponents);
+        v.human.store(nullptr, std::memory_order_release);   // no own update, no reader takes the shell from here on
+        g_puppetPub[id].store(nullptr, std::memory_order_release);
+        Forget(v, id, hostNow, false);
+        return;
+    }
+    if (g_localHave) {
+        const float d = hypotf(p.pos[0] - g_localPos[0], p.pos[1] - g_localPos[1]);
+        if (v.ent && d > kFarM) { Despawn(v, id, "far: over 800 m"); ++v.farDrops; return; }
+        if (!v.ent && d > kNearM) return;
+    }
     if (!v.ent) {
         if (!g_localWorld || hostNow - v.firstRxUs < kStableUs || hostNow < v.retryAtUs) return;
         engine::puppet::Fail why;
@@ -327,11 +346,11 @@ void Tick(void*, uint64_t nowUs) {
         any = true;
         LOGI("[Stats] avatar peer=%u poses=%u anims=%u aliasChanges=%u alias=%08X world=%d puppet=%p spawns=%u spawnFails=%u "
              "despawns=%u applies=%u aliasSet=%u blendFixes=%u keyRejects=%u how hold/lin/spl/step/ext=%u/%u/%u/%u/%u "
-             "tx=%u txFail=%u noCapture=%u decodeFail=%u fightWant=%d bhvToggles=%u fightFrames=%u forgets=%u gen=%u nav start/tick/skip=%u/%u/%u\n", id, v.poseN, v.animRx,
+             "tx=%u txFail=%u noCapture=%u decodeFail=%u fightWant=%d bhvToggles=%u fightFrames=%u forgets=%u gen=%u farDrops=%u nav start/tick/skip=%u/%u/%u\n", id, v.poseN, v.animRx,
              v.aliasChanges, v.lastAlias, g_localWorld && v.worldId == g_localWorld ? 1 : 0, v.ent, v.spawns, v.spawnFails,
              v.despawns, v.drive.applies, v.drive.aliasSet, v.drive.blendFixes, v.drive.keyRejects, v.how[1], v.how[2],
              v.how[3], v.how[4], v.how[5], g_tx, g_txFail, g_noCapture, g_decodeFail, v.fightWant.load(), v.drive.bhvToggles,
-             v.drive.fightFrames, v.forgets, v.gen, v.drive.navStarts, v.drive.navTicks, v.drive.navSkips);
+             v.drive.fightFrames, v.forgets, v.gen, v.farDrops, v.drive.navStarts, v.drive.navTicks, v.drive.navSkips);
         if (v.ent) {   // differential state for the own-update stall (S-combat: ~30 s after the host's fight starts)
             void* hu = v.human.load();
             uint16_t pp[6] = {};

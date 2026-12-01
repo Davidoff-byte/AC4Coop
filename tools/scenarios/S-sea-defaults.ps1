@@ -47,6 +47,14 @@
 #   open 56 s); (b) -Follow replaces the fixed
 #   turns and the regroup travels: every 10 s one ship (alternating) steers toward the other beyond 200 m, else circles; (c)
 #   C counts only crash contexts written during the run (as S-boot B5 already did).
+#   Run 4 (5f6c781 build F9102076): FAIL, crash: the host crashed at 0x00520FFC in ft2 (SetGlobalMatrixInternal on the
+#   guest's body, built 2 km away after the guest's ft1; its component list, entity +0x60, was null by then). Before that
+#   the host's AI ships fired at the guest's ghost unprovoked (aiOnGhost 91 in 7 min, the host's own hull untouched) and
+#   the relay sank the guest at 507 s; no ghost on either copy after that (P1 in range on 48 / 47 lines). -Follow held the
+#   ships 77-430 m apart while both floated.
+#   Amendment 7 (before run 5; bars unchanged; code fixes in the build): the partner's body is kept within 800 m (built
+#   within 700 m) and a body whose component list is gone is forgotten without an engine call; an AI ship's hit on a
+#   partner's ghost is relayed only while that partner has hit that ship within 180 s. Reported: aiGated, farDrops.
 #   tools\scenarios\S-sea-defaults.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

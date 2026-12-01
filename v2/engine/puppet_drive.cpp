@@ -27,6 +27,7 @@ void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim&
     Entity* ent = (Entity*)entv;
     Human* h = (Human*)humanv;
     if (!ent || !h) return;
+    if (!mem::ReadOr<uint32_t>((uintptr_t)ent + 0x60, 0)) { ++st.noComponents; return; }   // see DriveState::noComponents
     ++st.applies;
     ent->SetGlobalMatrixInternal(&m, true);
     { HookMath::Transform now; if (mem::Read(&ent->m_GlobalMatrix, &now, sizeof(now))) { st.actual[0] = now.M41; st.actual[1] = now.M42; st.actual[2] = now.M43; } }

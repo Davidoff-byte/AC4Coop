@@ -547,6 +547,24 @@ uint64_t g_navTestUs = 0, g_navAiTestUs = 0;
 uint32_t g_navTarget = 0;
 void*    g_selfGcl = nullptr; void* g_selfGclOf = nullptr; uint64_t g_selfGclUs = 0;
 
+// Host: which peer hit which AI ship last, and when (the AI-hit relay's gate).
+constexpr uint64_t kEngageUs = 180000000;
+struct Engage { uint8_t peer; uint32_t netId; uint64_t us; };
+Engage   g_engage[32] = {};
+uint32_t n_aiGated = 0;
+void NoteEngage(uint8_t peer, uint32_t netId, uint64_t nowUs) {
+    int slot = 0;
+    for (int i = 0; i < 32; ++i) {
+        if (g_engage[i].us && g_engage[i].peer == peer && g_engage[i].netId == netId) { slot = i; break; }
+        if (g_engage[i].us < g_engage[slot].us) slot = i;   // else the oldest
+    }
+    g_engage[slot] = Engage{ peer, netId, nowUs };
+}
+bool Engaged(int peer, uint32_t netId, uint64_t nowUs) {
+    for (const Engage& e : g_engage) if (e.us && e.peer == peer && e.netId == netId && nowUs - e.us <= kEngageUs) return true;
+    return false;
+}
+
 void OnNaval(const net::InEvent& in) {
     if ((in.ev.type != wire::kNavalHit && in.ev.type != wire::kNavalAiHit) || !Cfg().naval) return;
     if ((in.ev.type == wire::kNavalHit) != net::IsHost()) return;   // kNavalHit only to the host, kNavalAiHit only from it
@@ -592,12 +610,22 @@ void NavalTick(uint64_t nowUs) {
     engine::pvp::NavalHit nh{};
     while (engine::pvp::TakeNaval(&nh)) {
         if (nh.kind == 1 && !host) SendNaval(0, wire::kNavalHit, nh.netId, nh.h, "hit relayed to the host", nowUs);
-        else if (nh.kind == 2 && host) SendNaval((uint8_t)nh.slot, wire::kNavalAiHit, nh.netId, nh.h, "ai hit relayed to the ghost's owner", nowUs);
+        else if (nh.kind == 2 && host) {
+            // S-sea-defaults run 4: the host's AI ships fired at the guest's ghost unprovoked (91 hits in 7 min; the host's own
+            // ship took none) and the relay sank the guest at 507 s, though no AI ship was hostile to it in its own world.
+            // An AI ship's hit on a partner's ghost goes to that partner only while that partner has hit that ship within the
+            // last kEngageUs (it fights back); UNVERIFIED: AI ships that hunt a wanted partner (its notoriety) are not relayed.
+            if (Engaged(nh.slot, nh.netId, nowUs)) SendNaval((uint8_t)nh.slot, wire::kNavalAiHit, nh.netId, nh.h, "ai hit relayed to the ghost's owner", nowUs);
+            else if (++n_aiGated <= 20 || n_aiGated % 50 == 0)
+                LOGI("[Naval] ai hit on peer %u's ghost by ship %08X not relayed: that peer has not hit it within %llu s (gated %u)\n", nh.slot,
+                     nh.netId, (unsigned long long)(kEngageUs / 1000000), n_aiGated);
+        }
     }
     for (int i = 0; i < g_ninN; ++i) {
         const NavIn& n = g_nin[i];
         void* target = nullptr; void* attacker = nullptr; float before = -1.0f, mx = -1.0f; int crip = -1;
         if (host) {   // the guest hit our AI ship: its ghost here stands for its Jackdaw
+            NoteEngage(n.peer, n.netId, nowUs);   // that ship may now fight back at the guest (the AI-hit relay's gate)
             for (const HostShip& h : g_host) if (h.used && h.netId == n.netId) { target = h.ent; engine::pvp::ShipHull(h.gcl, h.ent, &before, &mx, &crip); break; }
             attacker = peership::GhostEntity(n.peer);
         } else {      // the host's AI ship hit our ghost there: our bound hull of it stands for it
@@ -673,9 +701,9 @@ void NavalStatsLine() {
     float sh = -1.0f, sm = -1.0f; int sc = -1;
     engine::pvp::ShipHull(g_selfGcl, g_selfGclOf, &sh, &sm, &sc);
     LOGI("[Stats] naval %s replicaEvents=%u replicaOther=%u toHost=%u aiOnGhost=%u ownDropped=%u dropped=%u | tx=%u txFail=%u rx=%u applied=%u applyFail=%u "
-         "noShip=%u noAttacker=%u test=%u aiTest=%u | mirrors=%u mirrorFail=%u | self hull %.1f/%.1f\n",
+         "noShip=%u noAttacker=%u test=%u aiTest=%u | mirrors=%u mirrorFail=%u | self hull %.1f/%.1f | aiGated=%u\n",
          net::IsHost() ? "host" : "guest", s.replicaEvents, s.replicaOther, s.toHost, s.aiOnGhost, s.ownDropped, s.dropped, n_tx, n_txFail, n_rx, n_applied,
-         n_applyFail, n_noShip, n_noAttacker, n_test, n_aiTest, g_navMirrors, g_navMirrorFail, sh, sm);
+         n_applyFail, n_noShip, n_noAttacker, n_test, n_aiTest, g_navMirrors, g_navMirrorFail, sh, sm, n_aiGated);
 }
 
 // ---- [Coop] Boarding (phase 5b; docs/v2/design/phase5-naval.md) --------------------------------------------------------

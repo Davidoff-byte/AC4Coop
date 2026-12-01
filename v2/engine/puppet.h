@@ -46,6 +46,10 @@ struct DriveState {
     int      switchCd = 0;        // frames without action writes after the toggle (v1 g_switchCd = 4)
     bool     casDone = false;     // the local player's CharacterActionSet given to the puppet once
     bool     collisionDone = false;
+    // S-sea-defaults run 4 (crash 0x00520FFC): the body's component list (entity +0x60, read by the component lookup
+    // sub_520F80 at 0x00520FD3 inside SetGlobalMatrixInternal) was null on a body 2 km away; Drive then skips the body and
+    // counts it here, and sync/avatar forgets it without another engine call
+    uint32_t noComponents = 0;
     uint32_t lastAlias = 0;       // the alias last targeted (v1 g_lastActionAlias)
     int      blendFixWait = 0;    // frames left to apply the blend-in fix (v1 10)
     avatar::Anim fix{};           // the blend-in descriptor to apply
