@@ -65,7 +65,7 @@ else {
   }
   $mode = $net.Mode
   if ($Role -and $mode -ne $Role.Replace('guest', 'join')) { Say 'FAIL' "AC4Coop.ini [Net] Mode=$mode, expected $($Role.Replace('guest', 'join'))" }
-  elseif ($mode -notin 'host', 'join') { Say 'FAIL' "AC4Coop.ini [Net] Mode=$mode: run 2PC-HOST.bat or 2PC-GUEST.bat" }
+  elseif ($mode -notin 'host', 'join') { Say 'FAIL' "AC4Coop.ini [Net] Mode=${mode}: run 2PC-HOST.bat or 2PC-GUEST.bat" }
   else { Say 'OK' "AC4Coop.ini [Net] Mode=$mode$(if ($mode -eq 'host') { ", LocalPort=$($net.LocalPort), Upnp=$($net.Upnp)" } elseif ($net.JoinCode) { ", JoinCode=$($net.JoinCode)" } else { ' (join with F8)' })" }
 }
 

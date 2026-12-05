@@ -112,6 +112,8 @@ try {
   & (Join-Path $GameDir 'AC4Coop-2pc\collect.ps1') -Hours 1 -OutDir $run -NoShow *>&1 | ForEach-Object { "collect: $_" }
   foreach ($f in Get-ChildItem -LiteralPath $bk -File) { for ($try = 1; $try -le 15; ++$try) { try { Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $GameDir $f.Name) -Force -ErrorAction Stop; break } catch { Start-Sleep 2 } } }
   foreach ($a in $added) { Remove-Item -LiteralPath $a -Recurse -Force -ErrorAction SilentlyContinue }
+  # the kit's setup kept the old ini as AC4Coop.ini.bak-<time>; the backup above restored it, so drop that copy
+  Get-ChildItem -LiteralPath $GameDir -Filter 'AC4Coop.ini.bak-*' | Where-Object CreationTime -ge $runStart | Remove-Item -Force
   if (Test-Path (Join-Path $bk 'save3dmgames')) { Copy-Item (Join-Path $bk 'save3dmgames\*') $saves -Recurse -Force }
   Remove-Item $lock -ErrorAction SilentlyContinue
   if ($awake) { $awake | Stop-Process -Force -ErrorAction SilentlyContinue }

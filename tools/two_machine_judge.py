@@ -58,11 +58,12 @@ def read(path):
 def session(files, role):
     logs = [f for f in files if re.search(r"phase1_log_\d+\.txt$", f)]
     logs.sort(key=os.path.getmtime, reverse=True)
-    tag = "[Net] host:" if role == "host" else "[Net] join:"
-    for f in logs:
-        lines = read(f)
-        if any(tag in t for _, t in lines):
-            return f, lines
+    # prefer a log of the kit's mode (host / join), else any log of that role (a manual same-PC run fails C1)
+    for tag in (("[Net] host: mode=host", "[Net] host:") if role == "host" else ("[Net] join: mode=join", "[Net] join:")):
+        for f in logs:
+            lines = read(f)
+            if any(tag in t for _, t in lines):
+                return f, lines
     return None, []
 
 
