@@ -44,6 +44,10 @@ struct Harness {
     uint64_t latUs = 1000, jitterUs = 0;
     bool blackout = false;
     Addr deaf{};                  // datagrams to this address are lost (one node hears nothing)
+    Addr watch{};                 // datagrams to this address are counted (a spoof victim)
+    unsigned watched = 0;
+    int dropType = 0;             // datagrams of this type (header byte 7) are lost; 0 none
+    Addr dropTypeTo{};            // ... only those to this address (port 0: to anyone)
     uint64_t now = 0;
     unsigned typeCount[16] = {};  // datagrams sent by type (header byte 7)
     unsigned routedEvents = 0;    // EVENTS datagrams carrying a routed event (len's top bit)
@@ -56,6 +60,8 @@ struct Harness {
             Reader r(p + kHeaderBytes, n - kHeaderBytes); uint32_t f = 0; uint8_t c = 0;
             if (ReadEventsHead(r, f, c)) for (uint8_t i = 0; i < c; ++i) { Event e; if (!ReadEvent(r, e)) break; if (e.Routed()) { ++routedEvents; break; } }
         }
+        if (watch.port && to == watch) ++watched;
+        if (dropType && n >= kHeaderBytes && p[7] == dropType && (!dropTypeTo.port || to == dropTypeTo)) return;
         if (blackout || (deaf.port && to == deaf) || rng.Chance(lossPct)) return;
         D d{ now + latUs + rng.Below((unsigned)jitterUs + 1), from, to, std::vector<uint8_t>(p, p + n) };
         auto it = q.begin();
@@ -432,4 +438,113 @@ TEST(session_relay_off_for_two_slots) {
     CHECK(h.typeCount[(int)Type::StateFwd] == 0 && h.typeCount[(int)Type::Roster] == 0 && h.routedEvents == 0);
     CHECK(InOrder(host->events, 1) && host->evPeers[0] == 1 && InOrder(a->events, 1) && a->evPeers[0] == 0);
     CHECK(host->recIds.size() == 2 && host->recPeers[0] == 1);
+}
+
+// ---- review 2026-12-05 (v2/net findings 2-6): each test fails without its fix ------------------------------------------
+
+namespace {
+std::vector<uint8_t> RawHello(uint32_t nonce) {
+    uint8_t b[64]; Writer w(b, sizeof(b));
+    Header hd; hd.type = Type::Hello; WriteHeader(w, hd);
+    Hello hl; hl.nonce = nonce; WriteHello(w, hl);
+    return std::vector<uint8_t>(b, b + w.size());
+}
+std::vector<uint8_t> RawWelcome(uint32_t nonce, uint8_t peerId, uint32_t session) {
+    uint8_t b[64]; Writer w(b, sizeof(b));
+    Header hd; hd.type = Type::Welcome; hd.sender = 0; WriteHeader(w, hd);
+    Welcome wl; wl.nonce = nonce; wl.peerId = peerId; wl.players = 2; wl.session = session; WriteWelcome(w, wl);
+    return std::vector<uint8_t>(b, b + w.size());
+}
+}  // namespace
+
+TEST(session_spoofed_hello_gets_only_welcome) {
+    // Finding 2: a HELLO from an address that never answers (a spoofed victim) gets its WELCOME and nothing else: no
+    // pings, no state, no roster; the slot is freed after 2 s and modules never hear of it.
+    Harness h;
+    auto host = MakeNode(h, kHost, true, 1, 0, 3);
+    auto a = MakeNode(h, kJoin, false, 2, 0);
+    h.Run(300000);
+    const Addr victim{ 0x0A000009, 5555 };
+    h.watch = victim;
+    const auto hello = RawHello(0xBADC0DE);
+    h.Route(victim, kHost, hello.data(), hello.size());
+    for (int i = 0; i < 100; ++i) {   // 10 s with the host streaming state to its peers
+        uint8_t body[64]; Writer w(body, sizeof(body));
+        const size_t off = BeginState(w, h.now); Record r; r.netId = 1; r.len = 8; AddRecord(w, r); EndCount(w, off, 1);
+        host->s.SendState(host->Local(h.now), body, w.size());
+        host->s.PostEvent(kAllPeers, Ev(i + 1));
+        h.Run(100000);
+    }
+    CHECK(h.watched == 1);                                   // the one WELCOME
+    CHECK(host->joins == 1 && host->peerJoins[2] == 0 && host->leaves == 0);
+    CHECK(a->s.Joined() && !a->s.RemoteKnown(2));            // the roster never named the fake joiner
+    PeerStats st{}; CHECK(!host->s.Stats(2, st) || !st.joined);
+}
+
+TEST(session_outage_3s_reliable_recovers) {
+    // Finding 3: an outage longer than re-HELLO (2 s) and shorter than the host's drop (10 s), after events both ways:
+    // the joiner leaves and rejoins, the host takes the rejoin as a new join, and events flow both ways again.
+    Harness h; h.latUs = 5000;
+    auto host = MakeNode(h, kHost, true, 1, 0);
+    auto join = MakeNode(h, kJoin, false, 2, 0);
+    h.Run(500000);
+    for (uint32_t i = 1; i <= 50; ++i) { host->s.PostEvent(kAllPeers, Ev(i)); join->s.PostEvent(0, Ev(i)); h.Run(10000); }
+    h.Run(500000);
+    CHECK(InOrder(join->events, 50) && InOrder(host->events, 50));
+    h.blackout = true; h.Run(3000000); h.blackout = false;
+    h.Run(2000000);
+    CHECK(join->s.Joined() && join->joins == 2 && host->joins == 2 && host->leaves == 1);
+    join->events.clear(); host->events.clear();
+    for (uint32_t i = 1; i <= 20; ++i) { host->s.PostEvent(kAllPeers, Ev(i)); join->s.PostEvent(0, Ev(i)); h.Run(10000); }
+    h.Run(1000000);
+    CHECK(InOrder(join->events, 20) && InOrder(host->events, 20));
+}
+
+TEST(session_relay_event_waits_for_roster) {
+    // Finding 4: guest B learns guest A from the roster; while every roster to B is lost, A's routed events wait unacked
+    // at B (the host sends them again) and arrive once a roster gets through (here after 1 s).
+    Harness h; h.latUs = 2000;
+    auto host = MakeNode(h, kHost, true, 1, 0, 3);
+    auto a = MakeNode(h, kJoin, false, 2, 0);
+    h.Run(300000);
+    h.dropType = (int)Type::Roster; h.dropTypeTo = kThird;
+    auto b = MakeNode(h, kThird, false, 3, 0);
+    h.Run(300000);
+    CHECK(b->s.Joined() && !b->s.RemoteKnown(1));
+    for (uint32_t i = 1; i <= 10; ++i) { a->s.PostEvent(kAllPeers, EvT(7, i)); h.Run(50000); }
+    h.Run(300000);
+    CHECK(Stream(*b, 7).empty());
+    h.dropType = 0;
+    h.Run(1000000);
+    CHECK(b->s.RemoteKnown(1) && StreamExact(*b, 7, 1, 10));
+}
+
+TEST(session_down_guest_does_not_stall_others) {
+    // Finding 5: guest B goes away; the host's events to everyone keep reaching guest A past B's full window.
+    Harness h; h.latUs = 2000;
+    auto host = MakeNode(h, kHost, true, 1, 0, 3);
+    auto a = MakeNode(h, kJoin, false, 2, 0);
+    auto b = MakeNode(h, kThird, false, 3, 0);
+    h.Run(500000);
+    b->alive = false;
+    h.Run(600000);                                            // B is down at the host (> 500 ms)
+    uint32_t posted = 0;
+    for (uint32_t i = 1; i <= 400; ++i) { if (host->s.PostEvent(kAllPeers, Ev(i))) ++posted; h.Run(5000); }
+    h.Run(500000);
+    CHECK(posted == 400 && InOrder(a->events, 400));         // before the fix: stuck at B's 256 until the 10 s drop
+}
+
+TEST(session_welcome_only_from_the_host) {
+    // Finding 6: a WELCOME with our nonce from another address is ignored; the real host's WELCOME joins.
+    Harness h;
+    h.deaf = kJoin;                                           // the joiner hears nothing yet
+    auto host = MakeNode(h, kHost, true, 1, 0);
+    auto join = MakeNode(h, kJoin, false, 222, 0);
+    h.Run(300000);
+    h.deaf = Addr{};
+    const auto w = RawWelcome(222, 1, 0x1234567);
+    join->s.OnDatagram(join->Local(h.now), kThird, w.data(), w.size());
+    CHECK(!join->s.Joined() || join->s.SessionId() != 0x1234567);
+    h.Run(500000);
+    CHECK(join->s.Joined() && join->s.SessionId() == host->s.SessionId());
 }

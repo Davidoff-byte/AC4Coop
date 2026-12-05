@@ -185,6 +185,7 @@ struct Sink : SessionSink {
         if (!s) { g_inDropped.fetch_add(1); return; }
         s->peer = peer; s->stampUs = stampUs; s->rec = r; g_inRecords.Commit(); ++records;
     }
+    bool CanTakeEvent() override { return g_inEvents.Reserve() != nullptr; }   // the producer's own reserve (not committed)
     void OnEvent(uint8_t peer, const Event& e) override {
         // Reliable delivery ends here: a full ring would lose an event the sender considers delivered. 1024 deep, drained
         // every tick; a drop is counted and logged.

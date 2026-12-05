@@ -23,6 +23,7 @@ constexpr uint64_t kDropPeerUs    = 10000000;    // the host frees a peer silent
 constexpr uint64_t kAckDelayUs    = 5000;        // an owed ack rides on the next datagram, or goes alone after 5 ms
 constexpr uint64_t kMinRtoUs      = 50000;
 constexpr uint64_t kRosterEveryUs = 250000;      // N players: the host's roster to every guest (and on every change)
+constexpr uint64_t kHoldUnknownUs = 2000000;     // guest: how long a routed event waits unacked for the roster to name its origin
 
 struct SessionConfig {
     bool     host = false;
@@ -42,6 +43,9 @@ public:
     virtual void OnEvent(uint8_t peer, const Event& e) = 0;                          // in order per sender, once
     virtual void OnLink(uint8_t peer, bool up, uint32_t gapMs) = 0;                  // edges only
     virtual void OnPeer(uint8_t peer, bool joined, uint32_t session) = 0;            // membership
+    // Room for one more OnEvent: false leaves the event unacked (the sender sends it again) instead of acking an event
+    // the receiver would have to drop (review 2026-12-05: the 1024-deep ring overflowed during a world load).
+    virtual bool CanTakeEvent() { return true; }
 };
 
 // N players (host slots > 2, docs/v2/design/n-players.md s2): what the relay did. Host: forwards and held events;
@@ -94,6 +98,11 @@ private:
         uint32_t   txSeq = 0, rxSeqMax = 0, rxStateSeq = 0;
         uint64_t   lastRxUs = 0, lastTxUs = 0, downSinceUs = 0, lastPingUs = 0, ackOwedUs = 0;
         bool       live = false, ackOwed = false;
+        // Host: the joiner answered after our WELCOME (any datagram but HELLO from its address), so the address is real.
+        // Until then it gets only WELCOME (no pings, state, roster or events), modules are not told it joined, and it is
+        // freed after kRehelloUs (review 2026-12-05: a spoofed HELLO made the host stream to a victim for 10 s).
+        bool       verified = false;
+        uint64_t   holdSinceUs = 0;   // guest: a routed event from a guest the roster has not named yet waits from here
         uint32_t   pingId = 0;
         uint64_t   rx = 0, tx = 0, lost = 0, late = 0, stale = 0, downs = 0;
         ReliableTx out;

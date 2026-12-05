@@ -59,8 +59,10 @@ bool Tag(const std::string& xml, const char* name, std::string* out, size_t from
         const size_t after = p + n.size();
         if (openOk && after < xml.size() && xml[after] == '>') {
             // make sure this is an opening tag, not "</name>"
-            size_t lt = p - 1; while (lt > 0 && xml[lt] != '<') --lt;
-            if (lt + 1 < xml.size() && xml[lt + 1] != '/') {
+            // a namespace prefix is short: scan back at most 64 chars (review 2026-12-05: an unbounded scan was O(n^2)
+            // on a crafted 256 KB body)
+            size_t lt = p - 1; int back = 0; while (lt > 0 && xml[lt] != '<' && back++ < 64) --lt;
+            if (xml[lt] == '<' && lt + 1 < xml.size() && xml[lt + 1] != '/') {
                 const size_t vs = after + 1;
                 const size_t ve = xml.find('<', vs);
                 if (ve == std::string::npos) return false;
@@ -94,6 +96,8 @@ bool Http(const std::string& url, const char* method, const std::string& soapAct
     uc.lpszUrlPath = path; uc.dwUrlPathLength = 1024;
     wchar_t extra[512] = {0}; uc.lpszExtraInfo = extra; uc.dwExtraInfoLength = 512;
     if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc)) { SetErr(err, errN, "bad URL %s", url.c_str()); return false; }
+    if (uc.nScheme != INTERNET_SCHEME_HTTP) { SetErr(err, errN, "not an http URL %s", url.c_str()); return false; }   // UPnP is plain HTTP on the LAN
+    const ULONGLONG deadline = GetTickCount64() + 8000;   // review 2026-12-05: a dripping server held the lobby thread for days
     std::wstring fullPath = std::wstring(path) + extra;
     if (fullPath.empty()) fullPath = L"/";
     HINTERNET ses = WinHttpOpen(L"AC4Coop-lobby/1", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
@@ -121,6 +125,7 @@ bool Http(const std::string& url, const char* method, const std::string& soapAct
                 DWORD avail = 0;
                 if (!WinHttpQueryDataAvailable(req, &avail) || avail == 0) break;
                 if (resp->size() + avail > 256 * 1024) break;   // a description is a few KB; cap a runaway
+                if (GetTickCount64() > deadline) break;
                 std::string chunk(avail, '\0'); DWORD got = 0;
                 if (!WinHttpReadData(req, &chunk[0], avail, &got) || got == 0) break;
                 resp->append(chunk.data(), got);
@@ -139,6 +144,18 @@ bool Http(const std::string& url, const char* method, const std::string& soapAct
 }
 
 // Resolve a controlURL against URLBase (or the description URL).
+// The IPv4 host (host byte order) of an "http://a.b.c.d[:port]/..." URL; false for any other form (review 2026-12-05:
+// the gateway's description and control URLs must stay on the address that answered SSDP).
+bool UrlHostIp(const std::string& url, uint32_t* ip) {
+    if (_strnicmp(url.c_str(), "http://", 7) != 0) return false;
+    const size_t hs = 7, he = url.find_first_of(":/", hs);
+    const std::string h = url.substr(hs, he == std::string::npos ? std::string::npos : he - hs);
+    in_addr a{};
+    if (h.empty() || h.size() > 15 || inet_pton(AF_INET, h.c_str(), &a) != 1) return false;
+    *ip = ntohl(a.s_addr);
+    return true;
+}
+
 std::string JoinUrl(const std::string& base, const std::string& rel) {
     if (_strnicmp(rel.c_str(), "http://", 7) == 0 || _strnicmp(rel.c_str(), "https://", 8) == 0) return rel;
     const size_t schemeEnd = base.find("://");
@@ -212,7 +229,10 @@ bool PrimaryIPv4(uint32_t* ipHost, char* name, size_t nameN) {
         if (a->OperStatus == IfOperStatusUp && a->FirstGatewayAddress && a->IfType != IF_TYPE_SOFTWARE_LOOPBACK && firstV4(a, &ip)) pick = a;
     if (!pick) return false;
     *ipHost = ip;
-    if (name && nameN) WideCharToMultiByte(CP_UTF8, 0, pick->FriendlyName, -1, name, (int)nameN, nullptr, nullptr);
+    if (name && nameN) {   // a name longer than the buffer fails the conversion: keep it terminated (review 2026-12-05)
+        if (!WideCharToMultiByte(CP_UTF8, 0, pick->FriendlyName, -1, name, (int)nameN, nullptr, nullptr)) name[0] = 0;
+        name[nameN - 1] = 0;
+    }
     return true;
 }
 
@@ -238,7 +258,9 @@ int VpnLikeAdapters(char* out, size_t n) {
         for (auto& ch : d) ch = (wchar_t)towlower(ch);
         for (const wchar_t* w : kWords) if (d.find(w) != std::wstring::npos) vpn = true;
         if (!vpn) continue;
-        char nm[128] = {0}; WideCharToMultiByte(CP_UTF8, 0, a->FriendlyName, -1, nm, sizeof(nm), nullptr, nullptr);
+        char nm[128] = {0};
+        if (!WideCharToMultiByte(CP_UTF8, 0, a->FriendlyName, -1, nm, sizeof(nm), nullptr, nullptr)) lstrcpynA(nm, "(long name)", sizeof(nm));
+        nm[sizeof(nm) - 1] = 0;
         if (count++) names += ", ";
         names += nm;
     }
@@ -298,6 +320,8 @@ bool Discover(uint32_t lanIpHost, Gateway* gw, char* err, size_t errN) {
         buf[n] = 0;
         char loc[256];
         if (!HeaderValue(buf, "LOCATION", loc, sizeof(loc))) continue;
+        uint32_t locIp = 0;   // the description must be on the device that answered
+        if (!UrlHostIp(loc, &locIp) || locIp != ntohl(from.sin_addr.s_addr)) continue;
         bool dup = false;
         for (int i = 0; i < nloc; ++i) if (strcmp(locs[i], loc) == 0) dup = true;
         if (!dup) { strcpy(locs[nloc++], loc); }
@@ -323,11 +347,14 @@ bool Discover(uint32_t lanIpHost, Gateway* gw, char* err, size_t errN) {
             if (svcEnd == std::string::npos) break;
             const std::string block = xml.substr(svc, svcEnd - svc);
             std::string type, ctl;
-            if (Tag(block, "serviceType", &type) && Tag(block, "controlURL", &ctl) &&
-                (type.find("WANIPConnection") != std::string::npos || type.find("WANPPPConnection") != std::string::npos)) {
+            uint32_t ctlIp = 0, locIp = 0;
+            const std::string ctlUrl = (Tag(block, "controlURL", &ctl)) ? JoinUrl(base, ctl) : std::string();
+            if (Tag(block, "serviceType", &type) && !ctlUrl.empty() &&
+                (type.find("WANIPConnection") != std::string::npos || type.find("WANPPPConnection") != std::string::npos) &&
+                UrlHostIp(ctlUrl, &ctlIp) && UrlHostIp(locs[i], &locIp) && ctlIp == locIp) {   // control stays on the gateway
                 lstrcpynA(gw->location, locs[i], sizeof(gw->location));
                 lstrcpynA(gw->service, type.c_str(), sizeof(gw->service));
-                lstrcpynA(gw->controlUrl, JoinUrl(base, ctl).c_str(), sizeof(gw->controlUrl));
+                lstrcpynA(gw->controlUrl, ctlUrl.c_str(), sizeof(gw->controlUrl));
                 return true;
             }
             pos = svcEnd;

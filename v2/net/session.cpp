@@ -30,6 +30,8 @@ void Session::Reset(Peer& p, uint8_t id, const Addr& a, uint32_t nonce, uint64_t
     p.txSeq = p.rxSeqMax = p.rxStateSeq = 0;
     p.lastRxUs = nowUs; p.lastTxUs = p.downSinceUs = p.lastPingUs = p.ackOwedUs = 0;
     p.live = true; p.ackOwed = false;
+    p.verified = !cfg_.host;   // a joiner's host answered our HELLO with WELCOME; a host waits for the joiner's next datagram
+    p.holdSinceUs = 0;
     p.pingId = 0;
     p.rx = p.tx = p.lost = p.late = p.stale = p.downs = 0;
     p.out = ReliableTx{};
@@ -54,7 +56,7 @@ void Session::SendTo(Peer& p, Type t, const uint8_t* body, size_t n, uint64_t no
 void Session::Leave(Peer& p) {
     if (!p.used) return;
     p.used = false;
-    sink_->OnPeer(p.id, false, session_);
+    if (p.verified) sink_->OnPeer(p.id, false, session_);   // an unverified joiner was never announced
     if (cfg_.host) rosterDirty_ = true;
     if (!cfg_.host && p.id == 0) {   // the joiner says HELLO again; the guests it reached through the host are gone too
         for (uint8_t id = 1; id < kMaxPeers; ++id) DropRemote(id);
@@ -66,7 +68,10 @@ void Session::OnHello(uint64_t nowUs, const Addr& from, Reader& r) {
     Hello hl;
     if (!ReadHello(r, hl)) return;
     Peer* p = ByAddr(from);
-    if (p && p->nonce != hl.nonce) { Leave(*p); p = nullptr; }   // the joiner restarted: its old session is gone
+    // The joiner restarted (another nonce), or it left us and joins again (a verified peer only says HELLO after its own
+    // Leave, e.g. a 2-10 s outage: review 2026-12-05, a WELCOME without a reset left the two reliable channels out of
+    // step for good): its old session is gone, it gets a fresh slot.
+    if (p && (p->nonce != hl.nonce || p->verified)) { Leave(*p); p = nullptr; }
     if (!p) {
         int id = -1;
         for (int i = 1; i < cfg_.players; ++i) if (!peers_[i].used) { id = i; break; }
@@ -77,8 +82,7 @@ void Session::OnHello(uint64_t nowUs, const Addr& from, Reader& r) {
         }
         p = &peers_[id];
         Reset(*p, (uint8_t)id, from, hl.nonce, nowUs);
-        ++gen_[id]; rosterDirty_ = true;
-        sink_->OnPeer(p->id, true, session_);
+        ++gen_[id];   // announced (OnPeer, roster) once verified
     }
     Welcome wl; wl.nonce = hl.nonce; wl.peerId = p->id; wl.players = cfg_.players; wl.session = session_;
     uint8_t b[16]; Writer w(b, sizeof(b)); WriteWelcome(w, wl);
@@ -87,6 +91,7 @@ void Session::OnHello(uint64_t nowUs, const Addr& from, Reader& r) {
 
 void Session::OnWelcome(uint64_t nowUs, const Addr& from, Reader& r) {
     Welcome wl;
+    if (!(from == cfg_.hostAddr)) return;   // only from the host we said HELLO to (review 2026-12-05: any source was taken)
     if (!ReadWelcome(r, wl) || wl.nonce != cfg_.nonce || wl.peerId == 0 || wl.peerId >= kMaxPeers || !wl.session) return;
     if (self_ != kNoPeer) {
         if (wl.session == session_ && wl.peerId == self_) return;   // a duplicate WELCOME
@@ -111,6 +116,10 @@ void Session::OnDatagram(uint64_t nowUs, const Addr& from, const uint8_t* data, 
     }
     Peer& p = *pp;
     if (h.sender != p.id) return;   // stale traffic of an earlier session from the same address
+    if (!p.verified) {   // host: the joiner answered our WELCOME, so its address is real: announce it now
+        p.verified = true; rosterDirty_ = true;
+        sink_->OnPeer(p.id, true, session_);
+    }
     if (!p.live) { p.live = true; if (cfg_.host) rosterDirty_ = true; sink_->OnLink(p.id, true, (uint32_t)((nowUs - p.lastRxUs) / 1000)); }
     p.lastRxUs = nowUs; ++p.rx;
     if (h.seq > p.rxSeqMax) { if (p.rxSeqMax && h.seq > p.rxSeqMax + 1) p.lost += h.seq - p.rxSeqMax - 1; p.rxSeqMax = h.seq; }
@@ -167,7 +176,17 @@ void Session::OnDatagram(uint64_t nowUs, const Addr& from, const uint8_t* data, 
             // A guest's routed event waits unacked (the guest sends it again) while a guest it goes to has a full window:
             // the relay never drops a reliable event.
             if (cfg_.host && e.Routed() && first + i == p.in.Expected() && !RouteRoom(p.id, e)) { ++relay_.heldEvents; break; }
+            // Guest: a routed event from a guest the roster has not named yet waits unacked (the host sends it again)
+            // instead of being acked and dropped (review 2026-12-05: it raced the unreliable roster), at most
+            // kHoldUnknownUs, after which it is taken and dropped as before so the channel cannot stall.
+            if (!cfg_.host && e.Routed() && p.id == 0 && first + i == p.in.Expected() && e.origin != 0 && e.origin < kMaxPeers &&
+                e.origin != self_ && !remote_[e.origin].known) {
+                if (!p.holdSinceUs) p.holdSinceUs = nowUs;
+                if (nowUs - p.holdSinceUs < kHoldUnknownUs) { ++relay_.unknownFwd; break; }
+            }
+            if (first + i == p.in.Expected() && !sink_->CanTakeEvent()) break;   // full inbound ring: the sender retries
             if (!p.in.Accept(first + i)) continue;
+            p.holdSinceUs = 0;
             if (!e.Routed()) { sink_->OnEvent(p.id, e); continue; }
             if (cfg_.host) { Route(p.id, e); continue; }
             // guest: the host relays another guest's event; its origin is that guest
@@ -191,6 +210,10 @@ uint64_t Session::Rto(const Peer& p) const {
 }
 
 void Session::PollPeer(Peer& p, uint64_t nowUs) {
+    if (!p.verified) {   // host: an unverified joiner gets only the WELCOME each of its HELLOs asks for; freed after 2 s
+        if (nowUs - p.lastRxUs >= kRehelloUs) Leave(p);
+        return;
+    }
     const bool live = nowUs - p.lastRxUs < kLinkDownUs;
     if (p.live && !live) {
         p.live = false; ++p.downs; p.downSinceUs = p.lastRxUs;
@@ -246,16 +269,18 @@ bool Session::PostEvent(uint8_t peer, const Event& e) {
         h->out.Push(r);
         return true;
     }
-    // All or nothing: a retry after "false" must not hand a second copy to the peers that took the first one.
+    // All or nothing among the live targets: a retry after "false" must not hand a second copy to the peers that took
+    // the first one. A target that is down with a full window does not hold the others (review 2026-12-05: one crashed
+    // guest stalled every host event for 10 s); it misses that event (it is freed at kDropPeerUs anyway).
     for (Peer& p : peers_)
-        if (p.used && (peer == kAllPeers || p.id == peer) && p.out.Pending() >= ReliableTx::kWindow) return false;
+        if (p.used && p.verified && p.live && (peer == kAllPeers || p.id == peer) && p.out.Pending() >= ReliableTx::kWindow) return false;
     for (Peer& p : peers_)
-        if (p.used && (peer == kAllPeers || p.id == peer)) p.out.Push(e);
+        if (p.used && p.verified && (peer == kAllPeers || p.id == peer)) p.out.Push(e);
     return true;   // no such peer: nothing to deliver
 }
 
 void Session::SendState(uint64_t nowUs, const uint8_t* body, size_t n) {
-    for (Peer& p : peers_) if (p.used) SendTo(p, Type::State, body, n, nowUs);
+    for (Peer& p : peers_) if (p.used && p.verified) SendTo(p, Type::State, body, n, nowUs);
 }
 
 void Session::Stop(uint64_t nowUs) {
@@ -277,7 +302,7 @@ int64_t Session::HostOffsetUs() const { return cfg_.host || !peers_[0].used ? 0 
 
 void Session::ForwardState(uint8_t origin, const uint8_t* body, size_t n, uint64_t nowUs) {
     bool any = false;
-    for (const Peer& q : peers_) if (q.used && q.id != origin && q.id != 0) any = true;
+    for (const Peer& q : peers_) if (q.used && q.verified && q.id != origin && q.id != 0) any = true;
     if (!any) return;
     Reader in(body, n);
     uint64_t stamp = 0; uint8_t count = 0;
@@ -290,7 +315,7 @@ void Session::ForwardState(uint8_t origin, const uint8_t* body, size_t n, uint64
     auto flush = [&] {
         if (!k) return;
         EndCount(w, off, k);
-        for (Peer& q : peers_) if (q.used && q.id != origin && q.id != 0) SendTo(q, Type::StateFwd, buf, w.size(), nowUs);
+        for (Peer& q : peers_) if (q.used && q.verified && q.id != origin && q.id != 0) SendTo(q, Type::StateFwd, buf, w.size(), nowUs);
         ++relay_.fwdStateDatagrams; relay_.fwdRecords += k;
         w = Writer(buf, sizeof(buf)); off = BeginStateFwd(w, origin, fseq, stamp); k = 0;
     };
@@ -305,7 +330,7 @@ void Session::ForwardState(uint8_t origin, const uint8_t* body, size_t n, uint64
 
 bool Session::RouteRoom(uint8_t from, const Event& e) const {
     for (const Peer& q : peers_) {
-        if (!q.used || q.id == 0 || q.id == from) continue;
+        if (!q.used || !q.verified || !q.live || q.id == 0 || q.id == from) continue;   // a down target does not hold the others
         if ((e.dest == kAllPeers || e.dest == q.id) && q.out.Pending() >= ReliableTx::kWindow) return false;
     }
     return true;
@@ -319,7 +344,7 @@ void Session::Route(uint8_t from, const Event& in) {
     e.origin = from; e.dest = in.dest;   // the host names the origin: a guest cannot speak for another
     bool sent = false;
     for (Peer& q : peers_) {
-        if (!q.used || q.id == 0 || q.id == from || (in.dest != kAllPeers && in.dest != q.id)) continue;
+        if (!q.used || !q.verified || q.id == 0 || q.id == from || (in.dest != kAllPeers && in.dest != q.id)) continue;
         if (q.out.Push(e)) { ++relay_.fwdEvents; sent = true; }   // RouteRoom checked the window before the accept
     }
     if (!sent && in.dest != kAllPeers) ++relay_.badRoute;   // a guest the host does not hold (it left meanwhile)
@@ -327,9 +352,9 @@ void Session::Route(uint8_t from, const Event& in) {
 
 void Session::SendRoster(uint64_t nowUs) {
     RosterEntry e[kMaxPeers]; uint8_t n = 0;
-    for (const Peer& q : peers_) if (q.used && q.id != 0) e[n++] = RosterEntry{ q.id, (uint8_t)(q.live ? kRosterLive : 0), gen_[q.id] };
+    for (const Peer& q : peers_) if (q.used && q.verified && q.id != 0) e[n++] = RosterEntry{ q.id, (uint8_t)(q.live ? kRosterLive : 0), gen_[q.id] };
     uint8_t b[1 + 3 * kMaxPeers]; Writer w(b, sizeof(b)); WriteRoster(w, e, n);
-    for (Peer& q : peers_) if (q.used && q.id != 0) { SendTo(q, Type::Roster, b, w.size(), nowUs); ++relay_.rosterTx; }
+    for (Peer& q : peers_) if (q.used && q.verified && q.id != 0) { SendTo(q, Type::Roster, b, w.size(), nowUs); ++relay_.rosterTx; }
     lastRosterUs_ = nowUs; rosterDirty_ = false;
 }
 
