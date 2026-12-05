@@ -231,6 +231,21 @@ uint32_t CurrentAlias(void* human) {
     return AliasOf((uint32_t)(uintptr_t)ac->GetCurrentAction(&mir, 0, kLayerPrimary));
 }
 
+float CurrentRatio(void* human) {
+    Human* h = (Human*)human;
+    ActionComponent* ac = h ? h->GetActionComponent() : nullptr;
+    if (!ac || !mem::Readable(ac, 0x40)) return -1.0f;
+    return ac->GetCurrentActionRatio(0, kLayerPrimary);
+}
+
+void Freeze(void* human) {
+    Human* h = (Human*)human;
+    ActionComponent* ac = h ? h->GetActionComponent() : nullptr;
+    if (!ac || !mem::Readable(ac, 0x40)) return;
+    ac->SetTimeScalePersistence(4, 0, kLayerPrimary);   // ACTPERSIST_ALWAYS
+    ac->SetTimeScale(0.0f, 0, kLayerPrimary, false);
+}
+
 bool PlayAlias(void* human, uint32_t alias, uint16_t channel, int8_t layer, float ratio) {
     Human* h = (Human*)human;
     ActionComponent* ac = h ? h->GetActionComponent() : nullptr;

@@ -108,6 +108,12 @@ bool CaptureLocal(Pose& pose, Anim& anim) {
         int32_t ol = 0;
         mem::Read(ov + 0x10, &ol);
         anim.ovLayer = (int8_t)(ol >= 0 && ol <= 15 ? ol : -1);
+        int on = ac->GetBlendFactorCount(1, 1);
+        if (on < 0) on = 0;
+        anim.ovBlendTotal = (uint8_t)(on > 255 ? 255 : on);
+        if (on > kOvBlends) on = kOvBlends;
+        anim.ovBlendN = (uint8_t)on;
+        for (int i = 0; i < on; ++i) anim.ovBlends[i] = ac->GetBlendFactor((unsigned char)i, 1, 1);
     }
     return true;
 }

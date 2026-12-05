@@ -9,6 +9,7 @@
 
 namespace v2::engine::avatar {
 
+constexpr int kOvBlends = 4;     // overlay blend factors sent (the record's 240 B cap: 31 + 4*46 + 8 + 4*4 = 239)
 constexpr int kMaxBlends = 46;   // v1 BLEND_MAX (netstate.h:5): the ground move cycle's 46-slot blend tree
 
 struct Pose {
@@ -37,7 +38,10 @@ struct Anim {
     uint32_t ovAlias;
     uint16_t ovChannel;          // its body-part channel (*(action + 0x0C) + 8), 0xFFFF if none
     int8_t   ovLayer;            // action + 0x10
-    uint8_t  ovPad;              // 0 (keeps the struct free of padding: the wire test compares it with memcmp)
+    uint8_t  ovBlendN;           // blend factors of controller (1, 1), <= kOvBlends (play54: the puppet aims its pistol at
+    float    ovBlends[4];        // the sky; the aim direction is UNVERIFIED to be these, the [Aim] lines measure it)
+    uint8_t  ovBlendTotal;       // GetBlendFactorCount(1, 1) before the cap (diagnostics, not sent)
+    uint8_t  ovPad[3];           // 0 (keeps the struct free of padding: the wire test compares it with memcmp)
 };
 
 bool InWhiteRoom(void* world);              // the loadout / test world: never capture or spawn there

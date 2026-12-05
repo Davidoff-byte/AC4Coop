@@ -69,7 +69,8 @@ struct DriveState {
     bool     overlay = false;     // set by the owner of this state before Drive
     uint32_t ovLast = 0;          // the overlay alias last targeted
     int      ovStopCd = 0;        // frames until the next stop attempt while the puppet's layer 1 still plays
-    uint32_t ovSets = 0, ovWhole = 0, ovKeyRejects = 0, ovStops = 0, ovStopCtrls = 0;
+    uint32_t ovSets = 0, ovWhole = 0, ovKeyRejects = 0, ovStops = 0, ovStopCtrls = 0, ovBlendWrites = 0;
+    uint32_t allBlendAlias = 0, allBlendWrites = 0;   // the primary's blend factors on every controller playing it
 };
 void Drive(void* ent, void* human, HookMath::Transform& m, const avatar::Anim& a, int ctx, DriveState& st);
 

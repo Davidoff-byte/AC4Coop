@@ -36,13 +36,35 @@ void Overlay(ActionComponent* ac, const avatar::Anim& a, DriveState& st) {
     const uint32_t cur = AliasOf((uint32_t)(uintptr_t)ac->GetCurrentAction(&mir, 1, 1));
     if (a.ovAlias) {
         st.ovStopCd = 0;
-        if (a.ovAlias == st.ovLast) return;
-        st.ovLast = a.ovAlias;
-        if (a.ovAlias == a.alias) { ++st.ovWhole; return; }
-        if (!KeyValid((int)a.ovChannel, (int)a.ovLayer) || a.ovLayer < 1) { ++st.ovKeyRejects; return; }
-        if (cur == a.ovAlias) return;   // re-forcing a current action crashes (v1 3055)
-        ac->SetTargetAction((int)a.ovAlias, 0, 0, (int)a.ovChannel, (int)a.ovLayer);
-        ++st.ovSets;
+        if (a.ovAlias != st.ovLast) {
+            st.ovLast = a.ovAlias;
+            if (a.ovAlias == a.alias) ++st.ovWhole;
+            else if (!KeyValid((int)a.ovChannel, (int)a.ovLayer) || a.ovLayer < 1) ++st.ovKeyRejects;
+            else if (cur != a.ovAlias) {   // re-forcing a current action crashes (v1 3055)
+                ac->SetTargetAction((int)a.ovAlias, 0, 0, (int)a.ovChannel, (int)a.ovLayer);
+                ++st.ovSets;
+            }
+            return;
+        }
+        // The peer's overlay blend factors (play54: the aim pose points at the sky), on every layer-1 controller playing it,
+        // persistence ALWAYS as the primary's (v1 3180-3202). UNVERIFIED that these carry the aim direction.
+        if (!a.ovBlendN || cur != a.ovAlias) return;
+        uint32_t arr = 0; uint16_t n = 0;
+        if (!mem::Read((uintptr_t)ac + 100, &arr) || !mem::Read((uintptr_t)ac + 106, &n) || !arr || n > 32) return;
+        for (int k = 0; k < n; ++k) {
+            uint32_t key = 0;
+            if (!mem::Read(arr + 8 * k, &key)) break;
+            if ((key >> 28) != 1) continue;
+            const int ch = (int)(key & 0x0FFFFFFFu);
+            if (AliasOf((uint32_t)(uintptr_t)ac->GetCurrentAction(&mir, ch, 1)) != a.ovAlias) continue;
+            int bn = ac->GetBlendFactorCount(ch, 1);
+            if (bn > a.ovBlendN) bn = a.ovBlendN;
+            for (int i = 0; i < bn; ++i) {
+                ac->SetBlendFactorPersistence((unsigned char)i, kPersistAlways, ch, 1);
+                ac->SetBlendFactor((unsigned char)i, a.ovBlends[i], ch, 1);
+            }
+            if (bn > 0) ++st.ovBlendWrites;
+        }
         return;
     }
     st.ovLast = 0;
@@ -193,6 +215,33 @@ void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim&
         if (a.timeScale > 0.01f) {
             ac->SetTimeScalePersistence(kPersistAlways, 0, kLayerPrimary);
             ac->SetTimeScale(a.timeScale, 0, kLayerPrimary, false);
+        }
+        // [Coop] PuppetOverlay, play55: a whole-body action plays on every controller (pistol aim 1E8A301F: keys 0..C and
+        // 10000001..C), each with its own blend factors; the aim angle is one of them ([Aim] self: (1,1) index 3 0.36 -> 0.48
+        // while aiming). Only (0,0) got the copy, so the arms kept the defaults: aimed at the sky. Same values on every other
+        // controller playing the primary alias. UNVERIFIED that the owner's channels share (0,0)'s values.
+        if (st.overlay && n > 0) {
+            uint32_t arr = 0; uint16_t cn = 0;
+            if (mem::Read((uintptr_t)ac + 100, &arr) && mem::Read((uintptr_t)ac + 106, &cn) && arr && cn <= 32) {
+                const bool fresh = st.allBlendAlias != a.alias;
+                st.allBlendAlias = a.alias;
+                for (int k = 0; k < cn; ++k) {
+                    uint32_t key = 0;
+                    if (!mem::Read(arr + 8 * k, &key)) break;
+                    if (key == 0) continue;   // (0, 0): done above
+                    const int ch = (int)(key & 0x0FFFFFFFu), ly = (int)(key >> 28);
+                    if (!KeyValid(ch, ly)) continue;
+                    unsigned char m2 = 0;
+                    if (AliasOf((uint32_t)(uintptr_t)ac->GetCurrentAction(&m2, ch, ly)) != a.alias) continue;
+                    int bn = ac->GetBlendFactorCount(ch, ly);
+                    if (bn > n) bn = n;
+                    for (int i = 0; i < bn; ++i) {
+                        if (fresh) ac->SetBlendFactorPersistence((unsigned char)i, kPersistAlways, ch, ly);
+                        ac->SetBlendFactor((unsigned char)i, a.blends[i], ch, ly);
+                    }
+                    if (bn > 0) ++st.allBlendWrites;
+                }
+            }
         }
     }
     if (st.overlay) Overlay(ac, a, st);

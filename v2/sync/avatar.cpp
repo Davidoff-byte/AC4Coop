@@ -315,6 +315,18 @@ void Tick(void*, uint64_t nowUs) {
     g_localCtx = captured ? p.contextId : -1;
     if (captured) memcpy(g_localPos, p.pos, sizeof(g_localPos));
     if (Cfg().logCtl && captured) CtlLog(tick::PlayerHuman(), net::kMaxPeers, "self", net::SelfId());
+    if (Cfg().logCtl && captured && a.ovAlias) {   // [Aim]: our overlay's blend factors (the pistol aim direction, play54)
+        static uint32_t s_aimAlias = 0, s_aimLines = 0; static float s_aim[engine::avatar::kOvBlends] = {};
+        bool moved = a.ovAlias != s_aimAlias;
+        for (int i = 0; i < a.ovBlendN && !moved; ++i) moved = fabsf(a.ovBlends[i] - s_aim[i]) > 0.05f;
+        if (moved && s_aimLines < 3000) {
+            ++s_aimLines; s_aimAlias = a.ovAlias;
+            for (int i = 0; i < engine::avatar::kOvBlends; ++i) s_aim[i] = i < a.ovBlendN ? a.ovBlends[i] : 0.0f;
+            LOGI("[Aim] self ov=%08X ch=%u ly=%d blends %u of %u: %.3f %.3f %.3f %.3f | primary %08X (0,0) %.3f %.3f %.3f %.3f host %llu us\n", a.ovAlias, a.ovChannel, a.ovLayer, a.ovBlendN,
+                 a.ovBlendTotal, s_aim[0], s_aim[1], s_aim[2], s_aim[3], a.alias, a.blendCount > 0 ? a.blends[0] : 0.0f, a.blendCount > 1 ? a.blends[1] : 0.0f,
+                 a.blendCount > 2 ? a.blends[2] : 0.0f, a.blendCount > 3 ? a.blends[3] : 0.0f, (unsigned long long)net::HostNowUs());
+        }
+    }
     if (net::LivePeers() > 0) {
         if (captured) {
             uint8_t body[net::kMaxDatagram - net::kHeaderBytes];
@@ -368,12 +380,12 @@ void Tick(void*, uint64_t nowUs) {
         any = true;
         LOGI("[Stats] avatar peer=%u poses=%u anims=%u aliasChanges=%u alias=%08X world=%d puppet=%p spawns=%u spawnFails=%u "
              "despawns=%u applies=%u aliasSet=%u blendFixes=%u keyRejects=%u how hold/lin/spl/step/ext=%u/%u/%u/%u/%u "
-             "tx=%u txFail=%u noCapture=%u decodeFail=%u fightWant=%d bhvToggles=%u fightFrames=%u forgets=%u gen=%u farDrops=%u nav start/tick/skip=%u/%u/%u ov set/whole/rej/stop/ctrls=%u/%u/%u/%u/%u\n", id, v.poseN, v.animRx,
+             "tx=%u txFail=%u noCapture=%u decodeFail=%u fightWant=%d bhvToggles=%u fightFrames=%u forgets=%u gen=%u farDrops=%u nav start/tick/skip=%u/%u/%u ov set/whole/rej/stop/ctrls/blend/allBlend=%u/%u/%u/%u/%u/%u/%u\n", id, v.poseN, v.animRx,
              v.aliasChanges, v.lastAlias, g_localWorld && v.worldId == g_localWorld ? 1 : 0, v.ent, v.spawns, v.spawnFails,
              v.despawns, v.drive.applies, v.drive.aliasSet, v.drive.blendFixes, v.drive.keyRejects, v.how[1], v.how[2],
              v.how[3], v.how[4], v.how[5], g_tx, g_txFail, g_noCapture, g_decodeFail, v.fightWant.load(), v.drive.bhvToggles,
              v.drive.fightFrames, v.forgets, v.gen, v.farDrops, v.drive.navStarts, v.drive.navTicks, v.drive.navSkips,
-             v.drive.ovSets, v.drive.ovWhole, v.drive.ovKeyRejects, v.drive.ovStops, v.drive.ovStopCtrls);
+             v.drive.ovSets, v.drive.ovWhole, v.drive.ovKeyRejects, v.drive.ovStops, v.drive.ovStopCtrls, v.drive.ovBlendWrites, v.drive.allBlendWrites);
         if (v.ent) {   // differential state for the own-update stall (S-combat: ~30 s after the host's fight starts)
             void* hu = v.human.load();
             uint16_t pp[6] = {};

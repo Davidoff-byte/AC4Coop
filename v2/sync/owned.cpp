@@ -84,7 +84,8 @@ struct Entry {
     std::atomic<void*> human{nullptr};
     uint32_t    gen = 0;
     std::atomic<int> want{0};                 // 1 drive (replica), 2 release (owner, or nobody)
-    std::atomic<int> life{0};                 // 0 alive, 1 kill requested, 2 dying, 3 corpse
+    std::atomic<int> life{0};                 // 0 alive, 1 kill requested, 2 dying, 3 corpse, 6 dying as its owner (ReplicaDie=2)
+    uint64_t    dieUs = 0, dieStableUs = 0; uint32_t dieAlias = 0, deathFrom = 0, dieSeen = 0; int dieMiss = 0; bool dieClip = false;   // ReplicaDie=2
     std::atomic<int> lost{0};
     Plan        plan;
     // the body's own update
@@ -169,6 +170,7 @@ constexpr uint32_t kKeepFails = 3;
 engine::npc::Guard g_scan[kMax];
 int      g_nScan = 0;
 
+std::atomic<uint32_t> s_dieCopy{0}, s_dieFrozen{0}, s_dieClip{0}, s_dieTimeout{0}, s_dieReplay{0};   // ReplicaDie=2
 uint32_t s_typeMatch = 0, s_typeMismatch = 0, s_typeRej = 0, s_typeLines = 0;   // [Coop] FighterType (bug 4)
 uint32_t s_edges = 0, s_alloc = 0, s_pairExact = 0, s_pairNear = 0, s_pairPos = 0, s_pairFail = 0, s_tx = 0, s_rx = 0,
          s_rxNotReplica = 0, s_rxWrongSender = 0, s_full = 0, s_dmgReq = 0, s_reported = 0, s_shown = 0, s_unloads = 0,
@@ -702,7 +704,8 @@ void OnOwnEvent(const net::InEvent& e) { g_table.OnEvent(e.peer, e.ev); }
 void PublishPlans(uint64_t hostNow) {
     const int64_t T = (int64_t)hostNow - (int64_t)Cfg().guardDelayMs * 1000;
     for (Entry& e : g_e) {
-        if (!e.used || !e.ent || e.role != own::Role::Replica || e.life.load() != 0 || e.pair.load() != 0) continue;
+        const int lf = e.life.load();
+        if (!e.used || !e.ent || e.role != own::Role::Replica || (lf != 0 && lf != 6) || e.pair.load() != 0) continue;
         interp::Pose p;
         const interp::How how = e.buf.Sample(T, kExtrapUs, p);
         if ((int)how >= 0 && (int)how < 6) ++s_how[(int)how];   // 3E: how often the replica drive extrapolates
@@ -756,6 +759,52 @@ void OwnUpdate(void* human) {
         }
         if (pr == 4) return;   // the tick logs the refusal and puts the entry back on its normal path
         const int life = e.life.load(std::memory_order_acquire);
+        if (life == 1 && Cfg().replicaDie == 2) {
+            // ReplicaDie=2 (play54: the Dead-context jump of ReplicaDie=1 left the bodies in a T-pose, 5/5 Die calls ok; it skips
+            // the engine's dying states and ragdolls at once). The body stays ours (behaviour off: the Ground chart never stands
+            // it up), keeps copying its owner's stream, which carries the owner's own death action (play54 host: 0000001E went
+            // 8E70D171 -> 27CE2279 at the death report), and holds the last frame (time scale 0) once that action is near its end.
+            engine::npc::Kill(e.ent, false);   // health -1 and the dead flags, collision off, no clip
+            if (!e.taken && engine::npc::Take(e.ent)) e.taken = true;
+            e.deathFrom = e.lastAlias; e.dieAlias = 0; e.dieClip = false; e.dyingUpdates = 0; e.dieUs = net::HostNowUs();
+            e.dieSeen = e.lastAlias; e.dieStableUs = e.dieUs; e.dieMiss = 0;
+            e.life.store(6, std::memory_order_release);
+            s_dieCopy.fetch_add(1, std::memory_order_relaxed);
+            LOGI("[Own] replica dies as its owner %08X body %p (playing %08X) host %llu us\n", e.id, e.ent, e.deathFrom, (unsigned long long)net::HostNowUs());
+            return;
+        }
+        if (life == 6) {
+            // play55: 4/4 timeouts on the host. The death action ran, then the body's own state put its idle (5BE5AA3E) over it
+            // before 92 %, and the first new streamed alias was sometimes a hit reaction (8E70D168), not the death. Now: the
+            // streamed alias must have been stable 0.6 s (the owner's corpse keeps its death action), the body must play it and
+            // be past 75 %; if the body's own state takes over meanwhile, the alias is targeted again (it replays and is held).
+            const uint64_t now = net::HostNowUs();
+            const uint64_t el = now - e.dieUs;
+            const uint32_t cur = engine::npc::CurrentAlias(human);
+            const float r = engine::npc::CurrentRatio(human);
+            if (e.lastAlias != e.dieSeen) { e.dieSeen = e.lastAlias; e.dieStableUs = now; }
+            if (!e.dieClip && e.lastAlias == e.deathFrom && el > 1500000) {   // nothing new streamed: the recorded death clip
+                if (engine::npc::PlayAlias(human, 1818493434u, 0xFFFF, 0, 0.0f)) s_dieClip.fetch_add(1, std::memory_order_relaxed);
+                e.dieClip = true; e.dieMiss = 0;
+            }
+            const uint32_t want = e.dieClip ? 1818493434u : e.lastAlias;
+            const bool stable = e.dieClip || now - e.dieStableUs >= 600000;
+            const bool end = want && stable && cur == want && r >= 0.75f;
+            if (end || el > 10000000) {
+                e.dieAlias = want;
+                engine::npc::Freeze(human);
+                if (end) s_dieFrozen.fetch_add(1, std::memory_order_relaxed); else s_dieTimeout.fetch_add(1, std::memory_order_relaxed);
+                LOGI("[Own] replica corpse %08X: %s, death action %08X%s, current %08X ratio %.2f after %.2f s host %llu us\n", e.id, end ? "held" : "timeout",
+                     want, e.dieClip ? " (recorded clip)" : "", cur, r, el / 1e6, (unsigned long long)now);
+                e.life.store(3, std::memory_order_release);   // stays taken: no Release, its AI never resumes
+                return;
+            }
+            if (want && stable && cur != want) {   // its own state took over: target the death action again after 2 updates
+                if (++e.dieMiss >= 2) { e.dieMiss = 0; if (engine::npc::PlayAlias(human, want, e.dieClip ? 0xFFFF : e.plan.channel, e.dieClip ? 0 : e.plan.layer, 0.0f)) s_dieReplay.fetch_add(1, std::memory_order_relaxed); }
+            } else e.dieMiss = 0;
+            if (e.dieClip) return;   // the clip is ours; the stream would replace it
+            // else: the normal drive below (pose and the owner's actions)
+        }
         if (life == 1) {   // the owner's death: back to the engine, then killed (v1 GuestKillMirrorEntity)
             if (e.taken) engine::npc::Release(e.ent);
             e.taken = false;
@@ -912,11 +961,11 @@ void LogStats(uint64_t nowUs) {
     LOGI("[Stats] owned self=%u entries=%d mine=%d bodies=%d owner=%d replica=%d unowned=%d owner40=%d replica40=%d driven=%d "
          "untakenReplica=%d replicaNoBody=%d noBody40=%d missing40=%d loose40=%d alloc=%u pair=%u/%u/%u pairFail=%u merged=%u roleSync=%u annTx=%u annRx=%u applies=%u "
          "tx=%u rx=%u rxNotReplica=%u rxWrongSender=%u full=%u unloads=%u reloads=%u forgot=%u dmgReq=%u blocked=%u reported=%u "
-         "shown=%u steps=%u stepsOver1m=%u stepMax=%.2f ftype match/mismatch/rej=%u/%u/%u | table announces=%llu claims=%llu refused=%llu held=%llu grants=%llu "
+         "shown=%u steps=%u stepsOver1m=%u stepMax=%.2f ftype match/mismatch/rej=%u/%u/%u die copy/held/clip/timeout/replay=%u/%u/%u/%u/%u | table announces=%llu claims=%llu refused=%llu held=%llu grants=%llu "
          "applied=%llu stale=%llu takeovers=%llu dmgFwd=%llu dmgDropped=%llu outcomes=%llu/%llu deaths=%llu bad=%llu postFails=%llu\n",
          g_self, used, mine, bodies, owner, replica, unowned, owner40, replica40, driven, untaken, noBody, remoteNoBody40, missing40, loose40, s_alloc,
          s_pairExact, s_pairNear, s_pairPos, s_pairFail, s_merged, s_roleSync, s_annTx, s_annRx, applies, s_tx, s_rx, s_rxNotReplica, s_rxWrongSender, s_full,
-         s_unloads, s_reloads, s_forgot, s_dmgReq, s_blocked.load(), s_reported, s_shown, s_steps, s_stepsOver1, s_stepMax, s_typeMatch, s_typeMismatch, s_typeRej,
+         s_unloads, s_reloads, s_forgot, s_dmgReq, s_blocked.load(), s_reported, s_shown, s_steps, s_stepsOver1, s_stepMax, s_typeMatch, s_typeMismatch, s_typeRej, s_dieCopy.load(), s_dieFrozen.load(), s_dieClip.load(), s_dieTimeout.load(), s_dieReplay.load(),
          (unsigned long long)t.announces, (unsigned long long)t.claimsSent, (unsigned long long)t.claimsRefused,
          (unsigned long long)t.claimsHeld, (unsigned long long)t.grantsSent, (unsigned long long)t.grantsApplied,
          (unsigned long long)t.grantsStale, (unsigned long long)t.takeovers, (unsigned long long)t.damageForwarded,

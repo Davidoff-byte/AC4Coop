@@ -31,7 +31,7 @@ inline bool DecodePose(const net::Record& r, engine::avatar::Pose& p) {
 
 // anim: alias u32 | channel u16 | layer i8 | isTransition u8 | ratio, timeScale, blendInLen, blendInStartFromEnd,
 // blendInTargetStart f32 | blendInFlags u16 | blendCount u8 | blends f32 x blendCount | ovAlias u32 | ovChannel u16 | ovLayer i8
-// = 38 + 4 n B (n <= 46: <= 222 B); 31 + 4 n (no overlay tail, older builds) still decodes with ovAlias 0
+// | ovBlendN u8 | ovBlends f32 x m = 39 + 4 n + 4 m B (n <= 46, m <= 4: <= 239 B); 31 + 4 n and 38 + 4 n (older builds) still decode
 inline void EncodeAnim(const engine::avatar::Anim& a, net::Record& r) {
     net::Writer w(r.data, sizeof(r.data));
     w.U32(a.alias); w.U16(a.channel); w.U8((uint8_t)a.layer); w.U8(a.isTransition);
@@ -40,7 +40,10 @@ inline void EncodeAnim(const engine::avatar::Anim& a, net::Record& r) {
     const uint8_t n = a.blendCount > engine::avatar::kMaxBlends ? (uint8_t)engine::avatar::kMaxBlends : a.blendCount;
     w.U8(n);
     for (int i = 0; i < n; ++i) w.F32(a.blends[i]);
-    w.U32(a.ovAlias); w.U16(a.ovChannel); w.U8((uint8_t)a.ovLayer);   // the layer-1 overlay tail (7 B)
+    w.U32(a.ovAlias); w.U16(a.ovChannel); w.U8((uint8_t)a.ovLayer);   // the layer-1 overlay tail (8 + 4 m B)
+    const uint8_t m = a.ovBlendN > engine::avatar::kOvBlends ? (uint8_t)engine::avatar::kOvBlends : a.ovBlendN;
+    w.U8(m);
+    for (int i = 0; i < m; ++i) w.F32(a.ovBlends[i]);
     r.kind = wire::kAvatarAnim; r.mask = 0; r.len = (uint8_t)w.size();
 }
 inline bool DecodeAnim(const net::Record& r, engine::avatar::Anim& a) {
@@ -50,11 +53,22 @@ inline bool DecodeAnim(const net::Record& r, engine::avatar::Anim& a) {
     a.ratio = rd.F32(); a.timeScale = rd.F32(); a.blendInLen = rd.F32(); a.blendInStartFromEnd = rd.F32();
     a.blendInTargetStart = rd.F32(); a.blendInFlags = rd.U16(); a.blendCount = rd.U8();
     if (a.blendCount > engine::avatar::kMaxBlends) return false;
-    const bool tail = r.len == 38 + 4 * a.blendCount;   // a build without the overlay tail sends 31 + 4 n
-    if (!tail && r.len != 31 + 4 * a.blendCount) return false;
+    // 31 + 4 n: no overlay tail (older builds); 38 + 4 n: the tail without blends (297a9f5); 39 + 4 n + 4 m: with m blends
+    const int base = 31 + 4 * a.blendCount;
+    const int extra = (int)r.len - base;
+    const bool tail = extra >= 7;
+    const bool tailBlends = extra >= 8;
+    if (extra != 0 && extra != 7 && !(extra >= 8 && extra <= 8 + 4 * engine::avatar::kOvBlends && (extra - 8) % 4 == 0)) return false;
     for (int i = 0; i < a.blendCount; ++i) a.blends[i] = rd.F32();
-    a.ovAlias = 0; a.ovChannel = 0xFFFF; a.ovLayer = -1; a.ovPad = 0;
+    a.ovAlias = 0; a.ovChannel = 0xFFFF; a.ovLayer = -1; a.ovBlendN = 0; a.ovBlendTotal = 0;
+    for (float& f : a.ovBlends) f = 0.0f;
+    for (uint8_t& p : a.ovPad) p = 0;
     if (tail) { a.ovAlias = rd.U32(); a.ovChannel = rd.U16(); a.ovLayer = (int8_t)rd.U8(); }
+    if (tailBlends) {
+        a.ovBlendN = rd.U8();
+        if (a.ovBlendN > engine::avatar::kOvBlends || extra != 8 + 4 * a.ovBlendN) return false;
+        for (int i = 0; i < a.ovBlendN; ++i) a.ovBlends[i] = rd.F32();
+    }
     return rd.ok();
 }
 
