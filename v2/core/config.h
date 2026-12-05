@@ -32,6 +32,7 @@ struct Config {
     int  avatar, guards, combat, aiShips, peerShip, naval, boarding, worldTime, forts;
     int  fortCapture;         // FortCapture: a fort captured on one copy (its towers spare the player) is captured on the other
     int  fighterType;         // FighterType: guard pairing / replica builds keep the owner's fight archetype (bug 4)
+    int  puppetBlendLerp;     // PuppetBlendLerp: the puppet's blend factors interpolated between the two anims around T
     int  puppetOverlay;       // PuppetOverlay: the peer's layer-1 overlay on its puppet, stopped when idle (bugs 2 and 7)
     int  puppetNav;           // PuppetNav: start the guest's body's CSrvNavigation (v1 PuppetNavService)
     int  ownCombat;           // OwnCombat: Guards=2 hands a guard to the player fighting it and seeds the fight there (R-own-4/5)

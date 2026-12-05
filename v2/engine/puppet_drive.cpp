@@ -254,6 +254,19 @@ void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim&
     }
 }
 
+void BlendsOf(void* humanv, int channel, int layer, float out[4], uint32_t* alias) {
+    for (int i = 0; i < 4; ++i) out[i] = 0.0f;
+    *alias = 0;
+    Human* h = (Human*)humanv;
+    ActionComponent* ac = h ? h->GetActionComponent() : nullptr;
+    if (!ac || !mem::Readable(ac, 0x40)) return;
+    unsigned char mir = 0;
+    *alias = AliasOf((uint32_t)(uintptr_t)ac->GetCurrentAction(&mir, channel, layer));
+    if (!*alias) return;
+    int n = ac->GetBlendFactorCount(channel, layer);
+    for (int i = 0; i < 4 && i < n; ++i) out[i] = ac->GetBlendFactor((unsigned char)i, channel, layer);
+}
+
 int NavTick(void* ent, DriveState& st) {
     uint32_t aic = 0, svc = 0, vt = 0;
     if (!ent || !mem::Read((uintptr_t)ent + 0xE8, &aic) || !aic || !mem::Read(aic + 0x94, &svc) || !svc ||

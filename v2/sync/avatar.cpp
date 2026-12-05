@@ -57,6 +57,7 @@ struct Plan {                                // tick -> the puppet's own update 
 };
 
 struct Remote {
+    uint32_t              blendLerps = 0;   // [Coop] PuppetBlendLerp: plans whose blends were interpolated
     // tick thread
     bool                 have = false;
     uint64_t             worldId = 0, firstRxUs = 0, lastRxUs = 0, retryAtUs = 0;
@@ -142,6 +143,27 @@ const engine::avatar::Anim* AnimAt(const Remote& v, int64_t T) {
     return &oldest->anim;
 }
 
+// [Coop] PuppetBlendLerp (pistol aim, play56: "not completely accurate, can't handle high speed turns"): the blend factors
+// (the aim grid weights of 1E8A301F / 6E447019, [Aim] self) between the two anims around T, as the pose is splined; the
+// newer one's when the alias or the count differs. Everything else is the at-or-before anim's.
+bool AnimLerp(const Remote& v, int64_t T, engine::avatar::Anim& out) {
+    const AnimSnap* before = nullptr; const AnimSnap* after = nullptr;
+    for (int k = 0; k < v.animN; ++k) {
+        const AnimSnap& s = v.anims[(v.animHead - k + 16) % 16];
+        if (s.stampUs <= T) { before = &s; break; }
+        after = &s;
+    }
+    if (!before || !after || after->stampUs <= before->stampUs) return false;
+    const engine::avatar::Anim& a0 = before->anim; const engine::avatar::Anim& a1 = after->anim;
+    if (a0.alias != a1.alias || a0.blendCount != a1.blendCount) return false;
+    const float f = (float)(T - before->stampUs) / (float)(after->stampUs - before->stampUs);
+    out = a0;
+    for (int i = 0; i < a0.blendCount; ++i) out.blends[i] = a0.blends[i] + (a1.blends[i] - a0.blends[i]) * f;
+    if (a0.ovAlias == a1.ovAlias && a0.ovBlendN == a1.ovBlendN)
+        for (int i = 0; i < a0.ovBlendN; ++i) out.ovBlends[i] = a0.ovBlends[i] + (a1.ovBlends[i] - a0.ovBlends[i]) * f;
+    return true;
+}
+
 void Publish(Remote& v, const HookMath::Transform& m, const engine::avatar::Anim& a, int32_t ctx, void* ghost = nullptr,
              const HookMath::Transform* gm = nullptr, uint64_t planUs = 0) {
     const uint32_t s = v.plan.seq.load(std::memory_order_relaxed);
@@ -200,6 +222,8 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     if (how == interp::How::Empty) return;
     ++v.how[(int)how];
     const engine::avatar::Anim* a = AnimAt(v, T);
+    engine::avatar::Anim lerped;
+    if (a && Cfg().puppetBlendLerp && AnimLerp(v, T, lerped)) { a = &lerped; ++v.blendLerps; }
     if (v.ent && v.drive.noComponents) {   // the engine took its components: forget it, no engine call (see kFarM)
         LOGW("[Avatar] puppet of peer %u lost its component list (%u skipped drives): forgotten\n", id, v.drive.noComponents);
         v.human.store(nullptr, std::memory_order_release);   // no own update, no reader takes the shell from here on
@@ -260,6 +284,23 @@ void CtlLog(void* human, int slot, const char* who, uint8_t peer) {
     LOGI("%s\n", b);
 }
 
+// [Aim] pup (Log.Ctl): after the drive, the puppet's own blend factors 0..3 on (0,0) and (1,1) beside the ones it was given,
+// on change, with the plan's host time: the differential against the owner's [Aim] self lines (same host time - delay).
+void AimPup(void* human, uint8_t id, const engine::avatar::Anim& a) {
+    static float s_last[net::kMaxPeers][4] = {}; static uint32_t s_lines = 0;
+    float b[4] = {};
+    for (int i = 0; i < 4 && i < a.blendCount; ++i) b[i] = a.blends[i];
+    bool moved = false;
+    for (int i = 0; i < 4; ++i) moved = moved || fabsf(b[i] - s_last[id][i]) > 0.05f;
+    if (!moved || s_lines >= 3000) return;
+    ++s_lines; memcpy(s_last[id], b, sizeof(b));
+    float p0[4] = {}, p1[4] = {}; uint32_t c0 = 0, c1 = 0;
+    engine::puppet::BlendsOf(human, 0, 0, p0, &c0); engine::puppet::BlendsOf(human, 1, 1, p1, &c1);
+    LOGI("[Aim] pup peer=%u given %08X %.3f %.3f %.3f %.3f | (0,0) %08X %.3f %.3f %.3f %.3f | (1,1) %08X %.3f %.3f %.3f %.3f delay %d ms host %llu us\n", id,
+         a.alias, b[0], b[1], b[2], b[3], c0, p0[0], p0[1], p0[2], p0[3], c1, p1[0], p1[1], p1[2], p1[3], Cfg().puppetDelayMs,
+         (unsigned long long)net::HostNowUs());
+}
+
 // The puppet's own Human update: apply the newest plan (seqlock read; a torn read is skipped this frame).
 void OwnUpdate(void* human) {
     for (uint8_t id = 0; id < net::kMaxPeers; ++id) {
@@ -286,6 +327,7 @@ void OwnUpdate(void* human) {
         v.drive.overlay = Cfg().puppetOverlay != 0;
         engine::puppet::Drive(v.ent, human, m, a, ctx, v.drive);
         if (Cfg().logCtl) CtlLog(human, id, "pup", id);
+        if (Cfg().logCtl && a.alias && a.blendCount) AimPup(human, id, a);
         if (deck) { v.deckAppliedUs.store(planUs, std::memory_order_release); v.deckSeq.fetch_add(1, std::memory_order_acq_rel); }
         if (Cfg().puppetNav) engine::puppet::NavTick(v.ent, v.drive);   // after the matrix write: the nav location follows it
         v.bhvSeen.store(v.drive.fight && v.drive.lastFight && v.drive.switchCd == 0 ? 1 : v.drive.fight ? -1 : 0,
@@ -380,12 +422,12 @@ void Tick(void*, uint64_t nowUs) {
         any = true;
         LOGI("[Stats] avatar peer=%u poses=%u anims=%u aliasChanges=%u alias=%08X world=%d puppet=%p spawns=%u spawnFails=%u "
              "despawns=%u applies=%u aliasSet=%u blendFixes=%u keyRejects=%u how hold/lin/spl/step/ext=%u/%u/%u/%u/%u "
-             "tx=%u txFail=%u noCapture=%u decodeFail=%u fightWant=%d bhvToggles=%u fightFrames=%u forgets=%u gen=%u farDrops=%u nav start/tick/skip=%u/%u/%u ov set/whole/rej/stop/ctrls/blend/allBlend=%u/%u/%u/%u/%u/%u/%u\n", id, v.poseN, v.animRx,
+             "tx=%u txFail=%u noCapture=%u decodeFail=%u fightWant=%d bhvToggles=%u fightFrames=%u forgets=%u gen=%u farDrops=%u nav start/tick/skip=%u/%u/%u ov set/whole/rej/stop/ctrls/blend/allBlend=%u/%u/%u/%u/%u/%u/%u lerps=%u\n", id, v.poseN, v.animRx,
              v.aliasChanges, v.lastAlias, g_localWorld && v.worldId == g_localWorld ? 1 : 0, v.ent, v.spawns, v.spawnFails,
              v.despawns, v.drive.applies, v.drive.aliasSet, v.drive.blendFixes, v.drive.keyRejects, v.how[1], v.how[2],
              v.how[3], v.how[4], v.how[5], g_tx, g_txFail, g_noCapture, g_decodeFail, v.fightWant.load(), v.drive.bhvToggles,
              v.drive.fightFrames, v.forgets, v.gen, v.farDrops, v.drive.navStarts, v.drive.navTicks, v.drive.navSkips,
-             v.drive.ovSets, v.drive.ovWhole, v.drive.ovKeyRejects, v.drive.ovStops, v.drive.ovStopCtrls, v.drive.ovBlendWrites, v.drive.allBlendWrites);
+             v.drive.ovSets, v.drive.ovWhole, v.drive.ovKeyRejects, v.drive.ovStops, v.drive.ovStopCtrls, v.drive.ovBlendWrites, v.drive.allBlendWrites, v.blendLerps);
         if (v.ent) {   // differential state for the own-update stall (S-combat: ~30 s after the host's fight starts)
             void* hu = v.human.load();
             uint16_t pp[6] = {};

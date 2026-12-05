@@ -73,6 +73,8 @@ struct DriveState {
     uint32_t allBlendAlias = 0, allBlendWrites = 0;   // the primary's blend factors on every controller playing it
 };
 void Drive(void* ent, void* human, HookMath::Transform& m, const avatar::Anim& a, int ctx, DriveState& st);
+// Diagnostics ([Aim] pup): blend factors 0..3 of controller (channel, layer) and its current alias (0 = none). Puppet update.
+void BlendsOf(void* human, int channel, int layer, float out[4], uint32_t* alias);
 
 // v1 PuppetNavService (src/puppet_stim.cpp:248-310; F7 root cause, ops/evidence/guard-ai/combat-nav.md): with the
 // behaviour off the puppet's CSrvNavigation (*(*(entity+0xE8)+0x94), vt 0x026F4B70) never starts, and every guard
