@@ -97,6 +97,9 @@ Start-Sleep 1
 $cands = @(Rows $provId 12 | Where-Object { $_.Kind -in 2, 3 -and $_.Role -in $fighterRoles } |
         Sort-Object { ($_.X - $now.X) * ($_.X - $now.X) + ($_.Y - $now.Y) * ($_.Y - $now.Y) })
 $gb = $cands | Select-Object -First 1
+# Amendment 2026-12-05 (S-combat-own header): the provoker goes 2 m from that body first (the guard walks; runs 1-2 hit it
+# from 7.8 m, past R-own-4's 8 m bar)
+if ($gb) { $gp2 = GroundNear $provId $gb 2; if ($gp2) { Go $provId $gp2 "$provName (to the body)" } }
 if ($gb) { "$provName lifehit $($gb.Ent) at ($($gb.X), $($gb.Y), $($gb.Z)): $(P $provId lifehit $gb.Ent 5 | Select-Object -Last 1)" } else { "$provName lifehit: no $provName body near the target" }
 if ($Swap -and $gb) {   # the provocation must land on a replica (a request to the guest): else the next body, up to 3
   for ($n = 1; $n -lt 3 -and $n -lt $cands.Count; ++$n) {

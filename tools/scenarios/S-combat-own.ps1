@@ -41,6 +41,10 @@
 #   changes), C4 and C6/C7 on the guest's (the guard becomes a replica there; the guest's replica within 3 m of the
 #   host's body; host-side attacks played on the guest within 0.5 s); C5 and L unchanged; arm 0 N1 on the host's log.
 #   The judge reads the provoker's log where it reads the guest's.
+#  Amendment (2026-12-05, before integration run 3; the oracle is unchanged): integration runs 1-2 (merged builds d515881,
+#   7dd3205, -HitFx 1) were INVALID the same way: the guard the guest lifehit had walked ~6 m in the 4 s between the target
+#   pick and the hit, so the guest stood 7.8 m from its body and R-own-4's 8 m engage bar was not met (0 engage lines). The
+#   rig now teleports the provoker 2 m from the body it is about to lifehit, right before the hit (combat_own_rig.ps1).
 #   tools\scenarios\S-combat-own.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save> -Arm 1
 param(
   [Parameter(Mandatory)][string]$Asi,
