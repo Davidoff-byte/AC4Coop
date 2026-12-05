@@ -64,6 +64,8 @@ namespace Pilot
     enum { kCmdTeleport = 1, kCmdFpsCap = 2, kCmdRay = 3, kCmdGround = 4, kCmdNavPoint = 5, kCmdNavLine = 6, kCmdEdges = 7, kCmdSense = 8,
            kCmdIntent = 9, kCmdGoto = 10, kCmdStop = 11, kCmdClimbIntent = 12, kCmdHgCall = 13, kCmdLifeHit = 14, kCmdFrame = 15, kCmdStim = 16, kCmdFightIntent = 17,
            kCmdNotoriety = 18, kCmdRegroup = 19, kCmdTravel = 24, kCmdAssassinate = 40 };
+    // kCmdTeleport: f0-f2 the point, f3 yaw (NaN keeps it), f4 0 = the player, 1 = its ship (x, y), 2 = the partner's ghost here at
+    // our own-ship spot + (f0, f1, f2), 3 = the partner's ghost here at the point (f0, f1, f2) of its frame (2 and 3: sync/walkship).
     // kCmdAssassinate (S-assassin, phase 3E; 40 keeps clear of the numbers parallel branches add next): f0 = the victim
     // entity (u32 bits). Our player assassinates it with the engine's own two calls (engine/assassin: CanAssassinate, the
     // victim request 0x01411E80, DoAssassinate), on the player frame, no pad input. res[0] the step (0 done, 1 no actor,

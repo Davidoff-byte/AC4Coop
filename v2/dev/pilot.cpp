@@ -17,6 +17,7 @@
 #include "../engine/notoriety.h"
 #include "../sync/regroup.h"
 #include "../sync/travel.h"
+#include "../sync/walkship.h"
 #include "../net/net.h"
 #include "../sync/combat.h"
 #include "../engine/scimitar/Entity.h"
@@ -607,7 +608,11 @@ void RunCommand(Entity* pl)
     // status -4 twice in the world because the player frame took the fps command before Poll saw it
     if (pl && (c->cmd == kCmdFpsCap || c->cmd == kCmdFrame)) return;
     int32_t status = 0;
-    if (c->cmd == kCmdTeleport && c->f[4] == 1.0f) {
+    if (c->cmd == kCmdTeleport && (c->f[4] == 2.0f || c->f[4] == 3.0f)) {
+        // S-board-ghost ([Coop] WalkPartnerShip): onto the partner's ghost here; 2 = our own-ship spot + (x, y, z), 3 = a point
+        // in the ghost's frame (sync/walkship TestBoard)
+        status = pl ? v2::walkship::TestBoard((int)c->f[4], c->f[0], c->f[1], c->f[2]) : -1;
+    } else if (c->cmd == kCmdTeleport && c->f[4] == 1.0f) {
         // --ship: move the player's ship (x, y; its own z and rotation kept). UNVERIFIED that the world streams around
         // the ship at sea; this is the test of that.
         Entity* ship = (Entity*)Phase1_PlayerShipEntity();
