@@ -24,7 +24,7 @@ and every feature's own scenario ran again on it (`docs/v2/evidence/integration-
 | AI ships ignore the partner's Jackdaw | `GhostNeutral=1` | default since 2026-12-05. S-ghostneutral run 6 PASS (13.9 -> 0.00 AI hits/min), PASS again on the merged build (1.63 -> 0.00); soak run 7: 0 hits in 55 min (run 6 without it: 220, and the host sank). The AI target filter `sub_1232260` refuses the ghost |
 | boarding crosses copies | `Boarding=1` | default since 2026-12-05. S-board run 3 PASS (a plumbing test: a real boarding with prompt, fight and capture menu is untested) |
 | weather and time of day follow the host | `WorldWeather=1`, `WorldTime=1` | default since 2026-12-05. Soak W 0.98-0.99, T2 482-495 of ~490; S-world run 1 PASS |
-| crash guards | `NavNullGuard=1` (0x01A64ADA) | default since 2026-12-05 (in the soaks; has not fired yet) |
+| crash guards | `NavNullGuard=1` (0x01A64ADA), `PropCacheGuard=1` (0x00539D6E) | NavNullGuard: default since 2026-12-05 (in the soaks; has not fired yet). PropCacheGuard: default since later on 2026-12-05 (the owner's call): no crash with it on (defaults soaks: 80 releases resolved again; S-rewards run 3: 56 replay builds and 26 releases on the guest, where run 2 without it crashed in the same function); S-release on this build: `integration-2026-12-05.md` (queue49) |
 
 ## Built, default off (turn on in `[Coop]`)
 | feature | key | state |
@@ -38,7 +38,6 @@ and every feature's own scenario ran again on it (`docs/v2/evidence/integration-
 | fast travel together | `TravelFollow=1` / `2`, `TravelKey` | S-travel PASS on the merged build (F1-F3, K0-K2, B1-B3, 0 crash contexts); run 1 FAIL K2 (`travel-2026-12-01.md`) |
 | plunder for both players (sink drops and capture plunder) | `SharedRewards=1` (needs `Naval`) | S-rewards run 3 PASS (223820c with `PropCacheGuard=1`): 5/5 sinks with a ghost hit and a host hit passed the engine's drop gates and rolled, 5/5 without a host hit stayed shut; plunders 15/15 decisions each way, every grant landed +count, 30/30 duplicates dropped. Run 1 FAIL (the guest's AI hulls keep their own max; a grant lands after the give: fix e6ca339), run 2 FAIL (guest crash 0x00539D6E). The real boarding plunder tap is untested live (`design/shared-rewards.md`) |
 | PvP: the two Jackdaws damage each other | `PvpShips=1` | S-sea-pvp run 1 PASS (12/12, mirror 465/471); real cannon fire untested |
-| crash guard | `PropCacheGuard=1` (0x00539D6E) | in the defaults soaks (80 releases without harm); S-rewards run 3: 56 replay builds and 26 releases resolved again on the guest, no crash, where run 2 without it crashed in the same function |
 | crash guard | `DeadListenerGuard=1` (0x00519E66) | ee101cd. In 2 S-forts runs (no crash in either); it never fired (`deadRecv=0`) while the engine freed 74-240 guard bodies a run, so its live effect is not shown |
 | the partner on the HUD, minimap and world map | `PartnerMarker=1` | S-marker run 1 PASS; seen (marker look 3: a blue ring with the distance, e.g. "60 m") |
 | go to the partner (a key) | `RegroupKey=117` (F6) | on foot: S-regroup run 2 PASS (7/7 moves 1.2 m beside the partner, held); at your wheel at sea: your Jackdaw goes 80 m beside the partner's ship (S-regroup-sea run 3 PASS: 3/3 from 467-695 m, arrived 82-95 m beside, held). The key itself is UNVERIFIED (the rig presses through the test pilot) |
@@ -58,7 +57,8 @@ and every feature's own scenario ran again on it (`docs/v2/evidence/integration-
   bar or its cripple threshold (`sub_1225A10`: cfg+88 x max) is off by it is UNVERIFIED.
 - Crash 0x00539D6E (three times: S-sea-aboard run 5, S-board run 2, S-rewards run 2, each on the guest right after a
   replay-built hull; the replay is on by default): an NPC prop release using a cached component. S-ship-remove could not decide the crew hypothesis (its probe
-  does not see crews); `PropCacheGuard` re-resolves that cache (in the defaults soak, no crash in 55 min).
+  does not see crews); `PropCacheGuard` re-resolves that cache and is on by default (no crash with it on: the defaults
+  soak, 55 min; S-rewards run 3). That the cache is the fault is UNVERIFIED.
 - Crash 0x01A64ADA (S-sea-aboard run 1, S-ship-remove arm 0): a ship's navigation handler before its navigation step;
   `NavNullGuard` returns the handler's own skip result (has not fired in a soak yet).
 - Crash 0x00520FFC (soak run 4): the partner's body built 2 km away lost its component list; fixed in 12715fd (body kept

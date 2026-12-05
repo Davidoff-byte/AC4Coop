@@ -41,14 +41,15 @@ Connect ([Net] in AC4Coop.ini):
 
 On by default: the partner's body; guards by ownership (combat, kills, stealth); the host's AI ships on the guest; the
   partner's Jackdaw (PeerShip) with naval combat and boarding (Naval, Boarding); weather and time of day from the host
-  (WorldWeather, WorldTime); AI ships ignore the partner's Jackdaw copy (GhostNeutral); a crash guard (NavNullGuard).
+  (WorldWeather, WorldTime); AI ships ignore the partner's Jackdaw copy (GhostNeutral); crash guards (NavNullGuard,
+  PropCacheGuard).
 Built but off ([Coop], set to 1 to try; each one's state is written next to it in the ini and in docs/v2/STATUS.md):
   Passed their own tests: Players=3 or 4 (the host relays between guests), AssassinPair (your assassination on the
   partner's screen), SharedNotoriety (one wanted level), SharedRewards (plunder for both), TravelFollow / TravelKey (fast
   travel together), WalkPartnerShip (stand on the partner's ship while it sails), Forts (fort tower hits on both),
   PeerShipFire (the partner's broadsides on your screen), PvpShips, PartnerMarker (the partner on the HUD, minimap and
-  map), PeerShipDeck / PeerShipWater / PeerShipSails (10 min; the body slips far from the partner), PropCacheGuard and
-  DeadListenerGuard (crash guards).
+  map), PeerShipDeck / PeerShipWater / PeerShipSails (10 min; the body slips far from the partner), DeadListenerGuard (a
+  crash guard).
   Not working yet: HitFx (hit effects on the partner), PeerShipLook (the partner's Jackdaw customization).
   Not verified: FortCapture (needs a fort taken by hand with both games running).
   RegroupKey=117 (F6): on foot, go to the partner's side; at your wheel, your Jackdaw goes beside the partner's ship.
