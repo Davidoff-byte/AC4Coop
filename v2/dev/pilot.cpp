@@ -16,6 +16,7 @@
 #include "../engine/assassin.h"
 #include "../engine/notoriety.h"
 #include "../sync/regroup.h"
+#include "../sync/travel.h"
 #include "../net/net.h"
 #include "../sync/combat.h"
 #include "../engine/scimitar/Entity.h"
@@ -700,6 +701,10 @@ void RunCommand(Entity* pl)
         Log("[Pilot] assassinate victim %08X: step %d answer %d type %u host %llu us\n", u, step, answer, p.type,
             (unsigned long long)v2::net::HostNowUs());
         status = step == 0 ? 0 : -5;
+    } else if (c->cmd == kCmdTravel) {
+        uint32_t u[8]; memcpy(u, c->f, sizeof(u));
+        char name[29] = {}; memcpy(name, &u[1], 28);   // S-travel: op 1, f1..f7 the entry's name; op 5, f1 / f2 its reference id
+        status = v2::travel::DevCommand((int)u[0], (int)u[1], name, ((unsigned long long)u[2] << 32) | u[1]);
     } else if (c->cmd == kCmdStop) {
         g_goto.on = false; g_intentUntil = 0; g_climbUntil = 0; if (c->reserved[0] == 1) c->reserved[0] = 4;
     } else if (c->cmd >= kCmdRay && c->cmd <= kCmdSense) {

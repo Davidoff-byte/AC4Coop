@@ -59,6 +59,8 @@ struct Config {
     int  ghostNeutral;        // GhostNeutral: EnemyOf answers no for any pair with a partner's ghost (engine/faction)
     int  ghostFaction;        // GhostFaction: a partner's ghost takes our ship's faction (sync/ghostfaction)
     int  regroupKey;          // RegroupKey: a virtual-key code; pressed on foot, you go to the partner's side (sync/regroup)
+    int  travelFollow;        // TravelFollow: 1 = our fast travels go to the partner, its other world is noticed, keys take you there; 2 = + follow at once (sync/travel)
+    int  travelKey;           // TravelKey: a virtual-key code; pressed, you fast-travel to the partner's last destination (sync/travel)
     int  shipRemoveByRequest; // ShipRemoveByRequest: remove the ships we built through their spawning request (crash 0x00539D6E)
     int  pvpShips;            // PvpShips: the players' Jackdaws can damage each other (engine/pvp; the owner applies)     // PeerShipKeepFar: the engine's request unspawn (sub_79B920 mode 4) is refused for the ghost      // PeerShipRangeM: the ghost is kept within this distance of our ship, built within 150 m less       // PeerShipSails: with PeerShip, the partner's SailState goes to its ghost through the engine setter
     int  puppetDelayMs, guardDelayMs, aiShipDelayMs, peerShipDelayMs;

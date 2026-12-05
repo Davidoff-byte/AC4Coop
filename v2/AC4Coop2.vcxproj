@@ -99,9 +99,11 @@
     <ClCompile Include="engine\mapicon.cpp" />
     <ClCompile Include="sync\marker.cpp" />
     <ClCompile Include="sync\regroup.cpp" />
+    <ClCompile Include="sync\travel.cpp" />
     <ClCompile Include="sync\shipfire.cpp" />
     <ClCompile Include="sync\hitfx.cpp" />
     <ClCompile Include="engine\shipfire.cpp" />
+    <ClCompile Include="engine\travel.cpp" />
     <ClCompile Include="engine\faction.cpp" />
     <ClCompile Include="sync\ghostfaction.cpp" />
     <ClCompile Include="engine\stim.cpp" />
