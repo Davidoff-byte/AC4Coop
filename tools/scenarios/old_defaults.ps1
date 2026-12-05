@@ -5,7 +5,16 @@ $OldDefaults = [ordered]@{
   'Coop.Avatar' = '1'; 'Coop.Guards' = '0'; 'Coop.GuardKeyBind' = '0'; 'Coop.ReplicaSpawn' = '0'
   'Coop.OwnCombat' = '0'; 'Coop.OwnConflict' = '0'; 'Coop.ReplicaAliasKeep' = '0'; 'Coop.ReplicaHold' = '0'; 'Coop.OwnRebody' = '0'; 'Coop.OwnNear' = '0'; 'Coop.ReplicaBlind' = '0'
 }
+# 2026-12-05 (the owner's call after S-sea-defaults runs 7-8): the sea and world flags went to 1 / 15000; every scenario recorded before
+# then ran them at 0. Add-OldDefaults pins them too; sea scenarios that keep today's on-foot defaults use Add-PreSeaDefaults.
+$SeaOldDefaults = [ordered]@{
+  'Coop.ShipReplaySettleMs' = '0'; 'Coop.PeerShip' = '0'; 'Coop.WorldWeather' = '0'; 'Coop.Naval' = '0'; 'Coop.Boarding' = '0'; 'Coop.NavNullGuard' = '0'; 'Coop.WorldTime' = '0'; 'Coop.GhostNeutral' = '0'
+}
+function Add-PreSeaDefaults([string[]]$Set) {
+  $have = @{}; foreach ($kv in $Set) { $have[($kv -split '=', 2)[0].ToLower()] = $true }
+  [string[]](@($Set) + @($SeaOldDefaults.Keys | Where-Object { -not $have[$_.ToLower()] } | ForEach-Object { "$_=$($SeaOldDefaults[$_])" }))
+}
 function Add-OldDefaults([string[]]$Set) {
   $have = @{}; foreach ($kv in $Set) { $have[($kv -split '=', 2)[0].ToLower()] = $true }
-  [string[]](@($Set) + @($OldDefaults.Keys | Where-Object { -not $have[$_.ToLower()] } | ForEach-Object { "$_=$($OldDefaults[$_])" }))
+  Add-PreSeaDefaults ([string[]](@($Set) + @($OldDefaults.Keys | Where-Object { -not $have[$_.ToLower()] } | ForEach-Object { "$_=$($OldDefaults[$_])" })))
 }

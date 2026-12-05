@@ -86,6 +86,11 @@
 #   of ~360 lines (P1), and the AI test hits had no partner in range (N5: 2 sent, bar 5).
 #   Amendment 12 (2026-12-05, before run 9; checks and bars unchanged): the rig keeps both ships off the coast. At each
 #   follow step, a ship south of y 2350 is steered north first (the sea point is at y ~2450, the coast's guards at ~2270).
+#   Run 9 (2026-12-05 05:41): stopped in S on the owner's word ("the soak run is unnecessary"); no verdict.
+#   DECISION (2026-12-05, the owner's call, not a D1 PASS): the D1 flips (PeerShip=1, ShipReplaySettleMs=15000, Naval=1,
+#   Boarding=1, WorldTime=1, WorldWeather=1, NavNullGuard=1) and GhostNeutral=1 (S-ghostneutral run 6 PASS) became the code
+#   and shipped-ini defaults. Runs 7 and 8 between them passed every check (7: all but F / R; 8: F, R and all but P1 / N5),
+#   with 0 crash contexts in 110 min. Every remaining failure was the rig's travel or steering.
 #   tools\scenarios\S-sea-defaults.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
