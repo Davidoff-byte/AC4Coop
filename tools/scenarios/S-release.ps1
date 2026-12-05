@@ -20,6 +20,8 @@
 #   that appears after press start is not polled. Fixed for run 7: connected (idle) from the patch until the save choice.
 #   Run 7 (f3279ae build 413AD613): PASS (B1-B5 and L1-L6 on both, 0 crash contexts): the pad answered 3025 / 3012 polls
 #   and chose the save at 64.9 / 61.3 s, unattended.
+#   Run 8 (c5bda23 build 81D743E9, the new sea / world defaults, 2026-12-05 05:47-05:53): PASS (B1-B5 and L1-L6 on both,
+#   32 hook sites, 0 crash contexts). Watch: the host's median tick 27.4 Hz (guest 56.1; run 7: 60.1 both).
 #   tools\scenarios\S-release.ps1 -Asi bin\v2\Release\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
