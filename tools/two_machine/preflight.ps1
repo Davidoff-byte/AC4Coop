@@ -89,8 +89,19 @@ if (Test-Path -LiteralPath $exe) {
 try {
   foreach ($p in @(Get-NetConnectionProfile -ErrorAction Stop)) { Say 'INFO' "network '$($p.Name)' on $($p.InterfaceAlias): $($p.NetworkCategory), IPv4 $($p.IPv4Connectivity)" }
 } catch { Say 'INFO' 'network profile unknown' }
-$vpn = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -match 'VPN|TAP|WireGuard|Tailscale|ZeroTier|Hamachi|OpenVPN' })
-if ($vpn) { Say 'WARN' "a VPN adapter is up: $($vpn.InterfaceDescription -join ', ') - turn the VPN off for this test unless both of you use it" }
+$vpnPat = 'VPN|TAP|WireGuard|Tailscale|ZeroTier|Hamachi|OpenVPN|Proton|Nord|Mullvad|Surfshark|Express'
+$vpn = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and ($_.InterfaceDescription -match $vpnPat -or $_.Name -match $vpnPat) })
+# Which adapter carries internet traffic (the one the game's socket, UPnP and STUN use): the route Windows picks to 8.8.8.8.
+$via = $null
+try { $via = Find-NetRoute -RemoteIPAddress 8.8.8.8 -ErrorAction Stop | Where-Object InterfaceAlias | Select-Object -First 1 } catch {}
+if ($via) {
+  $ad = Get-NetAdapter -InterfaceIndex $via.InterfaceIndex -ErrorAction SilentlyContinue
+  $isVpn = $ad -and ($ad.InterfaceDescription -match $vpnPat -or $ad.Name -match $vpnPat)
+  if ($isVpn -and $Role -eq 'host') { Say 'FAIL' "your internet goes through the VPN '$($via.InterfaceAlias)': a guest cannot reach a host behind it. Disconnect the VPN for this test (or let the other player host)" }
+  elseif ($isVpn) { Say 'WARN' "your internet goes through the VPN '$($via.InterfaceAlias)': disconnect it for this test if the join fails" }
+  else { Say 'OK' "internet goes through '$($via.InterfaceAlias)'" }
+}
+if ($vpn) { Say 'WARN' "VPN-like adapters are up: $($vpn.Name -join ', ') - turn them off for this test unless both of you use the same one" }
 if ($Role -eq 'host') {
   $port = if ($net -and $net.LocalPort) { [int]$net.LocalPort } else { 47801 }
   $busy = @(Get-NetUDPEndpoint -LocalPort $port -ErrorAction SilentlyContinue)

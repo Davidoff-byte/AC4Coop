@@ -14,7 +14,7 @@ if ($v) {
     'NO_UPNP' { 'the router did not open the port: forward UDP 47801 to this PC, or let the other player host' }
     'DOUBLE_NAT' { 'two routers in a row: friends outside probably cannot join; let the other player host' }
     'CGNAT' { 'your provider shares your internet address: friends cannot join; let the other player host' }
-    'NO_STUN' { 'the internet address is unknown; let the other player host' }
+    'NO_STUN' { 'the internet address is unknown (a VPN connected on this PC?): disconnect the VPN, or let the other player host' }
     default { '' }
   }
   Write-Host "`nhost verdict: $verdict - $msg" -ForegroundColor $(if ($verdict -in 'OK', 'PUBLIC') { 'Green' } else { 'Yellow' })

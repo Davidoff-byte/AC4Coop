@@ -54,6 +54,19 @@ host read its own), the guest joining by the host's LAN code: arm `code` through
 on the clipboard and F8 pressed in the guest's window. PASS iff the judge passes with `--min-minutes 10` (13 min held after the join) and C3 says
 LAN. It tests the kit, the join path and the judge, not the internet.
 
+## Amendments (each before the runs it applies to; earlier verdicts stand)
+- **Amendment 1 (2026-12-05, after dry run try 2, before try 3 and before two-machine run 1).** P1: each copy's log
+  is cut at its final link down that never came back (the partner quitting at the end of the session) before
+  `link_l6_reload.py` judges it. Reason: try 2 arm `code` failed P1 only on the host's two 5 s windows at 837 s and
+  842 s, after the guest quit (link down 830.969 s, `peer 1 left` 840.469 s): the guide's own quit order, not a stall.
+  A crash is still X1, a freeze shows in L1 and the humans' answers. The judge's mutation checks still catch 10 of 10.
+- **Kit change for try 3:** the guest ini has `JoinCode=F8` (not a code, so the guest stays idle until F8). With an
+  empty `JoinCode` the guest falls back to `PeerIP=127.0.0.1`: in try 2 arm `f8` it joined the same-PC host by itself and
+  F8 was refused 4 of 4 ("already connected to a host"); on two PCs it would have sent its HELLOs to itself.
+
 ## Runs
 | run | date | sides | verdict | numbers |
 |---|---|---|---|---|
+| dry try 1 (queue50) | 2026-12-05 | this PC, kit 164ddd9 | not run | the kit's `preflight.ps1` did not parse (`$mode:`), so setup stopped before a game started; fixed 82a372c (every kit script now parses) |
+| dry try 2 `code` (queue51) | 2026-12-05 | this PC, kit 82a372c | **FAIL** (P1) | joined by the LAN code (JoinCode -> 10.2.0.2:47801); B1, C1, C2, L1 13.6 min, L2 0 drops, L3 0 lost of 52906 / 61758, K1 p95 13 us (n 164), P2, A1, X1 pass; P1 2 stalls, both after the guest quit (amendment 1). The judge with amendment 1 on the same zip: PASS (LAN), information only. Host verdict **NO_STUN**: this PC's internet goes through ProtonVPN (10.2.0.2), no UPnP gateway answered and STUN got no answer, so this PC cannot host over the internet while the VPN is connected |
+| dry try 2 `f8` (queue51) | 2026-12-05 | this PC, kit 82a372c | **FAIL** (not joined by F8) | the guest joined 127.0.0.1:47801 from `PeerIP` by itself (empty `JoinCode`); F8 pressed 4 times with the window in front, each refused "already connected to a host" (kit change above) |

@@ -29,7 +29,9 @@ function Write-Ini($dst, [string[]]$set, [string]$head) {
 }
 $helpers = @('Coop.PartnerMarker=1', 'Coop.RegroupKey=117')
 Write-Ini (Join-Path $kit 'AC4Coop-HOST.ini') (@('Net.Mode=host') + $helpers) "; AC4Coop two-machine test ($commit): HOST. The shipped ini plus [Net] Mode=host, PartnerMarker=1, RegroupKey=117."
-Write-Ini (Join-Path $kit 'AC4Coop-GUEST.ini') (@('Net.Mode=join') + $helpers) "; AC4Coop two-machine test ($commit): GUEST. The shipped ini plus [Net] Mode=join (F8 joins the code on the clipboard), PartnerMarker=1, RegroupKey=117."
+# JoinCode=F8: not a code, so the guest stays idle until F8 joins the code on the clipboard (an empty JoinCode would
+# send to PeerIP 127.0.0.1: S-2pc-local try 2, the guest joined the same-PC host by itself and F8 was refused).
+Write-Ini (Join-Path $kit 'AC4Coop-GUEST.ini') (@('Net.Mode=join', 'Net.JoinCode=F8') + $helpers) "; AC4Coop two-machine test ($commit): GUEST. The shipped ini plus [Net] Mode=join and JoinCode=F8 (not a code: the guest waits for F8, which joins the code on the clipboard; or write the host's code there), PartnerMarker=1, RegroupKey=117."
 
 foreach ($f in 'setup.ps1', 'preflight.ps1', 'collect.ps1', 'status.ps1') { Copy-Item -LiteralPath (Join-Path $src $f) -Destination (Join-Path $kit $f) }
 $asiHash = (Get-FileHash -LiteralPath (Join-Path $pkg 'AC4Coop.asi') -Algorithm SHA256).Hash.ToLower()

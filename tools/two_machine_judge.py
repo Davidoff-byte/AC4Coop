@@ -198,11 +198,32 @@ def main(argv):
     print(f"K1={r['K1']} n {len(pts)} residual p95 {k1:.0f} us (drift {k:.2f} us/s)  K2 rtt median "
           f"{statistics.median(rtts) / 1000 if rtts else 0:.1f} ms p95 {p95(rtts) / 1000 if rtts else 0:.1f} ms")
 
-    # P1 presence stalls outside reloads
-    out = subprocess.run([sys.executable, os.path.join(HERE, "link_l6_reload.py"), hp, gp], capture_output=True, text=True).stdout
+    # P1 presence stalls outside reloads. Amendment 1 (2026-12-05, before run 1; dry run try 2): each log is cut at its
+    # copy's final link down that never came back (the partner quit at the end), so the windows after it are not stalls.
+    def cut(path, lines, tag):
+        last = {}
+        for t, m in find(lines, r"\[Net\] link (down|up) peer (\d+)"):
+            last[m.group(2)] = (m.group(1), t)
+        ends = [t for kind, t in last.values() if kind == "down"]
+        if not ends:
+            return path, None
+        at = min(ends)
+        dst = os.path.join(tempfile.mkdtemp(prefix="s2pc_cut_", dir=tmp), os.path.basename(path))
+        keep = []
+        for ln in open(path, encoding="utf-8", errors="replace").read().splitlines():
+            m = LINE.match(ln)
+            if m and float(m.group(1)) > at:
+                break
+            keep.append(ln)
+        open(dst, "w", encoding="utf-8").write("\n".join(keep) + "\n")
+        return dst, at
+    hc, hat = cut(hp, H, "host")
+    gc, gat = cut(gp, G, "guest")
+    out = subprocess.run([sys.executable, os.path.join(HERE, "link_l6_reload.py"), hc, gc], capture_output=True, text=True).stdout
     last = out.strip().splitlines()[-1] if out.strip() else ""
     r["P1"] = last.startswith("L6R=True")
-    print(f"P1={r['P1']} {last}")
+    print(f"P1={r['P1']} {last} (cut at the partner's final leave: host {hat if hat is not None else '-'} s, guest "
+          f"{gat if gat is not None else '-'} s)")
 
     # P2 reliable beats
     pres = {}
