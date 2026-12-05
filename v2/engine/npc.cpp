@@ -53,6 +53,13 @@ bool IsFighterRole(int role) {
     switch (role) { case 1: case 3: case 5: case 6: case 15: case 16: case 17: case 23: case 25: case 28: return true; default: return false; }
 }
 
+bool BhvAi(void* ent, uint32_t& bhv, uint32_t& ai) {
+    bool skel = false; bhv = 0; ai = 0;
+    if (!ent || !Components((uint32_t)(uintptr_t)ent, skel, bhv) || !bhv) return false;
+    ai = mem::ReadOr<uint32_t>(bhv + 0x1C, 0);
+    return true;
+}
+
 void* HumanOf(void* ent) { return ent ? (void*)AIEntityHelper::GetHuman((Entity*)ent) : nullptr; }
 
 uint32_t HandleOf(void* ent) {
@@ -104,7 +111,7 @@ bool AwarenessOf(void* ent, Aware& out) {   // pure reads; v1 ops/tools/guardwat
 bool Position(void* ent, float out[3]) { return ent && mem::Read(&((Entity*)ent)->m_GlobalMatrix.M41, out, 12); }
 bool Facing(void* ent, float out[2]) { return ent && mem::Read(&((Entity*)ent)->m_GlobalMatrix.M21, out, 8); }
 
-int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap) {
+int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap, bool courtesans) {
     World* world = World::GetCurrentWorld();
     if (!world || cap <= 0) return 0;
     Entity* player = world->GetPlayer();
@@ -129,7 +136,7 @@ int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnl
         uint32_t kr = 0;
         if (!mem::Read(e + 0x9C, &kr)) continue;
         const int kind = (int)(kr & 7u), role = (int)((kr >> 3) & 0x3Fu);
-        if (fightersOnly && !((kind == 2 || kind == 3) && IsFighterRole(role))) continue;
+        if (fightersOnly && !((kind == 2 || kind == 3) && (IsFighterRole(role) || (courtesans && role == 4)))) continue;
         const uint32_t ai = (uint32_t)(uintptr_t)AIEntityHelper::GetEntityAI((Entity*)(uintptr_t)e);
         if (!ai || !mem::Readable((void*)(uintptr_t)ai, 0xC0)) continue;
         const uint32_t hp = HealthOf(ai);

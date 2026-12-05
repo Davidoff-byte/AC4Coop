@@ -61,6 +61,7 @@ struct Config {
     int  navNullGuard;        // NavNullGuard: crash 0x01A64ADA guard (engine/naval)
     int  deadListenerGuard;   // DeadListenerGuard: crash 0x00519E66 guard (engine/fight)
     int  actionNullGuard;     // ActionNullGuard: crash 0x00681AED guard (engine/actguard)
+    int  hiredSync;           // HiredSync: dancers / brutes that left their group spot are owned by that copy (pinned)
     int  replicaDie;          // ReplicaDie: a killed replica enters the engine's Dead context (bug 1, engine/npc Die)
     int  smokeSync;           // SmokeSync: our smoke bombs spawned on the other copies (sync/smoke)
     int  partnerMarker;       // PartnerMarker: the partner on the minimap and world map (sync/marker)
@@ -83,6 +84,7 @@ struct Config {
     int  logLevel;            // Level: 0 debug, 1 info, 2 warn, 3 error
     int  logDetect;           // Detect: log every guard detection start (observe-only hook at 0x0131EFD5)
     int  logCrowd;            // Crowd: every NPC human near our player (hired dancers / brutes census)
+    int  logHire;             // Hire: the hired-group logic (GcLGroupManipulation) and dancer / brute body diffs
     int  logCtl;              // Ctl: every action controller of our player and the puppets on change (bugs 2 and 7)
     int  logHitFx;            // HitFx: the FX check's '[FX]' lines (observe-only hooks at 0x01260540 and 0x0182C0F0)
     // [Pilot] (DevTools build only)

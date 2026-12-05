@@ -32,10 +32,12 @@ struct Body { void* ent; uint16_t arch; float pos[3]; };
 
 bool IsFighterRole(int role);   // v1 IsFighterRole: 1,3,5,6,15,16,17,23,25,28
 // Host: every BhvGenericNPC human with an AI health service within radius of any centre (fighters only when asked).
-int  Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap);
+int  Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap, bool courtesans = false);   // courtesans: role 4 counts as a fighter
 // Guest: candidate bodies (BhvGenericNPC with a skeleton) within radius of a point.
 int  Bodies(const float center[3], float radius, Body* out, int cap);
 void* HumanOf(void* ent);
+// The BhvGenericNPC component and its +0x1C EntityAI (pure reads); false when the entity has no BhvGenericNPC.
+bool BhvAi(void* ent, uint32_t& bhv, uint32_t& ai);
 // Body identity across the engine freeing it (S-combat run 14, Havana: a guest copy's body went away under us and the
 // next drive faulted in SetGlobalMatrixInternal). The entity's own handle (+0xC8, the container fight.cpp OwnHandle reads)
 // decodes to the entity while it lives; the engine's destroy clears that (Scimitar HandleContainer). Pure reads, any

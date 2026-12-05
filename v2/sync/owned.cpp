@@ -24,6 +24,7 @@
 #include "../core/log.h"
 #include "../core/mem.h"
 #include "../core/tick.h"
+#include "../engine/coord.h"
 #include "../engine/npc.h"
 #include "../engine/assassin.h"
 #include "../engine/spawnkey.h"
@@ -67,6 +68,9 @@ struct Entry {
     uint8_t     alloc = 0;                    // the machine that announced it
     uint64_t    key = 0; uint8_t keyKind = 0xFF; uint16_t arch = 0; float annPos[3] = {};   // the announced descriptor
     int8_t      ftype = -1;                   // its owner's body's npc::FighterType ([Coop] FighterType; -1 unknown / gate off)
+    uint8_t     hireRole = 0;                 // [Coop] HiredSync: 4 courtesan / 5 mercenary that left its group spot (0 = a guard)
+    bool        annSpot = false;              // HiredSync: annPos is its group spot (the pairing centre)
+    uint64_t    dropAtUs = 0;                 // HiredSync: removed by its announcer; dropped once its body is released (or then)
     bool        haveDesc = false;
     void*       ent = nullptr;
     uint32_t    handle = 0, svc = 0;
@@ -194,13 +198,41 @@ constexpr uint32_t kKillLineCap = 600;   // S-kills-own lines (deaths, damage re
 const char* RoleName(own::Role r) { return r == own::Role::Owner ? "owner" : r == own::Role::Replica ? "replica" : "unowned"; }
 float Dist2(const float a[3], const float b[3]) { const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2]; return dx * dx + dy * dy + dz * dz; }
 
+// ---- [Coop] HiredSync: dancers (courtesans, role 4) and brutes (mercenaries, role 5), sub_1406C70 ---------------------
+// At its group spot (in a GcLGroupManipulation member list, engine/coord Members) a body is nobody's: each copy's own AI
+// keeps it there and no NetId is given. Once it leaves the spot on a copy (hired, or joining that copy's fight), that copy
+// gives it a NetId and owns it, pinned (HoldEngaged refuses every claim while it is away from its spot); the other copy pairs
+// its own body of that spot (same role, same fight type, within 40 m of the spot) and drives it. Back at its spot on the
+// owner, the NetId is removed and the other copy releases its body to its AI.
+constexpr uint64_t kSpotUs = 500000, kDropUs = 1500000;
+engine::coord::Member g_spot[128]; int g_nSpot = 0; uint64_t g_spotUs = 0;
+struct HireMemo { void* ent; uint16_t arch; float spot[3]; };
+HireMemo g_memo[96]; int g_nMemo = 0;
+uint32_t s_hireAlloc = 0, s_hireBack = 0, s_hirePaired = 0, s_hireDrop = 0, s_hireDropLate = 0, s_hireHeld = 0, s_hireLines = 0;
+bool IsHireRole(uint8_t role) { return role == 4 || role == 5; }
+const engine::coord::Member* AtSpot(void* ent) { for (int i = 0; i < g_nSpot; ++i) if (g_spot[i].ent == ent) return &g_spot[i]; return nullptr; }
+const HireMemo* MemoOf(void* ent) { for (int i = 0; i < g_nMemo; ++i) if (g_memo[i].ent == ent) return &g_memo[i]; return nullptr; }
+void RefreshSpots(uint64_t nowUs) {
+    if (nowUs - g_spotUs < kSpotUs) return;
+    g_spotUs = nowUs;
+    g_nSpot = engine::coord::Members(g_spot, 128);
+    for (int i = 0; i < g_nSpot; ++i) {   // remember each member's spot and its tag there (the tag goes 0 when it leaves)
+        HireMemo* m = nullptr;
+        for (int k = 0; k < g_nMemo && !m; ++k) if (g_memo[k].ent == g_spot[i].ent) m = &g_memo[k];
+        if (!m) { if (g_nMemo < 96) m = &g_memo[g_nMemo++]; else { memmove(g_memo, g_memo + 1, sizeof(HireMemo) * 95); m = &g_memo[95]; } }
+        m->ent = g_spot[i].ent; memcpy(m->spot, g_spot[i].spot, sizeof(m->spot));
+        const uint16_t a = engine::npc::ArchOf(g_spot[i].ent);
+        if (a) m->arch = a;
+    }
+}
+
 void Reset(Entry& e) {
     if (e.used && e.role != own::Role::Unowned && s_edges < 800) {   // the NetId ends here: close its timeline
         ++s_edges;
         LOGI("[Own] key %016llX %s -> unowned epoch 0 host %llu us (entry dropped)\n", (unsigned long long)e.id, RoleName(e.role),
              (unsigned long long)net::HostNowUs());
     }
-    e.used = false; e.id = 0; e.alloc = 0; e.key = 0; e.keyKind = 0xFF; e.arch = 0; e.ftype = -1; e.haveDesc = false; e.ent = nullptr;
+    e.used = false; e.id = 0; e.alloc = 0; e.key = 0; e.keyKind = 0xFF; e.arch = 0; e.ftype = -1; e.hireRole = 0; e.annSpot = false; e.dropAtUs = 0; e.haveDesc = false; e.ent = nullptr;
     e.handle = e.svc = 0; e.lastSeenUs = e.lastRxUs = e.createdUs = 0; e.loaded = false; e.pairedBy = 0;
     e.role = own::Role::Unowned; e.haveSnap = false; e.reportedHp = 0xFFFF; e.buf.Clear(); e.haveRx = false;
     e.human.store(nullptr); e.want.store(0); e.life.store(0); e.lost.store(0); e.taken = false; e.lastAlias = 0;
@@ -310,6 +342,7 @@ public:
     bool HoldEngaged(own::Key k) override {
         Entry* e = ById((uint32_t)k);
         if (!e) return false;
+        if (Cfg().hiredSync && e->hireRole && e->ent && !AtSpot(e->ent)) { ++s_hireHeld; return true; }   // with our player, away from its spot
         const uint64_t now = net::HostNowUs();
         if (Cfg().ownCombat && e->engagedUs && now - e->engagedUs < kLatchUs) return true;
         return Cfg().ownNear && e->detectUs && now - e->detectUs < kLatchUs;
@@ -365,11 +398,12 @@ Out        g_out;
 own::Table g_table(g_game, g_out);
 
 // ---- announce ------------------------------------------------------------------------------------------------------
-// kGuardSpawned in this mode: arch u16 | pos f32x3 | key u64 | kind u8 | ftype i8 (older builds: no ftype) (netId = the NetId, its allocator in the top byte)
+// kGuardSpawned in this mode: arch u16 | pos f32x3 | key u64 | kind u8 | ftype i8 | hire u8 (older builds: no ftype / hire; hire = role 4 / 5,
+// | 0x80 when pos is its group spot) (netId = the NetId, its allocator in the top byte)
 void Announce(uint8_t peer, const Entry& e) {
     net::Event ev; ev.type = wire::kGuardSpawned; ev.netId = e.id;
     net::Writer w(ev.data, sizeof(ev.data));
-    w.U16(e.arch); for (int k = 0; k < 3; ++k) w.F32(e.annPos[k]); w.U64(e.key); w.U8(e.keyKind); w.U8((uint8_t)e.ftype);
+    w.U16(e.arch); for (int k = 0; k < 3; ++k) w.F32(e.annPos[k]); w.U64(e.key); w.U8(e.keyKind); w.U8((uint8_t)e.ftype); w.U8((uint8_t)(e.hireRole | (e.annSpot ? 0x80 : 0)));
     ev.len = (uint8_t)w.size();
     if (net::PostEvent(peer, ev)) ++s_annTx;
 }
@@ -385,16 +419,22 @@ void OnSpawned(const net::InEvent& in) {
     const uint16_t arch = rd.U16(); float pos[3]; for (float& f : pos) f = rd.F32();
     const uint64_t key = rd.U64(); const uint8_t kind = rd.U8();
     const int8_t ftype = in.ev.len >= 24 ? (int8_t)rd.U8() : (int8_t)-1;
+    const uint8_t hire = in.ev.len >= 25 ? rd.U8() : 0;
     if (!rd.ok()) return;
     Entry* e = ById(id);
     if (!e) { e = NewEntry(); if (!e) return; Reset(*e); e->used = true; e->id = id; e->alloc = in.peer; e->createdUs = net::HostNowUs(); }
-    e->arch = arch; memcpy(e->annPos, pos, sizeof(pos)); e->key = key; e->keyKind = kind; e->ftype = ftype; e->haveDesc = true;
+    e->arch = arch; memcpy(e->annPos, pos, sizeof(pos)); e->key = key; e->keyKind = kind; e->ftype = ftype; e->hireRole = hire & 0x7F; e->annSpot = (hire & 0x80) != 0; e->haveDesc = true;
     ++s_annRx;
 }
 
 void OnRemoved(const net::InEvent& in) {
     Entry* e = ById(in.ev.netId);
     if (!e || net::OwnerOf(in.ev.netId) != in.peer) return;
+    if (Cfg().hiredSync && e->hireRole && e->ent && e->taken) {   // back at its spot there: our body goes back to its AI first
+        e->want.store(2, std::memory_order_release);
+        e->dropAtUs = g_lastScanUs + kDropUs;
+        return;
+    }
     if (e->ent) Detach(*e, "removed by its announcer");
     e->want.store(2);
     Reset(*e);
@@ -489,7 +529,8 @@ void Scan(uint64_t nowUs) {
     float centers[1 + net::kMaxPeers][3]; int nc = 0;
     if (avatar::LocalPos(centers[nc])) ++nc;
     for (uint8_t p = 0; p < net::kMaxPeers; ++p) if (p != g_self && net::PeerLive(p) && avatar::PeerPos(p, centers[nc])) ++nc;
-    g_nScan = nc ? engine::npc::Scan(centers, nc, (float)Cfg().syncRadiusM, true, g_scan, kMax) : 0;
+    if (Cfg().hiredSync) RefreshSpots(nowUs);
+    g_nScan = nc ? engine::npc::Scan(centers, nc, (float)Cfg().syncRadiusM, true, g_scan, kMax, Cfg().hiredSync != 0) : 0;
     // loose list: keep those still seen, add the new ones
     Loose keep[kMax]; int nk = 0;
     for (int i = 0; i < g_nScan; ++i) {
@@ -502,7 +543,7 @@ void Scan(uint64_t nowUs) {
                 LOGI("[Own] body %08X %s here: role %s, life state %d, body %p, hp %u host %llu us\n", e->id, g.dead ? "dead" : "alive again",
                      RoleName(e->role), e->life.load(), g.ent, (unsigned)g.hp, (unsigned long long)net::HostNowUs());
             }
-            e->snap = g; e->haveSnap = true; e->lastSeenUs = nowUs; e->lastBodyHostUs = net::HostNowUs(); if (e->alloc == g_self) memcpy(e->annPos, g.pos, sizeof(e->annPos)); continue; }
+            e->snap = g; e->haveSnap = true; e->lastSeenUs = nowUs; e->lastBodyHostUs = net::HostNowUs(); if (e->alloc == g_self && !e->annSpot) memcpy(e->annPos, g.pos, sizeof(e->annPos)); continue; }
         uint64_t first = nowUs;
         for (int j = 0; j < g_nLoose; ++j) if (g_loose[j].ent == g.ent) { first = g_loose[j].firstUs; break; }
         if (nk < kMax) keep[nk++] = Loose{ g.ent, first, nowUs };
@@ -514,6 +555,15 @@ void Scan(uint64_t nowUs) {
         else if (!engine::npc::StillIs(e.handle, e.ent)) Detach(e, "freed (scan)", false);
         else if (nowUs - e.lastSeenUs > kUnseenUs) Detach(e, "unseen 10 s");
     }
+    if (Cfg().hiredSync)   // ours, back at its spot: nobody's again
+        for (Entry& e : g_e) {
+            if (!e.used || !e.ent || !e.hireRole || e.alloc != g_self || e.role != own::Role::Owner || e.life.load() != 0 || !AtSpot(e.ent)) continue;
+            if (s_hireLines < 400) { ++s_hireLines; LOGI("[Hire] %08X (role %u, body %p) back at its spot: removed host %llu us\n", e.id, e.hireRole, e.ent, (unsigned long long)net::HostNowUs()); }
+            net::Event ev; ev.type = wire::kGuardRemoved; ev.netId = e.id; ev.len = 0; net::PostEvent(net::kAllPeers, ev);
+            Detach(e, "back at its spot");
+            Reset(e);
+            ++s_hireBack;
+        }
 }
 
 const engine::npc::Guard* ScanRow(void* ent) { for (int i = 0; i < g_nScan; ++i) if (g_scan[i].ent == ent) return &g_scan[i]; return nullptr; }
@@ -531,7 +581,7 @@ void Pair(uint64_t nowUs) {
     for (Entry& e : g_e) {
         if (!e.used || e.ent || !OthersGuard(e) || !e.haveDesc || e.life.load() != 0) continue;
         if (pass == 1 && !e.key) continue;
-        const float* at = e.haveRx ? e.last.pos : e.annPos;
+        const float* at = e.annSpot || !e.haveRx ? e.annPos : e.last.pos;
         int best = -1, bestTier = 9; float bestD = 1e30f;
         for (int j = 0; j < g_nLoose; ++j) {
             const engine::npc::Guard* g = ScanRow(g_loose[j].ent);
@@ -545,7 +595,11 @@ void Pair(uint64_t nowUs) {
                 tier = k == e.key ? 1 : engine::spawnkey::Near(k, e.key) ? 3 : 9;
                 if (tier == 9) continue;
             } else {
-                if (g->arch != e.arch || d > kPosPairM * kPosPairM) continue;
+                if (e.hireRole) {   // HiredSync: a body of the same kind still at that spot here
+                    if (g->role != e.hireRole || d > kPosPairM * kPosPairM) continue;
+                    const engine::coord::Member* sp = AtSpot(g->ent);
+                    if (!sp || (e.annSpot && Dist2(sp->spot, e.annPos) > 9.0f)) continue;
+                } else if (g->arch != e.arch || d > kPosPairM * kPosPairM) continue;
                 if (Cfg().fighterType && e.ftype >= 2) {   // bug 4: the class tag is shared by soldier types (0x35F7)
                     const int ft = engine::npc::FighterType(g->ent);
                     if (ft >= 2 && ft != e.ftype) { ++s_typeRej; continue; }
@@ -563,6 +617,10 @@ void Pair(uint64_t nowUs) {
         if (best < 0) { if (pass == 2) ++s_pairFail; continue; }
         const engine::npc::Guard* g = ScanRow(g_loose[best].ent);
         Attach(e, *g, (uint8_t)bestTier);
+        if (e.hireRole) {
+            ++s_hirePaired;
+            if (s_hireLines < 400) { ++s_hireLines; LOGI("[Hire] %08X (role %u, peer %u's) paired: body %p here, tier %d, %.1f m from %s host %llu us\n", e.id, e.hireRole, e.alloc, g->ent, bestTier, sqrtf(bestD), e.annSpot ? "its spot" : "its stream", (unsigned long long)net::HostNowUs()); }
+        }
         if (bestTier == 1) ++s_pairExact; else if (bestTier == 3) ++s_pairNear; else ++s_pairPos;
         if (e.alloc == g_self) {   // OwnRebody
             ++s_rebodyPaired;
@@ -621,6 +679,7 @@ void Pair(uint64_t nowUs) {
             }
             if (best) { Attach(*best, *g, 0); memcpy(best->annPos, g->pos, sizeof(best->annPos)); ++s_reattached; g_loose[j] = g_loose[--g_nLoose]; continue; }
         }
+        if (Cfg().hiredSync && g && IsHireRole(g->role) && AtSpot(g->ent)) { ++j; continue; }   // at its spot: each copy's own
         const uint64_t grace = g_self == 0 ? kGraceHostUs : (g && nearLow(g->pos)) ? kGraceNearLowUs : kGraceUs;
         if (!g || g->dead || nowUs - g_loose[j].firstUs < grace) { ++j; continue; }
         Entry* e = NewEntry();
@@ -631,6 +690,12 @@ void Pair(uint64_t nowUs) {
         if (engine::spawnkey::Of(g->ent, &k, &kind)) { e->key = k; e->keyKind = kind; }
         e->arch = g->arch; memcpy(e->annPos, g->pos, sizeof(e->annPos)); e->haveDesc = true;
         e->ftype = Cfg().fighterType ? (int8_t)engine::npc::FighterType(g->ent) : (int8_t)-1;
+        if (Cfg().hiredSync && IsHireRole(g->role)) {
+            e->hireRole = g->role;
+            if (const HireMemo* m = MemoOf(g->ent)) { if (m->arch) e->arch = m->arch; memcpy(e->annPos, m->spot, sizeof(e->annPos)); e->annSpot = true; }
+            ++s_hireAlloc;
+            if (s_hireLines < 400) { ++s_hireLines; LOGI("[Hire] ours %08X: role %u body %p left its spot%s (%.1f, %.1f, %.1f), tag %04X, type %d, at (%.1f, %.1f, %.1f) host %llu us\n", e->id, e->hireRole, g->ent, e->annSpot ? "" : " (spot unknown)", e->annPos[0], e->annPos[1], e->annPos[2], e->arch, e->ftype, g->pos[0], g->pos[1], g->pos[2], (unsigned long long)net::HostNowUs()); }
+        }
         Attach(*e, *g, 0);
         Announce(net::kAllPeers, *e);
         ++s_alloc;
@@ -1493,9 +1558,128 @@ void CrowdTick(uint64_t nowUs) {
     memcpy(s_seen, next, sizeof(Seen) * (size_t)nn); s_nSeen = nn;
 }
 
+// [Log] Hire (2026-12-05, dancers / brutes): what the engine changes when a group is hired or dismissed. Once a second:
+// (1) once, a histogram of every coordinator logic class near and far (engine::coord::Collect); (2) every
+// GcLGroupManipulation (0x02725CF0, size 0x1E0): a dump of its nonzero dwords when first seen, then the dwords that changed,
+// and its member list (+0x198 array of 8-byte entries, u16 count +0x19E, per its destructor sub_1BE2630 -> sub_128E040),
+// each entry's first dword read as a handle (*hc = object) and matched to a nearby body; (3) courtesan / mercenary bodies
+// (role 4 / 5, sub_1406C70) within 40 m: the dwords that changed in their BhvGenericNPC component [0, 0x100) and EntityAI
+// [0, 0x100). Read-only.
+void HireTick(uint64_t nowUs) {
+    static uint64_t s_last = 0; static uint32_t s_lines = 0;
+    constexpr uint32_t kCap = 12000;
+    if (nowUs - s_last < 1000000 || s_lines >= kCap) return;
+    s_last = nowUs;
+    float me[3];
+    if (!avatar::LocalPos(me)) return;
+    const unsigned long long hostNow = (unsigned long long)net::HostNowUs();
+    static engine::coord::Logic L[256];
+    static bool s_hist = false;
+    if (!s_hist) {
+        const int n = engine::coord::Collect(L, 256, 0);
+        if (n > 0) {
+            s_hist = true;
+            uint32_t vts[64], cnt[64]; int d = 0;
+            for (int i = 0; i < n; ++i) {
+                int k = 0; while (k < d && vts[k] != L[i].vt) ++k;
+                if (k == d && d < 64) { vts[d] = L[i].vt; cnt[d] = 0; ++d; }
+                if (k < d) ++cnt[k];
+            }
+            LOGI("[Hire] coordinators %d, %d logic classes host %llu us\n", n, d, hostNow);
+            for (int k = 0; k < d; ++k) { ++s_lines; LOGI("[Hire] logic vt %08X n %u\n", vts[k], cnt[k]); }
+        }
+    }
+    struct Snap { void* logic; uint32_t d[0x78]; uint32_t mem[16]; int nmem; bool used; };
+    static Snap s[16];
+    const int ng = engine::coord::Collect(L, 64, engine::coord::kVtGroupManipulation);
+    for (int i = 0; i < ng; ++i) {
+        int k = 0;
+        while (k < 16 && !(s[k].used && s[k].logic == L[i].logic)) ++k;
+        const bool fresh = k == 16;
+        if (fresh) { k = 0; while (k < 16 && s[k].used) ++k; if (k == 16) continue; }
+        Snap& sn = s[k];
+        uint32_t cur[0x78];
+        if (!mem::Read(L[i].logic, cur, sizeof(cur))) continue;
+        const float dm = sqrtf(Dist2(L[i].pos, me));
+        if (fresh) {
+            sn.used = true; sn.logic = L[i].logic; sn.nmem = -1;
+            ++s_lines;
+            LOGI("[Hire] group logic %p ent %p at (%.1f, %.1f, %.1f) %.1f m host %llu us\n", L[i].logic, L[i].ent, L[i].pos[0], L[i].pos[1], L[i].pos[2], dm, hostNow);
+            for (int o = 0; o < 0x78; o += 8) {
+                bool any = false; for (int j = 0; j < 8; ++j) any |= cur[o + j] != 0;
+                if (!any) continue;
+                ++s_lines;
+                LOGI("[Hire] group %p +%03X: %08X %08X %08X %08X %08X %08X %08X %08X\n", L[i].logic, o * 4, cur[o], cur[o + 1], cur[o + 2], cur[o + 3],
+                     cur[o + 4], cur[o + 5], cur[o + 6], cur[o + 7]);
+            }
+        } else {
+            int shown = 0;
+            for (int o = 0; o < 0x78 && shown < 24; ++o) {
+                if (cur[o] == sn.d[o]) continue;
+                ++shown; ++s_lines;
+                LOGI("[Hire] group %p +%03X %08X -> %08X (%.1f m) host %llu us\n", L[i].logic, o * 4, sn.d[o], cur[o], dm, hostNow);
+            }
+        }
+        memcpy(sn.d, cur, sizeof(cur));
+        // the member list
+        const uint32_t arr = cur[0x198 / 4];
+        const int cntm = (int)(cur[0x19C / 4] >> 16);   // u16 at +0x19E
+        uint32_t m[16] = {}; int nm = cntm < 0 ? 0 : cntm > 8 ? 8 : cntm;
+        if (arr && nm) mem::Read((const void*)(uintptr_t)arr, m, nm * 8u);
+        if (nm != sn.nmem || memcmp(m, sn.mem, sizeof(m)) != 0) {
+            sn.nmem = nm; memcpy(sn.mem, m, sizeof(m));
+            ++s_lines;
+            LOGI("[Hire] group %p members %d (raw count %d) array %08X host %llu us\n", L[i].logic, nm, cntm, arr, hostNow);
+            for (int j = 0; j < nm; ++j) {
+                const uint32_t hc = m[2 * j], e = hc ? mem::ReadOr<uint32_t>(hc, 0) : 0;
+                const uint32_t kr = e ? mem::ReadOr<uint32_t>(e + 0x9C, 0) : 0;
+                float p[3] = {};
+                const bool hp = e && engine::npc::Position((void*)(uintptr_t)e, p);
+                ++s_lines;
+                LOGI("[Hire]   member %d: %08X %08X -> ent %08X kind %u role %u at (%.1f, %.1f, %.1f) %.1f m\n", j, m[2 * j], m[2 * j + 1], e, kr & 7u,
+                     (kr >> 3) & 0x3Fu, p[0], p[1], p[2], hp ? sqrtf(Dist2(p, me)) : -1.0f);
+            }
+        }
+    }
+    // courtesan / mercenary bodies
+    struct BSnap { void* ent; uint32_t b[0x40], a[0x40]; bool used; uint64_t seenUs; };
+    static BSnap bs[24];
+    float c[1][3] = { { me[0], me[1], me[2] } };
+    static engine::npc::Guard g[96];
+    const int n = engine::npc::Scan(c, 1, 40.0f, false, g, 96);
+    for (int i = 0; i < n; ++i) {
+        if (g[i].role != 4 && g[i].role != 5) continue;
+        uint32_t bhv = 0, ai = 0;
+        if (!engine::npc::BhvAi(g[i].ent, bhv, ai) || !bhv) continue;
+        uint32_t b[0x40] = {}, a[0x40] = {};
+        mem::Read((const void*)(uintptr_t)bhv, b, sizeof(b));
+        if (ai) mem::Read((const void*)(uintptr_t)ai, a, sizeof(a));
+        int k = 0;
+        while (k < 24 && !(bs[k].used && bs[k].ent == g[i].ent)) ++k;
+        if (k == 24) {
+            k = 0; while (k < 24 && bs[k].used && nowUs - bs[k].seenUs < 30000000) ++k;
+            if (k == 24) continue;
+            bs[k].used = true; bs[k].ent = g[i].ent; memcpy(bs[k].b, b, sizeof(b)); memcpy(bs[k].a, a, sizeof(a)); bs[k].seenUs = nowUs;
+            ++s_lines;
+            LOGI("[Hire] body %p role %u class %04X alias %08X bhv %08X ai %08X at (%.1f, %.1f, %.1f) %.1f m host %llu us\n", g[i].ent, g[i].role, g[i].arch,
+                 g[i].alias, bhv, ai, g[i].pos[0], g[i].pos[1], g[i].pos[2], sqrtf(Dist2(g[i].pos, me)), hostNow);
+            continue;
+        }
+        BSnap& sn = bs[k];
+        sn.seenUs = nowUs;
+        int shown = 0;
+        for (int o = 0; o < 0x40 && shown < 12; ++o) {
+            if (b[o] != sn.b[o]) { ++shown; ++s_lines; LOGI("[Hire] body %p bhv +%03X %08X -> %08X alias %08X host %llu us\n", g[i].ent, o * 4, sn.b[o], b[o], g[i].alias, hostNow); }
+            if (a[o] != sn.a[o]) { ++shown; ++s_lines; LOGI("[Hire] body %p ai +%03X %08X -> %08X alias %08X host %llu us\n", g[i].ent, o * 4, sn.a[o], a[o], g[i].alias, hostNow); }
+        }
+        memcpy(sn.b, b, sizeof(b)); memcpy(sn.a, a, sizeof(a));
+    }
+}
+
 void Tick(void*, uint64_t nowUs) {
     CheckGen();
     if (Cfg().logCrowd) CrowdTick(nowUs);
+    if (Cfg().logHire) HireTick(nowUs);
     engine::spawnkey::Drain();
     if (Cfg().replicaSpawn) { engine::spawnlib::Tick(nowUs); AttachBuilt(); }
     if (g_self != own::kNone) CombatTick();   // the hit count runs in both arms (the S-combat-own control); engagement only with OwnCombat
@@ -1512,6 +1696,24 @@ void Tick(void*, uint64_t nowUs) {
     }
     if (nowUs - g_lastBindUs >= kBindUs) { g_lastBindUs = nowUs; Pair(nowUs); }
     GraceUnloads(nowUs);
+    if (Cfg().hiredSync) {
+        for (Entry& e : g_e) {   // removed by their announcer: dropped once our body is back with its AI (OwnUpdate released it)
+            if (!e.used || !e.dropAtUs || (e.taken && nowUs < e.dropAtUs)) continue;
+            if (e.taken) ++s_hireDropLate;
+            ++s_hireDrop;
+            if (s_hireLines < 400) { ++s_hireLines; LOGI("[Hire] %08X removed by peer %u: body %p %s host %llu us\n", e.id, e.alloc, e.ent, e.taken ? "still taken after 1.5 s" : "released to its AI", (unsigned long long)net::HostNowUs()); }
+            if (e.ent) Detach(e, "removed by its announcer");
+            Reset(e);
+        }
+        static uint64_t s_hireStatsUs = 0;
+        if (nowUs - s_hireStatsUs >= kStatsUs) {
+            s_hireStatsUs = nowUs;
+            int ours = 0, theirs = 0, driven = 0;
+            for (const Entry& e : g_e) if (e.used && e.hireRole) { if (e.alloc == g_self) ++ours; else { ++theirs; if (e.ent && e.taken) ++driven; } }
+            LOGI("[Stats] hire spots=%d memo=%d ours=%d theirs=%d driven=%d alloc=%u back=%u paired=%u drop=%u late=%u held=%u\n", g_nSpot, g_nMemo, ours, theirs, driven,
+                 s_hireAlloc, s_hireBack, s_hirePaired, s_hireDrop, s_hireDropLate, s_hireHeld);
+        }
+    }
     g_table.Tick(net::HostNowUs());
     SyncRoles();
     PublishPlans(net::HostNowUs());

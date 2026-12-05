@@ -121,6 +121,7 @@
     <ClCompile Include="engine\actguard.cpp" />
     <ClCompile Include="engine\sense.cpp" />
     <ClCompile Include="engine\npc.cpp" />
+    <ClCompile Include="engine\coord.cpp" />
     <ClCompile Include="engine\ship.cpp" />
     <ClCompile Include="engine\spawnkey.cpp" />
     <ClCompile Include="engine\spawnlib.cpp" />
