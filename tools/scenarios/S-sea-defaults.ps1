@@ -71,6 +71,14 @@
 #   D1 adds GhostNeutral=1 to the flips only if S-ghostneutral also PASSes (run 5, amendment 3). And the rig's watchdog taps
 #   B after 2 s of stopped frames, checked every 2 s (was 20 s / 10 s; S-ghostneutral amendment 3: L6 failed on game menus
 #   left open 20-30 s).
+#   Run 7 (b64cbe8 build BA95B85C, 2026-12-05 03:48-04:32): FAIL on F and R only. PASS: L (L6 up to F: 4 of 4 stalls
+#   excused), C (0 crash contexts), V, P1 (1.00 of 197 / 196 in-range lines, in range on more than half), P2, P4, W 0.98,
+#   N1 16/17, N2 17/17, N3 1704/1718, N5 17/17, T2 495/499. AI hits on a ghost: 0 on both (GhostNeutral). The one game menu in
+#   S was closed by the 2 s watchdog. F: ft2 (the host) never travelled: "map not open" 3 times. The host's frame command
+#   wrote no frame from 03:50 on, and the host stalled at host log 2418-2428 s; ft1 and ft3 (the guest) travelled. R: the
+#   host stayed ~1.7 km off the sea point, so neither copy had the other's ghost on its last line.
+#   Amendment 11 (2026-12-05, before run 8; checks and bars unchanged): the rig retries a phase F travel once when its route
+#   did not travel and the world did not reload (B to close a map or menu, 10 s, the route again).
 #   tools\scenarios\S-sea-defaults.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

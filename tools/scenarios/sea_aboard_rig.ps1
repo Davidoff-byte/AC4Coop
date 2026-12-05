@@ -170,6 +170,15 @@ foreach ($who in $fts) {
   $r = @(& (Join-Path $tools 'sea_route.ps1') $who[1] 2>&1); $r | ForEach-Object { "  route: $_" }
   Start-Sleep 55
   $travelled = [bool]($r | Where-Object { $_ -match 'cursor \d+ on target' }) -and -not ($r | Where-Object { $_ -match 'still open after the confirm|never on' })
+  # S-sea-defaults amendment 11 (2026-12-05): one retry when the route failed and the world did not reload (soak run 7's
+  # ft2: the host's frames stopped for ~2 min, so the map check saw nothing); B first closes a map or menu left open
+  if (-not $travelled -and (Reloads $who[1]) -eq $before) {
+    "  ft$n retry: the route did not travel (world reloads unchanged); B, 10 s, again"
+    Focus $who[1]; & py -3.14 $pilotPy --pid $who[1] tap B --sec 0.15 2>&1 | Out-Null; Start-Sleep 10
+    $r = @(& (Join-Path $tools 'sea_route.ps1') $who[1] 2>&1); $r | ForEach-Object { "  route (retry): $_" }
+    Start-Sleep 55
+    $travelled = [bool]($r | Where-Object { $_ -match 'cursor \d+ on target' }) -and -not ($r | Where-Object { $_ -match 'still open after the confirm|never on' })
+  }
   $alive = [bool](Get-Process -Id $hostId -ErrorAction SilentlyContinue) -and [bool](Get-Process -Id $guestId -ErrorAction SilentlyContinue)
   "ft$n $($who[0]): fast travel confirmed $travelled, world reloads $before -> $(Reloads $who[1]), both alive $alive at $(Get-Date -Format HH:mm:ss)"
   if (-not $alive) { break }
