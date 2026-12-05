@@ -39,6 +39,9 @@
 #   Amendment 4 (2026-12-05, before run 6; bars unchanged): L6 is judged up to phase F, as S-sea-defaults and S-sea-aboard
 #   already do (S-sea-aboard amendment 3): phase F's travels pause the copies by design, and this scenario's question
 #   (GF2) is measured in S.
+#   Run 6 (b64cbe8 build BA95B85C, 2026-12-05 04:33-04:54): PASS (V, GF1, GF2, C, L: 4 of 4 stalls up to phase F excused):
+#   AI hits on the ghost 13.94/min before the switch (490 s), 0.00/min after; the filter refused 1656 candidates.
+#   Reported: the host's own hull 11750 -> 12000 -> 9500 (after the switch; not in the bars).
 #   tools\scenarios\S-ghostneutral.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
