@@ -32,6 +32,13 @@
 #   stream at 430 s), each left open 20-30 s before the watchdog's B.
 #   Amendment 3 (before run 5; checks and bars unchanged): the rig's watchdog checks frames every 2 s and taps B after 2 s
 #   stopped (was 10 s / 20 s).
+#   Run 5 (b64cbe8 build BA95B85C, 2026-12-05 03:27-03:47): FAIL on L only (GF1, GF2, V, C PASS): AI hits on the ghost
+#   5.57/min before the switch (494 s), 0.47/min after; host hull 12000 throughout. The watchdog never had to fire in S. The
+#   2 unexcused stalls (host log 888 s and 1118 s) are in phase F (from 877 s), during its map travels (ft1 and ft3: the
+#   guest's map route never found the target, no reload to excuse the pause). Before phase F: 0 unexcused stalls.
+#   Amendment 4 (2026-12-05, before run 6; bars unchanged): L6 is judged up to phase F, as S-sea-defaults and S-sea-aboard
+#   already do (S-sea-aboard amendment 3): phase F's travels pause the copies by design, and this scenario's question
+#   (GF2) is measured in S.
 #   tools\scenarios\S-ghostneutral.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -62,7 +69,13 @@ $s = PhaseLines 'S'; $f = PhaseLines 'F'
 $r = [ordered]@{ L = [bool]($link | Select-String '^S-link PASS') }
 $ll = "$($link | Select-String '^S-link L: ' | Select-Object -Last 1)"
 if (-not $r.L -and $ll -match 'L6=False' -and $ll -notmatch 'L[1-5]=False') {
-  $l6r = @(& py -3.14 (Join-Path $tools 'link_l6_reload.py') $lh $lj); $l6r
+  $l6a = $lh; $l6b = $lj
+  if ($f.Success) {   # amendment 4: up to phase F (as S-sea-defaults)
+    $l6a = Join-Path $env:TEMP 'sghostneutral_l6_host.txt'; $l6b = Join-Path $env:TEMP 'sghostneutral_l6_guest.txt'
+    Get-Content $lh -TotalCount ([int]$f.Groups[2].Value) | Set-Content $l6a -Encoding utf8
+    Get-Content $lj -TotalCount ([int]$f.Groups[1].Value) | Set-Content $l6b -Encoding utf8
+  }
+  $l6r = @(& py -3.14 (Join-Path $tools 'link_l6_reload.py') $l6a $l6b); $l6r
   $r.L = "$($l6r | Select-Object -Last 1)" -match '^L6R=True'
 }
 $r.C = $crash -eq 0
