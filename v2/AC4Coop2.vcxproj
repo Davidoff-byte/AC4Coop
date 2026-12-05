@@ -106,6 +106,8 @@
     <ClCompile Include="engine\travel.cpp" />
     <ClCompile Include="engine\faction.cpp" />
     <ClCompile Include="sync\ghostfaction.cpp" />
+    <ClCompile Include="sync\rewards.cpp" />
+    <ClCompile Include="engine\rewards.cpp" />
     <ClCompile Include="engine\stim.cpp" />
     <ClCompile Include="engine\notoriety.cpp" />
     <ClCompile Include="engine\fight.cpp" />

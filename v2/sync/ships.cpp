@@ -714,6 +714,7 @@ void NavalStatsLine() {
 // spawning request's release). A boarding on the host goes the same way to the guest.
 uint32_t b_tx = 0, b_rx = 0, b_starts = 0, b_overs = 0, b_applied = 0, b_test = 0;
 uint64_t g_boardTestUs = 0, g_boardTestOffUs = 0; uint32_t g_boardTestId = 0;
+uint32_t g_localBoardId = 0; uint64_t g_localBoardUs = 0;   // [Coop] SharedRewards: our copy's boarding (LocalBoardingNetId)
 
 void SendBoard(uint8_t peer, uint32_t netId, uint8_t phase, uint8_t outcome, const char* what) {
     net::Event e; e.type = wire::kBoard; e.netId = netId; e.len = 2; e.data[0] = phase; e.data[1] = outcome;
@@ -773,6 +774,7 @@ void BoardTick(uint64_t nowUs) {
             const bool ended = !(st & engine::naval::kBoarded) || (st & (engine::naval::kSinking | engine::naval::kSunk));
             if (h.boardPeer && (st & (engine::naval::kSinking | engine::naval::kSunk))) h.boardPeer = 0;   // the guest's boarding is decided
             if ((st & engine::naval::kBoarded) && !ended && !h.localBoard && !h.boardPeer) { h.localBoard = true; h.overPending = false; SendBoard(net::kAllPeers, h.netId, 1, 0, "host boards"); }
+            if (h.localBoard) { g_localBoardId = h.netId; g_localBoardUs = nowUs; }
             // the end: idx 49 cleared, or the ship sinking / sunk (S-board run 2: the end event left idx 49 set beside Sinking)
             if (h.localBoard && ended && !h.overPending) { h.overPending = true; h.overUs = nowUs; }
             if (h.localBoard && h.overPending && nowUs - h.overUs >= 2000000) {
@@ -800,6 +802,7 @@ void BoardTick(uint64_t nowUs) {
             engine::pvp::SetReplica((int)(&b - g_b), nullptr, nullptr, 0);
             SendBoard(0, b.netId, 1, 0, "guest boards");
         }
+        if (b.boarding) { g_localBoardId = b.netId; g_localBoardUs = nowUs; }
         if (b.boarding && ended && !b.overPending) { b.overPending = true; b.overUs = nowUs; }
         if (b.boarding && b.overPending && nowUs - b.overUs >= 2000000) {
             b.boarding = false; b.overPending = false;
@@ -882,6 +885,10 @@ void Tick(void*, uint64_t nowUs) {
 }
 
 }  // namespace
+
+uint32_t LocalBoardingNetId(uint64_t nowUs) {
+    return g_localBoardId && nowUs - g_localBoardUs <= 30000000 ? g_localBoardId : 0;
+}
 
 void Init() {
     if (!Cfg().aiShips) return;

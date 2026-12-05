@@ -45,5 +45,7 @@ constexpr uint16_t kHitFx = 41;         // sync/hitfx ([Coop] HitFx): to every p
                                         // target ref u32 | weapon type u32 | a3 a4 a5 u8 (ref: a guard NetId, or 0xFF000000 | peer)
 constexpr uint16_t kTravel = 42;        // sync/travel ([Coop] TravelFollow): to every peer, our fast travel: ReferenceEntity id u64 |
                                         // TargetWorld id u64 | seq u32 | flags u8 (1 map, 2 script, 4 other) | name len u8 | name (<= 40 B)
+constexpr uint16_t kReward = 27;        // sync/rewards ([Coop] SharedRewards): to every peer, the plunder our engine gave for ship
+                                        // netId: seq u32 | flags u8 (1 DevTools test) | n u8 (<= 9) | n x (type u16 | count u32)
 
 }  // namespace v2::wire

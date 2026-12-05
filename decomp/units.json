@@ -2040,6 +2040,24 @@
    "size": 263,
    "status": "unknown"
   },
+  "01205B30": {
+   "addr": "01205B30",
+   "claimed_at": null,
+   "name": "GcLShip drop state enter (state 0x028EA9E8 idx 86, vt slot 8 via thunk sub_120FD30; thiscall this=state, GcLShip at +0xC, no args): supply drop when the last attacker (cell +0x5D0) is none or the local ship (cell *(+0x570)+0x1674), roll vs +0xFC NavalDropSupplyProbability -> sub_1205A70 (SSrvNavalSupplyDrop, type +0xF8); engine/rewards detour (SharedRewards)",
+   "owner": null,
+   "receipts": [],
+   "size": 127,
+   "status": "unknown"
+  },
+  "01205E20": {
+   "addr": "01205E20",
+   "claimed_at": null,
+   "name": "GcLShip drop state enter (state 0x028EAD08 idx 89, thunk sub_120FD50; thiscall, no args): survivors drop, same gate as 01205B30, roll vs +0x120 SurvivorProbability -> sub_1205D60 (type +0x118); engine/rewards detour (SharedRewards)",
+   "owner": null,
+   "receipts": [],
+   "size": 227,
+   "status": "unknown"
+  },
   "01207960": {
    "addr": "01207960",
    "claimed_at": null,
@@ -2148,6 +2166,15 @@
    "size": 88,
    "status": "unknown"
   },
+  "012C20A0": {
+   "addr": "012C20A0",
+   "claimed_at": null,
+   "name": "the local player's handle cell (thiscall this=*0x04DEEDDC, &out; retn 4; returns &out with +1 ref; a fleet branch when sub_56B270(dword_2ABE4D4,10)); sub_12FEB00 0x12FEC81; engine/rewards OurCell",
+   "owner": null,
+   "receipts": [],
+   "size": 132,
+   "status": "unknown"
+  },
   "012DBDB0": {
    "addr": "012DBDB0",
    "claimed_at": null,
@@ -2155,6 +2182,15 @@
    "owner": null,
    "receipts": [],
    "size": 141,
+   "status": "unknown"
+  },
+  "012E7CE0": {
+   "addr": "012E7CE0",
+   "claimed_at": null,
+   "name": "player manager: the entity of a player cell (thiscall this=*0x04DEEDDC, &cell; retn 4); sub_17F1310 0x17F1325; engine/rewards Count",
+   "owner": null,
+   "receipts": [],
+   "size": 142,
    "status": "unknown"
   },
   "01310470": {
@@ -2544,6 +2580,24 @@
    "size": 0,
    "status": "unknown"
   },
+  "017F1310": {
+   "addr": "017F1310",
+   "claimed_at": null,
+   "name": "item give (cdecl type, &playerCell, count, a4, a5, a6): player entity via sub_12E7CE0(*0x04DEEDDC, cell), inventory h = *(*(ent+0xE8)+0x1C), sub_19DB360(&h, count, type, a4, a5, a6); engine/rewards Grant (type, &cell, count, 0, 0, 1 as sub_17F50E0)",
+   "owner": null,
+   "receipts": [],
+   "size": 140,
+   "status": "unknown"
+  },
+  "017F50E0": {
+   "addr": "017F50E0",
+   "claimed_at": null,
+   "name": "boarding plunder transfer (cdecl list, &playerCell, flag; only caller sub_12FEB00 at 0x12FECA0 with *(battle+0xDC)+0xE4): each item that passes sub_17F1270 is given through sub_17F1310; engine/rewards tap",
+   "owner": null,
+   "receipts": [],
+   "size": 188,
+   "status": "unknown"
+  },
   "017FA3D0": {
    "addr": "017FA3D0",
    "claimed_at": null,
@@ -2680,6 +2734,15 @@
    "owner": null,
    "receipts": [],
    "size": 1900,
+   "status": "unknown"
+  },
+  "019DB9B0": {
+   "addr": "019DB9B0",
+   "claimed_at": null,
+   "name": "inventory get count (thiscall this=&h, type, &out; retn 8; 3 = no inventory) via the implementor of dword_4E270C4 vt+0x10; ActionMoney type 1; engine/rewards Count",
+   "owner": null,
+   "receipts": [],
+   "size": 57,
    "status": "unknown"
   },
   "019FB4C0": {

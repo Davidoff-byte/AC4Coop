@@ -38,6 +38,9 @@ std::atomic<uint32_t> g_pvpOn{0}, g_selfGcl{0}, g_hostCovers{0}, g_dropGhostShot
 std::atomic<uint32_t> g_aiEnt[kSlots], g_aiId[kSlots], g_repGcl[kSlots], g_repEnt[kSlots], g_repId[kSlots];
 std::atomic<uint32_t> s_repEvents{0}, s_repOther{0}, s_toHost{0}, s_aiOnGhost{0}, s_ownDropped{0}, s_navDropped{0};
 std::atomic<uint32_t> g_lastGhostAtt{0};   // [Dev] TargetProbe
+// [Coop] SharedRewards: our own last hit per slot: the ship's netId at the hit and the time (GetTickCount ms | 1; 0 none).
+// A netId is never reused in a host session (sync/ships counter), so a record outlives its slot's rebinding safely.
+std::atomic<uint32_t> g_aiHitMs[kSlots], g_aiHitId[kSlots], g_repHitMs[kSlots], g_repHitId[kSlots];
 NavalHit g_nring[32];
 int      g_nhead = 0, g_nn = 0;
 
@@ -82,9 +85,26 @@ bool TakeMine(uint32_t evt) {
     return false;
 }
 
+// [Coop] SharedRewards: a hit by our own Jackdaw on a registered ship (before any branch below: our relayed guest hits
+// and the events Apply queued count too)
+std::atomic<uint32_t> g_noteHits{0};
+void NoteLocalHit(uint32_t ship, uint8_t* evt) {
+    if (!g_noteHits.load(std::memory_order_acquire)) return;
+    const uint32_t self = g_self.load(std::memory_order_acquire);
+    if (!self || Deref((uintptr_t)evt + 0x68) != self) return;
+    const uint32_t now = (uint32_t)GetTickCount() | 1u;
+    if (const int a = Find(g_aiEnt, mem::ReadOr<uint32_t>(ship + 0xA4, 0)); a >= 0) {
+        g_aiHitId[a].store(g_aiId[a].load(std::memory_order_acquire), std::memory_order_release); g_aiHitMs[a].store(now, std::memory_order_release);
+    }
+    if (const int r = Find(g_repGcl, ship); r >= 0) {
+        g_repHitId[r].store(g_repId[r].load(std::memory_order_acquire), std::memory_order_release); g_repHitMs[r].store(now, std::memory_order_release);
+    }
+}
+
 int __fastcall MyHit(void* ctx, void*, uint8_t* evt) {
     const uint32_t ship = ctx ? mem::ReadOr<uint32_t>((uintptr_t)ctx + 0xC, 0) : 0;
     if (!ship || !evt) return g_orig(ctx, evt);
+    NoteLocalHit(ship, evt);
     if (TakeMine((uint32_t)(uintptr_t)evt)) return g_orig(ctx, evt);
     for (int k = 0; k < 4; ++k) {
         if (g_ghost[k].load(std::memory_order_acquire) != ship) continue;
@@ -153,7 +173,7 @@ bool TakeHit(int* slot, Hit* h) {
 
 Stats GetStats() { return Stats{ s_ghostEvents.load(), s_captured.load(), s_dropped.load() }; }
 
-bool Apply(void* own, void* attacker, const Hit& h) {
+bool Apply(void* own, void* attacker, const Hit& h, bool mine) {
     // attacker may be null (S-sea-defaults run 2: the AI ship that hit our ghost on the host had no bound hull here, 4 of
     // 14 test hits lost): the handler then needs +0x156 (0x12295CE: no source and +0x156 clear = no hit); with the
     // override (+0x154) the base stays +0x40, and the attacker-only rules (faction multiplier, cripple) see no attacker
@@ -176,7 +196,7 @@ bool Apply(void* own, void* attacker, const Hit& h) {
     memcpy(e + 0x5C, &h.volley, 4);
     if (h.flags & 4) { memcpy(e + 0x40, &h.damage, 4); e[0x154] = 1; }
     e[0x155] = (h.flags & 1) ? 1 : 0; e[0x157] = (h.flags & 2) ? 1 : 0;
-    g_mine[g_mineHead.fetch_add(1, std::memory_order_relaxed) % 32].store((uint32_t)(uintptr_t)e, std::memory_order_release);
+    if (mine) g_mine[g_mineHead.fetch_add(1, std::memory_order_relaxed) % 32].store((uint32_t)(uintptr_t)e, std::memory_order_release);
     ((SetFn)0x0064A020u)(e, own);                         // queued: the owner's handler applies it with its own gates
     return true;
 }
@@ -219,6 +239,57 @@ void SetReplica(int slot, void* gcl, void* ent, uint32_t netId) {
 }
 
 void SetSelfGcl(void* gcl) { g_selfGcl.store((uint32_t)(uintptr_t)gcl, std::memory_order_release); }
+
+void SetNoteHits(bool on) { g_noteHits.store(on ? 1u : 0u, std::memory_order_release); }
+
+uint32_t LocalHitAgeMs(uint32_t netId) {
+    if (!netId) return 0xFFFFFFFFu;
+    const uint32_t now = (uint32_t)GetTickCount();
+    uint32_t best = 0xFFFFFFFFu;
+    for (int i = 0; i < kSlots; ++i) {
+        uint32_t t = 0;
+        if (g_aiHitId[i].load(std::memory_order_acquire) == netId) t = g_aiHitMs[i].load(std::memory_order_acquire);
+        if (t && now - t < best) best = now - t;
+        t = 0;
+        if (g_repHitId[i].load(std::memory_order_acquire) == netId) t = g_repHitMs[i].load(std::memory_order_acquire);
+        if (t && now - t < best) best = now - t;
+    }
+    return best;
+}
+
+uint32_t NetIdOf(void* gcl, void* ent) {
+    if (const int a = Find(g_aiEnt, (uint32_t)(uintptr_t)ent); a >= 0) return g_aiId[a].load(std::memory_order_acquire);
+    if (const int r = Find(g_repGcl, (uint32_t)(uintptr_t)gcl); r >= 0) return g_repId[r].load(std::memory_order_acquire);
+    return 0;
+}
+
+uint32_t NewestLocalHit(uint32_t* ageMs) {
+    const uint32_t now = (uint32_t)GetTickCount();
+    uint32_t best = 0xFFFFFFFFu, id = 0;
+    for (int i = 0; i < kSlots; ++i) {
+        const uint32_t a = g_aiHitMs[i].load(std::memory_order_acquire), r = g_repHitMs[i].load(std::memory_order_acquire);
+        const uint32_t ai = g_aiHitId[i].load(std::memory_order_acquire), ri = g_repHitId[i].load(std::memory_order_acquire);
+        if (a && ai && now - a < best) { best = now - a; id = ai; }
+        if (r && ri && now - r < best) { best = now - r; id = ri; }
+    }
+    if (ageMs) *ageMs = best;
+    return id;
+}
+
+void* ReplicaShip(int slot, void** gcl, uint32_t* netId) {
+    if (slot < 0 || slot >= kSlots) return nullptr;
+    const uint32_t e = g_repEnt[slot].load(std::memory_order_acquire);
+    if (gcl) *gcl = e ? (void*)(uintptr_t)g_repGcl[slot].load(std::memory_order_acquire) : nullptr;
+    if (netId) *netId = e ? g_repId[slot].load(std::memory_order_acquire) : 0;
+    return (void*)(uintptr_t)e;
+}
+
+void* AiEntity(int slot, uint32_t* netId) {
+    if (slot < 0 || slot >= kSlots) return nullptr;
+    const uint32_t e = g_aiEnt[slot].load(std::memory_order_acquire);
+    if (netId) *netId = e ? g_aiId[slot].load(std::memory_order_acquire) : 0;
+    return (void*)(uintptr_t)e;
+}
 void SetHostCovers(bool on) { g_hostCovers.store(on ? 1u : 0u, std::memory_order_release); }
 
 bool TakeNaval(NavalHit* out) {
