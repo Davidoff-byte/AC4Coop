@@ -84,7 +84,9 @@ int List(Hull* out, int cap) {
 
 namespace {
 std::atomic<uintptr_t> g_ghost[8];
-std::atomic<int>       g_excludeGhosts{0};
+// On always (review 2026-12-05): standing on a partner's ghost without WalkPartnerShip made it "our ship" for the stream,
+// the broadside capture and the pvp / fort self ids.
+std::atomic<int>       g_excludeGhosts{1};
 std::atomic<uint32_t>  g_ghostSkips{0};
 std::atomic<uintptr_t> g_lastOwn{0};   // the last own Jackdaw PlayerShip answered (exclusion on only)
 }  // namespace
@@ -102,17 +104,19 @@ void* PlayerShip() {
     Human* h = (Human*)LocalPlayerHuman();
     if (!h) return nullptr;
     const bool ex = g_excludeGhosts.load(std::memory_order_acquire) != 0;
+    bool onGhost = false;
     void* s = Resolve(h->m_IsOnShipEntity);
-    if (ex && IsGhost(s)) { s = nullptr; g_ghostSkips.fetch_add(1, std::memory_order_relaxed); }
+    if (ex && IsGhost(s)) { s = nullptr; onGhost = true; g_ghostSkips.fetch_add(1, std::memory_order_relaxed); }
     if (!s) {
         s = Resolve(h->m_Data.m_Vehicle);
-        if (ex && IsGhost(s)) { s = nullptr; g_ghostSkips.fetch_add(1, std::memory_order_relaxed); }
+        if (ex && IsGhost(s)) { s = nullptr; onGhost = true; g_ghostSkips.fetch_add(1, std::memory_order_relaxed); }
     }
     if (ex) {
         if (IsShip(s)) g_lastOwn.store((uintptr_t)s, std::memory_order_relaxed);
-        else {   // standing on a ghost: our own Jackdaw is still ours (a ship, not a ghost, the class we sail)
+        else if (onGhost) {   // standing on a ghost: our own Jackdaw is still ours (a live ship, not a ghost, the class we sail)
+            // only then (review 2026-12-05: ashore the fallback answered the last Jackdaw, not null)
             void* o = (void*)g_lastOwn.load(std::memory_order_relaxed);
-            s = (IsShip(o) && !IsGhost(o) && ClassOf(o) == kJackdaw) ? o : nullptr;
+            s = (o && npc::Alive(o) && IsShip(o) && !IsGhost(o) && ClassOf(o) == kJackdaw) ? o : nullptr;
         }
     }
     return IsShip(s) ? s : nullptr;
@@ -355,8 +359,12 @@ bool HierarchyLag(void* father, float* lag) {
 
 bool HierarchyUpdate(void* father) {
     if (!father || !mem::Readable(father, 0x28) || !mem::ReadOr<uint32_t>((uintptr_t)father + 0x24, 0)) return false;
+    // review 2026-12-05 (rule R2: no SEH around an engine call; a fault part-way through moved some children and was
+    // swallowed): the father's entity must be live, then the call runs bare (a fault is a crash crash_ctx records)
+    const uint32_t e = mem::ReadOr<uint32_t>((uintptr_t)father + 8, 0);
+    if (!e || !npc::Alive((void*)(uintptr_t)e)) return false;
     using Fn = void(__thiscall*)(void*);
-    __try { ((Fn)0x0074F750u)(father); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    ((Fn)0x0074F750u)(father);
     return true;
 }
 

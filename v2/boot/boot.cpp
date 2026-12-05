@@ -120,8 +120,19 @@ bool PadActive() {
     if (!g_padT0) InterlockedCompareExchange(&g_padT0, now ? now : 1, 0);
     return now - g_padT0 < 120000;
 }
+// review 2026-12-05: a real pad on index 0 owns the input. The first time the real function answers pad 0 as connected, the
+// boot pad stands down for good (the user presses A themself) and every later call goes to the real function.
+volatile LONG g_realPad = 0;
+bool RealPadTakesOver(DWORD r) {
+    if (r != ERROR_SUCCESS) return false;
+    InterlockedExchange(&g_realPad, 1);
+    InterlockedExchange(&g_padOn, 0);
+    return true;
+}
 DWORD WINAPI BootGetState(DWORD idx, void* st) {
     if (idx == 0 && st && PadConnected()) {
+        unsigned char real[16] = {};
+        if (g_realGetState && RealPadTakesOver(g_realGetState(0, real))) { memcpy(st, real, 16); return ERROR_SUCCESS; }
         const bool pulse = PadActive();
         const LONG now = (LONG)GetTickCount(), t0 = g_padT0;
         {
@@ -141,6 +152,8 @@ typedef DWORD(WINAPI* XGetCaps_t)(DWORD, DWORD, void*);
 XGetCaps_t g_realGetCaps = nullptr;
 DWORD WINAPI BootGetCaps(DWORD idx, DWORD flags, void* caps) {
     if (idx == 0 && caps && PadConnected()) {
+        unsigned char real[20] = {};
+        if (g_realGetCaps && RealPadTakesOver(g_realGetCaps(0, flags, real))) { memcpy(caps, real, 20); return ERROR_SUCCESS; }
         unsigned char* c = (unsigned char*)caps;
         memset(c, 0, 20);
         c[0] = 1; c[1] = 1;                 // XINPUT_DEVTYPE_GAMEPAD, XINPUT_DEVSUBTYPE_GAMEPAD
@@ -194,7 +207,8 @@ unsigned __stdcall BootPadThread(void*) {
         }
         // a report once the save is chosen or the window closed (how many polls the pad answered)
         for (int k = 0; k < 900 && !engine::title::ContinueChosen(); ++k) Sleep(200);
-        LOGI("[Boot] boot pad: %ld polls answered, save chosen %d\n", g_padServed, engine::title::ContinueChosen() ? 1 : 0);
+        LOGI("[Boot] boot pad: %ld polls answered, save chosen %d, real pad took over %ld\n", g_padServed,
+             engine::title::ContinueChosen() ? 1 : 0, g_realPad);
         return 0;
     }
     LOGW("[Boot] boot pad: XInputGetState import not found in 60 s\n");

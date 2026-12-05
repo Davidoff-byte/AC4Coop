@@ -21,7 +21,7 @@ constexpr int kKnownTowers = 32;
 bool  Install();                       // init: the tower handler detour
 void  SetSelf(void* shipEnt);          // our own Jackdaw entity
 bool  TakeHit(TowerHit* h);            // game tick: a hit of ours, captured
-struct Stats { uint32_t handled, captured, dropped; };
+struct Stats { uint32_t handled, captured, dropped, ghostDropped; };   // ghostDropped: a ghost's own tower hits (S3)
 Stats GetStats();
 // Game tick: the tower at h.towerPos (an entity within 4 m whose sub_1092CD0 tower has it at +0x174) gets the engine's
 // own DamageTower event with `attacker` as its Attacker (null: none, the damage still lands). *health: the tower's

@@ -33,10 +33,12 @@ bool Add(Key* key, void* ent, uint8_t index, uint32_t type) {
     uint32_t settings = 0;
     using SettingsFn = uint32_t*(__cdecl*)(uint32_t*, uint32_t);
     ((SettingsFn)0x0181A6A0u)(&settings, type);
-    if (!settings || settings == 0x04DD5F8Cu) { Release(&key->cell); return false; }
+    if (!settings || settings == 0x04DD5F8Cu) { Release(&settings); Release(&key->cell); return false; }
     using AddFn = int(__cdecl*)(int, Key*, uint32_t, int, int, int, int);
+    // sub_18661B0 takes the settings handle by value and releases it itself (0x01866228; its callers add a reference
+    // first, sub_F74AB0 0x00F74AD6): the reference sub_181A6A0 gave us (0x0181A757) is handed over, not released again
+    // here (review 2026-12-05: two releases per Add freed the manager's type-0x29 settings cell).
     ((AddFn)0x018661B0u)(0, key, settings, 3, 2, 0, -1);   // blink off, known on
-    Release(&settings);
     return true;
 }
 

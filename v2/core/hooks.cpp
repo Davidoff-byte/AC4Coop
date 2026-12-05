@@ -25,6 +25,10 @@ constexpr int kMaxSites = 128;
 Site   g_sites[kMaxSites];
 int    g_n = 0;
 size_t g_refused = 0;
+// One lock over the site table (review 2026-12-05: the boot pad thread installs its slots while the init thread installs
+// the rest; g_sites[g_n++] and the overlap check had no lock).
+SRWLOCK g_lock = SRWLOCK_INIT;
+struct Guard { Guard() { AcquireSRWLockExclusive(&g_lock); } ~Guard() { ReleaseSRWLockExclusive(&g_lock); } };
 
 bool Overlaps(uintptr_t va, size_t len, const Site** hit) {
     for (int i = 0; i < g_n; ++i) {
@@ -66,7 +70,7 @@ void Record(const char* owner, const char* name, uintptr_t va, size_t len, Kind 
          (unsigned)target);
 }
 
-bool WriteCode(uintptr_t va, const uint8_t* bytes, size_t len) {
+bool WriteCode(uintptr_t va, const uint8_t* bytes, size_t len) {   // called with the lock held (SRW is not recursive)
     DWORD old = 0;
     if (!VirtualProtect((void*)va, len, PAGE_EXECUTE_READWRITE, &old)) return false;
     memcpy((void*)va, bytes, len);
@@ -79,6 +83,7 @@ bool WriteCode(uintptr_t va, const uint8_t* bytes, size_t len) {
 
 bool JmpDetour(const char* owner, const char* name, uintptr_t va, const uint8_t* expect, size_t len, void* target,
                uintptr_t* resume) {
+    Guard guard;
     if (len < 5 || len > 32) return Refuse(owner, name, va, "stolen length must be 5..32");
     if (!expect) return Refuse(owner, name, va, "a detour needs its expected bytes");
     if (!Admit(owner, name, va, len, expect)) return false;
@@ -95,6 +100,7 @@ bool JmpDetour(const char* owner, const char* name, uintptr_t va, const uint8_t*
 
 bool FunctionHook(const char* owner, const char* name, uintptr_t va, const uint8_t* expect, size_t len, void* detour,
                   void** original) {
+    Guard guard;
     if (len < 5 || len > 24) return Refuse(owner, name, va, "stolen length must be 5..24");
     if (!expect || !original) return Refuse(owner, name, va, "a function hook needs its expected bytes");
     if (!Admit(owner, name, va, len, expect)) return false;
@@ -122,6 +128,7 @@ bool FunctionHook(const char* owner, const char* name, uintptr_t va, const uint8
 }
 
 bool CallRedirect(const char* owner, const char* name, uintptr_t va, void* target, uintptr_t* original) {
+    Guard guard;
     uint8_t cur[5];
     if (!mem::Read((const void*)va, cur, 5) || cur[0] != 0xE8) return Refuse(owner, name, va, "not a call rel32");
     if (!Admit(owner, name, va, 5, cur)) return false;
@@ -136,6 +143,7 @@ bool CallRedirect(const char* owner, const char* name, uintptr_t va, void* targe
 }
 
 bool BytePatch(const char* owner, const char* name, uintptr_t va, const uint8_t* expect, const uint8_t* bytes, size_t len) {
+    Guard guard;
     if (!expect) return Refuse(owner, name, va, "a patch needs its expected bytes");
     if (!Admit(owner, name, va, len, expect)) return false;
     if (!WriteCode(va, bytes, len)) return Refuse(owner, name, va, "VirtualProtect failed");
@@ -144,6 +152,7 @@ bool BytePatch(const char* owner, const char* name, uintptr_t va, const uint8_t*
 }
 
 bool PointerSlot(const char* owner, const char* name, void** slot, void* replacement, void** original, uintptr_t expect) {
+    Guard guard;
     const uintptr_t va = (uintptr_t)slot;
     void* cur = nullptr;
     if (!mem::Read(slot, &cur, sizeof(cur))) return Refuse(owner, name, va, "slot unreadable");
@@ -159,6 +168,7 @@ bool PointerSlot(const char* owner, const char* name, void** slot, void* replace
 }
 
 void LogManifest() {
+    Guard guard;
     LOGI("[Hooks] manifest: %d site(s), %u refused\n", g_n, (unsigned)g_refused);
     for (int i = 0; i < g_n; ++i) {
         const Site& s = g_sites[i];
@@ -166,7 +176,7 @@ void LogManifest() {
     }
 }
 
-size_t Count() { return (size_t)g_n; }
-size_t Refused() { return g_refused; }
+size_t Count() { Guard guard; return (size_t)g_n; }
+size_t Refused() { Guard guard; return g_refused; }
 
 }  // namespace v2::hooks

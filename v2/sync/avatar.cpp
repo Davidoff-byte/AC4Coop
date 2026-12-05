@@ -388,7 +388,10 @@ void Tick(void*, uint64_t nowUs) {
 
 }  // namespace
 
-void* PuppetEntity(unsigned char peer) { return peer < net::kMaxPeers ? g_puppetPub[peer].load(std::memory_order_acquire) : nullptr; }
+void* PuppetEntity(unsigned char peer) {   // review 2026-12-05 (S1): between a reload and the tick's Forget the pointer is stale
+    void* p = peer < net::kMaxPeers ? g_puppetPub[peer].load(std::memory_order_acquire) : nullptr;
+    return p && engine::npc::Alive(p) ? p : nullptr;   // pure reads (any thread)
+}
 unsigned DeckSeq(unsigned char peer) { return peer < net::kMaxPeers ? g_remote[peer].deckSeq.load(std::memory_order_acquire) : 0u; }
 uint64_t DeckAppliedUs(unsigned char peer) { return peer < net::kMaxPeers ? g_remote[peer].deckAppliedUs.load(std::memory_order_acquire) : 0; }
 void* PuppetHuman(unsigned char peer) { return peer < net::kMaxPeers ? g_remote[peer].human.load(std::memory_order_acquire) : nullptr; }

@@ -129,7 +129,7 @@ struct Entry {
     // 3E AssassinPair: 0 none; 1 the victim's half is wanted (its own update releases a taken body); 2 released, the replay
     // runs on the next own update; 3 the pair runs natively here (our player's kill, or the replay answered 1): no drive,
     // no generic kill, no damage request applied; 4 the replay was refused (the tick logs it and resumes the normal path)
-    std::atomic<int> pair{0};
+    std::atomic<int> pair{0};                 // review 2026-12-05 (S7): 5 = one thread claimed 2 (CAS) and runs it; it ends 3 or 4
     engine::assassin::Params pairP{};
     uint8_t     pairPeer = 0;                 // the killer's machine (its puppet is the killer here)
     uint64_t    pairUs = 0;                   // host time the pair began here
@@ -711,11 +711,13 @@ void OwnUpdate(void* human) {
         const int pr = e.pair.load(std::memory_order_acquire);
         if (pr == 1) {   // a taken body has its behaviour off, and the victim's AI answers the request (0x01ABD8F0)
             if (e.taken) { engine::npc::Release(e.ent); e.taken = false; }
-            e.pair.store(2, std::memory_order_release);
+            int one = 1; e.pair.compare_exchange_strong(one, 2, std::memory_order_acq_rel);   // the tick's timeout may have reset it
             return;
         }
         if (pr == 2) {   // the killer's puppet runs the pair from its own update (PairPuppetHook); alone only without one
             if (!e.pairNoPuppet.load(std::memory_order_acquire)) return;
+            int claim = 2;   // the puppet's hook may hold it (it read pairNoPuppet 0 just before the tick set it)
+            if (!e.pair.compare_exchange_strong(claim, 5, std::memory_order_acq_rel)) return;
             void* killer = avatar::PuppetEntity(e.pairPeer);
             int32_t ans = 0;
             const int r = killer ? engine::assassin::Replay(killer, e.ent, e.pairP, ans) : 1;
@@ -1249,6 +1251,8 @@ void PairPuppetHook(unsigned char peer, void* ent, void*) {
     if (avatar::PuppetBhv(peer) != 1) return;
     for (Entry& e : g_e) {
         if (!e.used || e.pair.load(std::memory_order_acquire) != 2 || e.pairPeer != peer || e.pairNoPuppet.load()) continue;
+        int claim = 2;   // the victim's own update may run it alone (the tick set pairNoPuppet meanwhile)
+        if (!e.pair.compare_exchange_strong(claim, 5, std::memory_order_acq_rel)) continue;
         void* body = e.pairBody.load(std::memory_order_relaxed);
         if (!body || !engine::npc::StillIs(e.handle, body)) { e.pairAnswer.store(-2); e.pair.store(4, std::memory_order_release); continue; }
         engine::assassin::Params p{};
@@ -1318,13 +1322,13 @@ void AssassinTick() {
                                                         e.id, pr == 3 ? "the pair runs" : "refused", a, e.pairKillerStep.load(), e.pairKillerType.load(),
                                                         e.pairP.type, e.pairPeer, (hostNow - e.pairUs) / 1e6, (unsigned long long)hostNow); }
         }
-        if (pr == 4) { e.pair.store(0, std::memory_order_release); continue; }   // normal path: drive, generic kill on death
-        if (hostNow - e.pairUs > kPairUs && !(e.haveSnap && e.snap.dead)) {
+        if (pr == 4) { int x = 4; e.pair.compare_exchange_strong(x, 0, std::memory_order_acq_rel); continue; }   // normal path: drive, generic kill on death
+        if (pr != 5 && hostNow - e.pairUs > kPairUs && !(e.haveSnap && e.snap.dead)) {
             if (s_asnLines < 200) { ++s_asnLines; LOGI("[Asn] pair %08X: body not dead %.1f s after the pair began, back to the normal path host %llu us\n",
                                                         e.id, (hostNow - e.pairUs) / 1e6, (unsigned long long)hostNow); }
             // a replica its owner reported dead meanwhile (pair 3 made it a corpse without a kill) gets the generic kill
             if (e.role == own::Role::Replica && e.ent && e.life.load() == 3) e.life.store(1, std::memory_order_release);
-            e.pair.store(0, std::memory_order_release);
+            int x = pr; e.pair.compare_exchange_strong(x, 0, std::memory_order_acq_rel);   // not over a claim made meanwhile
         }
     }
 }
@@ -1384,8 +1388,10 @@ uint32_t NetIdOf(void* ent, bool* owner) {
 }
 
 void* BodyOf(uint32_t netId) {
+    // review 2026-12-05 (S1): a body from before a reload (or one the engine already took) is no body
     Entry* e = netId ? ById(netId) : nullptr;
-    return e ? e->ent : nullptr;
+    if (!e || !e->ent || e->gen != tick::WorldGen() || !engine::npc::Alive(e->ent)) return nullptr;
+    return e->ent;
 }
 
 void Init() {

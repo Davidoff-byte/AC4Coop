@@ -1,6 +1,7 @@
 // engine/fort (fort.h).
 #include "fort.h"
 #include "npc.h"
+#include "pvp.h"
 #include "../core/hooks.h"
 #include "../core/mem.h"
 #include "scimitar/World.h"
@@ -16,7 +17,7 @@ namespace {
 using HandlerFn = int(__thiscall*)(void*, void*);
 HandlerFn g_orig = nullptr;
 std::atomic<uint32_t> g_self{0};
-std::atomic<uint32_t> s_handled{0}, s_captured{0}, s_dropped{0};
+std::atomic<uint32_t> s_handled{0}, s_captured{0}, s_dropped{0}, s_ghostHits{0};
 
 TowerHit g_ring[16]; int g_head = 0, g_n = 0;
 uint32_t g_known[kKnownTowers]; int g_knownHead = 0;   // towers the handler or the census saw (pointers; checked again before any use)
@@ -33,6 +34,27 @@ uint32_t Deref(uintptr_t cellField) {   // a handle cell's object: c[0] & (c[2] 
 bool EntPos(uint32_t ent, float out[3]) { return ent && mem::Read(&((const Entity*)(uintptr_t)ent)->m_GlobalMatrix.M41, out, 12); }
 void Vec3(uintptr_t at, float out[3]) { float v[4] = {}; mem::Read((const void*)at, v, sizeof(v)); out[0] = v[0]; out[1] = v[1]; out[2] = v[2]; }
 
+// Our own replayed hits (Post) carry the ghost as their attacker: marked here so the ghost-shot drop lets them through.
+// The bus may deliver later than the post, so an entry lives up to 2 s (the address of a later event may repeat).
+std::atomic<uint32_t> g_mine[8], g_mineMs[8];
+void MarkMine(uint32_t ev) {
+    for (int i = 0; i < 8; ++i) {
+        const uint32_t ms = g_mineMs[i].load(std::memory_order_acquire);
+        if (!g_mine[i].load(std::memory_order_acquire) || (uint32_t)GetTickCount() - ms > 2000) {
+            g_mineMs[i].store((uint32_t)GetTickCount(), std::memory_order_release); g_mine[i].store(ev, std::memory_order_release); return;
+        }
+    }
+}
+bool TakeMine(uint32_t ev) {
+    for (int i = 0; i < 8; ++i) {
+        if (g_mine[i].load(std::memory_order_acquire) != ev) continue;
+        const bool fresh = (uint32_t)GetTickCount() - g_mineMs[i].load(std::memory_order_acquire) <= 2000;
+        uint32_t e = ev;
+        if (g_mine[i].compare_exchange_strong(e, 0u) && fresh) return true;
+    }
+    return false;
+}
+
 void NoteTower(uint32_t tower) {
     Lock();
     bool seen = false;
@@ -47,6 +69,13 @@ int __fastcall MyTower(void* ctx, void*, uint8_t* ev) {
     const uint32_t towerEnt = tower ? mem::ReadOr<uint32_t>(tower + 0x174, 0) : 0;
     if (tower && towerEnt && ev && Deref((uintptr_t)ev + 0x38) == towerEnt) {
         NoteTower(tower);
+        // review 2026-12-05 (S3): a ghost's broadside (PeerShipFire, for the look) hitting a tower here would damage it a second
+        // time; the partner's copy relays the real hit (kFortHit). The handler's return is no status (sub_17FA3D0: whatever
+        // the last branch left in eax), so the dropped event returns 0.
+        if (mem::ReadOr<uint32_t>((uintptr_t)ev + 0x40, 0) == 3 && !TakeMine((uint32_t)(uintptr_t)ev) && pvp::IsGhostShooter(Deref((uintptr_t)ev + 0x34))) {
+            s_ghostHits.fetch_add(1, std::memory_order_relaxed);
+            return 0;
+        }
         const uint32_t self = g_self.load(std::memory_order_acquire);
         if (self && mem::ReadOr<uint32_t>((uintptr_t)ev + 0x40, 0) == 3 && Deref((uintptr_t)ev + 0x34) == self) {
             TowerHit h{};
@@ -66,6 +95,9 @@ int __fastcall MyTower(void* ctx, void*, uint8_t* ev) {
 }
 
 bool IsTowerOf(uint32_t ent, uint32_t* towerOut) {
+    // review 2026-12-05: the cached g_lastEnt outlives a world reload, and the scans meet entities mid-teardown; the logic
+    // walk sub_1092CD0 reads the component list, so only a live entity (npc::Alive: its handle decodes to it, +0x60 set)
+    if (!ent || !npc::Alive((void*)(uintptr_t)ent)) return false;
     using LookupFn = uint32_t(__cdecl*)(uint32_t, char);
     const uint32_t t = ((LookupFn)0x01092CD0u)(ent, 0);   // walks the entity's logic (temp array): game tick only
     if (!t || mem::ReadOr<uint32_t>(t + 0x174, 0) != ent) return false;
@@ -110,7 +142,7 @@ bool TakeHit(TowerHit* h) {
     return have;
 }
 
-Stats GetStats() { return Stats{ s_handled.load(), s_captured.load(), s_dropped.load() }; }
+Stats GetStats() { return Stats{ s_handled.load(), s_captured.load(), s_dropped.load(), s_ghostHits.load() }; }
 
 float Health(void* tower, float* maxHealth, float* minHealth) {
     const uint32_t t = (uint32_t)(uintptr_t)tower;
@@ -143,7 +175,8 @@ int KnownTowers(void** out, int cap) {
 
 bool Post(void* towerEnt, void* attacker, const TowerHit& h) {
     if (!towerEnt || !mem::Readable(towerEnt, 0xD0) || !npc::Alive(towerEnt)) return false;
-    if (attacker && (!mem::Readable(attacker, 0xD0) || !npc::Alive(attacker))) return false;
+    // review 2026-12-05 (S11): a ghost mid-teardown is no attacker; the hit still lands (the attacker-less path below)
+    if (attacker && (!mem::Readable(attacker, 0xD0) || !npc::Alive(attacker))) attacker = nullptr;
     using AllocFn = uint8_t*(__cdecl*)();
     using SetFn = void(__thiscall*)(void*, void*);
     using BusFn = void*(__cdecl*)();
@@ -161,6 +194,7 @@ bool Post(void* towerEnt, void* attacker, const TowerHit& h) {
     memcpy(ev + 0x54, &h.ammo, 4); memcpy(ev + 0x4C, &h.damage, 4); memcpy(ev + 0x44, &h.volley, 4);
     void* bus = ((BusFn)0x0128C890u)();
     if (!bus) return false;
+    if (attacker) MarkMine((uint32_t)(uintptr_t)ev);   // before the post: the bus may deliver at once
     ((SetFn)0x00649FE0u)(ev, bus);
     return true;
 }
@@ -207,6 +241,7 @@ int Census(const float c[3], float radius, FortInfo* out, int cap, int* towers) 
         const float dx = q[0] - c[0], dy = q[1] - c[1];
         if (dx * dx + dy * dy > r2) continue;
         uint32_t t = 0;
+        if (!npc::Alive((void*)(uintptr_t)e)) continue;   // GetComponentByType scans the component list (+0x60)
         if (IsTowerOf(e, &t)) { NoteTower(t); ++nt; continue; }
         const uint32_t m = ((CompFn)0x005200C0u)(e, mgrCi);
         if (!m || nf >= cap) continue;
@@ -303,6 +338,7 @@ void* ManagerAt(const float c[3], float radius, float out[3]) {
         if (!mem::Read((uintptr_t)list.m_ArrayData + 4u * i, &hc) || !hc || !mem::Read(hc, &e) || !e || !EntPos(e, q)) continue;
         const float dx = q[0] - c[0], dy = q[1] - c[1];
         if (dx * dx + dy * dy > r2) continue;
+        if (!npc::Alive((void*)(uintptr_t)e)) continue;
         if (const uint32_t m = ((CompFn)0x005200C0u)(e, mgrCi)) { if (out) memcpy(out, q, 12); return (void*)(uintptr_t)m; }
     }
     return nullptr;

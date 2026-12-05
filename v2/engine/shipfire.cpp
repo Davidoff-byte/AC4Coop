@@ -1,6 +1,7 @@
 // engine/shipfire (shipfire.h).
 #include "shipfire.h"
 #include "ship.h"
+#include "npc.h"
 #include "../core/hooks.h"
 #include "../core/mem.h"
 
@@ -65,10 +66,13 @@ bool TakeShot(Shot* out) {
 uint32_t GhostFired(int slot) { return slot >= 0 && slot < 4 ? g_ghostFired[slot].load(std::memory_order_acquire) : 0; }
 
 bool Fire(void* shipEnt, int side, int force) {
-    void* gcl = shipEnt ? ship::Logic(shipEnt) : nullptr;
+    // review 2026-12-05: the ghost may be mid-teardown (far deactivation, engine unspawn): Logic walks its components
+    if (!shipEnt || !npc::Alive(shipEnt) || side < 0 || side > 3) return false;
+    void* gcl = ship::Logic(shipEnt);
     if (!gcl) return false;
     using OrderFn = void(__cdecl*)(void*, int, char);
-    ((OrderFn)0x011D4A50u)(gcl, side, (char)force);
+    // review 2026-12-05 (S11): orce is a flag byte (sub_11D4A50 stores it at event +0xC3); a wire value is 0 or 1 here
+    ((OrderFn)0x011D4A50u)(gcl, side, (char)(force ? 1 : 0));
     return true;
 }
 

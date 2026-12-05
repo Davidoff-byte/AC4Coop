@@ -145,7 +145,11 @@ int StartAt(void* src, void* tgt, uint32_t getter, float* pos) {
 }  // namespace
 
 int Replay(void* attacker, void* target, void* weapon, uint32_t weaponType, uint8_t a3, uint8_t a5, void* packFallback) {
-    if (!attacker || !target) return 0;
+    // review 2026-12-05: bodies from the owned table / puppet can be mid-teardown (a world reload, a freed guard): StartFX
+    // walks src's components, so every entity handed to the engine is checked live first
+    if (!attacker || !target || !npc::Alive(attacker) || !npc::Alive(target)) return 0;
+    if (packFallback && !npc::Alive(packFallback)) packFallback = nullptr;
+    if (weapon && !npc::Alive(weapon)) weapon = nullptr;   // the sound then comes from the attacker
     int done = 0;
     // pos = GetFXPositionOnTarget (0x0181DD20): the target's global matrix translation (its `e+0x10` matrix when e+8 is
     // null, else sub_6BC3A0's), w 0, + 1.4 m z. Read as engine/npc Position does (m_GlobalMatrix.M41): the top-level case.

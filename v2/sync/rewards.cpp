@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <windows.h>
 
 namespace v2::rewards {
 namespace {
@@ -72,7 +73,10 @@ void SendPlunder(uint32_t netId, const uint32_t* type, const uint32_t* count, in
         const int m = n - base < kItemsPerEvent ? n - base : kItemsPerEvent;
         net::Event e; e.type = wire::kReward; e.netId = netId;
         net::Writer w(e.data, sizeof(e.data));
-        const uint32_t seq = ++g_seq;
+        // review 2026-12-05 (S6): a re-joined copy (same peer id, a new process) must not repeat the old one's numbers, which
+    // the receiver still holds as seen: the first number is per process
+    if (!g_seq) g_seq = ((GetTickCount() << 8) ^ (GetCurrentProcessId() << 20) ^ GetCurrentProcessId()) | 0x10000u;
+    const uint32_t seq = ++g_seq;
         w.U32(seq); w.U8(test ? 1 : 0); w.U8((uint8_t)m);
         char items[160]; int o = 0; items[0] = 0;
         for (int i = 0; i < m; ++i) {

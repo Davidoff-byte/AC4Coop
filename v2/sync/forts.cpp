@@ -65,8 +65,13 @@ Track* TrackAt(const float p[3]) {
         const float dx = g_track[i].pos[0] - p[0], dy = g_track[i].pos[1] - p[1];
         if (dx * dx + dy * dy <= 2500.0f) return &g_track[i];
     }
-    if (g_trackN >= 8) return nullptr;
-    Track& t = g_track[g_trackN++];
+    // review 2026-12-05 (S10): a full table reuses a fort no longer in the world (its manager gone), else the next slot in
+    // turn, so the 9th fort of a session is still tracked
+    static int s_next = 0;
+    int slot = g_trackN < 8 ? g_trackN++ : -1;
+    for (int i = 0; slot < 0 && i < 8; ++i) if (!g_track[i].mgr || g_track[i].gone) slot = i;
+    if (slot < 0) { slot = s_next; s_next = (s_next + 1) % 8; }
+    Track& t = g_track[slot];
     t = Track{};
     memcpy(t.pos, p, sizeof(t.pos));
     return &t;
@@ -82,6 +87,8 @@ float DistTo(const float p[3], void* mine) {
 }
 
 void WatchTick(void* mine) {
+    static uint32_t s_gen = 0;   // S10: a reload freed every manager; positions and the capture marks stay
+    if (s_gen != tick::WorldGen()) { s_gen = tick::WorldGen(); for (int i = 0; i < g_trackN; ++i) { g_track[i].mgr = nullptr; g_track[i].gone = 0; } }
     for (int i = 0; i < g_trackN; ++i) {
         Track& t = g_track[i];
         if (!t.mgr || t.gone) continue;
@@ -283,9 +290,9 @@ void Tick(void*, uint64_t nowUs) {
         if (at) IconTick(mp, true);
         const engine::fort::Stats s = engine::fort::GetStats();
         void* towers[engine::fort::kKnownTowers]; const int n = engine::fort::KnownTowers(towers, engine::fort::kKnownTowers);
-        LOGI("[Stats] forts handled=%u captured=%u dropped=%u tx=%u txFail=%u rx=%u rxDrop=%u pending=%d replayed=%u replayFail=%u noGhost=%u test=%u towers=%d census towers=%d forts=%d actions=%u capTx=%u capRx=%u capOwn=%u capApplied=%u capFail=%u\n",
+        LOGI("[Stats] forts handled=%u captured=%u dropped=%u tx=%u txFail=%u rx=%u rxDrop=%u pending=%d replayed=%u replayFail=%u noGhost=%u test=%u towers=%d census towers=%d forts=%d actions=%u capTx=%u capRx=%u capOwn=%u capApplied=%u capFail=%u ghostDrop=%u\n",
              s.handled, s.captured, s.dropped, s_tx, s_txFail, s_rx, s_rxDrop, g_inN, s_replayed, s_replayFail, s_noGhost, s_test, n, nt, nf,
-             s_actions, s_capTx, s_capRx, s_capOwn, s_capApplied, s_capFail);
+             s_actions, s_capTx, s_capRx, s_capOwn, s_capApplied, s_capFail, s.ghostDropped);
         for (int k = 0; k < nf; ++k) {
             const engine::fort::FortInfo& f = forts[k];
             if (Track* t = TrackAt(f.pos)) {

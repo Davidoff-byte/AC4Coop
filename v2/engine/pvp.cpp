@@ -75,12 +75,15 @@ int Find(std::atomic<uint32_t>* tab, uint32_t v) {
 // below took the relayed AI hits we queued on our own Jackdaw with a bound hull as the attacker: 70 dropped). The pool
 // slot of a queued event stays ours until its handler ran, so its address identifies it until that first call.
 std::atomic<uint32_t> g_mine[32];
-std::atomic<uint32_t> g_mineHead{0};
+std::atomic<uint32_t> g_mineMs[32];   // GetTickCount when queued: an entry older than 2 s is stale (review 2026-12-05:
+std::atomic<uint32_t> g_mineHead{0};  // a queued event discarded before its handler left its pool address marked ours)
 
 bool TakeMine(uint32_t evt) {
-    for (auto& m : g_mine) {
+    const uint32_t now = GetTickCount();
+    for (int i = 0; i < 32; ++i) {
         uint32_t v = evt;
-        if (m.load(std::memory_order_acquire) == evt && m.compare_exchange_strong(v, 0u)) return true;
+        if (g_mine[i].load(std::memory_order_acquire) == evt && now - g_mineMs[i].load(std::memory_order_acquire) <= 2000 &&
+            g_mine[i].compare_exchange_strong(v, 0u)) return true;
     }
     return false;
 }
@@ -162,6 +165,14 @@ void SetGhost(int slot, void* gcl) { if (slot >= 0 && slot < 4) g_ghost[slot].st
 void SetSelf(void* shipEnt) { g_self.store((uint32_t)(uintptr_t)shipEnt, std::memory_order_release); }
 void SetGhostShotDrop(bool on) { g_dropGhostShots.store(on ? 1u : 0u, std::memory_order_release); }
 uint32_t GhostShotsDropped() { return s_ghostShots.load(std::memory_order_acquire); }
+bool IsGhostShooter(uint32_t ent) {
+    if (!ent || !g_dropGhostShots.load(std::memory_order_acquire)) return false;
+    for (int k = 0; k < 4; ++k) {
+        const uint32_t g = g_ghost[k].load(std::memory_order_acquire);
+        if (g && mem::ReadOr<uint32_t>(g + 0xA4, 0) == ent) return true;
+    }
+    return false;
+}
 
 bool TakeHit(int* slot, Hit* h) {
     Lock();
@@ -196,7 +207,11 @@ bool Apply(void* own, void* attacker, const Hit& h, bool mine) {
     memcpy(e + 0x5C, &h.volley, 4);
     if (h.flags & 4) { memcpy(e + 0x40, &h.damage, 4); e[0x154] = 1; }
     e[0x155] = (h.flags & 1) ? 1 : 0; e[0x157] = (h.flags & 2) ? 1 : 0;
-    if (mine) g_mine[g_mineHead.fetch_add(1, std::memory_order_relaxed) % 32].store((uint32_t)(uintptr_t)e, std::memory_order_release);
+    if (mine) {
+        const uint32_t k = g_mineHead.fetch_add(1, std::memory_order_relaxed) % 32;
+        g_mineMs[k].store(GetTickCount(), std::memory_order_release);
+        g_mine[k].store((uint32_t)(uintptr_t)e, std::memory_order_release);
+    }
     ((SetFn)0x0064A020u)(e, own);                         // queued: the owner's handler applies it with its own gates
     return true;
 }

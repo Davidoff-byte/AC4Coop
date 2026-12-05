@@ -22,7 +22,7 @@ bool     g_jumped = false;
 uint32_t s_tx = 0, s_rx = 0, s_requests = 0, s_refused = 0, s_lines = 0, s_match = 0;
 
 void OnRec(const net::InRecord& r) {
-    if (r.rec.kind != wire::kWeather || r.rec.len != kRecLen || net::IsHost()) return;
+    if (r.rec.kind != wire::kWeather || r.rec.len != kRecLen || net::IsHost() || r.peer != 0) return; // review 2026-12-05 (F1): host authority; a relayed record carries its origin guest, never 0
     net::Reader rd(r.rec.data, r.rec.len);
     Host h;
     h.presets = rd.U16(); h.cur = (int8_t)rd.U8(); h.goal = (int8_t)rd.U8(); h.beaufort = rd.F32();

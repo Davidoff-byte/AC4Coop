@@ -294,7 +294,7 @@ void OnRemoved(const net::InEvent& e) {
 }
 
 void OnGuard(const net::InRecord& r) {
-    if (net::IsHost()) return;
+    if (net::IsHost() || r.peer != 0) return; // review 2026-12-05 (F1): host authority; a relayed record carries its origin guest, never 0
     Copy* c = CopyFind(r.rec.netId);
     if (!c) { ++c_unknown; return; }
     Rx x;

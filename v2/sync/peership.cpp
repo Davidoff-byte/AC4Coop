@@ -367,7 +367,8 @@ void Keep(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
         Drop(g, true); ++s_range; g.rebuild = nullptr;
         return;
     }
-    if (g.rebuild) {   // [Coop] PeerShipLook: built with another selection than the partner's latest
+    // review 2026-12-05 (S8): not while we stand on it (the drop would drop us too): the rebuild waits until we step off
+    if (g.rebuild && !walkship::Riding(peer)) {   // [Coop] PeerShipLook: built with another selection than the partner's latest
         if (g.ent) { LOGI("[PeerShip] ghost of peer %u removed: rebuild (%s)\n", peer, g.rebuild); Drop(g, true); }
         g.rebuild = nullptr;
         return;

@@ -41,6 +41,9 @@ void SetSelf(void* shipEnt);                     // our own Jackdaw entity (only
 // [Coop] PeerShipFire: drop every hit whose attacker is a registered ghost's entity (GcLShip +0xA4) unless we queued it
 // (Apply): the ghost's broadsides here are for the look, their hits are the partner's copy's
 void SetGhostShotDrop(bool on);
+// True while the drop is on and ent is a registered ghost's ship entity (any thread: atomics + pure reads). engine/fort
+// drops the ghost's tower hits by it (review 2026-12-05 S3: the partner's copy relays its real tower hits, kFortHit).
+bool IsGhostShooter(uint32_t ent);
 uint32_t GhostShotsDropped();
 // The attacker entity of the latest hit on a ghost by anyone but us (raw, any thread; 0 = none yet): [Dev] TargetProbe.
 uint32_t LastGhostAttacker();
