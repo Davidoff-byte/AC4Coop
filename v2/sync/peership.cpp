@@ -234,6 +234,7 @@ struct Ghost {
     void* ent = nullptr; uint32_t gen = 0;
     void* comp = nullptr; bool saved = false, driveOff = false;
     bool asked = false; uint64_t askUs = 0;
+    const char* rebuild = nullptr;                 // [Coop] PeerShipLook: remove at the next Keep (RebuildGhost)
     Jit aj, ajxy; bool haveW = false; uint64_t lastWUs = 0; float dist = -1.0f;
     // 4b-2 deck: the plan handed to the body's own update (sync/avatar), and which writer moved the ghost last frame
     HookMath::Transform deckW, deckG; uint64_t deckTick = 0, deckPlanUs = 0; bool deckReady = false, deckTaken = false;
@@ -360,7 +361,12 @@ void Keep(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
     g.dist = DistToMine(g, mine);
     if (g.ent && g.dist > KeepM()) {
         LOGI("[PeerShip] ghost of peer %u removed: %.0f m away (keep %.0f)\n", peer, g.dist, KeepM());
-        Drop(g, true); ++s_range;
+        Drop(g, true); ++s_range; g.rebuild = nullptr;
+        return;
+    }
+    if (g.rebuild) {   // [Coop] PeerShipLook: built with another selection than the partner's latest
+        if (g.ent) { LOGI("[PeerShip] ghost of peer %u removed: rebuild (%s)\n", peer, g.rebuild); Drop(g, true); }
+        g.rebuild = nullptr;
         return;
     }
     if (g.ent) return;
@@ -745,6 +751,12 @@ void* GhostEntity(unsigned char peer) {
     if (peer >= net::kMaxPeers || peer == net::SelfId()) return nullptr;
     const Ghost& g = g_g[peer];
     return g.used && g.ent && g.gen == tick::WorldGen() && engine::ship::IsShip(g.ent) ? g.ent : nullptr;
+}
+
+bool RebuildGhost(unsigned char peer, const char* why) {
+    if (!GhostEntity(peer)) return false;
+    g_g[peer].rebuild = why ? why : "?";
+    return true;
 }
 
 bool GhostHull(unsigned char peer, float* hull, float* maxHull) {

@@ -20,6 +20,7 @@
 #include "sync/hitfx.h"
 #include "sync/travel.h"
 #include "sync/rewards.h"
+#include "sync/shiplook.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
 #include "dev/peership_test.h"
@@ -58,6 +59,7 @@ void Init() {
         hitfx::Init();      // melee hit FX and sounds on the other copies ([Coop] HitFx, [Log] HitFx; phase 3E)
         travel::Init();     // travel together ([Coop] TravelFollow, TravelKey)
         rewards::Init();    // the engine's own naval rewards for both players who hit a ship ([Coop] SharedRewards)
+        shiplook::Init();   // the partner's ghost wears the partner's customization ([Coop] PeerShipLook)
     }
 #ifdef AC4COOP_DEVTOOLS
     if (Cfg().pilot) {

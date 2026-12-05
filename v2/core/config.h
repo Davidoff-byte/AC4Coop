@@ -62,6 +62,7 @@ struct Config {
     int  travelFollow;        // TravelFollow: 1 = our fast travels go to the partner, its other world is noticed, keys take you there; 2 = + follow at once (sync/travel)
     int  travelKey;           // TravelKey: a virtual-key code; pressed, you fast-travel to the partner's last destination (sync/travel)
     int  shipRemoveByRequest; // ShipRemoveByRequest: remove the ships we built through their spawning request (crash 0x00539D6E)
+    int  peerShipLook;        // PeerShipLook: the partner's ghost Jackdaw wears the partner's customization (sync/shiplook)
     int  pvpShips;            // PvpShips: the players' Jackdaws can damage each other (engine/pvp; the owner applies)     // PeerShipKeepFar: the engine's request unspawn (sub_79B920 mode 4) is refused for the ghost      // PeerShipRangeM: the ghost is kept within this distance of our ship, built within 150 m less       // PeerShipSails: with PeerShip, the partner's SailState goes to its ghost through the engine setter
     int  sharedRewards;       // SharedRewards: the engine's own sink drops / capture plunder for both players who hit the ship (sync/rewards)
     int  sharedRewardsWindowSec;   // SharedRewardsWindowSec: "hit the ship" = our own hit within this many s
@@ -94,6 +95,9 @@ struct Config {
     int  devRewardHostHitSec; // RewardHostHitSec: DevTools, the host hits every other ship the guest engages every N s (S-rewards)
     int  devRewardPlunderTestSec;   // RewardPlunderTestSec: DevTools, each copy sends a synthetic 100-reales plunder twice every N s
     int  devRewardGuestHitSec;      // RewardGuestHitSec: DevTools, the guest's Jackdaw hits one bound hull (a real engine event) every N s
+    int  devPeerShipLookAfterSec;   // PeerShipLookAfterSec: DevTools, the look waits N s after a peer's first ghost (S-appearance control)
+    int  devPeerShipLookRebuildSec; // PeerShipLookRebuildSec: DevTools, a ghost wearing the look is rebuilt every N s
+    int  devPeerShipLookTest; // PeerShipLookTest: DevTools, the sent key sequence is rotated by one (same set, another order)
     int  devPeerShipTest;     // PeerShipTest: phase 4b-E first-build test on the guest (dev/peership_test)
     int  devPuppetStress;     // PuppetStress: N build/add/remove cycles of a puppet body (0 = off)
 };

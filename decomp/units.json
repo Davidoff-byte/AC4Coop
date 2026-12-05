@@ -1272,6 +1272,15 @@
    "size": 78,
    "status": "unknown"
   },
+  "00717C30": {
+   "addr": "00717C30",
+   "claimed_at": null,
+   "name": "GroupTag registry lookup (thiscall registry [0x02AC2704], u32 key; retn 4): the registry map +0x18 (built by sub_717B80 when empty: key = entry +0, value = the 12-byte entry) -> the entry pointer or 0; also used by sub_65BB20 (array has tag key); engine/shiplook OwnSelection round trip and MakeSelector (docs/v2/design/ghost-appearance.md)",
+   "owner": null,
+   "receipts": [],
+   "size": 56,
+   "status": "unknown"
+  },
   "00718820": {
    "addr": "00718820",
    "claimed_at": null,
@@ -1510,6 +1519,15 @@
    "owner": null,
    "receipts": [],
    "size": 66,
+   "status": "unknown"
+  },
+  "00872BF0": {
+   "addr": "00872BF0",
+   "claimed_at": null,
+   "name": "SpawningParams::SetRowSelector (thiscall params, RowSelector*; mov [ecx+14h], arg; retn 4): the player-ship spawn calls it right after the template with a duplicate of PlayerShipManager+0x438 (0x01309671 in sub_13094F0); engine/shiplook SetSelector for a partner's ghost ([Coop] PeerShipLook)",
+   "owner": null,
+   "receipts": [],
+   "size": 13,
    "status": "unknown"
   },
   "0087FFD0": {

@@ -24,4 +24,7 @@ bool DeckPlan(unsigned char peer, HookMath::Transform* puppet, void** ghost, Hoo
 // [Coop] Naval (sync/ships): our ghost of a partner's Jackdaw (null: none in this world), and the hull its owner streams.
 void* GhostEntity(unsigned char peer);
 bool  GhostHull(unsigned char peer, float* hull, float* maxHull);
+// [Coop] PeerShipLook (sync/shiplook): remove our ghost of this partner's Jackdaw at this module's next tick; the usual
+// ask builds it again (5 s after the last ask, in range). False: no ghost now.
+bool  RebuildGhost(unsigned char peer, const char* why);
 }
