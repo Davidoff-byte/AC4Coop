@@ -121,19 +121,33 @@ bool PadActive() {
     if (!g_padT0) InterlockedCompareExchange(&g_padT0, now ? now : 1, 0);
     return now - g_padT0 < 120000;
 }
-// review 2026-12-05: a real pad on index 0 owns the input. The first time the real function answers pad 0 as connected, the
-// boot pad stands down for good (the user presses A themself) and every later call goes to the real function.
+// review 2026-12-05 (E10): a real pad on index 0 owns the input. Amended after the S-release integration run (71eba1c,
+// both copies "real pad took over 1" with 0 polls answered: this PC reports a pad 0 connected that nobody touches, so the
+// boot pad stood down at once and the title was never confirmed). The real pad takes over the first time it shows input:
+// a button, a trigger past XINPUT_GAMEPAD_TRIGGER_THRESHOLD (30) or a stick past its dead zone (7849 left, 8689 right).
+// From then on the boot pad stands down for good and every call goes to the real function.
 volatile LONG g_realPad = 0;
-bool RealPadTakesOver(DWORD r) {
-    if (r != ERROR_SUCCESS) return false;
+bool RealInput(const unsigned char* s) {   // XINPUT_STATE: wButtons +4, bLeftTrigger +6, bRightTrigger +7, sThumbLX..RY +8
+    if (*(const WORD*)(s + 4)) return true;
+    if (s[6] > 30 || s[7] > 30) return true;
+    for (int i = 0; i < 4; ++i) {
+        const int v = *(const short*)(s + 8 + 2 * i), dz = i < 2 ? 7849 : 8689;
+        if (v > dz || v < -dz) return true;
+    }
+    return false;
+}
+void RealPadTakesOver() {
     InterlockedExchange(&g_realPad, 1);
     InterlockedExchange(&g_padOn, 0);
-    return true;
 }
 DWORD WINAPI BootGetState(DWORD idx, void* st) {
     if (idx == 0 && st && PadConnected()) {
         unsigned char real[16] = {};
-        if (g_realGetState && RealPadTakesOver(g_realGetState(0, real))) { memcpy(st, real, 16); return ERROR_SUCCESS; }
+        if (g_realGetState && g_realGetState(0, real) == ERROR_SUCCESS && RealInput(real)) {
+            RealPadTakesOver();
+            memcpy(st, real, 16);
+            return ERROR_SUCCESS;
+        }
         const bool pulse = PadActive();
         const LONG now = (LONG)GetTickCount(), t0 = g_padT0;
         {
@@ -152,9 +166,7 @@ DWORD WINAPI BootGetState(DWORD idx, void* st) {
 typedef DWORD(WINAPI* XGetCaps_t)(DWORD, DWORD, void*);
 XGetCaps_t g_realGetCaps = nullptr;
 DWORD WINAPI BootGetCaps(DWORD idx, DWORD flags, void* caps) {
-    if (idx == 0 && caps && PadConnected()) {
-        unsigned char real[20] = {};
-        if (g_realGetCaps && RealPadTakesOver(g_realGetCaps(0, flags, real))) { memcpy(caps, real, 20); return ERROR_SUCCESS; }
+    if (idx == 0 && caps && PadConnected()) {   // a real pad takes over through GetState only (caps show no input)
         unsigned char* c = (unsigned char*)caps;
         memset(c, 0, 20);
         c[0] = 1; c[1] = 1;                 // XINPUT_DEVTYPE_GAMEPAD, XINPUT_DEVSUBTYPE_GAMEPAD
