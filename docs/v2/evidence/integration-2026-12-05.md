@@ -5,13 +5,13 @@
 - **Where:** two (or three) copies on one PC, the Havana boot save `D:\AC4-RE\saves\havana-checkpoint-20261129-070951`.
 - **Defaults:** the shipped `v2\AC4Coop.ini` with the 2026-12-05 defaults. Older scenarios pin the pre-sea defaults
   themselves (`old_defaults.ps1`).
-- **Logs:** queue logs `%TEMP%\queue38.log` through `%TEMP%\queue47.log`; outputs `%TEMP%\int_<name>.txt` (queue38) and
+- **Logs:** queue logs `%TEMP%\queue38.log` through `%TEMP%\queue49.log`; outputs `%TEMP%\int_<name>.txt` (queue38) and
   `%TEMP%\int<NN>_<name>.txt`.
 
 ## Result (final build 223820c unless stated; every verdict below is the scenario's own, earlier verdicts stand)
 | feature (key) | scenario | final verdict |
 |---|---|---|
-| shipped defaults (on-foot stack + the sea and world flags) | S-shipped, S-ghostneutral, S-release | PASS, PASS (71eba1c); S-release PASS on 223820c (FAIL on 71eba1c: review fix E10, fixed) |
+| shipped defaults (on-foot stack + the sea and world flags) | S-shipped, S-ghostneutral, S-release | PASS, PASS (71eba1c); S-release PASS on 223820c, 89325e2 and d51b52c (FAIL on 71eba1c: review fix E10, fixed) |
 | 3-4 players (`Players`) | S-three | PASS twice (d515881, 71eba1c) |
 | assassination pairs (`AssassinPair`) | S-assassin | PASS (FAIL on 7dd3205: crash on a freed target, fixed 5a19901; INVALID once on the rig) |
 | hit FX (`HitFx`) | S-combat-own + FX check | **not working**: the fight passes, the replay makes no FX or sound (F2 0/4) |
@@ -23,6 +23,7 @@
 | fort tower hits (`Forts`) | S-forts | PASS with `DeadListenerGuard=1` (FAIL on 71eba1c: host crash 0x00519E66; FAIL on count once) |
 | fort capture (`FortCapture`) | S-fortcapture | not verified: the rig cannot stage a land capture (INVALID, 3 runs) |
 | crash guard (`DeadListenerGuard`) | S-forts | no crash in 2 runs with it; never fired, so not shown |
+| crash guard (`PropCacheGuard`), on by default from d51b52c | S-rewards run 3, S-release | no crash with it on (S-rewards run 3: 26 releases resolved again on the guest); S-release PASS with it on by default (d51b52c) |
 
 ## queue38: merge commit d515881 (before the review fixes)
 - **Builds:** DevTools `bin\v2\DevTools-run26` A3C50C46; Release 7D713B00 (logged `commit=d515881 tree=clean`).
@@ -84,3 +85,9 @@
 | notoriety0 (45) | S-notoriety -Arm 0 (the control) | **PASS** | L, C (0 crash contexts), N1, V0. With the module off, neither copy followed the other's raise to level 3 in 6 s (F1, F3: 25 polls each, stayed 0), so the 0.22-0.27 s follows in arm 1 (queue38) are the key's. Leader commands 4/4 status 0. |
 | rewards (46) | S-rewards run 3 (amendment 2: `PropCacheGuard=1`) | **PASS** | L (L6R: 10 stalls, all inside reloads), C (0 crash contexts), V, **G1 5/5** ghost-hit sinks swapped and rolled, **G2 5/5** not-eligible sinks left shut, G3 0, G4 0, **P1 15/15** decisions (8 granted and landed +count, 7 not eligible), **P2 15/15** (7 granted and landed, 8 not eligible), **D 30/30**. Hits: host 81 on 7 ships, guest 121 on 13. The guard: guest 56 replay ship builds, 26 state-4 prop releases resolved again, host 30; no crash (run 2 crashed in the same function, frame 0x013EE7BE in `sub_13EE7A0`). |
 | forts (47) | S-forts, `DeadListenerGuard=1`, unchanged | **PASS** | L (L6R: 4 stalls, all inside reloads), C (0 crash contexts), A, V, **T1 12/12**, **T2 12/12** (lag median 7.7 ms, max 17.9), T3 (8 towers matched, 7 hit on both, max \|dh\| 0), T4 (both forts left the world 0.0 s apart, 7 of 7 normal towers disabled on both), N0. The guard never fired (`deadRecv=0` on both) while the engine freed 117 (host) / 240 (guest) guard bodies; its live effect is still not shown, and it did no harm. |
+
+## queue48-49: the final Release builds
+| run | scenario | verdict | numbers |
+|---|---|---|---|
+| release (48) | S-release (Release D9FED142, logged `commit=89325e2 tree=clean`), shipped ini | **PASS** | B1-B5 on both (32 hook sites, 0 refused; 60.4 / 60.3 Hz; 0 crashes), S-link L1-L6 (downs 0/0, clock offset p95 20 us, max 27), 0 crash contexts |
+| release (49) | S-release (Release B4948E5B, logged `commit=d51b52c tree=clean`), shipped ini with `PropCacheGuard=1` as the new default | **PASS** | B1-B5 on both (33 hook sites, 0 refused; 60.5 / 60.3 Hz; 0 crashes), S-link L1-L6 (downs 0/0, clock offset p95 17 us, max 19), 0 crash contexts. Both logs print `[Coop] PropCacheGuard=1` and `prop cache guard on`. A boot-and-link test: no replay ship was built, so the guard was not exercised here. |
