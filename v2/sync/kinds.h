@@ -16,6 +16,8 @@ constexpr uint8_t kWeather = 7;      // sync/weather: host -> guest, presets u16
 constexpr uint8_t kPeerShip = 6;     // sync/peership: the sender's own Jackdaw pos f32x3 | quat f32x4 (20 Hz, while it has one)
 constexpr uint8_t kPeerShipLook = 24;   // sync/shiplook ([Coop] PeerShipLook): every copy -> every peer, 1 Hz + on change: fmt u8 (1)
                                         // | ver u32 | template object id u64 | n u8 | group-tag keys u32 x n (n <= 52)
+constexpr uint8_t kNotoriety = 12;  // sync/notoriety ([Coop] SharedNotoriety): every copy -> every peer, on change + 2 Hz: format u8 (1) |
+                                     // land, naval: ver u32 | level i32 | points i32 | flags u8 (1 have, 2 free)
 
 // EVENTS types (< 64)
 constexpr uint16_t kBeat = 1;        // sync/presence: a counter every second (reliable-channel oracle)

@@ -91,6 +91,7 @@
     <ClCompile Include="sync\peership.cpp" />
     <ClCompile Include="sync\shiplook.cpp" />
     <ClCompile Include="sync\weather.cpp" />
+    <ClCompile Include="sync\notoriety.cpp" />
     <ClCompile Include="sync\worldtime.cpp" />
     <ClCompile Include="engine\weather.cpp" />
     <ClCompile Include="engine\pvp.cpp" />

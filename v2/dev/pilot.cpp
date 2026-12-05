@@ -683,10 +683,14 @@ void RunCommand(Entity* pl)
         status = v2::combat::DevInjectIntent((uint8_t)u[0], (void*)(uintptr_t)u[1]) ? 0 : -5;
     } else if (c->cmd == kCmdNotoriety) {
         uint32_t u = 0; memcpy(&u, c->f, sizeof(u));
-        const v2::engine::notoriety::Info before = v2::engine::notoriety::Get();
-        const bool ok = u ? v2::engine::notoriety::SetLandMax() : v2::engine::notoriety::ClearLand();
-        const v2::engine::notoriety::Info after = v2::engine::notoriety::Get();
-        const int32_t r[4] = { before.level, after.level, after.enabled, after.naval }; memcpy(c->res, r, sizeof(r)); c->rcount = 4;
+        namespace en = v2::engine::notoriety;
+        const en::Info before = en::Get();
+        bool ok = before.level >= 0;   // u 2 = read only (S-notoriety: the judge's own read, not the sync module's)
+        if (u == 1) ok = en::SetLandMax(); else if (u == 0) ok = en::ClearLand();
+        else if (u == 3) ok = en::SetNavalMax(); else if (u == 4) ok = en::ClearNaval();
+        const en::Info after = en::Get();
+        const int32_t r[6] = { before.level, after.level, after.enabled, after.naval, after.points, before.naval };
+        memcpy(c->res, r, sizeof(r)); c->rcount = 6;
         status = ok ? 0 : -1;
     } else if (c->cmd == kCmdRegroup) {
         status = v2::regroup::TestPress() ? 0 : -4;   // S-regroup: the key's action (sync/regroup), the key path aside

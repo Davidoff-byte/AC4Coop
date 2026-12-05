@@ -21,6 +21,7 @@
 #include "sync/travel.h"
 #include "sync/rewards.h"
 #include "sync/shiplook.h"
+#include "sync/notoriety.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
 #include "dev/peership_test.h"
@@ -60,6 +61,7 @@ void Init() {
         travel::Init();     // travel together ([Coop] TravelFollow, TravelKey)
         rewards::Init();    // the engine's own naval rewards for both players who hit a ship ([Coop] SharedRewards)
         shiplook::Init();   // the partner's ghost wears the partner's customization ([Coop] PeerShipLook)
+        notoriety::Init();      // one wanted level per kind for the pair ([Coop] SharedNotoriety)
     }
 #ifdef AC4COOP_DEVTOOLS
     if (Cfg().pilot) {
