@@ -14,6 +14,9 @@ HOSTHIT = re.compile(r'\[Rewards\] dev host hit ship ([0-9A-F]{8}) \(target #\d+
 GUESTHIT = re.compile(r'\[Naval\] hit relayed to the host: peer \d+ ship ([0-9A-F]{8}) .*? ok 1 ' + US)
 DECIDE = re.compile(r'\[Rewards\] plunder from peer (\d+) seq (\d+) ship ([0-9A-F]{8}) test (\d): eligible (\d) \(our hit [^)]*\)(.*?)' + US)
 GRANT = re.compile(r'type (\d+) count (\d+) granted (\d) before (\d+) after (\d+) read (\d)')
+# amendment 1 (2026-12-05, after run 1): the give lands after its call; the module reads the count again until it moves
+# (up to 3 s) and logs it, so the count check uses that line (same rule: the count rose by exactly count)
+LANDED = re.compile(r'\[Rewards\] plunder from peer (\d+) seq (\d+) landed (\d): type (\d+) count (\d+) before (\d+) now (\d+) read (\d)')
 DUP = re.compile(r'\[Rewards\] plunder from peer (\d+) seq (\d+) ship ([0-9A-F]{8}): a duplicate, not applied')
 SENT = re.compile(r'\[Rewards\] plunder (.*?) ship ([0-9A-F]{8}) seq (\d+) test (\d) items(.*?) sent (\d) of (\d) ' + US)
 SELFID = re.compile(r'\[Net\] .*?\b(?:self|id) (\d+)')
@@ -98,7 +101,7 @@ def main():
     print(f'G4 once: {g4bad} (ship, kind) gate(s) entered twice on one copy (bar 0)')
 
     # P1 / P2: decisions against the receiver's own hits; grants by the engine's count before / after
-    def plunder(lines, hits, name, need_not):
+    def plunder(lines, hits, name, need_not, land):
         dec = grab(DECIDE, lines)
         good = bad = granted = notel = ambig = 0
         decided = {}
@@ -112,7 +115,9 @@ def main():
                 continue
             ok = (el == 1) == e
             if el == 1:
-                ok = ok and g is not None and g.group(3) == '1' and g.group(6) == '1' and int(g.group(5)) - int(g.group(4)) == int(g.group(2))
+                ld = land.get((peer, seq, g.group(1) if g else None))
+                ok = (ok and g is not None and g.group(3) == '1' and ld is not None and ld.group(3) == '1' and ld.group(8) == '1'
+                      and ld.group(5) == g.group(2) and int(ld.group(7)) - int(ld.group(6)) == int(g.group(2)))
                 if ok:
                     granted += 1
             else:
@@ -121,13 +126,18 @@ def main():
                 good += 1
             else:
                 bad += 1
-                print(f'  {name} mismatch: peer {peer} seq {seq} ship {ship} at {t}: eligible {el}, expected {e}, grant {g.group(0) if g else None}')
+                ld = land.get((peer, seq, g.group(1) if g else None))
+                print(f'  {name} mismatch: peer {peer} seq {seq} ship {ship} at {t}: eligible {el}, expected {e}, grant {g.group(0) if g else None}, '
+                      f'landed {ld.group(0) if ld else None}')
         okp = bad == 0 and granted >= (2 if need_not else 1) and (notel >= 1 if need_not else True)
-        print(f'{name}: {good} of {good + bad} decisions match the receiver\'s own hits; granted with the engine count +count {granted}; '
+        print(f'{name}: {good} of {good + bad} decisions match the receiver\'s own hits; granted and landed with the engine count +count {granted}; '
               f'not eligible {notel}; ambiguous {ambig} (bar 0 mismatches, granted >= {2 if need_not else 1}{", not eligible >= 1" if need_not else ""})')
         return okp, decided
-    res['P1'], gdec = plunder(gl, ghits, 'P1 host -> guest', True)
-    res['P2'], hdec = plunder(hl, hhits, 'P2 guest -> host', False)
+    # landing lines from the whole log (a grant decided at the end of S lands up to 3 s later)
+    gland = {(m.group(1), m.group(2), m.group(4)): m for m in grab(LANDED, window(gp, 0, None))}
+    hland = {(m.group(1), m.group(2), m.group(4)): m for m in grab(LANDED, window(hp, 0, None))}
+    res['P1'], gdec = plunder(gl, ghits, 'P1 host -> guest', True, gland)
+    res['P2'], hdec = plunder(hl, hhits, 'P2 guest -> host', False, hland)
     # D: each test plunder sent twice in S -> one decision and one duplicate on the receiver (its lines up to E: a plunder
     # sent at the end of S is decided a moment later)
     gdec, hdec = {}, {}

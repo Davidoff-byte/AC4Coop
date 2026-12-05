@@ -18,5 +18,8 @@ void Init();
 // [Coop] SharedRewards (sync/rewards): the ship whose boarding ran on our copy ([Coop] Boarding: the host's localBoard /
 // the guest's boarding), while it runs and for 30 s after its end; 0 none. Game tick only.
 uint32_t LocalBoardingNetId(uint64_t nowUs);
+// Guest: the host's max hull of a bound ship (from its AI ship stream; 0 unknown). Our bound hull keeps its own max
+// (S-rewards run 1: 10.0 where the host's is 350.0; the mirror sets the hull only). Game tick only.
+float HostMaxHull(uint32_t netId);
 
 }  // namespace v2::ships

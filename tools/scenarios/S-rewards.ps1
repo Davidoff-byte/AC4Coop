@@ -30,6 +30,13 @@
 #   hulls carry no attacker), drops (roll < p), the host's own hull (the AI fights back at the host it hits), the real
 #   boarding plunder tap (the rig cannot fight a boarding: UNVERIFIED live).
 #   tools\scenarios\S-rewards.ps1 -Asi bin\v2\rewards\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
+# Amendment 1 (2026-12-05, after run 1 FAIL on G1, G2, P1, P2; the run 1 verdict stands):
+#   (a) The guest's test hit is 100 % of the host's max hull (from its AI ship stream), not of its own bound hull's max.
+#       In run 1 that read 10.0 where the host's was 350.0, so the hits did 10 and no ship sank by a ghost hit in S.
+#   (b) P1 / P2 check the count on the module's "landed" line, read on later ticks until it moves (up to 3 s). The give
+#       lands after its call: in run 1 "after" equalled "before" on all 13 grants, and each next "before" was exactly +100.
+#       The bar is the same: the count rose by exactly count.
+#   The decision rules, G1-G4, D, C and L are unchanged.
 param(
   [Parameter(Mandatory)][string]$Asi,
   [Parameter(Mandatory)][string]$Ini,

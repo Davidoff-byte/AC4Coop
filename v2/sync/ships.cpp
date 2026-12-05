@@ -916,6 +916,11 @@ uint32_t LocalBoardingNetId(uint64_t nowUs) {
     return g_localBoardId && nowUs - g_localBoardUs <= 30000000 ? g_localBoardId : 0;
 }
 
+float HostMaxHull(uint32_t netId) {
+    const Bound* b = netId ? ById(netId) : nullptr;
+    return b ? b->hostMax : 0.0f;
+}
+
 void Init() {
     if (!Cfg().aiShips) return;
     net::OnRecordKind(wire::kShip, &OnShip);

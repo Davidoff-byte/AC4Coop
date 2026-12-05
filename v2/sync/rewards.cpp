@@ -56,6 +56,16 @@ void DrainGates() {
 }
 
 // ---- capture: the plunder relay ------------------------------------------------------------------------------------
+// A granted item's count, read again until it lands (CheckLandings; game tick only).
+constexpr uint64_t kLandUs = 3000000;
+struct Landing { bool used; uint8_t peer; uint32_t seq, type, count, before; uint64_t startUs; };
+Landing  g_land[16];
+uint32_t s_landed = 0, s_landBad = 0, s_landLost = 0;
+void Expect(uint8_t peer, uint32_t seq, uint32_t type, uint32_t count, uint32_t before) {
+    for (Landing& l : g_land) if (!l.used) { l = Landing{ true, peer, seq, type, count, before, 0 }; return; }
+    ++s_landLost;
+}
+
 uint32_t g_seq = 0;
 struct Seen { uint8_t peer; uint32_t seq; };
 Seen g_seen[64]; int g_seenN = 0, g_seenHead = 0;
@@ -141,6 +151,26 @@ void OnReward(const net::InEvent& in) {
         LOGI("[Rewards] plunder from peer %u seq %u ship %08X test %u: eligible 1 (our hit %s) type %u count %u granted %d before %u after %u read %d host %llu us\n",
              in.peer, seq, id, (unsigned)(flags & 1), ages, type[i], count[i], ok ? 1 : 0, before, after, (rb && ra) ? 1 : 0,
              (unsigned long long)net::HostNowUs());
+        if (ok && rb) Expect(in.peer, seq, type[i], count[i], before);
+    }
+}
+
+// The give lands later than its call (S-rewards run 1: "after" equalled "before" on all 13 grants, and each next grant's
+// "before" was exactly +count): the count is read again on later ticks until it moves, up to kLandUs.
+void CheckLandings(uint64_t nowUs) {
+    for (Landing& l : g_land) {
+        if (!l.used) continue;
+        if (!l.startUs) l.startUs = nowUs;
+        uint32_t now = 0;
+        const bool rd = er::Count(l.type, &now);
+        const bool moved = rd && now != l.before;
+        if (!moved && nowUs - l.startUs < kLandUs) continue;
+        const bool good = moved && now - l.before == l.count;
+        if (good) ++s_landed; else ++s_landBad;
+        LOGI("[Rewards] plunder from peer %u seq %u landed %d: type %u count %u before %u now %u read %d after %llu ms host %llu us\n", l.peer, l.seq,
+             good ? 1 : 0, l.type, l.count, l.before, now, rd ? 1 : 0, (unsigned long long)((nowUs - l.startUs) / 1000),
+             (unsigned long long)net::HostNowUs());
+        l.used = false;
     }
 }
 
@@ -210,6 +240,9 @@ void GuestHit(uint64_t nowUs) {
     }
     if (!best) return;
     g_guestTarget = bestId;
+    // 100 % of the host's max (amendment 1, S-rewards run 1: our bound hull's own max read 10.0 where the host's is 350.0,
+    // so the hits did 10 and no ship sank by a ghost hit in S)
+    if (const float hm = ships::HostMaxHull(bestId); hm > 0.0f) bmx = hm;
     const bool ok = engine::pvp::Apply(best, mine, DevHit(bp, me, bmx, 0x7E5D0000u + (++g_guestHits)), false);
     LOGI("[Rewards] dev guest hit ship %08X hull %.1f/%.1f ok %d host %llu us\n", bestId, bhp, bmx, ok ? 1 : 0, (unsigned long long)net::HostNowUs());
     (void)bestGcl;
@@ -269,14 +302,16 @@ void Tick(void*, uint64_t nowUs) {
     for (uint8_t q = 0; q < net::kMaxPeers; ++q) er::SetGhostEntity(q, q == net::SelfId() ? nullptr : peership::GhostEntity(q));
     DrainGates();
     DrainPlunders(nowUs);
+    CheckLandings(nowUs);
 #ifdef AC4COOP_DEVTOOLS
     if (net::LivePeers() > 0) DevTick(nowUs);
 #endif
     if (nowUs - g_statsUs >= kStatsUs) {
         g_statsUs = nowUs;
         LOGI("[Stats] rewards %s gates=%u swapped=%u ghostNoHit=%u ours=%u none=%u other=%u rolled=%u | plunders=%u sent=%u noShip=%u rx=%u granted=%u "
-             "grantFail=%u dup=%u notEligible=%u\n", net::IsHost() ? "host" : "guest", s_gates, s_swapped, s_ghostNoHit, s_local, s_none, s_other,
-             s_rolled, s_plunders, s_sent, s_noShip, s_rx, s_granted, s_grantFail, s_dup, s_notEligible);
+             "grantFail=%u dup=%u notEligible=%u landed=%u landBad=%u landLost=%u\n", net::IsHost() ? "host" : "guest", s_gates, s_swapped,
+             s_ghostNoHit, s_local, s_none, s_other, s_rolled, s_plunders, s_sent, s_noShip, s_rx, s_granted, s_grantFail, s_dup, s_notEligible,
+             s_landed, s_landBad, s_landLost);
     }
 }
 
