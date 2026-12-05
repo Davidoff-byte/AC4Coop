@@ -30,6 +30,7 @@ struct Config {
     // [Coop]
     int  players;             // Players
     int  avatar, guards, combat, aiShips, peerShip, naval, boarding, worldTime, forts;
+    int  fortCapture;         // FortCapture: a fort captured on one copy (its towers spare the player) is captured on the other
     int  puppetNav;           // PuppetNav: start the guest's body's CSrvNavigation (v1 PuppetNavService)
     int  ownCombat;           // OwnCombat: Guards=2 hands a guard to the player fighting it and seeds the fight there (R-own-4/5)
     int  ownConflict;         // OwnConflict: with OwnCombat, the seed's stimuli wait for the released guard's AI and its own reaction starts the fight
