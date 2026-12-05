@@ -26,6 +26,23 @@ bool InWhiteRoom(void* world) {
     return wr && wr == (uint32_t)(uintptr_t)world;
 }
 
+int Controllers(void* human, Ctl* out, int cap) {
+    if (!human || !mem::Readable(human, 4)) return -1;
+    ActionComponent* ac = ((Human*)human)->GetActionComponent();
+    uint32_t arr = 0; uint16_t n = 0;
+    if (!ac || !mem::Read((uintptr_t)ac + 100, &arr) || !mem::Read((uintptr_t)ac + 106, &n) || !arr || n > 32) return -1;
+    int k = 0;
+    for (int i = 0; i < n && k < cap; ++i) {
+        uint32_t key = 0, ctrl = 0;
+        if (!mem::Read(arr + 8 * i, &key) || !mem::Read(arr + 8 * i + 4, &ctrl)) break;
+        const uint32_t ev = ctrl ? mem::ReadOr<uint32_t>(ctrl + 40, 0) : 0;
+        const uint32_t act = ev ? mem::ReadOr<uint32_t>(ev + 680, 0) : 0;
+        out[k].key = key; out[k].alias = act ? mem::ReadOr<uint32_t>(act + 8, 0) : 0;
+        ++k;
+    }
+    return k;
+}
+
 bool PlayerMatrix(float m16[16]) {
     World* world = World::GetCurrentWorld();
     if (!world || InWhiteRoom(world)) return false;
@@ -36,7 +53,7 @@ bool PlayerMatrix(float m16[16]) {
 bool CaptureLocal(Pose& pose, Anim& anim) {
     memset(&pose, 0, sizeof(pose));
     memset(&anim, 0, sizeof(anim));
-    anim.channel = 0xFFFF; anim.timeScale = 1.0f; anim.blendInLen = -1.0f;
+    anim.channel = 0xFFFF; anim.timeScale = 1.0f; anim.blendInLen = -1.0f; anim.ovChannel = 0xFFFF;
     World* world = World::GetCurrentWorld();
     if (!world || InWhiteRoom(world)) return false;
     Entity* player = world->GetPlayer();
@@ -80,6 +97,18 @@ bool CaptureLocal(Pose& pose, Anim& anim) {
     if (n > kMaxBlends) n = kMaxBlends;
     anim.blendCount = (uint8_t)n;
     for (int i = 0; i < n; ++i) anim.blends[i] = ac->GetBlendFactor((unsigned char)i, 0, kLayerPrimary);
+    // The overlay on (channel 1, layer 1): GetCurrentAction 0x00666C80 returns null when the pair has no controller.
+    unsigned char ovMir = 0;
+    const uint32_t ov = (uint32_t)(uintptr_t)ac->GetCurrentAction(&ovMir, 1, 1);
+    anim.ovChannel = 0xFFFF;
+    if (ov && mem::Readable((void*)(uintptr_t)ov, 0x14)) {
+        mem::Read(ov + 8, &anim.ovAlias);
+        uint32_t obpc = 0;
+        if (mem::Read(ov + 0x0C, &obpc) && obpc && mem::Readable((void*)(uintptr_t)obpc, 0x0A)) mem::Read(obpc + 8, &anim.ovChannel);
+        int32_t ol = 0;
+        mem::Read(ov + 0x10, &ol);
+        anim.ovLayer = (int8_t)(ol >= 0 && ol <= 15 ? ol : -1);
+    }
     return true;
 }
 

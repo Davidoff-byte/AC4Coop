@@ -466,6 +466,17 @@ def cmd_regroup(p, a):
     return 0 if st == 0 else 3
 
 
+def cmd_smoke(p, a):
+    """S-smoke (kCmdSmoke 43): our player throws a smoke bomb AHEAD m in front (sync/smoke DevThrow: the engine's spawn 0x01462DB0)."""
+    if a.at:
+        st = p.ctl_send(43, [0.0, a.at[0], a.at[1], a.at[2], 1.0])
+        print(f'smoke throw at {a.at}: status {st}')
+    else:
+        st = p.ctl_send(43, [a.ahead])
+        print(f'smoke throw {a.ahead} m ahead: status {st}')
+    return 0 if st == 0 else 3
+
+
 def cmd_assassinate(p, a):
     """S-assassin (kCmdAssassinate 40, phase 3E): Edward assassinates ENT with the engine's own calls (v2 engine/assassin:
     CanAssassinate, the victim request 0x01411E80, DoAssassinate) from the player frame, no pad input. Prints the step
@@ -771,6 +782,7 @@ def main():
     x = sub.add_parser('stim'); x.add_argument('ent'); x.add_argument('--id', type=int, default=257)
     x = sub.add_parser('notoriety'); x.add_argument('mode', choices=['max', 'clear', 'get', 'nmax', 'nclear'])
     sub.add_parser('regroup')
+    x = sub.add_parser('smoke'); x.add_argument('--ahead', type=float, default=4.0); x.add_argument('--at', type=float, nargs=3)
     x = sub.add_parser('travel'); x.add_argument('op', choices=['go', 'goref', 'follow', 'key', 'list']); x.add_argument('arg', nargs='?', default='')
     x = sub.add_parser('fi'); x.add_argument('op', choices=['enter', 'attack', 'exit']); x.add_argument('ent', nargs='?', default='0')
     x = sub.add_parser('route'); x.add_argument('x', type=float); x.add_argument('y', type=float)

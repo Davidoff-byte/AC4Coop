@@ -19,6 +19,53 @@ constexpr float kMinBlendIn = 0.1f;           // v1 MinBlendInMs tpl 100
 constexpr bool  kBlendTypeSafe = true;        // v1 BlendTypeSafe tpl 1 (crashctx 7792_1 at 0x006855D1)
 bool KeyValid(int channel, int layer) { return layer >= 0 && layer <= 15 && channel >= 0 && channel <= 0xFFFF; }
 uint32_t AliasOf(uint32_t act) { uint32_t a = 0; return act && mem::Read(act + 8, &a) ? a : 0; }
+
+// [Coop] PuppetOverlay (bugs 2 and 7, 2026-12-05). play53 [Ctl]: the host played 6E447019 (action layer 1) on all its keys at
+// t=133.6 s; the copy targeted it on the puppet's layer 1 (a.layer), every later primary was a layer-0 action, and the puppet
+// kept 6E447019 on 10000001..1000000C for the rest of the run (host 55/89 pup lines, guest 19/76): the owner's stuck "aiming at
+// the sky". The peer's own overlays (aim 8736485B.., sheathe/draw 8176F1BA/BB) were never sent.
+//  - peer's layer 1 busy: target its overlay with the action's own channel / layer, once per change (SetTargetAction, as the
+//    primary); skipped when it equals the primary alias (a whole-body action the primary copy already targeted, v1 PchanApply 1).
+//  - peer's layer 1 idle and ours not: every layer-1 controller with an action gets sub_4C7700(ctrl, 0, 0) (thiscall, retn 8;
+//    the engine's bulk stop sub_652080 -> sub_651FE0(i, 0, 0) -> 0x65205F; it blends out through an exit transition or falls
+//    back to the sub_4ADD10 reset, ops/evidence/need-re-closure-presence-2026-11-27.md Q2; ctrl +0x28 null returns at
+//    0x4C7712). Controllers from sub_666BB0 (key = channel | layer << 28). Retried every 15 frames while layer 1 still plays.
+// UNVERIFIED live: that the stop leaves no frozen pose (Q2's open point) and that the overlays read right on the puppet.
+void Overlay(ActionComponent* ac, const avatar::Anim& a, DriveState& st) {
+    unsigned char mir = 0;
+    const uint32_t cur = AliasOf((uint32_t)(uintptr_t)ac->GetCurrentAction(&mir, 1, 1));
+    if (a.ovAlias) {
+        st.ovStopCd = 0;
+        if (a.ovAlias == st.ovLast) return;
+        st.ovLast = a.ovAlias;
+        if (a.ovAlias == a.alias) { ++st.ovWhole; return; }
+        if (!KeyValid((int)a.ovChannel, (int)a.ovLayer) || a.ovLayer < 1) { ++st.ovKeyRejects; return; }
+        if (cur == a.ovAlias) return;   // re-forcing a current action crashes (v1 3055)
+        ac->SetTargetAction((int)a.ovAlias, 0, 0, (int)a.ovChannel, (int)a.ovLayer);
+        ++st.ovSets;
+        return;
+    }
+    st.ovLast = 0;
+    if (!cur || (a.alias && a.layer >= 1)) return;   // a primary on layer 1 (6E447019's kind) is the copy's own target
+    if (st.ovStopCd > 0) { --st.ovStopCd; return; }
+    st.ovStopCd = 15;
+    uint32_t arr = 0; uint16_t n = 0;
+    if (!mem::Read((uintptr_t)ac + 100, &arr) || !mem::Read((uintptr_t)ac + 106, &n) || !arr || n > 32) return;
+    uint32_t keys[32]; int nk = 0;
+    for (int i = 0; i < n; ++i) {
+        uint32_t key = 0;
+        if (!mem::Read(arr + 8 * i, &key)) break;
+        if ((key >> 28) == 1) keys[nk++] = key;
+    }
+    ++st.ovStops;
+    for (int i = 0; i < nk; ++i) {
+        const int ch = (int)(keys[i] & 0x0FFFFFFFu);
+        void* ctrl = ((void*(__thiscall*)(void*, int, int))0x00666BB0)(ac, ch, 1);
+        if (!ctrl || !mem::Readable(ctrl, 0x80) || !mem::ReadOr<uint32_t>((uintptr_t)ctrl + 0x28, 0)) continue;
+        ((void(__thiscall*)(void*, char, int))0x004C7700)(ctrl, 0, 0);
+        ++st.ovStopCtrls;
+    }
+}
 }  // namespace
 
 void* HumanOf(void* ent) { return ent ? (void*)AIEntityHelper::GetHuman((Entity*)ent) : nullptr; }
@@ -148,6 +195,7 @@ void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim&
             ac->SetTimeScale(a.timeScale, 0, kLayerPrimary, false);
         }
     }
+    if (st.overlay) Overlay(ac, a, st);
     // Alias match, after our writes (v1 ActMatchNote: layer 0 only, the puppet's current action vs the given alias).
     ++mb.frames;
     if (!a.alias) ++mb.rxZero;

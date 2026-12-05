@@ -21,7 +21,8 @@ bool Installed();
 void Tick(uint64_t nowUs);                       // game tick: library update, at most one submit per 1.5 s, timeouts
 // Game tick: ask for one body of this class (key: a spawn-key hint for the spec; 0 = any of the class) for `tag`. At most 2
 // tries per tag per 60 s and 16 queued. false = refused (no spec of that class known, throttled, or full).
-bool Want(uint16_t arch, uint64_t key, uint32_t tag);
+// ftype (npc::FighterType, [Coop] FighterType): 2..11 = only a spec whose bodies had that type or an unknown one (-1 = no gate).
+bool Want(uint16_t arch, uint64_t key, uint32_t tag, int8_t ftype = -1);
 bool Pending(uint32_t tag);                      // queued or in flight
 // Game tick: one of our finished builds (the body exists in the world; its class may still differ: the caller checks).
 bool TakeBuilt(uint32_t* tag, void** ent);

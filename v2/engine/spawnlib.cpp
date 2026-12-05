@@ -25,11 +25,11 @@ constexpr uint32_t kSpecVt = 0x01E4A278u, kNpcParamsVt = 0x026FD610u, kCharParam
 constexpr int      kLib = 512, kQ = 16, kTried = 256, kSnap = 64;
 constexpr uint64_t kGapUs = 1500000, kTimeoutUs = 10000000, kTryWindowUs = 60000000;
 
-struct LibE { uintptr_t spec, specVt, owner, ownerVt, ctx; uint64_t key; uint16_t arch; uint64_t tUs; bool bad; bool fighter; };
+struct LibE { uintptr_t spec, specVt, owner, ownerVt, ctx; uint64_t key; uint16_t arch; uint64_t tUs; bool bad; bool fighter; int8_t ftype; };   // ftype: npc::FighterType of its last body (-1 unknown)
 LibE g_lib[kLib]; int g_libN = 0;
 uint32_t g_subCur = 0, g_builtCur = 0;
 
-struct WantE { uint16_t arch; uint64_t key; uint32_t tag; uint64_t tUs; };
+struct WantE { uint16_t arch; uint64_t key; uint32_t tag; uint64_t tUs; int8_t ftype; };   // ftype >= 2: the type gate (bug 4)
 WantE g_q[kQ]; int g_qN = 0;
 struct Tried { uint32_t tag; uint64_t t0; int n; };
 Tried g_tried[kTried]; int g_triedN = 0;
@@ -382,7 +382,7 @@ void Learn(uint64_t nowUs) {
                 int slot = g_libN < kLib ? g_libN++ : 0;
                 if (g_libN == kLib && slot == 0) for (int j = 1; j < kLib; ++j) if (g_lib[j].tUs < g_lib[slot].tUs) slot = j;
                 e = &g_lib[slot];
-                *e = LibE{ r.spec, mem::ReadOr<uint32_t>(r.spec, 0), r.owner, mem::ReadOr<uint32_t>(r.owner, 0), r.ctx, r.key, 0, nowUs, false, false };
+                *e = LibE{ r.spec, mem::ReadOr<uint32_t>(r.spec, 0), r.owner, mem::ReadOr<uint32_t>(r.owner, 0), r.ctx, r.key, 0, nowUs, false, false, -1 };
             } else {
                 e->ctx = r.ctx; e->tUs = nowUs; e->bad = false; if (r.key) e->key = r.key;
                 e->specVt = mem::ReadOr<uint32_t>(r.spec, 0); e->ownerVt = mem::ReadOr<uint32_t>(r.owner, 0);
@@ -411,7 +411,8 @@ void Learn(uint64_t nowUs) {
             if (!arch) continue;
             const uint32_t kr = mem::ReadOr<uint32_t>(b.ent + 0x9C, 0);   // entity +0x9C: kind & 7, role >> 3 & 0x3F (npc.h)
             const bool fighter = ((kr & 7u) == 2 || (kr & 7u) == 3) && npc::IsFighterRole((int)((kr >> 3) & 0x3Fu));
-            for (int j = 0; j < g_libN; ++j) if (g_lib[j].spec == b.spec) { g_lib[j].arch = arch; g_lib[j].fighter = fighter; }
+            const int ft = npc::FighterType((void*)b.ent);
+            for (int j = 0; j < g_libN; ++j) if (g_lib[j].spec == b.spec) { g_lib[j].arch = arch; g_lib[j].fighter = fighter; g_lib[j].ftype = (int8_t)ft; }
         }
         if (n < 128) break;
     }
@@ -438,18 +439,21 @@ void Learn(uint64_t nowUs) {
 // pass 0: the class and the spawn-key hint; 1: the class; 2 (S-handover run 5: Havana's blob spawners pick different
 // soldier classes per copy, 15 of 20 host wants had no spec of the class): any fighter spec. The replica then looks like
 // another soldier at the owner's guard's place, driven by it (visual parity is step 3E).
-bool Fits(const LibE& e, int pass, uint16_t arch, uint64_t key) {
+// Type gate ([Coop] FighterType, bug 4: an agile replica for a regular guard): with a wanted type 2..11, a spec whose last
+// body had another known type never fits, and the any-fighter pass takes only a spec of exactly that type.
+bool Fits(const LibE& e, int pass, uint16_t arch, uint64_t key, int8_t ftype) {
     if (e.bad || !e.arch) return false;
-    if (pass == 2) return e.fighter;
+    if (ftype >= 2 && e.ftype >= 2 && e.ftype != ftype) return false;
+    if (pass == 2) return e.fighter && (ftype < 2 || e.ftype == ftype);
     if (e.arch != arch) return false;
     return pass == 1 || (key && e.key && (e.key == key || spawnkey::Near(e.key, key)));
 }
-bool Pick(uint16_t arch, uint64_t key, LibE* out) {
+bool Pick(uint16_t arch, uint64_t key, int8_t ftype, LibE* out) {
     for (int pass = 0; pass < 3; ++pass) {
         int best = -1;
         for (int j = 0; j < g_libN; ++j) {
             LibE& e = g_lib[j];
-            if (!Fits(e, pass, arch, key)) continue;
+            if (!Fits(e, pass, arch, key, ftype)) continue;
             if (best < 0 || e.tUs > g_lib[best].tUs) best = j;
         }
         while (best >= 0) {
@@ -462,7 +466,7 @@ bool Pick(uint16_t arch, uint64_t key, LibE* out) {
             const uint64_t lim = e.tUs; int nb = -1;
             for (int j = 0; j < g_libN; ++j) {
                 LibE& c = g_lib[j];
-                if (c.tUs >= lim || !Fits(c, pass, arch, key)) continue;
+                if (c.tUs >= lim || !Fits(c, pass, arch, key, ftype)) continue;
                 if (nb < 0 || c.tUs > g_lib[nb].tUs) nb = j;
             }
             best = nb;
@@ -714,7 +718,7 @@ void Tick(uint64_t nowUs) {
     const WantE w = g_q[0];
     memmove(g_q, g_q + 1, sizeof(WantE) * (size_t)(--g_qN));
     LibE e;
-    if (!Pick(w.arch, w.key, &e)) { ++s_noSpec; return; }
+    if (!Pick(w.arch, w.key, w.ftype, &e)) { ++s_noSpec; return; }
     g_lastFireUs = nowUs;
     spawnkey::SetOurSubmit(true);
     const char ok = ((char(__cdecl*)(uintptr_t, uintptr_t, uintptr_t, uint32_t, uint32_t))0x00569560)(e.spec, e.owner, e.ctx, 0, 0);
@@ -724,21 +728,21 @@ void Tick(uint64_t nowUs) {
     if (s_fireLines < 400) {   // which spec each replay uses (the 0x00637B43 crash: name its spec next time)
         ++s_fireLines;
         const uintptr_t pos = mem::ReadOr<uintptr_t>(e.spec + 0x28, 0);
-        LOGI("[Spawn] fire tag %08X spec %08X posVt %08X arch %04X key %016llX ok %d req %08X\n", w.tag, (uint32_t)e.spec,
-             pos ? mem::ReadOr<uint32_t>(pos, 0) : 0u, (unsigned)e.arch, (unsigned long long)e.key, ok ? 1 : 0, (uint32_t)req);
+        LOGI("[Spawn] fire tag %08X spec %08X posVt %08X arch %04X ftype %d/%d key %016llX ok %d req %08X\n", w.tag, (uint32_t)e.spec,
+             pos ? mem::ReadOr<uint32_t>(pos, 0) : 0u, (unsigned)e.arch, (int)e.ftype, (int)w.ftype, (unsigned long long)e.key, ok ? 1 : 0, (uint32_t)req);
     }
     if (!ok || !req) { ++s_submitFail; return; }
     g_fly.spec = e.spec; g_fly.tag = w.tag; g_fly.tUs = nowUs; g_fly.goneUs = 0; g_fly.req0 = req; g_fly.ent = 0; g_fly.active = true; g_fly.req = req;
 }
 
-bool Want(uint16_t arch, uint64_t key, uint32_t tag) {
+bool Want(uint16_t arch, uint64_t key, uint32_t tag, int8_t ftype) {
     if (!g_installed || !arch || !tag) return false;
     if (Pending(tag)) return true;
     bool known = false;
     for (int j = 0; j < g_libN; ++j) if (!g_lib[j].bad && (g_lib[j].arch == arch || g_lib[j].fighter)) { known = true; break; }
     if (!known) { ++s_noSpec; return false; }
     if (g_qN >= kQ || !TryAllowed(tag, g_nowUs)) { ++s_throttle; return false; }
-    g_q[g_qN++] = WantE{ arch, key, tag, g_nowUs };
+    g_q[g_qN++] = WantE{ arch, key, tag, g_nowUs, ftype };
     ++s_wants;
     return true;
 }

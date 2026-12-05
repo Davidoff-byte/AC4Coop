@@ -23,6 +23,8 @@
 #include "sync/shiplook.h"
 #include "sync/notoriety.h"
 #include "sync/walkship.h"
+#include "sync/smoke.h"
+#include "engine/actguard.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
 #include "dev/peership_test.h"
@@ -42,6 +44,16 @@ unsigned __stdcall PilotPoll(void*) { for (;;) { Pilot::Poll(); Sleep(50); } }
 
 void Init() {
     // Tick order bands: 100 net in, 200 sync apply, 300 capture, 900 dev.
+    if (Cfg().actionNullGuard) {   // crash 0x00681AED (engine/actguard); not tied to the link: the puppet outlives a drop
+        if (engine::actguard::Install()) {
+            LOGI("[Guard] action null guard on (0x00681AC9: a node with a null +0x114 / +0x118 takes AnimNode_Dispatch's default case)\n");
+            tick::Register("actguard", 950, [](void*, uint64_t nowUs) {
+                static uint64_t s_last = 0; static uint32_t s_shown = 0;
+                const uint32_t h = engine::actguard::Hits();
+                if (h != s_shown && nowUs - s_last >= 5000000) { s_last = nowUs; s_shown = h; LOGI("[Stats] actguard hits=%u\n", h); }
+            });
+        } else LOGE("[Guard] action null guard refused (0x00681AC9 differs)\n");
+    }
     if (net::Start()) {
         tick::Register("net-in", 100, [](void*, uint64_t) { net::TickDrain(); });   // every received record and event
         presence::Init();   // phase 1: the presence / beat oracle
@@ -64,6 +76,7 @@ void Init() {
         shiplook::Init();   // the partner's ghost wears the partner's customization ([Coop] PeerShipLook)
         notoriety::Init();      // one wanted level per kind for the pair ([Coop] SharedNotoriety)
         walkship::Init();   // standing on the partner's ghost ([Coop] WalkPartnerShip)
+        smoke::Init();      // smoke bombs on the other copies ([Coop] SmokeSync)
     }
 #ifdef AC4COOP_DEVTOOLS
     if (Cfg().pilot) {

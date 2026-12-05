@@ -30,7 +30,8 @@ inline bool DecodePose(const net::Record& r, engine::avatar::Pose& p) {
 }
 
 // anim: alias u32 | channel u16 | layer i8 | isTransition u8 | ratio, timeScale, blendInLen, blendInStartFromEnd,
-// blendInTargetStart f32 | blendInFlags u16 | blendCount u8 | blends f32 x blendCount = 31 + 4 n B (n <= 46: <= 215 B)
+// blendInTargetStart f32 | blendInFlags u16 | blendCount u8 | blends f32 x blendCount | ovAlias u32 | ovChannel u16 | ovLayer i8
+// = 38 + 4 n B (n <= 46: <= 222 B); 31 + 4 n (no overlay tail, older builds) still decodes with ovAlias 0
 inline void EncodeAnim(const engine::avatar::Anim& a, net::Record& r) {
     net::Writer w(r.data, sizeof(r.data));
     w.U32(a.alias); w.U16(a.channel); w.U8((uint8_t)a.layer); w.U8(a.isTransition);
@@ -39,6 +40,7 @@ inline void EncodeAnim(const engine::avatar::Anim& a, net::Record& r) {
     const uint8_t n = a.blendCount > engine::avatar::kMaxBlends ? (uint8_t)engine::avatar::kMaxBlends : a.blendCount;
     w.U8(n);
     for (int i = 0; i < n; ++i) w.F32(a.blends[i]);
+    w.U32(a.ovAlias); w.U16(a.ovChannel); w.U8((uint8_t)a.ovLayer);   // the layer-1 overlay tail (7 B)
     r.kind = wire::kAvatarAnim; r.mask = 0; r.len = (uint8_t)w.size();
 }
 inline bool DecodeAnim(const net::Record& r, engine::avatar::Anim& a) {
@@ -47,8 +49,12 @@ inline bool DecodeAnim(const net::Record& r, engine::avatar::Anim& a) {
     a.alias = rd.U32(); a.channel = rd.U16(); a.layer = (int8_t)rd.U8(); a.isTransition = rd.U8();
     a.ratio = rd.F32(); a.timeScale = rd.F32(); a.blendInLen = rd.F32(); a.blendInStartFromEnd = rd.F32();
     a.blendInTargetStart = rd.F32(); a.blendInFlags = rd.U16(); a.blendCount = rd.U8();
-    if (a.blendCount > engine::avatar::kMaxBlends || r.len != 31 + 4 * a.blendCount) return false;
+    if (a.blendCount > engine::avatar::kMaxBlends) return false;
+    const bool tail = r.len == 38 + 4 * a.blendCount;   // a build without the overlay tail sends 31 + 4 n
+    if (!tail && r.len != 31 + 4 * a.blendCount) return false;
     for (int i = 0; i < a.blendCount; ++i) a.blends[i] = rd.F32();
+    a.ovAlias = 0; a.ovChannel = 0xFFFF; a.ovLayer = -1; a.ovPad = 0;
+    if (tail) { a.ovAlias = rd.U32(); a.ovChannel = rd.U16(); a.ovLayer = (int8_t)rd.U8(); }
     return rd.ok();
 }
 

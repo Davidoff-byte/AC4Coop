@@ -48,6 +48,7 @@ constexpr uint16_t kAssassin = 40;      // sync/owned ([Coop] AssassinPair): to 
                                         // a f32x4 | b f32x4 | type u32 | side u32 | f9 f32 | b8 u8 (engine/assassin Params)
 constexpr uint16_t kHitFx = 41;         // sync/hitfx ([Coop] HitFx): to every peer, a native melee hit here: attacker ref u32 |
                                         // target ref u32 | weapon type u32 | a3 a4 a5 u8 (ref: a guard NetId, or 0xFF000000 | peer)
+constexpr uint16_t kSmoke = 43;         // sync/smoke ([Coop] SmokeSync): to every peer, our player's smoke bomb: target pos f32x3
 constexpr uint16_t kTravel = 42;        // sync/travel ([Coop] TravelFollow): to every peer, our fast travel: ReferenceEntity id u64 |
                                         // TargetWorld id u64 | seq u32 | flags u8 (1 map, 2 script, 4 other) | name len u8 | name (<= 40 B)
 constexpr uint16_t kReward = 27;        // sync/rewards ([Coop] SharedRewards): to every peer, the plunder our engine gave for ship

@@ -18,10 +18,10 @@ TEST(avatar_wire_roundtrip) {
     engine::avatar::Anim a{};
     a.alias = 0xDEADBEEF; a.channel = 7; a.layer = 3; a.isTransition = 1; a.ratio = 0.25f; a.timeScale = 1.1f;
     a.blendInLen = 0.2f; a.blendInStartFromEnd = 0.0f; a.blendInTargetStart = 0.1f; a.blendInFlags = 0x0601;
-    a.blendCount = engine::avatar::kMaxBlends;
+    a.blendCount = engine::avatar::kMaxBlends; a.ovAlias = 0x8736485B; a.ovChannel = 1; a.ovLayer = 1;
     for (int i = 0; i < a.blendCount; ++i) a.blends[i] = i * 0.01f;
     avatarwire::EncodeAnim(a, r);
-    CHECK(r.kind == wire::kAvatarAnim && r.len == 31 + 4 * 46 && r.len <= net::kMaxRecordPayload);
+    CHECK(r.kind == wire::kAvatarAnim && r.len == 38 + 4 * 46 && r.len <= net::kMaxRecordPayload);
     engine::avatar::Anim b{};
     CHECK(avatarwire::DecodeAnim(r, b) && memcmp(&a, &b, sizeof(a)) == 0);
     // Two full records fit one datagram with the presence record: the per-tick STATE body.
@@ -31,7 +31,7 @@ TEST(avatar_wire_roundtrip) {
     net::Record pr; avatarwire::EncodePose(p, pr);
     CHECK(net::AddRecord(w, pr) && net::AddRecord(w, r));
     net::EndCount(w, off, 2);
-    CHECK(w.size() == net::kStateHead + 2 * net::kRecordOverhead + 40 + 215);
+    CHECK(w.size() == net::kStateHead + 2 * net::kRecordOverhead + 40 + 222);
 }
 
 TEST(avatar_wire_rejects) {
@@ -43,5 +43,5 @@ TEST(avatar_wire_rejects) {
     CHECK(!avatarwire::DecodePose(r, p));          // wrong length for a pose
     a.blendCount = 47;                             // clamped on encode
     avatarwire::EncodeAnim(a, r);
-    CHECK(r.len == 31 + 4 * 46);
+    CHECK(r.len == 38 + 4 * 46);
 }

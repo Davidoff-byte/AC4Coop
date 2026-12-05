@@ -65,6 +65,7 @@ struct Entry {
     uint32_t    id = 0;                       // NetId (allocator << 24 | counter); the ownership key
     uint8_t     alloc = 0;                    // the machine that announced it
     uint64_t    key = 0; uint8_t keyKind = 0xFF; uint16_t arch = 0; float annPos[3] = {};   // the announced descriptor
+    int8_t      ftype = -1;                   // its owner's body's npc::FighterType ([Coop] FighterType; -1 unknown / gate off)
     bool        haveDesc = false;
     void*       ent = nullptr;
     uint32_t    handle = 0, svc = 0;
@@ -168,6 +169,7 @@ constexpr uint32_t kKeepFails = 3;
 engine::npc::Guard g_scan[kMax];
 int      g_nScan = 0;
 
+uint32_t s_typeMatch = 0, s_typeMismatch = 0, s_typeRej = 0, s_typeLines = 0;   // [Coop] FighterType (bug 4)
 uint32_t s_edges = 0, s_alloc = 0, s_pairExact = 0, s_pairNear = 0, s_pairPos = 0, s_pairFail = 0, s_tx = 0, s_rx = 0,
          s_rxNotReplica = 0, s_rxWrongSender = 0, s_full = 0, s_dmgReq = 0, s_reported = 0, s_shown = 0, s_unloads = 0,
          s_reloads = 0, s_forgot = 0, s_annRx = 0, s_annTx = 0, s_merged = 0, s_roleSync = 0, s_spawnWants = 0, s_spawnAttached = 0,
@@ -195,7 +197,7 @@ void Reset(Entry& e) {
         LOGI("[Own] key %016llX %s -> unowned epoch 0 host %llu us (entry dropped)\n", (unsigned long long)e.id, RoleName(e.role),
              (unsigned long long)net::HostNowUs());
     }
-    e.used = false; e.id = 0; e.alloc = 0; e.key = 0; e.keyKind = 0xFF; e.arch = 0; e.haveDesc = false; e.ent = nullptr;
+    e.used = false; e.id = 0; e.alloc = 0; e.key = 0; e.keyKind = 0xFF; e.arch = 0; e.ftype = -1; e.haveDesc = false; e.ent = nullptr;
     e.handle = e.svc = 0; e.lastSeenUs = e.lastRxUs = e.createdUs = 0; e.loaded = false; e.pairedBy = 0;
     e.role = own::Role::Unowned; e.haveSnap = false; e.reportedHp = 0xFFFF; e.buf.Clear(); e.haveRx = false;
     e.human.store(nullptr); e.want.store(0); e.life.store(0); e.lost.store(0); e.taken = false; e.lastAlias = 0;
@@ -209,6 +211,7 @@ void Reset(Entry& e) {
     e.pairBody.store(nullptr); e.pairNoPuppet.store(0); e.pairKillerStep.store(-1); e.pairKillerType.store(0); e.pairFight = false;
 }
 
+bool OthersGuardFwd(const Entry& e);
 void Attach(Entry& e, const engine::npc::Guard& g, uint8_t pairedBy) {
     e.ent = g.ent; e.handle = engine::npc::HandleOf(g.ent); e.svc = engine::npc::HealthService(g.ent);
     e.taken = false; e.lastAlias = 0; e.applies = 0; e.dyingUpdates = 0; e.lost.store(0); e.pairedBy = pairedBy;
@@ -218,6 +221,13 @@ void Attach(Entry& e, const engine::npc::Guard& g, uint8_t pairedBy) {
     e.human.store(engine::npc::HumanOf(g.ent), std::memory_order_release);
     e.unloadAtUs = 0; e.lastBodyHostUs = net::HostNowUs();
     if (!e.loaded) { e.loaded = true; g_tablePtr->Loaded(e.id); }
+    if (Cfg().fighterType && e.ftype >= 2 && OthersGuardFwd(e)) {   // the S-ftype oracle: a body here of its owner's type
+        const int ft = engine::npc::FighterType(g.ent);
+        if (ft >= 2) {
+            if (ft == e.ftype) ++s_typeMatch; else ++s_typeMismatch;
+            if (ft != e.ftype && s_typeLines < 300) { ++s_typeLines; LOGI("[Own] type mismatch %08X: owner's type %d, body %p here type %d (paired by %u)\n", e.id, e.ftype, g.ent, ft, pairedBy); }
+        }
+    }
 }
 
 // A body the engine freed is often replaced by a new one of the same guard within a moment (S-handover runs 2-8: every
@@ -352,11 +362,11 @@ Out        g_out;
 own::Table g_table(g_game, g_out);
 
 // ---- announce ------------------------------------------------------------------------------------------------------
-// kGuardSpawned in this mode: arch u16 | pos f32x3 | key u64 | kind u8 (netId = the NetId, its allocator in the top byte)
+// kGuardSpawned in this mode: arch u16 | pos f32x3 | key u64 | kind u8 | ftype i8 (older builds: no ftype) (netId = the NetId, its allocator in the top byte)
 void Announce(uint8_t peer, const Entry& e) {
     net::Event ev; ev.type = wire::kGuardSpawned; ev.netId = e.id;
     net::Writer w(ev.data, sizeof(ev.data));
-    w.U16(e.arch); for (int k = 0; k < 3; ++k) w.F32(e.annPos[k]); w.U64(e.key); w.U8(e.keyKind);
+    w.U16(e.arch); for (int k = 0; k < 3; ++k) w.F32(e.annPos[k]); w.U64(e.key); w.U8(e.keyKind); w.U8((uint8_t)e.ftype);
     ev.len = (uint8_t)w.size();
     if (net::PostEvent(peer, ev)) ++s_annTx;
 }
@@ -371,10 +381,11 @@ void OnSpawned(const net::InEvent& in) {
     net::Reader rd(in.ev.data, in.ev.len);
     const uint16_t arch = rd.U16(); float pos[3]; for (float& f : pos) f = rd.F32();
     const uint64_t key = rd.U64(); const uint8_t kind = rd.U8();
+    const int8_t ftype = in.ev.len >= 24 ? (int8_t)rd.U8() : (int8_t)-1;
     if (!rd.ok()) return;
     Entry* e = ById(id);
     if (!e) { e = NewEntry(); if (!e) return; Reset(*e); e->used = true; e->id = id; e->alloc = in.peer; e->createdUs = net::HostNowUs(); }
-    e->arch = arch; memcpy(e->annPos, pos, sizeof(pos)); e->key = key; e->keyKind = kind; e->haveDesc = true;
+    e->arch = arch; memcpy(e->annPos, pos, sizeof(pos)); e->key = key; e->keyKind = kind; e->ftype = ftype; e->haveDesc = true;
     ++s_annRx;
 }
 
@@ -509,6 +520,7 @@ const engine::npc::Guard* ScanRow(void* ent) { for (int i = 0; i < g_nScan; ++i)
 // here"), and the host never paired or built a body for it again (both paths took only other machines' NetIds); its
 // respawned bodies got new NetIds 1.8 s later, which the guest built replicas for.
 bool OthersGuard(const Entry& e) { return e.alloc != g_self || (Cfg().ownRebody && e.role == own::Role::Replica); }
+bool OthersGuardFwd(const Entry& e) { return OthersGuard(e); }
 
 void Pair(uint64_t nowUs) {
     // Remote NetIds without a body here: exact key, then near key, then class + position among loose bodies.
@@ -531,6 +543,10 @@ void Pair(uint64_t nowUs) {
                 if (tier == 9) continue;
             } else {
                 if (g->arch != e.arch || d > kPosPairM * kPosPairM) continue;
+                if (Cfg().fighterType && e.ftype >= 2) {   // bug 4: the class tag is shared by soldier types (0x35F7)
+                    const int ft = engine::npc::FighterType(g->ent);
+                    if (ft >= 2 && ft != e.ftype) { ++s_typeRej; continue; }
+                }
                 if (rec && k) {   // reserved for the NetId whose key it is
                     bool claimed = false;
                     for (const Entry& o : g_e)
@@ -567,6 +583,10 @@ void Pair(uint64_t nowUs) {
             int tier = 9;
             if (rec && k && e.key && d <= kKeyPairM * kKeyPairM) tier = k == e.key ? 1 : engine::spawnkey::Near(k, e.key) ? 3 : 9;
             if (tier == 9 && m.snap.arch == e.arch && d <= kAbsorbM * kAbsorbM) tier = 2;
+            if (tier == 2 && Cfg().fighterType && e.ftype >= 2) {
+                const int ft = engine::npc::FighterType(m.ent);
+                if (ft >= 2 && ft != e.ftype) { ++s_typeRej; tier = 9; }
+            }
             if (tier == 9) continue;
             if (tier < bestTier || (tier == bestTier && d < bestD)) { bestTier = tier; bestD = d; best = &m; }
         }
@@ -607,6 +627,7 @@ void Pair(uint64_t nowUs) {
         uint8_t kind = 0xFF; uint64_t k = 0;
         if (engine::spawnkey::Of(g->ent, &k, &kind)) { e->key = k; e->keyKind = kind; }
         e->arch = g->arch; memcpy(e->annPos, g->pos, sizeof(e->annPos)); e->haveDesc = true;
+        e->ftype = Cfg().fighterType ? (int8_t)engine::npc::FighterType(g->ent) : (int8_t)-1;
         Attach(*e, *g, 0);
         Announce(net::kAllPeers, *e);
         ++s_alloc;
@@ -625,7 +646,7 @@ void Pair(uint64_t nowUs) {
             if (!want) { e.noBodyUs = 0; continue; }
             if (!e.noBodyUs) { e.noBodyUs = hostNow; continue; }
             if (hostNow - e.noBodyUs < 2000000 || hostNow - e.createdUs < 4000000 || engine::spawnlib::Pending(e.id)) continue;   // young NetIds may merge (run 11: 3 s + 6 s left 2 missing at a 20 s mark)
-            if (engine::spawnlib::Want(e.arch, e.key, e.id)) ++s_spawnWants;
+            if (engine::spawnlib::Want(e.arch, e.key, e.id, Cfg().fighterType ? e.ftype : (int8_t)-1)) ++s_spawnWants;
         }
     }
     // Forget entries with no body here and no stream for a while (the guard left every machine's range).
@@ -738,7 +759,16 @@ void OwnUpdate(void* human) {
         if (life == 1) {   // the owner's death: back to the engine, then killed (v1 GuestKillMirrorEntity)
             if (e.taken) engine::npc::Release(e.ent);
             e.taken = false;
-            engine::npc::Kill(e.ent, true);
+            if (Cfg().replicaDie) {   // bug 1: the engine's own Dead context (it never stands up), its own death action and ragdoll
+                engine::npc::Kill(e.ent, false);
+                const int d = engine::npc::Die(e.ent);
+                LOGI("[Own] replica die %08X body %p: %d (%s) host %llu us\n", e.id, e.ent, d, d == 1 ? "dead context" : d == 0 ? "die 0" :
+                     d == -1 ? "not ground" : d == -2 ? "cannot die" : "no human", (unsigned long long)net::HostNowUs());
+                if (d == 1) { e.life.store(3, std::memory_order_release); return; }   // no Take: the Dead context has no exit
+                if (engine::npc::HumanOf(e.ent)) engine::npc::Kill(e.ent, true);         // the old clip as the fallback
+            } else {
+                engine::npc::Kill(e.ent, true);
+            }
             e.dyingUpdates = 0;
             e.life.store(2, std::memory_order_release);
             return;
@@ -882,11 +912,11 @@ void LogStats(uint64_t nowUs) {
     LOGI("[Stats] owned self=%u entries=%d mine=%d bodies=%d owner=%d replica=%d unowned=%d owner40=%d replica40=%d driven=%d "
          "untakenReplica=%d replicaNoBody=%d noBody40=%d missing40=%d loose40=%d alloc=%u pair=%u/%u/%u pairFail=%u merged=%u roleSync=%u annTx=%u annRx=%u applies=%u "
          "tx=%u rx=%u rxNotReplica=%u rxWrongSender=%u full=%u unloads=%u reloads=%u forgot=%u dmgReq=%u blocked=%u reported=%u "
-         "shown=%u steps=%u stepsOver1m=%u stepMax=%.2f | table announces=%llu claims=%llu refused=%llu held=%llu grants=%llu "
+         "shown=%u steps=%u stepsOver1m=%u stepMax=%.2f ftype match/mismatch/rej=%u/%u/%u | table announces=%llu claims=%llu refused=%llu held=%llu grants=%llu "
          "applied=%llu stale=%llu takeovers=%llu dmgFwd=%llu dmgDropped=%llu outcomes=%llu/%llu deaths=%llu bad=%llu postFails=%llu\n",
          g_self, used, mine, bodies, owner, replica, unowned, owner40, replica40, driven, untaken, noBody, remoteNoBody40, missing40, loose40, s_alloc,
          s_pairExact, s_pairNear, s_pairPos, s_pairFail, s_merged, s_roleSync, s_annTx, s_annRx, applies, s_tx, s_rx, s_rxNotReplica, s_rxWrongSender, s_full,
-         s_unloads, s_reloads, s_forgot, s_dmgReq, s_blocked.load(), s_reported, s_shown, s_steps, s_stepsOver1, s_stepMax,
+         s_unloads, s_reloads, s_forgot, s_dmgReq, s_blocked.load(), s_reported, s_shown, s_steps, s_stepsOver1, s_stepMax, s_typeMatch, s_typeMismatch, s_typeRej,
          (unsigned long long)t.announces, (unsigned long long)t.claimsSent, (unsigned long long)t.claimsRefused,
          (unsigned long long)t.claimsHeld, (unsigned long long)t.grantsSent, (unsigned long long)t.grantsApplied,
          (unsigned long long)t.grantsStale, (unsigned long long)t.takeovers, (unsigned long long)t.damageForwarded,
@@ -1087,7 +1117,7 @@ void AttachBuilt() {
         Attach(*e, g, 5);
         e->noBodyUs = 0;
         ++s_spawnAttached;
-        if (s_edges < 800) { ++s_edges; LOGI("[Own] replica built for %08X: body %p (class %04X, wanted %04X) at (%.1f, %.1f, %.1f)\n", tag, ent, g.arch, e->arch, g.pos[0], g.pos[1], g.pos[2]); }
+        if (s_edges < 800) { ++s_edges; LOGI("[Own] replica built for %08X: body %p (class %04X, wanted %04X; type %d, wanted %d) at (%.1f, %.1f, %.1f)\n", tag, ent, g.arch, e->arch, Cfg().fighterType ? engine::npc::FighterType(ent) : -1, (int)e->ftype, g.pos[0], g.pos[1], g.pos[2]); }
     }
 }
 

@@ -18,6 +18,7 @@ constexpr uint32_t kVtSkeleton = 0x01E41E58;     // v1 7957
 constexpr uint32_t kVtBhvGenericNpc = 0x026E34D8;  // v1 7958: excludes BhvAssassin (player, puppet)
 constexpr uint32_t kVtNpcHealth = 0x02712F60;    // CSrvNPCHealth, v1 15202
 constexpr int      kLayerPrimary = 0;
+constexpr uint32_t kVtFightDataItem = 0x02695368;   // FightDataItem (class id 0x9BEDC4DB, getter sub_10A7CD0 at vt+0x14)
 
 // The entity's component array (e+0x60, u16 count at e+0x66, v1 "authoritative count, never +0x64"): skeleton and the
 // BhvGenericNPC component.
@@ -71,6 +72,25 @@ uint16_t ArchOf(void* ent) {   // pure reads (the component walk Scan / Bodies u
     return (uint16_t)(mem::ReadOr<uint32_t>(bhv + 0x14, 0) & 0xFFFF);
 }
 
+int FighterType(void* ent) {   // pure reads; IDA SP 1.05, 2026-12-05 (agent a5a4ee95: FightDataItem property table)
+    bool skel = false; uint32_t bhv = 0;
+    if (!ent || !Components((uint32_t)(uintptr_t)ent, skel, bhv) || !bhv) return -2;
+    const uint32_t ai = mem::ReadOr<uint32_t>(bhv + 0x1C, 0);              // AIComponent::EntityAI (0x6F5F88)
+    if (!ai || !mem::Readable((void*)(uintptr_t)ai, 0x64)) return -3;
+    const uint32_t arr = mem::ReadOr<uint32_t>(ai + 0x5C, 0);             // EntityDataItem[] (0x133BC08)
+    const uint16_t n = mem::ReadOr<uint16_t>(ai + 0x62, 0);               // its count (0x133BC0C)
+    if (!arr || !n || n > 64) return -4;
+    uint32_t it[64];
+    if (!mem::Read((const void*)(uintptr_t)arr, it, n * 4u)) return -4;
+    for (int i = 0; i < n; ++i) {
+        if (!it[i] || mem::ReadOr<uint32_t>(it[i], 0) != kVtFightDataItem) continue;
+        if (!mem::Readable((void*)(uintptr_t)it[i], 0x70)) return -5;    // class size 0x70 (ctor sub_10DF7B0)
+        const int32_t t = mem::ReadOr<int32_t>(it[i] + 0x3C, -1);          // FSRFighterType (property 0xEA670FAC)
+        return (t >= 0 && t <= 11) ? t : -6;
+    }
+    return -7;
+}
+
 bool AwarenessOf(void* ent, Aware& out) {   // pure reads; v1 ops/tools/guardwatch.py and X2 round 3 (2026-11-10)
     out = Aware{};
     bool skel = false; uint32_t bhv = 0;
@@ -82,6 +102,7 @@ bool AwarenessOf(void* ent, Aware& out) {   // pure reads; v1 ops/tools/guardwat
 }
 
 bool Position(void* ent, float out[3]) { return ent && mem::Read(&((Entity*)ent)->m_GlobalMatrix.M41, out, 12); }
+bool Facing(void* ent, float out[2]) { return ent && mem::Read(&((Entity*)ent)->m_GlobalMatrix.M21, out, 8); }
 
 int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap) {
     World* world = World::GetCurrentWorld();
@@ -271,6 +292,15 @@ bool SetLifeOwned(uint32_t svc, int value) {
 
 void SetLifeLikeCombat(uint32_t svc, int value) {
     if (svc) ((int(__thiscall*)(void*, int))0x019FB4C0)((void*)(uintptr_t)svc, value);
+}
+
+int Die(void* entv) {
+    Human* h = entv ? AIEntityHelper::GetHuman((Entity*)entv) : nullptr;
+    if (!h || !mem::Readable(h, 0x120)) return -3;
+    void* i99 = ((void*(__thiscall*)(void*, int))0x0169A120)(h, 99);
+    if (!i99) return -1;
+    if (!(((uint8_t(__thiscall*)(void*, int))0x01D281B0)(i99, 0))) return -2;
+    return ((uint8_t(__thiscall*)(void*, int, int))0x01D7A930)(i99, 0, 0) ? 1 : 0;
 }
 
 bool Kill(void* entv, bool playClip) {

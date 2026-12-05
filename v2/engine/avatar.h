@@ -31,11 +31,23 @@ struct Anim {
     uint16_t blendInFlags;          // + 0x1DC
     uint8_t  blendCount;            // <= kMaxBlends
     float    blends[kMaxBlends];
+    // The overlay (bugs 2 and 7, 2026-12-05): the current action of controller (channel 1, layer 1), key 0x10000001. On our
+    // player the aim / sheathe / draw overlays sit on the layer-1 keys while layer 0 keeps the body's primary ([Ctl] self,
+    // play53: 8736485B.., 8176F1BA/BB, 0374405E on 10000001 and its siblings). 0 = layer 1 idle.
+    uint32_t ovAlias;
+    uint16_t ovChannel;          // its body-part channel (*(action + 0x0C) + 8), 0xFFFF if none
+    int8_t   ovLayer;            // action + 0x10
+    uint8_t  ovPad;              // 0 (keeps the struct free of padding: the wire test compares it with memcmp)
 };
 
 bool InWhiteRoom(void* world);              // the loadout / test world: never capture or spawn there
 bool CaptureLocal(Pose& pose, Anim& anim);  // false: no world, white room, or no player Human
 // The local player entity's m_GlobalMatrix (rows: rotation, M41..M43 position); false as CaptureLocal (phase 4b-2 deck pose).
 bool PlayerMatrix(float m16[16]);
+// Every action controller of a Human (bugs 2 and 7, 2026-12-05): ActionComponent table *(ac+100), u16 count ac+106, entries
+// {key = channel | layer << 28, controller} (sub_666BB0); the current action is *(*(ctrl+40)+680) (sub_666C80 / sub_E10E50),
+// its alias at +8. Human::GetActionComponent, then raw reads. Returns the count written (<= cap), -1 when unreadable.
+struct Ctl { uint32_t key; uint32_t alias; };
+int Controllers(void* human, Ctl* out, int cap);
 
 }  // namespace v2::engine::avatar

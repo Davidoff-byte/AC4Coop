@@ -31,6 +31,8 @@ struct Config {
     int  players;             // Players
     int  avatar, guards, combat, aiShips, peerShip, naval, boarding, worldTime, forts;
     int  fortCapture;         // FortCapture: a fort captured on one copy (its towers spare the player) is captured on the other
+    int  fighterType;         // FighterType: guard pairing / replica builds keep the owner's fight archetype (bug 4)
+    int  puppetOverlay;       // PuppetOverlay: the peer's layer-1 overlay on its puppet, stopped when idle (bugs 2 and 7)
     int  puppetNav;           // PuppetNav: start the guest's body's CSrvNavigation (v1 PuppetNavService)
     int  ownCombat;           // OwnCombat: Guards=2 hands a guard to the player fighting it and seeds the fight there (R-own-4/5)
     int  ownConflict;         // OwnConflict: with OwnCombat, the seed's stimuli wait for the released guard's AI and its own reaction starts the fight
@@ -57,6 +59,9 @@ struct Config {
     int  propCacheGuard;      // PropCacheGuard: crash 0x00539D6E guard (engine/naval)
     int  navNullGuard;        // NavNullGuard: crash 0x01A64ADA guard (engine/naval)
     int  deadListenerGuard;   // DeadListenerGuard: crash 0x00519E66 guard (engine/fight)
+    int  actionNullGuard;     // ActionNullGuard: crash 0x00681AED guard (engine/actguard)
+    int  replicaDie;          // ReplicaDie: a killed replica enters the engine's Dead context (bug 1, engine/npc Die)
+    int  smokeSync;           // SmokeSync: our smoke bombs spawned on the other copies (sync/smoke)
     int  partnerMarker;       // PartnerMarker: the partner on the minimap and world map (sync/marker)
     int  peerShipFire;        // PeerShipFire: the partner's broadsides are fired by its ghost here, for the look (sync/shipfire)
     int  ghostNeutral;        // GhostNeutral: EnemyOf answers no for any pair with a partner's ghost (engine/faction)
@@ -76,6 +81,7 @@ struct Config {
     // [Log]
     int  logLevel;            // Level: 0 debug, 1 info, 2 warn, 3 error
     int  logDetect;           // Detect: log every guard detection start (observe-only hook at 0x0131EFD5)
+    int  logCtl;              // Ctl: every action controller of our player and the puppets on change (bugs 2 and 7)
     int  logHitFx;            // HitFx: the FX check's '[FX]' lines (observe-only hooks at 0x01260540 and 0x0182C0F0)
     // [Pilot] (DevTools build only)
     int  pilot;               // Enabled

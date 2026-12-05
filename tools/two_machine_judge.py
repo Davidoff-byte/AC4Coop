@@ -248,8 +248,9 @@ def main(argv):
 
     # X1 crash files of the session processes, dumps in the bundles
     pids = [re.search(r"phase1_log_(\d+)", p).group(1) for p in (hp, gp)]
-    crash = [f for f in fh + fg if re.search(rf"AC4Coop_crashctx_({pids[0]}|{pids[1]})_\d+\.txt$", f)]
-    dumps = [f for f in fh + fg if f.lower().endswith(".dmp")]
+    # by file name: on one PC both bundles hold the same game folder's files (dry run try 3: one file listed twice)
+    crash = list({os.path.basename(f): f for f in fh + fg if re.search(rf"AC4Coop_crashctx_({pids[0]}|{pids[1]})_\d+\.txt$", f)}.values())
+    dumps = list({os.path.basename(f): f for f in fh + fg if f.lower().endswith(".dmp")}.values())
     r["X1"] = not crash and not dumps
     print(f"X1={r['X1']} crash contexts {len(crash)} dumps {len(dumps)}" + (f": {', '.join(os.path.basename(f) for f in crash + dumps)}" if crash or dumps else ""))
 

@@ -23,6 +23,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace v2::avatar {
@@ -243,6 +244,22 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     Publish(v, m, a ? *a : kNone, v.ctx, ghost, ghost ? &gm : nullptr, planUs);
 }
 
+// [Log] Ctl (bugs 2 and 7): one line per change of a body's controller set; slot 0..kMaxPeers-1 the puppets, kMaxPeers ours.
+uint32_t g_ctlSig[net::kMaxPeers + 1] = {};
+std::atomic<uint32_t> g_ctlLines{0};
+void CtlLog(void* human, int slot, const char* who, uint8_t peer) {
+    engine::avatar::Ctl c[24];
+    const int n = engine::avatar::Controllers(human, c, 24);
+    if (n < 0) return;
+    uint32_t sig = 2166136261u;
+    for (int i = 0; i < n; ++i) { sig = (sig ^ c[i].key) * 16777619u; sig = (sig ^ c[i].alias) * 16777619u; }
+    if (sig == g_ctlSig[slot] || g_ctlLines.fetch_add(1, std::memory_order_relaxed) >= 6000) return;
+    g_ctlSig[slot] = sig;
+    char b[700]; int o = sprintf_s(b, "[Ctl] %s peer=%u t=%llu n=%d", who, peer, (unsigned long long)net::HostNowUs(), n);
+    for (int i = 0; i < n && o > 0 && o < 660; ++i) o += sprintf_s(b + o, sizeof(b) - o, " %X:%08X", c[i].key, c[i].alias);
+    LOGI("%s\n", b);
+}
+
 // The puppet's own Human update: apply the newest plan (seqlock read; a torn read is skipped this frame).
 void OwnUpdate(void* human) {
     for (uint8_t id = 0; id < net::kMaxPeers; ++id) {
@@ -266,7 +283,9 @@ void OwnUpdate(void* human) {
             engine::ship::Drive(ghost, gm, true);
         }
         v.drive.fight = v.fightWant.load(std::memory_order_acquire) != 0;
+        v.drive.overlay = Cfg().puppetOverlay != 0;
         engine::puppet::Drive(v.ent, human, m, a, ctx, v.drive);
+        if (Cfg().logCtl) CtlLog(human, id, "pup", id);
         if (deck) { v.deckAppliedUs.store(planUs, std::memory_order_release); v.deckSeq.fetch_add(1, std::memory_order_acq_rel); }
         if (Cfg().puppetNav) engine::puppet::NavTick(v.ent, v.drive);   // after the matrix write: the nav location follows it
         v.bhvSeen.store(v.drive.fight && v.drive.lastFight && v.drive.switchCd == 0 ? 1 : v.drive.fight ? -1 : 0,
@@ -295,6 +314,7 @@ void Tick(void*, uint64_t nowUs) {
     g_localHave = captured;
     g_localCtx = captured ? p.contextId : -1;
     if (captured) memcpy(g_localPos, p.pos, sizeof(g_localPos));
+    if (Cfg().logCtl && captured) CtlLog(tick::PlayerHuman(), net::kMaxPeers, "self", net::SelfId());
     if (net::LivePeers() > 0) {
         if (captured) {
             uint8_t body[net::kMaxDatagram - net::kHeaderBytes];
@@ -348,11 +368,12 @@ void Tick(void*, uint64_t nowUs) {
         any = true;
         LOGI("[Stats] avatar peer=%u poses=%u anims=%u aliasChanges=%u alias=%08X world=%d puppet=%p spawns=%u spawnFails=%u "
              "despawns=%u applies=%u aliasSet=%u blendFixes=%u keyRejects=%u how hold/lin/spl/step/ext=%u/%u/%u/%u/%u "
-             "tx=%u txFail=%u noCapture=%u decodeFail=%u fightWant=%d bhvToggles=%u fightFrames=%u forgets=%u gen=%u farDrops=%u nav start/tick/skip=%u/%u/%u\n", id, v.poseN, v.animRx,
+             "tx=%u txFail=%u noCapture=%u decodeFail=%u fightWant=%d bhvToggles=%u fightFrames=%u forgets=%u gen=%u farDrops=%u nav start/tick/skip=%u/%u/%u ov set/whole/rej/stop/ctrls=%u/%u/%u/%u/%u\n", id, v.poseN, v.animRx,
              v.aliasChanges, v.lastAlias, g_localWorld && v.worldId == g_localWorld ? 1 : 0, v.ent, v.spawns, v.spawnFails,
              v.despawns, v.drive.applies, v.drive.aliasSet, v.drive.blendFixes, v.drive.keyRejects, v.how[1], v.how[2],
              v.how[3], v.how[4], v.how[5], g_tx, g_txFail, g_noCapture, g_decodeFail, v.fightWant.load(), v.drive.bhvToggles,
-             v.drive.fightFrames, v.forgets, v.gen, v.farDrops, v.drive.navStarts, v.drive.navTicks, v.drive.navSkips);
+             v.drive.fightFrames, v.forgets, v.gen, v.farDrops, v.drive.navStarts, v.drive.navTicks, v.drive.navSkips,
+             v.drive.ovSets, v.drive.ovWhole, v.drive.ovKeyRejects, v.drive.ovStops, v.drive.ovStopCtrls);
         if (v.ent) {   // differential state for the own-update stall (S-combat: ~30 s after the host's fight starts)
             void* hu = v.human.load();
             uint16_t pp[6] = {};

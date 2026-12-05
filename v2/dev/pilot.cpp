@@ -16,6 +16,7 @@
 #include "../engine/assassin.h"
 #include "../engine/notoriety.h"
 #include "../sync/regroup.h"
+#include "../sync/smoke.h"
 #include "../sync/travel.h"
 #include "../sync/walkship.h"
 #include "../net/net.h"
@@ -710,6 +711,9 @@ void RunCommand(Entity* pl)
         Log("[Pilot] assassinate victim %08X: step %d answer %d type %u host %llu us\n", u, step, answer, p.type,
             (unsigned long long)v2::net::HostNowUs());
         status = step == 0 ? 0 : -5;
+    } else if (c->cmd == kCmdSmoke) {
+        // S-smoke: a throw as the throw states make it; f0 metres ahead, or f1..f3 a point when f4 == 1
+        status = pl ? v2::smoke::DevThrow(pl, c->f[0] > 0 ? c->f[0] : 4.0f, c->f[4] == 1.0f ? &c->f[1] : nullptr) : -1;
     } else if (c->cmd == kCmdTravel) {
         uint32_t u[8]; memcpy(u, c->f, sizeof(u));
         char name[29] = {}; memcpy(name, &u[1], 28);   // S-travel: op 1, f1..f7 the entry's name; op 5, f1 / f2 its reference id

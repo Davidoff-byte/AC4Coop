@@ -2406,6 +2406,15 @@
    "size": 29,
    "status": "unknown"
   },
+  "01462DB0": {
+   "addr": "01462DB0",
+   "claimed_at": null,
+   "name": "SmokeBomb_Spawn (cdecl(Entity* thrower, __m128* targetPos) -> Entity*; the human throw states 0x01AA03B0 / 0x01CE6770 / 0x01D8D4D0; v2 engine/smoke hooks it observe-only and calls it to replay a peer's throw)",
+   "owner": null,
+   "receipts": [],
+   "size": 313,
+   "status": "unknown"
+  },
   "014ACD10": {
    "addr": "014ACD10",
    "claimed_at": null,
@@ -2467,6 +2476,15 @@
    "owner": null,
    "receipts": [],
    "size": 1362,
+   "status": "unknown"
+  },
+  "0169A120": {
+   "addr": "0169A120",
+   "claimed_at": null,
+   "name": "Human::QueryInterface (thiscall(human, id); 0 -> +268, 8 -> +272, 102 -> +276, else sub_52C2A0; v2 engine/npc Die asks 99)",
+   "owner": null,
+   "receipts": [],
+   "size": 78,
    "status": "unknown"
   },
   "0169F260": {
@@ -3027,6 +3045,15 @@
    "size": 98,
    "status": "unknown"
   },
+  "01D281B0": {
+   "addr": "01D281B0",
+   "claimed_at": null,
+   "name": "Ground Die interface CanDie (thiscall(iface, 0), retn 4; sub_1D03E50 == 2; v2 engine/npc Die)",
+   "owner": null,
+   "receipts": [],
+   "size": 89,
+   "status": "unknown"
+  },
   "01D505E0": {
    "addr": "01D505E0",
    "claimed_at": null,
@@ -3124,6 +3151,15 @@
    "owner": null,
    "receipts": [],
    "size": 379,
+   "status": "unknown"
+  },
+  "01D7A930": {
+   "addr": "01D7A930",
+   "claimed_at": null,
+   "name": "Ground Die interface Die (thiscall(iface, a2, a3), retn 8; sub_1D6FBA0 -> Dead context 19; v2 engine/npc Die, [Coop] ReplicaDie)",
+   "owner": null,
+   "receipts": [],
+   "size": 85,
    "status": "unknown"
   }
  }

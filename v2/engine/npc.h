@@ -46,6 +46,12 @@ bool     StillIs(uint32_t handle, void* ent);
 // sub_520F80 reads at 0x00520FD3) is set. Crashes 0x00520FFC / 0x0052111C (S-sea-defaults runs 4, 5): engine calls on a
 // body or ship whose component list the engine had already cleared (far deactivation, a sunk ship's teardown).
 bool     Alive(void* ent);
+// The fight archetype, FightDataItem +0x3C (FSRFighterType; strings sub_1406B70): 0 Any, 1 AnyMelee (unset), 2 Militia,
+// 3 Leader, 4 Elite, 5 Agile, 6 Seeker, 7 Brute, 8 Swissguard, 9 Crossbowman, 10 Gunman, 11 Wolfman; < 0 unreadable.
+// Chain (SP 1.05, static): BhvGenericNPC (vt 0x026E34D8) +0x1C EntityAI -> +0x5C items / u16 +0x62 -> the item with vt
+// 0x02695368 -> +0x3C. Set at build (ctor 0, clone sub_10AEFC0, build-table setter sub_1372AB0); UNVERIFIED stable for life.
+// Pure reads. Bug 4 (2026-12-05): an agile replica for a regular guard.
+int FighterType(void* ent);
 uint16_t ArchOf(void* ent);                                 // BhvGenericNPC +0x14 & 0xFFFF, 0 = none (pure reads)
 // A guard's awareness markers (v1 guardwatch, X2 round 3 2026-11-10, measured not decoded): BhvGenericNPC u16 +0x7C
 // (4 calm; 12 after a detection from range, 8 for a close detection or a fight; latched) and u16 +0x7E (a pulse, 10 only
@@ -53,6 +59,7 @@ uint16_t ArchOf(void* ent);                                 // BhvGenericNPC +0x
 struct Aware { uint16_t s7c = 0, s7e = 0; uint32_t react = 0xFFFFFFFFu; };
 bool AwarenessOf(void* ent, Aware& out);                    // pure reads; false = no BhvGenericNPC
 bool  Position(void* ent, float out[3]);                     // the entity matrix translation (raw read)
+bool  Facing(void* ent, float out[2]);                       // matrix row 1 x, y (the facing; pilot teleport) (raw read)
 
 // On the body's own update only.
 bool  Take(void* ent);                                         // behaviour off, m_DriveEntity off (true when done)
@@ -72,5 +79,13 @@ int      MaxLife(uint32_t svc);
 bool     SetLifeOwned(uint32_t svc, int value);            // our own change: passes the hook
 void     SetLifeLikeCombat(uint32_t svc, int value);       // DevTools lifehit: unmarked, as combat calls it
 bool     Kill(void* ent, bool playClip);                   // v1 KillGuardEntityInner; true when the engine reads it dead
+// [Coop] ReplicaDie (bug 1, 2026-12-05): the engine's own Ground -> Dead switch for a body Kill left in the Ground context
+// (the owner's report: killed replicas stand up ~2 s later; the Ground chart picks stand/idle actions after the clip).
+// IDA 2026-12-05: Human::QueryInterface 0x0169A120 (thiscall(human, id); 99 = the Die interface, null outside Ground);
+// CanDie 0x01D281B0 (thiscall(iface, 0), retn 4, true when sub_1D03E50 answers 2); Die 0x01D7A930 (thiscall(iface, a2, a3),
+// retn 8: sub_1D6FBA0 -> transition 14 -> sub_1B256F0 -> Dead context (ActorContextID 19, vt 0x026E92A0) state 3
+// sub_13B5C30: its own death action on layer 3, ragdoll, IActorDeath, collision filter 7; the Dead chart has no exit).
+// On the body's own update. 1 = Die ran, 0 = Die returned 0, -1 no interface (not Ground), -2 CanDie refused, -3 no Human.
+int      Die(void* ent);
 
 }  // namespace v2::engine::npc
