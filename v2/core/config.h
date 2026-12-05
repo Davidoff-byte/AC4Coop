@@ -56,6 +56,7 @@ struct Config {
     int  peerShipKeepFar;
     int  propCacheGuard;      // PropCacheGuard: crash 0x00539D6E guard (engine/naval)
     int  navNullGuard;        // NavNullGuard: crash 0x01A64ADA guard (engine/naval)
+    int  deadListenerGuard;   // DeadListenerGuard: crash 0x00519E66 guard (engine/fight)
     int  partnerMarker;       // PartnerMarker: the partner on the minimap and world map (sync/marker)
     int  peerShipFire;        // PeerShipFire: the partner's broadsides are fired by its ghost here, for the look (sync/shipfire)
     int  ghostNeutral;        // GhostNeutral: EnemyOf answers no for any pair with a partner's ghost (engine/faction)

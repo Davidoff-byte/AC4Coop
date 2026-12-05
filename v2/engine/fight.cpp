@@ -22,8 +22,21 @@ Slot g_slot[kSlots];
 typedef int(__fastcall* Vt9_t)(void* ev, void* edx, void* recv);
 Vt9_t g_orig = nullptr;
 
+std::atomic<bool>     g_deadGuard{false};
+std::atomic<uint32_t> g_deadRecv{0};
+
+bool LooksLive(void* recv) {   // fight.h SetDeadReceiverGuard: pure reads
+    uint32_t vt = 0, comps = 0;
+    if (!mem::Read((uintptr_t)recv, &vt) || vt < 0x01E3A000u || vt >= 0x0527E000u) return false;   // the exe past .text
+    return mem::Read((uintptr_t)recv + 0x60, &comps) && comps != 0;
+}
+
 // Engine threads (R3): pure reads, atomics, no engine call, no log.
 int __fastcall MyVt9(void* ev, void* edx, void* recv) {
+    if (recv && g_deadGuard.load(std::memory_order_relaxed) && !LooksLive(recv)) {
+        g_deadRecv.fetch_add(1, std::memory_order_relaxed);
+        return 0;
+    }
     const int r = g_orig(ev, edx, recv);
     if (!recv) return r;
     for (Slot& s : g_slot) {
@@ -65,6 +78,9 @@ bool InstallHitWatch() {
                                  (void**)&g_orig) ? 1 : 0;
     return s_done == 1;
 }
+
+void SetDeadReceiverGuard(bool on) { g_deadGuard.store(on, std::memory_order_relaxed); }
+uint32_t DeadReceivers() { return g_deadRecv.load(std::memory_order_relaxed); }
 
 void Watch(int slot, void* body) {
     if (slot >= 0 && slot < kSlots) g_slot[slot].body.store((uintptr_t)body, std::memory_order_relaxed);

@@ -900,8 +900,8 @@ void LogStats(uint64_t nowUs) {
         LOGI("[Stats] ownnear blinded=%u on=%d claims=%llu grants=%llu held=%llu | detect starts=%u ours=%u latched=%u noEntry=%u dropped=%u\n", s_blinded.load(std::memory_order_relaxed), Cfg().ownNear,
              (unsigned long long)t.nearClaims, (unsigned long long)t.nearGrants, (unsigned long long)t.claimsHeld, s_detects, s_detectOurs,
              s_detectLatched, s_detectNoEntry, s_detectDropped);
-    LOGI("[Stats] ownedfar owner40=%d replica40=%d aliasKeep=%u keepGaveUp=%u holdWrites=%u how hold/lin/spl/step/ext=%u/%u/%u/%u/%u\n", farOwner40, farReplica40, g_reasserts.load(std::memory_order_relaxed),
-         g_keepGaveUp.load(std::memory_order_relaxed), s_holdWrites, s_how[1], s_how[2], s_how[3], s_how[4], s_how[5]);
+    LOGI("[Stats] ownedfar owner40=%d replica40=%d aliasKeep=%u keepGaveUp=%u holdWrites=%u how hold/lin/spl/step/ext=%u/%u/%u/%u/%u deadRecv=%u\n", farOwner40, farReplica40, g_reasserts.load(std::memory_order_relaxed),
+         g_keepGaveUp.load(std::memory_order_relaxed), s_holdWrites, s_how[1], s_how[2], s_how[3], s_how[4], s_how[5], engine::fight::DeadReceivers());
     {
         const engine::fight::HitCounts hc = engine::fight::Counts(1);
         LOGI("[Stats] owncombat engaged hit/focus/theirs=%u/%u/%u claims=%u held=%llu seeds=%u stim=%u enterOk=%u fighting=%u refused=%u noFsm=%u "
@@ -1421,6 +1421,10 @@ void Init() {
     if (!engine::npc::InstallLifeHook(&LifeFilter)) LOGE("[Own] SetLife hook refused: hits on replicas stay local\n");
     if (Cfg().replicaSpawn && !engine::spawnlib::Install()) LOGE("[Own] spawnlib hooks refused: no replica spawns\n");
     if (!engine::fight::InstallHitWatch()) LOGE("[Own] hit watch not installed: S-combat-own cannot count hits\n");
+    else if (Cfg().deadListenerGuard) {
+        engine::fight::SetDeadReceiverGuard(true);
+        LOGI("[Own] dead listener guard on (0x0064A080 skips a freed receiver: crash 0x00519E66)\n");
+    }
     if (Cfg().assassinPair || Cfg().logDetect) {   // 3E: the watch is observe-only; the pair needs it
         if (!engine::assassin::InstallWatch()) LOGE("[Own] assassination watch refused (0x01411E80 differs): no AssassinPair\n");
         net::OnEventType(wire::kAssassin, &OnAssassin);

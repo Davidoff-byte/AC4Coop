@@ -22,6 +22,15 @@ struct HitCounts {
 };
 
 bool InstallHitWatch();                  // init thread
+// [Coop] DeadListenerGuard (S-forts integration 2026-12-05, host crash 0x00519E66): a falling tower's state enter
+// (sub_1A54760 -> sub_66B3D0 -> sub_65C2F0) broadcast to a guard replica body the engine had freed 50 s before (first
+// dword 0xC); 0x0064A080 passed it to sub_5220E0 -> sub_5210A0, which reads the receiver's component list (+0x60, count
+// +0x66) and faulted. With the guard on, the detour returns 0 without the original call when the receiver is clearly
+// freed: its first dword is not an address in the exe past .text (every live engine object starts with its vtable
+// there), or its component list (+0x60) is null. 0 is what 0x0064A080 itself returns for no receiver (0x64A093).
+// Pure reads (SafeRead), any thread.
+void SetDeadReceiverGuard(bool on);      // init thread
+uint32_t DeadReceivers();                // any thread: receivers skipped so far
 void Watch(int slot, void* body);        // game tick: the body to count in this slot (nullptr = none)
 HitCounts Counts(int slot);              // any thread
 void ArmFirst(int slot);                 // game tick: forget firstFdeUs, so the next FDE stamps it
