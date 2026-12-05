@@ -45,6 +45,7 @@ public:
         return false;
     }
     uint32_t CumAck() const { return expected_ - 1; }
+    uint32_t Expected() const { return expected_; }   // the seq Accept takes next
     bool     TakeAckDirty() { const bool d = ackDirty_; ackDirty_ = false; return d; }   // an ack should go out soon
     uint64_t Dups() const { return dups_; }
     uint64_t Gaps() const { return gaps_; }

@@ -9,6 +9,7 @@
 // - The move: Entity::SetGlobalMatrixInternal on our player (engine::npc::Drive, physics on), facing the partner's way.
 // - At sea, holding our Jackdaw's wheel (CaptainAtWheel 1): our ship goes 80 m off the side of the partner's ghost (its
 //   matrix row 0), with the ghost's rotation and our height (engine/ship Drive); refused within 150 m or with no ghost.
+// - N players: each press goes to the next live partner after the one the last press went to (docs/v2/design/n-players.md).
 // Every press logs its result or its refusal reason; "[Stats] regroup" every 5 s. Game tick only.
 namespace v2::regroup {
 void Init();

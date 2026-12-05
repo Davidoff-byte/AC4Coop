@@ -147,3 +147,52 @@ TEST(codec_golden_vectors) {
         CHECK(strcmp(hex(buf, w.size()), "4143343201000006110000000700000007000000010100000000000401000000") == 0);
     }
 }
+
+TEST(codec_routed_event_roundtrip) {
+    // N players (n-players.md s2): a routed event carries origin + dest behind len's top bit; a plain one is unchanged.
+    uint8_t buf[256];
+    Writer w(buf, sizeof(buf));
+    const size_t off = BeginEvents(w, 9);
+    Event plain; plain.type = 3; plain.netId = 0x02000007; plain.len = 3; plain.data[0] = 1; plain.data[2] = 9;
+    Event routed = plain; routed.origin = 2; routed.dest = kAllPeers;
+    Event direct = plain; direct.origin = 1; direct.dest = 3; direct.len = kMaxEventPayload;
+    CHECK(EventBytes(plain) == kEventOverhead + 3 && EventBytes(routed) == kEventOverhead + kRouteBytes + 3);
+    CHECK(AddEvent(w, plain) && AddEvent(w, routed) && AddEvent(w, direct));
+    EndCount(w, off, 3);
+    CHECK(w.size() == kEventsHead + EventBytes(plain) + EventBytes(routed) + EventBytes(direct));
+    Reader r(buf, w.size());
+    uint32_t first = 0; uint8_t count = 0;
+    CHECK(ReadEventsHead(r, first, count) && first == 9 && count == 3);
+    Event a, b, c;
+    CHECK(ReadEvent(r, a) && !a.Routed() && a.len == 3 && a.data[2] == 9 && a.netId == 0x02000007);
+    CHECK(ReadEvent(r, b) && b.Routed() && b.origin == 2 && b.dest == kAllPeers && b.len == 3 && b.data[2] == 9);
+    CHECK(ReadEvent(r, c) && c.origin == 1 && c.dest == 3 && c.len == kMaxEventPayload);
+    CHECK(r.left() == 0);
+    // a route naming nobody is malformed
+    uint8_t bad[] = { 3, 0, 7, 0, 0, 2, 0x80 | 1, kNoPeer, kNoPeer, 5 };
+    Reader rb(bad, sizeof(bad)); Event x;
+    CHECK(!ReadEvent(rb, x));
+    // a routed event too big for the room left is refused whole
+    Writer small(buf, kEventOverhead + 3 + 1);
+    CHECK(!AddEvent(small, routed) && small.size() == 0);
+}
+
+TEST(codec_statefwd_and_roster_roundtrip) {
+    uint8_t buf[256];
+    Writer w(buf, sizeof(buf));
+    const size_t off = BeginStateFwd(w, 2, 0xA1B2C3D4u, 0x1122334455667788ull);
+    Record rec; rec.netId = 0x02000001; rec.kind = 2; rec.len = 2; rec.data[0] = 0xAA; rec.data[1] = 0xBB;
+    CHECK(AddRecord(w, rec)); EndCount(w, off, 1);
+    CHECK(w.size() == kStateFwdHead + kRecordOverhead + 2);
+    Reader r(buf, w.size());
+    uint8_t origin = 0, count = 0; uint32_t fseq = 0; uint64_t stamp = 0; Record got;
+    CHECK(ReadStateFwdHead(r, origin, fseq, stamp, count) && origin == 2 && fseq == 0xA1B2C3D4u && stamp == 0x1122334455667788ull && count == 1);
+    CHECK(ReadRecord(r, got) && got.netId == rec.netId && got.data[1] == 0xBB && r.left() == 0);
+    RosterEntry e[3] = { { 1, kRosterLive, 4 }, { 2, 0, 9 }, { 3, kRosterLive, 255 } };
+    Writer wr(buf, sizeof(buf)); WriteRoster(wr, e, 3);
+    CHECK(wr.size() == 1 + 9);
+    Reader rr(buf, wr.size()); RosterEntry o[kMaxPeers]; uint8_t n = 0;
+    CHECK(ReadRoster(rr, o, kMaxPeers, n) && n == 3 && o[1].id == 2 && o[1].flags == 0 && o[1].gen == 9 && o[2].gen == 255);
+    Reader rr2(buf, wr.size()); RosterEntry two[2];
+    CHECK(!ReadRoster(rr2, two, 2, n));   // more entries than room: refused
+}

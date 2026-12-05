@@ -22,14 +22,20 @@ struct Node : SessionSink {
     bool     alive = true;
     std::vector<uint64_t> stamps;
     std::vector<Event>    events;
+    std::vector<uint8_t>  recPeers, evPeers;   // the peer each record / event was handed over as (N players: the origin)
+    std::vector<uint32_t> recIds;
     int ups = 0, downs = 0, joins = 0, leaves = 0, sent = 0;
+    int peerUps[kMaxPeers] = {}, peerDowns[kMaxPeers] = {}, peerJoins[kMaxPeers] = {}, peerLeaves[kMaxPeers] = {};
     uint32_t lastSession = 0;
     uint64_t Local(uint64_t sim) const { return (uint64_t)((int64_t)sim + base); }
     void Send(const Addr& to, const uint8_t* p, size_t n) override;
-    void OnRecord(uint8_t, uint64_t stampUs, const Record&) override { stamps.push_back(stampUs); }
-    void OnEvent(uint8_t, const Event& e) override { events.push_back(e); }
-    void OnLink(uint8_t, bool up, uint32_t) override { (up ? ups : downs)++; }
-    void OnPeer(uint8_t, bool joined, uint32_t sess) override { (joined ? joins : leaves)++; lastSession = sess; }
+    void OnRecord(uint8_t peer, uint64_t stampUs, const Record& r) override { stamps.push_back(stampUs); recPeers.push_back(peer); recIds.push_back(r.netId); }
+    void OnEvent(uint8_t peer, const Event& e) override { events.push_back(e); evPeers.push_back(peer); }
+    void OnLink(uint8_t peer, bool up, uint32_t) override { (up ? ups : downs)++; if (peer < kMaxPeers) (up ? peerUps : peerDowns)[peer]++; }
+    void OnPeer(uint8_t peer, bool joined, uint32_t sess) override {
+        (joined ? joins : leaves)++; lastSession = sess;
+        if (peer < kMaxPeers) (joined ? peerJoins : peerLeaves)[peer]++;
+    }
 };
 
 struct Harness {
@@ -37,12 +43,20 @@ struct Harness {
     unsigned lossPct = 0;
     uint64_t latUs = 1000, jitterUs = 0;
     bool blackout = false;
+    Addr deaf{};                  // datagrams to this address are lost (one node hears nothing)
     uint64_t now = 0;
+    unsigned typeCount[16] = {};  // datagrams sent by type (header byte 7)
+    unsigned routedEvents = 0;    // EVENTS datagrams carrying a routed event (len's top bit)
     std::vector<Node*> nodes;
     struct D { uint64_t at; Addr from, to; std::vector<uint8_t> b; };
     std::deque<D> q;
     void Route(const Addr& from, const Addr& to, const uint8_t* p, size_t n) {
-        if (blackout || rng.Chance(lossPct)) return;
+        if (n >= kHeaderBytes && p[7] < 16) ++typeCount[p[7]];
+        if (n >= kHeaderBytes + kEventsHead && p[7] == (uint8_t)Type::Events) {   // walk the events: any routed one?
+            Reader r(p + kHeaderBytes, n - kHeaderBytes); uint32_t f = 0; uint8_t c = 0;
+            if (ReadEventsHead(r, f, c)) for (uint8_t i = 0; i < c; ++i) { Event e; if (!ReadEvent(r, e)) break; if (e.Routed()) { ++routedEvents; break; } }
+        }
+        if (blackout || (deaf.port && to == deaf) || rng.Chance(lossPct)) return;
         D d{ now + latUs + rng.Below((unsigned)jitterUs + 1), from, to, std::vector<uint8_t>(p, p + n) };
         auto it = q.begin();
         while (it != q.end() && it->at <= d.at) ++it;
@@ -238,4 +252,184 @@ TEST(session_retarget_joins) {
     CHECK(lost->s.Retarget(kHost));
     h.Run(300000);
     CHECK(lost->s.Joined() && lost->s.SelfId() == 2 && host->joins == 2 && idle->s.Joined());
+}
+
+// ---- N players: the host relays between guests (docs/v2/design/n-players.md s2) ---------------------------------------
+
+namespace {
+
+const Addr kFourth{ 0x7F000001, 47804 };
+
+Event EvT(uint16_t type, uint32_t i) { Event e = Ev(i); e.type = type; return e; }
+
+// The events of one type, in arrival order, with the peer each came as.
+std::vector<std::pair<uint8_t, uint32_t>> Stream(const Node& n, uint16_t type) {
+    std::vector<std::pair<uint8_t, uint32_t>> v;
+    for (size_t i = 0; i < n.events.size(); ++i) if (n.events[i].type == type) v.push_back({ n.evPeers[i], n.events[i].netId });
+    return v;
+}
+bool StreamExact(const Node& n, uint16_t type, uint8_t from, uint32_t count) {
+    const auto v = Stream(n, type);
+    if (v.size() != count) return false;
+    for (uint32_t i = 0; i < count; ++i) if (v[i].first != from || v[i].second != i + 1) return false;
+    return true;
+}
+
+void SendRecs(Node& n, Harness& h, uint32_t firstId, int count, uint8_t len) {
+    uint8_t body[kMaxDatagram - kHeaderBytes]; Writer w(body, sizeof(body));
+    const size_t off = BeginState(w, h.now);
+    uint8_t k = 0;
+    for (int i = 0; i < count; ++i) { Record r; r.netId = firstId + i; r.kind = 2; r.len = len; r.data[0] = (uint8_t)i; if (!AddRecord(w, r)) break; ++k; }
+    EndCount(w, off, k);
+    n.s.SendState(n.Local(h.now), body, w.size());
+}
+
+}  // namespace
+
+TEST(session_relay_three_join_roster) {
+    Harness h;
+    auto host = MakeNode(h, kHost, true, 1, 0, 3);
+    auto a = MakeNode(h, kJoin, false, 2, 1000);
+    h.Run(300000);
+    auto b = MakeNode(h, kThird, false, 3, -2000);
+    h.Run(500000);
+    CHECK(a->s.SelfId() == 1 && b->s.SelfId() == 2 && host->joins == 2);
+    CHECK(host->s.Relay() && a->s.Relay() && b->s.Relay());
+    CHECK(a->s.RemoteKnown(2) && b->s.RemoteKnown(1) && !a->s.RemoteKnown(1) && !b->s.RemoteKnown(2));
+    CHECK(a->peerJoins[0] == 1 && a->peerJoins[2] == 1 && b->peerJoins[0] == 1 && b->peerJoins[1] == 1);
+    CHECK(a->peerDowns[2] == 0 && b->peerDowns[1] == 0 && a->downs == 0 && b->downs == 0);
+    CHECK(h.typeCount[(int)Type::Roster] > 0 && host->s.Relayed().rosterTx > 0 && a->s.Relayed().rosterRx > 0);
+}
+
+TEST(session_relay_state_and_events_lossy) {
+    // 60 simulated s at 5 % loss, 20 +- 10 ms per hop, three guests: every guest's records reach the others (newest wins,
+    // never older after newer) and every event stream arrives exactly once, in order, as its origin.
+    Harness h; h.lossPct = 5; h.latUs = 20000; h.jitterUs = 10000;
+    auto host = MakeNode(h, kHost, true, 1, 0, 4);
+    auto a = MakeNode(h, kJoin, false, 2, 0);
+    auto b = MakeNode(h, kThird, false, 3, 0);
+    auto c = MakeNode(h, kFourth, false, 4, 0);
+    h.Run(2000000);
+    CHECK(a->s.RemoteKnown(2) && a->s.RemoteKnown(3) && b->s.RemoteKnown(1) && c->s.RemoteKnown(1) && c->s.RemoteKnown(2));
+    uint32_t nA = 0, nB = 0, nH = 0, nC = 0, recs = 0;
+    for (uint64_t t = 0; t < 60ull * 1000000; t += 1000) {
+        if (t % 20000 == 0) { SendRecs(*a, h, 0x01000000u + (++recs), 1, 16); b->s.PostEvent(kAllPeers, EvT(11, ++nB)); }
+        if (t % 50000 == 0) a->s.PostEvent(2, EvT(12, ++nA));            // directed: guest 1 -> guest 2 only
+        if (t % 40000 == 0) host->s.PostEvent(kAllPeers, EvT(13, ++nH));
+        if (t % 70000 == 0) c->s.PostEvent(0, EvT(14, ++nC));            // to the host only: never relayed
+        h.Step();
+    }
+    h.Run(3000000);
+    CHECK(StreamExact(*host, 11, 2, nB) && StreamExact(*a, 11, 2, nB) && StreamExact(*c, 11, 2, nB) && Stream(*b, 11).empty());
+    CHECK(StreamExact(*b, 12, 1, nA) && Stream(*host, 12).empty() && Stream(*c, 12).empty());
+    CHECK(StreamExact(*a, 13, 0, nH) && StreamExact(*b, 13, 0, nH) && StreamExact(*c, 13, 0, nH));
+    CHECK(StreamExact(*host, 14, 3, nC) && Stream(*a, 14).empty() && Stream(*b, 14).empty());
+    for (Node* n : { b.get(), c.get(), host.get() }) {
+        uint32_t got = 0, last = 0; bool mono = true, fromA = true;
+        for (size_t i = 0; i < n->recIds.size(); ++i) {
+            if (n->recIds[i] < 0x01000000u) continue;
+            ++got; if (n->recIds[i] <= last) mono = false; last = n->recIds[i];
+            if (n->recPeers[i] != 1) fromA = false;
+        }
+        CHECK(mono && fromA && got >= recs * 85 / 100);   // two hops of 5 % loss for the guests
+    }
+    CHECK(a->peerDowns[2] == 0 && a->peerDowns[3] == 0 && b->peerDowns[1] == 0 && c->peerDowns[1] == 0);
+    const RelayStats& rs = host->s.Relayed();
+    std::printf("  relay 60 s: fwd datagrams %llu records %llu events %llu held %llu; guest b stale %llu unknown %llu\n",
+                (unsigned long long)rs.fwdStateDatagrams, (unsigned long long)rs.fwdRecords, (unsigned long long)rs.fwdEvents,
+                (unsigned long long)rs.heldEvents, (unsigned long long)b->s.Relayed().staleFwd, (unsigned long long)b->s.Relayed().unknownFwd);
+}
+
+TEST(session_relay_backpressure_never_drops) {
+    // Guest 2 hears nothing for 1.5 s while guest 1 broadcasts 600 events: the host's window to guest 2 fills, the host
+    // holds guest 1's events unacked (guest 1's own window fills: PostEvent says false), and after the gap every event
+    // reaches both, once, in order.
+    Harness h; h.latUs = 2000;
+    auto host = MakeNode(h, kHost, true, 1, 0, 3);
+    auto a = MakeNode(h, kJoin, false, 2, 0);
+    auto b = MakeNode(h, kThird, false, 3, 0);
+    h.Run(500000);
+    uint32_t sent = 0, refused = 0;
+    auto post = [&] { while (sent < 600) { if (a->s.PostEvent(kAllPeers, Ev(sent + 1))) ++sent; else { ++refused; break; } } };
+    h.deaf = kThird;
+    for (int i = 0; i < 1500; ++i) { post(); h.Step(); }
+    CHECK(sent < 600 && refused > 0 && host->s.Relayed().heldEvents > 0);
+    h.deaf = Addr{};
+    for (int i = 0; i < 6000; ++i) { post(); h.Step(); }
+    CHECK(sent == 600 && InOrder(host->events, 600) && InOrder(b->events, 600));
+    CHECK(b->peerLeaves[0] == 0 && host->leaves == 0);   // 1.5 s < re-HELLO (2 s) and drop (10 s)
+}
+
+TEST(session_relay_split_state) {
+    // A full STATE body does not fit a STATEFWD datagram with its 5 extra bytes: the host splits it, both pieces carry
+    // one fseq, and the other guest takes every record.
+    Harness h;
+    auto host = MakeNode(h, kHost, true, 1, 0, 3);
+    auto a = MakeNode(h, kJoin, false, 2, 0);
+    auto b = MakeNode(h, kThird, false, 3, 0);
+    h.Run(500000);
+    uint8_t body[kMaxDatagram - kHeaderBytes]; Writer w(body, sizeof(body));
+    const size_t off = BeginState(w, h.now);
+    for (int i = 0; i < 4; ++i) { Record r; r.netId = 0x01000100u + i; r.kind = 2; r.len = 240; CHECK(AddRecord(w, r)); }
+    Record last; last.netId = 0x01000104u; last.kind = 2; last.len = 175; CHECK(AddRecord(w, last));
+    EndCount(w, off, 5);
+    CHECK(w.size() == sizeof(body));
+    a->s.SendState(a->Local(h.now), body, w.size());
+    h.Run(100000);
+    std::vector<uint32_t> got;
+    for (size_t i = 0; i < b->recIds.size(); ++i) if (b->recIds[i] >= 0x01000100u && b->recIds[i] <= 0x01000104u && b->recPeers[i] == 1) got.push_back(b->recIds[i]);
+    CHECK(got.size() == 5 && host->s.Relayed().fwdStateDatagrams == 2 && b->s.Relayed().staleFwd == 0);
+}
+
+TEST(session_relay_leave_rejoin) {
+    Harness h;
+    auto host = MakeNode(h, kHost, true, 1, 0, 3);
+    auto a = MakeNode(h, kJoin, false, 2, 0);
+    auto b = MakeNode(h, kThird, false, 3, 0);
+    h.Run(500000);
+    b->s.Stop(b->Local(h.now)); b->alive = false;
+    h.Run(300000);
+    CHECK(a->peerLeaves[2] == 1 && !a->s.RemoteKnown(2) && a->peerLeaves[0] == 0);
+    auto b2 = MakeNode(h, kThird, false, 33, 0);
+    h.Run(500000);
+    CHECK(b2->s.SelfId() == 2 && a->peerJoins[2] == 2 && a->s.RemoteKnown(2) && b2->s.RemoteKnown(1));
+    // a restart inside one roster period (same address, new process): the slot's join counter tells the others
+    b2->alive = false;
+    auto b3 = MakeNode(h, kThird, false, 44, 0);
+    h.Run(500000);
+    CHECK(b3->s.SelfId() == 2 && a->peerLeaves[2] == 2 && a->peerJoins[2] == 3 && a->s.RemoteKnown(2));
+    // the host goes: the guests lose each other too
+    host->alive = false;
+    h.Run(3000000);
+    CHECK(!a->s.Joined() && !a->s.RemoteKnown(2) && a->peerLeaves[2] == 3 && a->peerLeaves[0] == 1);
+}
+
+TEST(session_relay_host_gap_marks_guests_down) {
+    Harness h; h.latUs = 3000;
+    auto host = MakeNode(h, kHost, true, 1, 0, 3);
+    auto a = MakeNode(h, kJoin, false, 2, 0);
+    auto b = MakeNode(h, kThird, false, 3, 0);
+    h.Run(500000);
+    h.blackout = true; h.Run(1000000); h.blackout = false;
+    h.Run(1000000);
+    CHECK(a->peerDowns[2] == 1 && a->peerUps[2] == 1 && a->peerLeaves[2] == 0 && b->peerDowns[1] == 1 && b->peerUps[1] == 1);
+    CHECK(a->s.RemoteKnown(2) && b->s.RemoteKnown(1));
+}
+
+TEST(session_relay_off_for_two_slots) {
+    // Players=2 (the default): no STATEFWD, no ROSTER, no routed event on the wire; a guest's kAllPeers event is a plain
+    // one to the host, and an event for an unknown peer goes nowhere, as before the relay existed.
+    Harness h;
+    auto host = MakeNode(h, kHost, true, 1, 0, 2);
+    auto a = MakeNode(h, kJoin, false, 2, 0);
+    h.Run(300000);
+    CHECK(!host->s.Relay() && !a->s.Relay());
+    a->s.PostEvent(kAllPeers, Ev(1));
+    CHECK(a->s.PostEvent(5, Ev(2)));
+    host->s.PostEvent(kAllPeers, Ev(1));
+    SendRecs(*a, h, 0x01000001u, 2, 8);
+    h.Run(500000);
+    CHECK(h.typeCount[(int)Type::StateFwd] == 0 && h.typeCount[(int)Type::Roster] == 0 && h.routedEvents == 0);
+    CHECK(InOrder(host->events, 1) && host->evPeers[0] == 1 && InOrder(a->events, 1) && a->evPeers[0] == 0);
+    CHECK(host->recIds.size() == 2 && host->recPeers[0] == 1);
 }

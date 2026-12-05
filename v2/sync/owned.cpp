@@ -543,8 +543,10 @@ void Pair(uint64_t nowUs) {
     // Loose bodies past the grace: our own NetId, announced.
     // A higher peer waits longer next to a lower peer's player (S-handover run 7: the guest's quick NetIds for bodies that
     // were the host's guards merged a moment later, and the host's replica builds for them were orphaned, 15 of 18).
-    float lowPlayer[3]; bool haveLow = false;
-    for (uint8_t p = 0; p < g_self && !haveLow; ++p) haveLow = net::PeerLive(p) && avatar::PeerPos(p, lowPlayer);
+    // N players (n-players.md s3): every lower peer counts, not only the first one with a position (two players: peer 0).
+    float lowPlayers[net::kMaxPeers][3]; int nLow = 0;
+    for (uint8_t p = 0; p < g_self && p < net::kMaxPeers; ++p) if (net::PeerLive(p) && avatar::PeerPos(p, lowPlayers[nLow])) ++nLow;
+    auto nearLow = [&](const float* at) { for (int i = 0; i < nLow; ++i) if (Dist2(at, lowPlayers[i]) <= 3600.0f) return true; return false; };
     for (int j = 0; j < g_nLoose;) {
         const engine::npc::Guard* g = ScanRow(g_loose[j].ent);
         if (g && !g->dead) {   // a replacement for one of our NetIds whose body was just freed (same class within 12 m)
@@ -556,7 +558,7 @@ void Pair(uint64_t nowUs) {
             }
             if (best) { Attach(*best, *g, 0); memcpy(best->annPos, g->pos, sizeof(best->annPos)); ++s_reattached; g_loose[j] = g_loose[--g_nLoose]; continue; }
         }
-        const uint64_t grace = g_self == 0 ? kGraceHostUs : (g && haveLow && Dist2(g->pos, lowPlayer) <= 3600.0f) ? kGraceNearLowUs : kGraceUs;
+        const uint64_t grace = g_self == 0 ? kGraceHostUs : (g && nearLow(g->pos)) ? kGraceNearLowUs : kGraceUs;
         if (!g || g->dead || nowUs - g_loose[j].firstUs < grace) { ++j; continue; }
         Entry* e = NewEntry();
         if (!e) break;
@@ -931,7 +933,8 @@ void CombatTick() {
             e.fightLogUs = net::HostNowUs();
             void* f = e.guardFocus.load(std::memory_order_acquire);
             const uint32_t pth = e.guardPath.load(std::memory_order_acquire);
-            void* pup = net::kMaxPeers > 1 ? avatar::PuppetEntity(g_self == 0 ? 1 : 0) : nullptr;
+            void* pup = nullptr;   // the focus when it is a partner's body (N players: any partner, n-players.md s3)
+            for (uint8_t p = 0; p < net::kMaxPeers && f && !pup; ++p) if (p != g_self && f == avatar::PuppetEntity(p)) pup = f;
             float me3[3]; const bool hm = avatar::LocalPos(me3);
             engine::fight::FmInfo fi;
             engine::fight::FmState(e.ent, myEnt, fi);

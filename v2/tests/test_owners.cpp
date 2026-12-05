@@ -59,6 +59,7 @@ struct Sim {
     uint32_t latencyMs = 30, jitterMs = 0;
     Rng rng{12345};
     bool checkOwners = true;
+    bool star = false;          // N players: guest-to-guest messages go through peer 0 (two hops of latency, n-players.md s2)
     int doubleOwners = 0;
 
     explicit Sim(int count) : n(count), player(count), up(count, true) {
@@ -71,7 +72,8 @@ struct Sim {
     }
     void ConnectAll() { for (int a = 0; a < n; ++a) for (int b = 0; b < n; ++b) if (a != b) t[a]->PeerUp((uint8_t)b); }
     void Enqueue(uint8_t from, uint8_t to, const net::Event& e) {
-        uint64_t at = now + latencyMs + (jitterMs ? rng.Below(jitterMs) : 0);
+        const uint32_t hops = star && from != 0 && to != 0 ? 2 : 1;
+        uint64_t at = now + hops * latencyMs + (jitterMs ? rng.Below(hops * jitterMs) : 0);
         if (at < lastAt[from][to]) at = lastAt[from][to];   // the reliable channel is ordered per sender
         lastAt[from][to] = at;
         wire.push_back({ from, to, e, at });
@@ -430,4 +432,52 @@ TEST(owners_random_walk) {
     CHECK(lifeAgree == E);
     CHECK(deathsOk == E);
     CHECK(s.doubleOwners == 0);
+}
+
+// N players (n-players.md s2): four machines, guest-to-guest messages relayed through peer 0 (two hops), random walks,
+// hits and engagement claims from every machine: every thing ends with one owner all four agree on, the same life and at
+// most one death, and no frame ever had two owners.
+TEST(owners_random_walk_four_star) {
+    const int N = 4;
+    Sim s(N);
+    s.star = true; s.jitterMs = 60;
+    s.ConnectAll();
+    Rng rng(4242);
+    const int E = 32;
+    auto unit = [&] { return (float)(rng.Next() & 0xFFFFFF) / (float)0x1000000; };
+    for (int e = 1; e <= E; ++e) {
+        const Vec3 at{ (unit() - 0.5f) * 300, (unit() - 0.5f) * 300, 0 };
+        for (int p = 0; p < N; ++p) s.Load(p, (Key)e, at);
+    }
+    s.checkOwners = false; s.Run(3000); s.checkOwners = true;
+    float px[N] = {}, py[N] = {};
+    for (int step = 0; step < 600; ++step) {
+        for (int p = 0; p < N; ++p) { px[p] += (unit() - 0.5f) * 8; py[p] += (unit() - 0.5f) * 8; s.player[p] = Vec3{ px[p], py[p], 0 }; }
+        if (rng.Below(4) == 0) s.t[rng.Below(N)]->LocalHit(1 + rng.Below(E), 1 + (int32_t)rng.Below(15), 77);
+        if (rng.Below(8) == 0) s.t[rng.Below(N)]->Engage(1 + rng.Below(E));
+        s.Run(100);
+    }
+    s.Run(6000);
+    int agree = 0, oneOwner = 0, lifeAgree = 0, deathsOk = 0, handed = 0;
+    for (int e = 1; e <= E; ++e) {
+        const Key k = (Key)e;
+        bool same = true, lifeSame = true, dOk = true;
+        int owners = 0;
+        for (int p = 0; p < N; ++p) {
+            same = same && s.t[p]->OwnerOf(k) == s.t[0]->OwnerOf(k);
+            owners += s.t[p]->RoleOf(k) == Role::Owner;
+            lifeSame = lifeSame && s.games[p]->ents[k].life == s.games[0]->ents[k].life;
+            const int d = s.games[p]->ents[k].deaths;
+            dOk = dOk && d == s.games[0]->ents[k].deaths && d <= 1 && (d == 1) == (s.games[p]->ents[k].life <= 0);
+        }
+        agree += same; oneOwner += owners == 1; lifeAgree += lifeSame; deathsOk += dOk;
+        handed += s.t[0]->EpochOf(k) > 0;
+    }
+    CHECK(agree == E);
+    CHECK(oneOwner == E);
+    CHECK(lifeAgree == E);
+    CHECK(deathsOk == E);
+    CHECK(s.doubleOwners == 0);
+    CHECK(handed > 0);   // the walk did move things between machines
+    std::printf("  4 players (star): %d of %d things handed at least once\n", handed, E);
 }

@@ -22,6 +22,7 @@ constexpr uint64_t kRehelloUs     = 2000000;     // a joiner whose host was down
 constexpr uint64_t kDropPeerUs    = 10000000;    // the host frees a peer silent for 10 s
 constexpr uint64_t kAckDelayUs    = 5000;        // an owed ack rides on the next datagram, or goes alone after 5 ms
 constexpr uint64_t kMinRtoUs      = 50000;
+constexpr uint64_t kRosterEveryUs = 250000;      // N players: the host's roster to every guest (and on every change)
 
 struct SessionConfig {
     bool     host = false;
@@ -41,6 +42,13 @@ public:
     virtual void OnEvent(uint8_t peer, const Event& e) = 0;                          // in order per sender, once
     virtual void OnLink(uint8_t peer, bool up, uint32_t gapMs) = 0;                  // edges only
     virtual void OnPeer(uint8_t peer, bool joined, uint32_t session) = 0;            // membership
+};
+
+// N players (host slots > 2, docs/v2/design/n-players.md s2): what the relay did. Host: forwards and held events;
+// guest: what arrived through the host.
+struct RelayStats {
+    uint64_t fwdStateDatagrams = 0, fwdRecords = 0, fwdEvents = 0, heldEvents = 0, deliveredRouted = 0, badRoute = 0;
+    uint64_t rosterTx = 0, rosterRx = 0, staleFwd = 0, unknownFwd = 0;
 };
 
 struct PeerStats {
@@ -68,6 +76,9 @@ public:
     bool     IsHost() const { return cfg_.host; }
     uint8_t  SelfId() const { return self_; }                   // 0 host; assigned after WELCOME; kNoPeer before
     bool     Joined() const { return cfg_.host || self_ != kNoPeer; }
+    bool     Relay() const { return cfg_.host ? cfg_.players > 2 : hostPlayers_ > 2; }   // N players: the host relays
+    const RelayStats& Relayed() const { return relay_; }
+    bool     RemoteKnown(uint8_t id) const { return id < kMaxPeers && remote_[id].known; }   // guest: a guest via the host
     bool     HostClockSynced() const;
     int64_t  HostOffsetUs() const;                              // host time = local + this (0 on the host)
     bool     Stats(uint8_t peer, PeerStats& out) const;
@@ -99,6 +110,15 @@ private:
     void   Leave(Peer& p);
     void   PollPeer(Peer& p, uint64_t nowUs);
     uint64_t Rto(const Peer& p) const;
+    // N players (Relay()): the host's side
+    void   ForwardState(uint8_t origin, const uint8_t* body, size_t n, uint64_t nowUs);
+    bool   RouteRoom(uint8_t from, const Event& e) const;     // every target of a guest's routed event has window room
+    void   Route(uint8_t from, const Event& e);              // deliver / forward a guest's routed event
+    void   SendRoster(uint64_t nowUs);
+    // N players: the guest's side
+    void   ApplyRoster(const RosterEntry* e, uint8_t n);
+    void   DropRemote(uint8_t id);
+    void   RemotesDown();
 
     SessionConfig cfg_;
     SessionSink*  sink_ = nullptr;
@@ -107,6 +127,15 @@ private:
     uint32_t      session_ = 0;
     uint64_t      lastHelloUs = 0, helloHoldUntilUs_ = 0;
     uint32_t      refused_ = 0;
+    // N players
+    struct Remote { bool known = false, live = false; uint8_t gen = 0; uint32_t fseq = 0; };
+    uint8_t       hostPlayers_ = 0;           // guest: the host's slot count from WELCOME
+    Remote        remote_[kMaxPeers];         // guest: the other guests, as the host's roster names them
+    uint8_t       gen_[kMaxPeers] = {};       // host: joins per slot (a rejoin under the same id is a new peer)
+    uint32_t      fwdSeq_ = 0;                // host: the STATEFWD counter
+    uint64_t      lastRosterUs_ = 0;
+    bool          rosterDirty_ = false;
+    RelayStats    relay_;
 };
 
 }  // namespace v2::net
