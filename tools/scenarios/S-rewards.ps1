@@ -37,6 +37,9 @@
 #       lands after its call: in run 1 "after" equalled "before" on all 13 grants, and each next "before" was exactly +100.
 #       The bar is the same: the count rose by exactly count.
 #   The decision rules, G1-G4, D, C and L are unchanged.
+# Amendment 2 (2026-12-05, after run 2 FAIL on C; the run 2 verdict stands): run 3 passes -Ini with the template plus
+#   Coop.PropCacheGuard=1. Run 2's guest crashed 76 s into S at 0x00539D6E; its log's last line is a replay-built hull
+#   (0080000C). That is the open crash that key guards, its third time, each on the guest after a replay build. Every check is unchanged.
 param(
   [Parameter(Mandatory)][string]$Asi,
   [Parameter(Mandatory)][string]$Ini,
