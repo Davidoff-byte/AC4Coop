@@ -361,6 +361,10 @@ void Announce(uint8_t peer, const Entry& e) {
     if (net::PostEvent(peer, ev)) ++s_annTx;
 }
 
+// A claimed pair (5) ends 3 or 4 only if nobody moved it meanwhile: a Reset (0) or our own kill (3) wins over the claim
+// (review 2026-12-05, second pass).
+void PairDone(Entry& e, int to) { int c = 5; e.pair.compare_exchange_strong(c, to, std::memory_order_acq_rel); }
+
 void OnSpawned(const net::InEvent& in) {
     const uint32_t id = in.ev.netId;
     if (!id || net::OwnerOf(id) != in.peer) return;   // a machine announces only its own NetIds
@@ -722,7 +726,7 @@ void OwnUpdate(void* human) {
             int32_t ans = 0;
             const int r = killer ? engine::assassin::Replay(killer, e.ent, e.pairP, ans) : 1;
             e.pairAnswer.store(r == 0 ? 1 : r == 1 ? -1 : (ans ? ans : -4), std::memory_order_release);
-            e.pair.store(r == 0 ? 3 : 4, std::memory_order_release);
+            PairDone(e, r == 0 ? 3 : 4);
             return;
         }
         if (pr == 3) {   // the engine plays the pair and the death; the owner's death report only makes it a corpse here
@@ -1254,16 +1258,16 @@ void PairPuppetHook(unsigned char peer, void* ent, void*) {
         int claim = 2;   // the victim's own update may run it alone (the tick set pairNoPuppet meanwhile)
         if (!e.pair.compare_exchange_strong(claim, 5, std::memory_order_acq_rel)) continue;
         void* body = e.pairBody.load(std::memory_order_relaxed);
-        if (!body || !engine::npc::StillIs(e.handle, body)) { e.pairAnswer.store(-2); e.pair.store(4, std::memory_order_release); continue; }
+        if (!body || !engine::npc::StillIs(e.handle, body)) { e.pairAnswer.store(-2); PairDone(e, 4); continue; }
         engine::assassin::Params p{};
         int32_t ans = 0;
         const int step = engine::assassin::Assassinate(ent, body, p, ans);
         e.pairKillerStep.store(step); e.pairKillerType.store(p.type);
-        if (step == 0) { e.pairAnswer.store(1); e.pair.store(3, std::memory_order_release); continue; }
-        if (step == 4) { e.pairAnswer.store(ans ? ans : -4); e.pair.store(4, std::memory_order_release); continue; }   // the victim said no
+        if (step == 0) { e.pairAnswer.store(1); PairDone(e, 3); continue; }
+        if (step == 4) { e.pairAnswer.store(ans ? ans : -4); PairDone(e, 4); continue; }   // the victim said no
         const int r = engine::assassin::Replay(ent, body, e.pairP, ans);   // the puppet cannot assassinate: the victim's half
         e.pairAnswer.store(r == 0 ? 1 : (ans ? ans : -4));
-        e.pair.store(r == 0 ? 3 : 4, std::memory_order_release);
+        PairDone(e, r == 0 ? 3 : 4);
     }
 }
 

@@ -2,6 +2,7 @@
 #include "../core/clock.h"
 #include "../core/hooks.h"
 #include "../core/mem.h"
+#include "npc.h"
 
 #include <atomic>
 #include <cstring>
@@ -76,7 +77,10 @@ int32_t __cdecl MyReq(void* sit, void* killer, void* victim, float* a, float* b,
 int Assassinate(void* killer, void* victim, Params& out, int32_t& answer) {
     answer = 0;
     memset(&out, 0, sizeof(out));
-    if (!killer || !victim) return 1;
+    // S-assassin integration run 1 (2026-12-05, 7dd3205): the rig's target was a body the ownership scan had just found
+    // freed; CanAssassinate read its stale father's matrix (read fault 0x01507E85, sub_1507E20 <- 0x01D5E370). Both
+    // parties must be live entities (npc::Alive: pure reads) before any engine call.
+    if (!killer || !victim || !npc::Alive(killer) || !npc::Alive(victim)) return 1;
     void* it = Iface94(killer);
     if (!it) return 2;
     Situation s;
@@ -101,7 +105,7 @@ int Assassinate(void* killer, void* victim, Params& out, int32_t& answer) {
 
 int Replay(void* killer, void* victim, const Params& p, int32_t& answer) {
     answer = 0;
-    if (!killer || !victim) return 1;
+    if (!killer || !victim || !npc::Alive(killer) || !npc::Alive(victim)) return 1;   // as Assassinate
     Situation s;
     MakeSituation(s, killer, victim);
     alignas(16) Params q = p;

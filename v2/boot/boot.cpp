@@ -111,8 +111,9 @@ volatile LONG g_padT0 = 0, g_padServed = 0;
 // the A pulses only after press start, for at most 120 s.
 volatile LONG g_padOn = 0;   // GetTickCount of the patch
 bool PadConnected() {
-    if (engine::title::ContinueChosen() || !g_padOn) return false;
-    return (LONG)GetTickCount() - g_padOn < 300000;
+    const LONG on = g_padOn;   // one read: a real pad's takeover clears it on another thread
+    if (engine::title::ContinueChosen() || !on) return false;
+    return (LONG)GetTickCount() - on < 300000;
 }
 bool PadActive() {
     if (!PadConnected() || !engine::title::StartPressed()) return false;

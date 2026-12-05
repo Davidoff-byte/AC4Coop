@@ -35,20 +35,22 @@ bool EntPos(uint32_t ent, float out[3]) { return ent && mem::Read(&((const Entit
 void Vec3(uintptr_t at, float out[3]) { float v[4] = {}; mem::Read((const void*)at, v, sizeof(v)); out[0] = v[0]; out[1] = v[1]; out[2] = v[2]; }
 
 // Our own replayed hits (Post) carry the ghost as their attacker: marked here so the ghost-shot drop lets them through.
-// The bus may deliver later than the post, so an entry lives up to 2 s (the address of a later event may repeat).
-std::atomic<uint32_t> g_mine[8], g_mineMs[8];
+// The bus queues (0x00649FE0 -> sub_4545A0 appends under a lock), so a tick's posts (up to 32 replays) are all marked before
+// the first is delivered: a 64-slot ring the tick writes (one writer), the oldest overwritten. An entry lives 10 s (a frame
+// hitch must not make our own hit stale; the address of a later event may repeat after an undelivered one).
+constexpr int kMine = 64; constexpr uint32_t kMineMs = 10000;
+std::atomic<uint32_t> g_mine[kMine], g_mineMs[kMine];
+uint32_t g_mineHead = 0;   // tick only
 void MarkMine(uint32_t ev) {
-    for (int i = 0; i < 8; ++i) {
-        const uint32_t ms = g_mineMs[i].load(std::memory_order_acquire);
-        if (!g_mine[i].load(std::memory_order_acquire) || (uint32_t)GetTickCount() - ms > 2000) {
-            g_mineMs[i].store((uint32_t)GetTickCount(), std::memory_order_release); g_mine[i].store(ev, std::memory_order_release); return;
-        }
-    }
+    const int i = (int)(g_mineHead++ % kMine);
+    g_mine[i].store(0, std::memory_order_release);
+    g_mineMs[i].store((uint32_t)GetTickCount(), std::memory_order_release);
+    g_mine[i].store(ev, std::memory_order_release);
 }
 bool TakeMine(uint32_t ev) {
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < kMine; ++i) {
         if (g_mine[i].load(std::memory_order_acquire) != ev) continue;
-        const bool fresh = (uint32_t)GetTickCount() - g_mineMs[i].load(std::memory_order_acquire) <= 2000;
+        const bool fresh = (uint32_t)GetTickCount() - g_mineMs[i].load(std::memory_order_acquire) <= kMineMs;
         uint32_t e = ev;
         if (g_mine[i].compare_exchange_strong(e, 0u) && fresh) return true;
     }

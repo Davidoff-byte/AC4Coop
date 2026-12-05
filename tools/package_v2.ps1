@@ -26,7 +26,7 @@ Copy-Item -LiteralPath (Join-Path $root "known_builds.txt") -Destination (Join-P
 Copy-Item -LiteralPath (Join-Path $root "v2\AC4Coop.ini") -Destination (Join-Path $pkg "AC4Coop.ini")
 $hash = (Get-FileHash -Algorithm SHA256 $asi).Hash.ToLower()
 @"
-AC4Coop v2 ($commit) - two-player co-op for Assassin's Creed IV Black Flag (PC 1.05 only)
+AC4Coop v2 ($commit) - co-op for Assassin's Creed IV Black Flag (PC 1.05 only): 2 players, 3-4 with [Coop] Players
 
 Install (both PCs, the same package):
   1. Copy AC4Coop.asi, dinput8.dll, known_builds.txt and AC4Coop.ini into the game folder (next to AC4BFSP.exe).
@@ -39,11 +39,15 @@ Connect ([Net] in AC4Coop.ini):
   Guest: Mode=join and JoinCode=<the host's code>, or copy the code and press F8 in the game.
   Same PC (two copies): Mode=manual.
 
-On by default: the partner's body, guards by ownership (combat, kills, stealth), the host's AI ships on the guest.
+On by default: the partner's body; guards by ownership (combat, kills, stealth); the host's AI ships on the guest; the
+  partner's Jackdaw (PeerShip) with naval combat and boarding (Naval, Boarding); weather and time of day from the host
+  (WorldWeather, WorldTime); AI ships ignore the partner's Jackdaw copy (GhostNeutral); a crash guard (NavNullGuard).
 Built but off ([Coop], set to 1 to try; each one's state is written next to it in the ini and in docs/v2/STATUS.md):
-  PeerShip (the partner's Jackdaw), Naval (+ Boarding), WorldWeather, WorldTime, PvpShips, PartnerMarker (the partner
-  on the HUD, minimap and map), PeerShipFire (the partner's broadsides on your screen; needs PeerShip), Forts,
-  PeerShipDeck / PeerShipWater / PeerShipSails, NavNullGuard / PropCacheGuard (crash guards).
+  Players=3 or 4 (the host relays between guests), AssassinPair + HitFx (assassinations and hit effects on the partner),
+  SharedNotoriety (one wanted level), SharedRewards (plunder for both), TravelFollow / TravelKey (fast travel together),
+  PeerShipLook (the partner's Jackdaw customization), PeerShipFire (the partner's broadsides on your screen),
+  WalkPartnerShip (stand on the partner's ship while it sails), Forts / FortCapture, PvpShips, PartnerMarker (the
+  partner on the HUD, minimap and map), PeerShipDeck / PeerShipWater / PeerShipSails, PropCacheGuard (a crash guard).
   RegroupKey=117 (F6): on foot, go to the partner's side; at your wheel, your Jackdaw goes beside the partner's ship.
 
 AC4Coop.asi sha256 $hash

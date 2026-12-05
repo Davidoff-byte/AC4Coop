@@ -75,14 +75,14 @@ int Find(std::atomic<uint32_t>* tab, uint32_t v) {
 // below took the relayed AI hits we queued on our own Jackdaw with a bound hull as the attacker: 70 dropped). The pool
 // slot of a queued event stays ours until its handler ran, so its address identifies it until that first call.
 std::atomic<uint32_t> g_mine[32];
-std::atomic<uint32_t> g_mineMs[32];   // GetTickCount when queued: an entry older than 2 s is stale (review 2026-12-05:
+std::atomic<uint32_t> g_mineMs[32];   // GetTickCount when queued: an entry older than 10 s is stale (review 2026-12-05:
 std::atomic<uint32_t> g_mineHead{0};  // a queued event discarded before its handler left its pool address marked ours)
 
 bool TakeMine(uint32_t evt) {
     const uint32_t now = GetTickCount();
     for (int i = 0; i < 32; ++i) {
         uint32_t v = evt;
-        if (g_mine[i].load(std::memory_order_acquire) == evt && now - g_mineMs[i].load(std::memory_order_acquire) <= 2000 &&
+        if (g_mine[i].load(std::memory_order_acquire) == evt && now - g_mineMs[i].load(std::memory_order_acquire) <= 10000 &&
             g_mine[i].compare_exchange_strong(v, 0u)) return true;
     }
     return false;

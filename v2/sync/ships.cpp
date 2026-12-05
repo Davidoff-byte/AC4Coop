@@ -72,6 +72,7 @@ struct HostShip {
     // [Coop] Boarding: a boarding of this ship on our copy (localBoard) or on a guest's (boardPeer = its id + 1)
     uint32_t st = 0; bool localBoard = false, overPending = false; uint64_t overUs = 0; uint8_t boardPeer = 0;
     uint64_t boardPeerDownUs = 0;   // review 2026-12-05 (S5): when the boarding guest's link went down (0 = up)
+    uint64_t boardCancelUs = 0;     // a guest boarding cancelled here: no "host boards" until Boarded clears (or 30 s)
     bool sinking = false;   // [Coop] Naval: statechart Sinking or Sunk (sent with the hull)
 };
 // A1 control (2026-11-30, after run 12): the same metric every frame on the host's own engine-driven ships it streams.
@@ -746,7 +747,7 @@ void OnBoard(const net::InEvent& in) {
             ++b_overs;   // boardPeer stays until the ship sinks or goes (BoardTick), so our own Boarded read is not "host boards"
             if (outcome == 4) ok = engine::naval::PostSink(h->gcl, h->ent);
             else if (outcome == 1) ok = engine::naval::Despawn(h->ent);
-            else { engine::naval::PostBoard(h->gcl, h->ent, false); h->boardPeer = 0; }
+            else { engine::naval::PostBoard(h->gcl, h->ent, false); h->boardPeer = 0; h->boardCancelUs = clock::NowUs(); }
             if (outcome) ++b_applied;
         }
         LOGI("[Board] guest %u boarding of host ship %08X: phase %u outcome %u applied %d state %02X host %llu us\n", in.peer, in.ev.netId, phase, outcome,
@@ -782,12 +783,16 @@ void BoardTick(uint64_t nowUs) {
             if (h.boardPeer && !net::PeerLive((uint8_t)(h.boardPeer - 1))) {
                 if (!h.boardPeerDownUs) h.boardPeerDownUs = nowUs;
                 else if (nowUs - h.boardPeerDownUs >= 10000000) {
-                    engine::naval::PostBoard(h.gcl, h.ent, false);
-                    LOGW("[Board] guest %u left while boarding host ship %08X: boarding cancelled host %llu us\n", h.boardPeer - 1, h.netId, (unsigned long long)net::HostNowUs());
-                    h.boardPeer = 0; h.boardPeerDownUs = 0;
+                    const bool ok = engine::naval::PostBoard(h.gcl, h.ent, false);
+                    LOGW("[Board] guest %u left while boarding host ship %08X: boarding cancelled (exit posted %d) host %llu us\n", h.boardPeer - 1, h.netId,
+                         ok ? 1 : 0, (unsigned long long)net::HostNowUs());
+                    h.boardPeer = 0; h.boardPeerDownUs = 0; h.boardCancelUs = nowUs;
+                    continue;   // st predates the exit: this tick's read must not start a "host boards"
                 }
             } else h.boardPeerDownUs = 0;
-            if ((st & engine::naval::kBoarded) && !ended && !h.localBoard && !h.boardPeer) { h.localBoard = true; h.overPending = false; SendBoard(net::kAllPeers, h.netId, 1, 0, "host boards"); }
+            // review 2026-12-05 (second pass): after a cancel the exit lands later; until Boarded clears this is no boarding of ours
+            if (h.boardCancelUs && (!(st & engine::naval::kBoarded) || nowUs - h.boardCancelUs >= 30000000)) h.boardCancelUs = 0;
+            if ((st & engine::naval::kBoarded) && !ended && !h.localBoard && !h.boardPeer && !h.boardCancelUs) { h.localBoard = true; h.overPending = false; SendBoard(net::kAllPeers, h.netId, 1, 0, "host boards"); }
             if (h.localBoard) { g_localBoardId = h.netId; g_localBoardUs = nowUs; }
             // the end: idx 49 cleared, or the ship sinking / sunk (S-board run 2: the end event left idx 49 set beside Sinking)
             if (h.localBoard && ended && !h.overPending) { h.overPending = true; h.overUs = nowUs; }
@@ -874,7 +879,11 @@ void Tick(void*, uint64_t nowUs) {
         g_gen = gen;
         // review 2026-12-05 (S2): a reload on our side is no outcome of the boarding: the host cancels it (outcome 0), where
         // BoardTick's ship-left path would have sent 1 (the host despawns its ship)
-        for (Bound& b : g_b) if (b.used && b.boarding) { b.boarding = false; b.overPending = false; if (Cfg().naval && Cfg().boarding) SendBoard(0, b.netId, 2, 0, "guest boarding over (reload)"); }
+        for (Bound& b : g_b) if (b.used && b.boarding) {   // an outcome already due (overPending: e.g. sinking) is still sent
+            const uint8_t out = b.overPending ? Outcome(b.st, false) : 0;
+            b.boarding = false; b.overPending = false;
+            if (Cfg().naval && Cfg().boarding) SendBoard(0, b.netId, 2, out, "guest boarding over (reload)");
+        }
         for (Bound& b : g_b) { b.ent = nullptr; b.res = nullptr; b.ours = false; b.driveOff = false; b.buf.Clear(); b.gcl = nullptr; b.localKnown = false; b.tried = false; }
         for (int i = 0; i < engine::pvp::kSlots && i < kMax; ++i) engine::pvp::SetReplica(i, nullptr, nullptr, 0);
         g_selfGcl = nullptr; g_selfGclOf = nullptr; engine::pvp::SetSelfGcl(nullptr);
