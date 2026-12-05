@@ -55,6 +55,10 @@ param(
   [int]$PuppetDelayMs = 0,  # 3E delay A/B alternative (added 2026-11-30 after P1, before its first run): >0 sets Coop.PuppetDelayMs
   [int]$GuardDelayMs = 0,   # 3E delay A/B (added 2026-11-30 before its first run): >0 sets Coop.GuardDelayMs; oracle unchanged
   [switch]$Native,     # the native step-back baseline: the host provokes its own soldier, no hand-over (a measurement, no verdict)
+  # 3E FX check (added 2026-12-01, pre-registered in docs/v2/evidence/combat3e-2026-12-01.md before its first run): -1 off;
+  # 0 the control (Log.HitFx=1, Coop.HitFx=0: tools\hitfx_judge.py measures the gap); 1 the relay (Coop.HitFx=1: F1-F3).
+  # S-combat-own's own verdict is unchanged; "FX check PASS" needs it and the judge's PASS.
+  [ValidateSet(-1, 0, 1)][int]$HitFx = -1,
   [int]$Minutes = 9,
   [string]$Out = $(Join-Path $env:TEMP 'scombatown'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
@@ -62,12 +66,16 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 . (Join-Path $here 'old_defaults.ps1')   # keys a run does not set keep their pre-2026-11-29 default
+# Shared rig (2026-12-01, combat3e): start nothing while another run holds it; the rig acts only on copies whose rig.lock
+# names this run's ASI
+if (@(Get-Process AC4BFSP -ErrorAction SilentlyContinue).Count -or (Test-Path 'D:\AC4-RE\rig.lock')) { 'S-combat-own NOT RUN (the rig is busy)'; return }
 $rigLog = "$Out`_rig.log"
-$rigArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'combat_own_rig.ps1')`"", '-Repo', "`"$repo`"")
+$rigArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'combat_own_rig.ps1')`"", '-Repo', "`"$repo`"", '-Owner', "`"$Asi`"")
 if ($Swap) { $rigArgs += '-Swap' }
 if ($Native) { $rigArgs += '-Native' }
 $rig = Start-Process powershell -ArgumentList $rigArgs -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set (Add-OldDefaults @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', "Coop.OwnCombat=$Arm", "Coop.OwnConflict=$([int]$Conflict.IsPresent)", "Coop.ReplicaAliasKeep=$([int]$AliasKeep.IsPresent)", "Coop.ReplicaHold=$([int]$Hold.IsPresent)", "Coop.OwnRebody=$([int]$Rebody.IsPresent)", $(if ($GuardDelayMs -gt 0) { "Coop.GuardDelayMs=$GuardDelayMs" } else { 'Coop.Players=2' }), $(if ($PuppetDelayMs -gt 0) { "Coop.PuppetDelayMs=$PuppetDelayMs" } else { 'Coop.Players=2' }),'Pilot.KeepFocus=1'))   # KeepFocus: the unfocused copy still takes pad input (run 1: the guest's taps did nothing)
+# if S-link cannot start (the shared rig taken by another session's run), stop the rig at once (rewrite/v2 ee45acf)
+try { $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set (Add-OldDefaults @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', "Coop.OwnCombat=$Arm", "Coop.OwnConflict=$([int]$Conflict.IsPresent)", "Coop.ReplicaAliasKeep=$([int]$AliasKeep.IsPresent)", "Coop.ReplicaHold=$([int]$Hold.IsPresent)", "Coop.OwnRebody=$([int]$Rebody.IsPresent)", $(if ($GuardDelayMs -gt 0) { "Coop.GuardDelayMs=$GuardDelayMs" } else { 'Coop.Players=2' }), $(if ($PuppetDelayMs -gt 0) { "Coop.PuppetDelayMs=$PuppetDelayMs" } else { 'Coop.Players=2' }), $(if ($HitFx -ge 0) { "Coop.HitFx=$HitFx" } else { 'Coop.Players=2' }), $(if ($HitFx -ge 0) { 'Log.HitFx=1' } else { 'Coop.Players=2' }),'Pilot.KeepFocus=1')) } catch { if ($rig -and -not $rig.HasExited) { $rig | Stop-Process -Force }; throw }   # KeepFocus: the unfocused copy still takes pad input (run 1: the guest's taps did nothing)
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
@@ -105,3 +113,10 @@ if ($Arm -eq 1) {
 "S-combat-own$(if ($Swap) { ' swap' }) arm $Arm L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
 $verdict = if (-not $r.L) { 'FAIL' } elseif ($Arm -eq 1 -and -not $r.V) { 'INVALID (the provocation reached no guard)' } elseif ($r.Values -contains $false) { 'FAIL' } else { 'PASS' }
 "S-combat-own$(if ($Swap) { ' swap' }) arm $Arm " + $verdict
+if ($HitFx -ge 0) {   # the FX check: the watcher is the copy that did not provoke
+  if ($Swap) { $fx = @(& py -3.14 (Join-Path $tools 'hitfx_judge.py') $lj $lh $s.Groups[1].Value $h.Groups[1].Value $s.Groups[2].Value $h.Groups[2].Value $HitFx) }
+  else { $fx = @(& py -3.14 (Join-Path $tools 'hitfx_judge.py') $lh $lj $s.Groups[2].Value $h.Groups[2].Value $s.Groups[1].Value $h.Groups[1].Value $HitFx) }
+  $fx
+  $fl = "$($fx | Select-Object -Last 1)"
+  "FX check hitfx=${HitFx}: " +$(if ($fl -match 'INVALID') { 'INVALID (fewer than 3 native hits)' } elseif ($HitFx -eq 0) { "control $fl" } elseif ($fl -match 'PASS=True' -and $verdict -eq 'PASS') { 'PASS' } else { 'FAIL' })
+}

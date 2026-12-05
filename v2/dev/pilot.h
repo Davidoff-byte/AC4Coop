@@ -63,7 +63,12 @@ namespace Pilot
     // 3..8: world queries (src/pilot_world.cpp), results in res[] (rcount items).
     enum { kCmdTeleport = 1, kCmdFpsCap = 2, kCmdRay = 3, kCmdGround = 4, kCmdNavPoint = 5, kCmdNavLine = 6, kCmdEdges = 7, kCmdSense = 8,
            kCmdIntent = 9, kCmdGoto = 10, kCmdStop = 11, kCmdClimbIntent = 12, kCmdHgCall = 13, kCmdLifeHit = 14, kCmdFrame = 15, kCmdStim = 16, kCmdFightIntent = 17,
-           kCmdNotoriety = 18, kCmdRegroup = 19 };
+           kCmdNotoriety = 18, kCmdRegroup = 19, kCmdAssassinate = 40 };
+    // kCmdAssassinate (S-assassin, phase 3E; 40 keeps clear of the numbers parallel branches add next): f0 = the victim
+    // entity (u32 bits). Our player assassinates it with the engine's own two calls (engine/assassin: CanAssassinate, the
+    // victim request 0x01411E80, DoAssassinate), on the player frame, no pad input. res[0] the step (0 done, 1 no actor,
+    // 2 no interface 94, 3 CanAssassinate no, 4 the victim's AI did not answer 1), res[1] the answer, res[2] the type
+    // (int32 bits), rcount 3; status 0 when the step is 0, else -5.
     // kCmdNotoriety (S-stealth, phase 3D): f0 = 1 land max (level 3, type 0) / 0 land clear, on this copy's own player
     // (engine/notoriety). res[0] land level before, res[1] after, res[2] the manager's enabled byte (+572), res[3] the naval
     // level, rcount 4 (int32 bits). Before 2026-11-30 (runs B-1, 1, B-2) it set the naval level (type 1) to 4.

@@ -13,6 +13,7 @@
 #include "../core/paths.h"
 #include "../engine/Hook.h"
 #include "../engine/stim.h"
+#include "../engine/assassin.h"
 #include "../engine/notoriety.h"
 #include "../sync/regroup.h"
 #include "../net/net.h"
@@ -688,6 +689,17 @@ void RunCommand(Entity* pl)
         status = ok ? 0 : -1;
     } else if (c->cmd == kCmdRegroup) {
         status = v2::regroup::TestPress() ? 0 : -4;   // S-regroup: the key's action (sync/regroup), the key path aside
+    } else if (c->cmd == kCmdAssassinate) {
+        // S-assassin (3E): pad X did not start an assassination for a teleported, out-of-combat guest (runs 1-3, 2026-11-30);
+        // this is the AI's own sequence (sub_14BE2A0 case 28) with our player as the killer, on our player's frame.
+        uint32_t u = 0; memcpy(&u, c->f, sizeof(u));
+        v2::engine::assassin::Params p{};
+        int32_t answer = 0;
+        const int step = pl ? v2::engine::assassin::Assassinate(pl, (void*)(uintptr_t)u, p, answer) : 1;
+        const int32_t r[3] = { step, answer, (int32_t)p.type }; memcpy(c->res, r, sizeof(r)); c->rcount = 3;
+        Log("[Pilot] assassinate victim %08X: step %d answer %d type %u host %llu us\n", u, step, answer, p.type,
+            (unsigned long long)v2::net::HostNowUs());
+        status = step == 0 ? 0 : -5;
     } else if (c->cmd == kCmdStop) {
         g_goto.on = false; g_intentUntil = 0; g_climbUntil = 0; if (c->reserved[0] == 1) c->reserved[0] = 4;
     } else if (c->cmd >= kCmdRay && c->cmd <= kCmdSense) {

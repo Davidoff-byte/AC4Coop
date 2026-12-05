@@ -464,6 +464,16 @@ def cmd_regroup(p, a):
     return 0 if st == 0 else 3
 
 
+def cmd_assassinate(p, a):
+    """S-assassin (kCmdAssassinate 40, phase 3E): Edward assassinates ENT with the engine's own calls (v2 engine/assassin:
+    CanAssassinate, the victim request 0x01411E80, DoAssassinate) from the player frame, no pad input. Prints the step
+    (0 done, 1 no actor, 2 no interface 94, 3 CanAssassinate no, 4 the victim did not answer 1), the answer and the type."""
+    st = p.ctl_send_u32(40, [int(a.ent, 16) & 0xFFFFFFFF])
+    step, answer, typ = struct.unpack('<3i', ctypes.string_at(p.ctl + 116, 12))
+    print(f'assassinate {a.ent}: status {st} step {step} answer {answer} type {typ}')
+    return 0 if st == 0 else 3
+
+
 def cmd_lifehit(p, a):
     """S9 test (kCmdLifeHit 14): CSrvNPCHealth::SetLife(life - dmg) on ENT from the player's frame, unmarked like a combat
     hit. On a linked copy with [Coop] OwnerDamage the write is blocked (life unchanged) and sent to the host as a request."""
@@ -732,6 +742,7 @@ def main():
     x.add_argument('--do', type=int); x.add_argument('--arg', action='append'); x.add_argument('--puppet', action='store_true')
     x = sub.add_parser('frame'); x.add_argument('--out'); x.add_argument('--label', action='store_true')
     x = sub.add_parser('lifehit'); x.add_argument('ent'); x.add_argument('dmg', type=int)
+    x = sub.add_parser('assassinate'); x.add_argument('ent')
     x = sub.add_parser('stim'); x.add_argument('ent'); x.add_argument('--id', type=int, default=257)
     x = sub.add_parser('notoriety'); x.add_argument('mode', choices=['max', 'clear'])
     sub.add_parser('regroup')

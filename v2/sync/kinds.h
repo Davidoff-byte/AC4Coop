@@ -38,5 +38,10 @@ constexpr uint16_t kFortHit = 18;       // sync/forts ([Coop] Forts): to every p
 constexpr uint16_t kShipFire = 19;      // sync/shipfire ([Coop] PeerShipFire): to every peer, our Jackdaw fired a broadside: side i32 | kind i32 | mode i32 | force i32 | flag i32
 constexpr uint16_t kBoard = 17;         // sync/ships ([Coop] Boarding): either way, ship netId | phase u8 (1 start, 2 over) | outcome u8 (4 sink, 1 gone, 0 none)
 constexpr uint16_t kNavalAiHit = 16;    // sync/ships ([Coop] Naval): host -> the ghost's owner, AI ship netId hit it (sync/shiphit)
+// Phase 3E (feat/combat-parity-3e): 40 and 41 are far from the numbers parallel branches take next.
+constexpr uint16_t kAssassin = 40;      // sync/owned ([Coop] AssassinPair): to every peer, our player assassinates guard netId:
+                                        // a f32x4 | b f32x4 | type u32 | side u32 | f9 f32 | b8 u8 (engine/assassin Params)
+constexpr uint16_t kHitFx = 41;         // sync/hitfx ([Coop] HitFx): to every peer, a native melee hit here: attacker ref u32 |
+                                        // target ref u32 | weapon type u32 | a3 a4 a5 u8 (ref: a guard NetId, or 0xFF000000 | peer)
 
 }  // namespace v2::wire

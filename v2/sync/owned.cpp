@@ -24,6 +24,7 @@
 #include "../core/log.h"
 #include "../core/tick.h"
 #include "../engine/npc.h"
+#include "../engine/assassin.h"
 #include "../engine/spawnkey.h"
 #include "../engine/spawnlib.h"
 #include "../engine/fight.h"
@@ -125,6 +126,22 @@ struct Entry {
     uint64_t    sightLogUs = 0;
     engine::npc::Aware aware{};               // tick: its last awareness markers here (Log.Detect, "[Own] aware" lines)
     bool        haveAware = false;
+    // 3E AssassinPair: 0 none; 1 the victim's half is wanted (its own update releases a taken body); 2 released, the replay
+    // runs on the next own update; 3 the pair runs natively here (our player's kill, or the replay answered 1): no drive,
+    // no generic kill, no damage request applied; 4 the replay was refused (the tick logs it and resumes the normal path)
+    std::atomic<int> pair{0};
+    engine::assassin::Params pairP{};
+    uint8_t     pairPeer = 0;                 // the killer's machine (its puppet is the killer here)
+    uint64_t    pairUs = 0;                   // host time the pair began here
+    std::atomic<int> pairAnswer{0};           // its own update -> tick: 1 replayed, -1 no puppet, other = the victim AI's answer
+    bool        pairLogged = false;
+    // S-assassin run 5: the victim's half alone held its body in the pose (stage 9) and never died: the killer's half deals
+    // the death. So the killer's puppet runs the engine's whole sequence (engine::assassin::Assassinate) in fight mode.
+    std::atomic<void*> pairBody{nullptr};     // tick -> the puppet's own update: the released victim body
+    std::atomic<int> pairNoPuppet{0};         // tick: 1 = no puppet in fight mode within 1 s, the victim's half alone
+    std::atomic<int> pairKillerStep{-1};      // the puppet's own update: Assassinate's step (-1 not run)
+    std::atomic<uint32_t> pairKillerType{0};
+    bool        pairFight = false;            // tick: we put the killer's puppet in fight mode for this pair
 };
 Entry g_e[kMax];
 
@@ -162,6 +179,9 @@ Entry* ById(uint32_t id) { for (Entry& e : g_e) if (e.used && e.id == id) return
 Entry* ByEnt(void* ent) { for (Entry& e : g_e) if (e.used && e.ent == ent) return &e; return nullptr; }
 Entry* NewEntry() { for (Entry& e : g_e) if (!e.used) return &e; ++s_full; return nullptr; }
 uint32_t s_killLines = 0;
+// 3E AssassinPair counters (AssassinTick, OnAssassin; the "[Stats] asn" line)
+uint32_t s_asnSeen = 0, s_asnTests = 0, s_asnOurs = 0, s_asnTx = 0, s_asnRx = 0, s_asnNoBody = 0, s_asnReplayOk = 0, s_asnReplayNo = 0,
+         s_asnLines = 0;
 uint32_t s_rebodyPaired = 0;   // OwnRebody: our own NetIds another machine owns that got a body here by pairing
 uint32_t s_detects = 0, s_detectOurs = 0, s_detectNoEntry = 0, s_detectLatched = 0, s_detectDropped = 0;   // detection starts (DetectTick)
 std::atomic<uint32_t> s_blinded{0};   // ReplicaBlind: sight answers withheld from replica bodies (engine threads)
@@ -184,6 +204,9 @@ void Reset(Entry& e) {
     e.fmStarted = false; e.fmStartOk.store(0); e.engagedNow.store(0); e.deadPathUpdates = 0; e.unstickTries = 0; e.unstickDone.store(0);
     e.stimDue.store(0); e.reactWait = 0; e.trackUntilUs = 0; e.playedAlias.store(0); e.keepMiss = 0; e.keepFails = 0; e.keepAsked = false;
     e.detectUs = 0; e.sightN = e.sightOurs = e.sightSees = 0; e.sightLogUs = 0; e.aware = engine::npc::Aware{}; e.haveAware = false;
+    if (e.pairFight) avatar::SetPuppetFight(e.pairPeer, false);
+    e.pair.store(0); e.pairP = engine::assassin::Params{}; e.pairPeer = 0; e.pairUs = 0; e.pairAnswer.store(0); e.pairLogged = false;
+    e.pairBody.store(nullptr); e.pairNoPuppet.store(0); e.pairKillerStep.store(-1); e.pairKillerType.store(0); e.pairFight = false;
 }
 
 void Attach(Entry& e, const engine::npc::Guard& g, uint8_t pairedBy) {
@@ -283,6 +306,14 @@ public:
         if (!e || !e->ent || !e->svc) return 0;
         const int cur = engine::npc::Life(e->svc);
         if (cur < 0) return -1;
+        if (e->pair.load() == 3) {   // AssassinPair: its paired death runs natively here; the killer's copy's hit is that death
+            if (s_killLines < kKillLineCap) {
+                ++s_killLines;
+                LOGI("[Own] damage request on %08X ignored: its assassination pair runs here (amount %d, life %d) host %llu us\n",
+                     (uint32_t)k, amount, cur, (unsigned long long)net::HostNowUs());
+            }
+            return cur;
+        }
         const int next = cur - amount;
         if (s_killLines < kKillLineCap) {   // S-kills-own: a damage request applied by its owner (us)
             ++s_killLines;
@@ -352,7 +383,7 @@ void OnRemoved(const net::InEvent& in) {
 }
 
 // ---- the life hook (any thread): a SetLife on a live replica body becomes a request to the owner ----------------------
-struct SvcMap { uint32_t svc[kMax]; uint32_t id[kMax]; int n; };
+struct SvcMap { uint32_t svc[kMax]; uint32_t id[kMax]; uint8_t pass[kMax]; int n; };   // pass: AssassinPair 3, the write goes through
 SvcMap g_svcMap[2];
 std::atomic<int> g_svcIdx{0};
 struct DamageCmd { uint32_t id; int32_t amount; };
@@ -375,13 +406,14 @@ void ApplyDamageCmd(const void* args) {
 }
 bool LifeFilter(uint32_t svc, int newLife) {
     const SvcMap& m = g_svcMap[g_svcIdx.load(std::memory_order_acquire)];
-    uint32_t id = 0;
-    for (int i = 0; i < m.n; ++i) if (m.svc[i] == svc) { id = m.id[i]; break; }
+    uint32_t id = 0; bool pass = false;
+    for (int i = 0; i < m.n; ++i) if (m.svc[i] == svc) { id = m.id[i]; pass = m.pass[i] != 0; break; }
     if (!id) return false;
     const int cur = engine::npc::Life(svc);
     if (cur < 0 || newLife >= cur) return false;
     const DamageCmd cmd{ id, cur - (newLife < 0 ? 0 : newLife) };
     if (!tick::Post(&ApplyDamageCmd, &cmd, sizeof(cmd))) s_postDropped.fetch_add(1);
+    if (pass) return false;   // AssassinPair: our player's native paired kill of this replica ends in its own death here
     s_blocked.fetch_add(1);
     return true;
 }
@@ -390,7 +422,11 @@ void PublishSvcMap() {
     SvcMap& m = g_svcMap[next];
     m.n = 0;
     for (const Entry& e : g_e)
-        if (e.used && e.ent && e.svc && e.role == own::Role::Replica && e.life.load() == 0 && m.n < kMax) { m.svc[m.n] = e.svc; m.id[m.n] = e.id; ++m.n; }
+        if (e.used && e.ent && e.svc && e.role == own::Role::Replica && e.life.load() == 0 && m.n < kMax) {
+            // S-assassin run 5: a replayed pair's own paired death (SetLife) was blocked here and its body stood at hp 36 in
+            // stage 9 for good; both a local and a replayed pair end in the engine's own death on this body
+            m.svc[m.n] = e.svc; m.id[m.n] = e.id; m.pass[m.n] = e.pair.load() == 3 ? 1 : 0; ++m.n;
+        }
     g_svcIdx.store(next, std::memory_order_release);
 }
 
@@ -641,7 +677,7 @@ void OnOwnEvent(const net::InEvent& e) { g_table.OnEvent(e.peer, e.ev); }
 void PublishPlans(uint64_t hostNow) {
     const int64_t T = (int64_t)hostNow - (int64_t)Cfg().guardDelayMs * 1000;
     for (Entry& e : g_e) {
-        if (!e.used || !e.ent || e.role != own::Role::Replica || e.life.load() != 0) continue;
+        if (!e.used || !e.ent || e.role != own::Role::Replica || e.life.load() != 0 || e.pair.load() != 0) continue;
         interp::Pose p;
         const interp::How how = e.buf.Sample(T, kExtrapUs, p);
         if ((int)how >= 0 && (int)how < 6) ++s_how[(int)how];   // 3E: how often the replica drive extrapolates
@@ -671,6 +707,27 @@ void OwnUpdate(void* human) {
         if (e.gen != tick::WorldGen()) return;
         e.ownUpdates.fetch_add(1, std::memory_order_relaxed);
         if (!engine::npc::StillIs(e.handle, e.ent)) { e.human.store(nullptr, std::memory_order_release); e.lost.store(1, std::memory_order_release); return; }
+        // AssassinPair (3E): the victim's half of another copy's assassination, on this body, by the killer's puppet here
+        const int pr = e.pair.load(std::memory_order_acquire);
+        if (pr == 1) {   // a taken body has its behaviour off, and the victim's AI answers the request (0x01ABD8F0)
+            if (e.taken) { engine::npc::Release(e.ent); e.taken = false; }
+            e.pair.store(2, std::memory_order_release);
+            return;
+        }
+        if (pr == 2) {   // the killer's puppet runs the pair from its own update (PairPuppetHook); alone only without one
+            if (!e.pairNoPuppet.load(std::memory_order_acquire)) return;
+            void* killer = avatar::PuppetEntity(e.pairPeer);
+            int32_t ans = 0;
+            const int r = killer ? engine::assassin::Replay(killer, e.ent, e.pairP, ans) : 1;
+            e.pairAnswer.store(r == 0 ? 1 : r == 1 ? -1 : (ans ? ans : -4), std::memory_order_release);
+            e.pair.store(r == 0 ? 3 : 4, std::memory_order_release);
+            return;
+        }
+        if (pr == 3) {   // the engine plays the pair and the death; the owner's death report only makes it a corpse here
+            if (e.life.load(std::memory_order_acquire) == 1) e.life.store(3, std::memory_order_release);
+            return;
+        }
+        if (pr == 4) return;   // the tick logs the refusal and puts the entry back on its normal path
         const int life = e.life.load(std::memory_order_acquire);
         if (life == 1) {   // the owner's death: back to the engine, then killed (v1 GuestKillMirrorEntity)
             if (e.taken) engine::npc::Release(e.ent);
@@ -829,6 +886,9 @@ void LogStats(uint64_t nowUs) {
          (unsigned long long)t.grantsStale, (unsigned long long)t.takeovers, (unsigned long long)t.damageForwarded,
          (unsigned long long)t.damageDropped, (unsigned long long)t.outcomesSent, (unsigned long long)t.outcomesApplied,
          (unsigned long long)t.deaths, (unsigned long long)t.badEvents, (unsigned long long)t.postFails);
+    if (Cfg().assassinPair || Cfg().logDetect)
+        LOGI("[Stats] asn seen=%u tests=%u ours=%u tx=%u rx=%u noBody=%u replayOk=%u replayNo=%u\n", s_asnSeen, s_asnTests, s_asnOurs,
+             s_asnTx, s_asnRx, s_asnNoBody, s_asnReplayOk, s_asnReplayNo);
     s_tx = s_rx = s_pairFail = 0;
     if (Cfg().ownNear || Cfg().logDetect || Cfg().replicaBlind)
         LOGI("[Stats] ownnear blinded=%u on=%d claims=%llu grants=%llu held=%llu | detect starts=%u ours=%u latched=%u noEntry=%u dropped=%u\n", s_blinded.load(std::memory_order_relaxed), Cfg().ownNear,
@@ -1148,6 +1208,127 @@ void DetectTick() {
     }
 }
 
+// ---- AssassinPair (phase 3E): the victim's paired animation on every copy -------------------------------------------
+// Our player's assassination (engine/assassin's watch on 0x01411E80: a real request, answered 1 or 2, killer = our player)
+// of a guard with a NetId: that body runs the pair natively here (pair 3: no drive, no generic kill, our hit's request goes
+// to the owner but the write is not blocked), and every peer gets kAssassin. A peer's body of that NetId (replica or
+// owner) is released and plays the victim's half with our puppet as the killer (engine::assassin::Replay).
+constexpr uint64_t kPairUs = 10000000;   // a pair that has not killed its body in 10 s goes back to the normal path
+
+void OnAssassin(const net::InEvent& in) {
+    if (!Cfg().assassinPair) return;
+    net::Reader rd(in.ev.data, in.ev.len);
+    engine::assassin::Params p{};
+    for (float& f : p.a) f = rd.F32();
+    for (float& f : p.b) f = rd.F32();
+    p.type = rd.U32(); p.side = rd.U32(); p.f9 = rd.F32(); p.b8 = rd.U8();
+    if (!rd.ok()) return;
+    p.b10 = 1; p.b11 = 0;   // the paired death, not a test (the killer's copy already had its answer)
+    ++s_asnRx;
+    Entry* e = ById(in.ev.netId);
+    if (!e || !e->ent || e->pair.load() != 0 || e->life.load() != 0) {
+        ++s_asnNoBody;
+        if (s_asnLines < 200) { ++s_asnLines; LOGI("[Asn] pair %08X from peer %u: no live body here (%s) host %llu us\n", in.ev.netId, in.peer,
+                                                    !e ? "no entry" : !e->ent ? "no body" : e->pair.load() ? "pair running" : "dying",
+                                                    (unsigned long long)net::HostNowUs()); }
+        return;
+    }
+    e->pairP = p; e->pairPeer = in.peer; e->pairUs = net::HostNowUs(); e->pairLogged = false; e->pairAnswer.store(0);
+    e->pairBody.store(e->ent, std::memory_order_relaxed); e->pairNoPuppet.store(0); e->pairKillerStep.store(-1);
+    if (avatar::PuppetEntity(in.peer)) { avatar::SetPuppetFight(in.peer, true); e->pairFight = true; }   // its own FSM animates it
+    else e->pairNoPuppet.store(1);
+    e->pair.store(1, std::memory_order_release);
+    if (s_asnLines < 200) { ++s_asnLines; LOGI("[Asn] pair %08X from peer %u: role %s, body %p, type %u, taken %d host %llu us\n", e->id, in.peer,
+                                                RoleName(e->role), e->ent, p.type, e->taken ? 1 : 0, (unsigned long long)e->pairUs); }
+}
+
+// The killer's puppet's own update (avatar::SetPuppetHook): once its fight mode has settled (its own state machine
+// animates it), the engine's whole sequence with it as the killer and the released body as the victim; if its
+// CanAssassinate says no, the victim's half alone with the killer's copy's parameters.
+void PairPuppetHook(unsigned char peer, void* ent, void*) {
+    if (avatar::PuppetBhv(peer) != 1) return;
+    for (Entry& e : g_e) {
+        if (!e.used || e.pair.load(std::memory_order_acquire) != 2 || e.pairPeer != peer || e.pairNoPuppet.load()) continue;
+        void* body = e.pairBody.load(std::memory_order_relaxed);
+        if (!body || !engine::npc::StillIs(e.handle, body)) { e.pairAnswer.store(-2); e.pair.store(4, std::memory_order_release); continue; }
+        engine::assassin::Params p{};
+        int32_t ans = 0;
+        const int step = engine::assassin::Assassinate(ent, body, p, ans);
+        e.pairKillerStep.store(step); e.pairKillerType.store(p.type);
+        if (step == 0) { e.pairAnswer.store(1); e.pair.store(3, std::memory_order_release); continue; }
+        if (step == 4) { e.pairAnswer.store(ans ? ans : -4); e.pair.store(4, std::memory_order_release); continue; }   // the victim said no
+        const int r = engine::assassin::Replay(ent, body, e.pairP, ans);   // the puppet cannot assassinate: the victim's half
+        e.pairAnswer.store(r == 0 ? 1 : (ans ? ans : -4));
+        e.pair.store(r == 0 ? 3 : 4, std::memory_order_release);
+    }
+}
+
+void AssassinTick() {
+    engine::assassin::Seen seen[16];
+    const int n = engine::assassin::Drain(seen, 16);
+    void* me = engine::LocalPlayerEntity();
+    const uint64_t hostNow = net::HostNowUs();
+    for (int i = 0; i < n; ++i) {
+        const engine::assassin::Seen& s = seen[i];
+        ++s_asnSeen;
+        if (s.p.b11) { ++s_asnTests; continue; }   // a test (the AssassinTask asks while it shows the prompt): counted only
+        Entry* e = ByEnt(s.victim);
+        const bool ours = me && s.killer == me;
+        if ((Cfg().logDetect || Cfg().assassinPair) && s_asnLines < 200) {
+            ++s_asnLines;
+            LOGI("[Asn] seen killer %s victim %08X (%s) answer %d type %u test %u force %u host %llu us\n", ours ? "self" : "other",
+                 e ? e->id : 0u, e ? RoleName(e->role) : "no entry", s.answer, s.p.type, s.p.b11, s.p.b10, (unsigned long long)hostNow);
+        }
+        if (!ours || s.p.b11 || (s.answer != 1 && s.answer != 2) || !e) continue;
+        ++s_asnOurs;
+        if (!Cfg().assassinPair) continue;
+        e->pairPeer = g_self; e->pairUs = hostNow; e->pairLogged = true;
+        e->pair.store(3, std::memory_order_release);
+        net::Event ev; ev.type = wire::kAssassin; ev.netId = e->id;
+        net::Writer w(ev.data, sizeof(ev.data));
+        for (float f : s.p.a) w.F32(f);
+        for (float f : s.p.b) w.F32(f);
+        w.U32(s.p.type); w.U32(s.p.side); w.F32(s.p.f9); w.U8(s.p.b8);
+        ev.len = (uint8_t)w.size();
+        const bool sent = net::PostEvent(net::kAllPeers, ev);
+        if (sent) ++s_asnTx;
+        if (s_asnLines < 200) { ++s_asnLines; LOGI("[Asn] start %08X: our kill, role %s, type %u, answer %d, sent %d host %llu us\n", e->id,
+                                                    RoleName(e->role), s.p.type, s.answer, sent ? 1 : 0, (unsigned long long)hostNow); }
+    }
+    if (!Cfg().assassinPair) return;
+    for (Entry& e : g_e) {
+        if (!e.used) continue;
+        const int pr = e.pair.load(std::memory_order_acquire);
+        // the killer's puppet leaves fight mode 4 s after the pair began (the kill animations are ~2-3 s), or at once if
+        // the pair is over or refused
+        if (e.pairFight && (pr == 0 || pr == 4 || (pr == 3 && hostNow - e.pairUs > 4000000))) {
+            avatar::SetPuppetFight(e.pairPeer, false); e.pairFight = false;
+        }
+        if (pr == 0) continue;
+        if (pr == 2 && !e.pairNoPuppet.load() && hostNow - e.pairUs > 1000000) {   // no settled puppet in 1 s: the victim alone
+            e.pairNoPuppet.store(1, std::memory_order_release);
+            if (s_asnLines < 200) { ++s_asnLines; LOGI("[Asn] pair %08X: peer %u's puppet not in fight mode after 1 s (bhv %d): the victim's half alone host %llu us\n",
+                                                        e.id, e.pairPeer, avatar::PuppetBhv(e.pairPeer), (unsigned long long)hostNow); }
+        }
+        if ((pr == 3 || pr == 4) && !e.pairLogged) {
+            e.pairLogged = true;
+            const int a = e.pairAnswer.load(std::memory_order_acquire);
+            if (pr == 3) ++s_asnReplayOk; else ++s_asnReplayNo;
+            if (s_asnLines < 200) { ++s_asnLines; LOGI("[Asn] replay %08X: %s (answer %d; the puppet's Assassinate step %d type %u, the killer's type %u) by peer %u's puppet, %.3f s after the event host %llu us\n",
+                                                        e.id, pr == 3 ? "the pair runs" : "refused", a, e.pairKillerStep.load(), e.pairKillerType.load(),
+                                                        e.pairP.type, e.pairPeer, (hostNow - e.pairUs) / 1e6, (unsigned long long)hostNow); }
+        }
+        if (pr == 4) { e.pair.store(0, std::memory_order_release); continue; }   // normal path: drive, generic kill on death
+        if (hostNow - e.pairUs > kPairUs && !(e.haveSnap && e.snap.dead)) {
+            if (s_asnLines < 200) { ++s_asnLines; LOGI("[Asn] pair %08X: body not dead %.1f s after the pair began, back to the normal path host %llu us\n",
+                                                        e.id, (hostNow - e.pairUs) / 1e6, (unsigned long long)hostNow); }
+            // a replica its owner reported dead meanwhile (pair 3 made it a corpse without a kill) gets the generic kill
+            if (e.role == own::Role::Replica && e.ent && e.life.load() == 3) e.life.store(1, std::memory_order_release);
+            e.pair.store(0, std::memory_order_release);
+        }
+    }
+}
+
 // S-combat-own C6/C7 (the replica side): every scan (20 Hz), a guard our player engaged (owner side) or that we handed
 // away (watcher side) logs where its body is here and what it plays, in host time. The judge pairs the two copies' lines
 // by NetId and host time. "played" is the alias the replica's own update last asked for (0 on the owner).
@@ -1175,6 +1356,7 @@ void Tick(void*, uint64_t nowUs) {
     if (g_self != own::kNone) CombatTick();   // the hit count runs in both arms (the S-combat-own control); engagement only with OwnCombat
     if (Cfg().ownNear || Cfg().logDetect) DetectTick();
     if (Cfg().logDetect) SightTick(engine::LocalPlayerEntity());
+    if (Cfg().assassinPair || Cfg().logDetect) AssassinTick();
     Peers();
     if (g_self == own::kNone || net::LivePeers() == 0) return;
     if (nowUs - g_lastScanUs >= kScanUs) {
@@ -1194,6 +1376,17 @@ void Tick(void*, uint64_t nowUs) {
 }
 
 }  // namespace
+
+uint32_t NetIdOf(void* ent, bool* owner) {
+    Entry* e = ent ? ByEnt(ent) : nullptr;
+    if (owner) *owner = e && e->role == own::Role::Owner;
+    return e ? e->id : 0u;
+}
+
+void* BodyOf(uint32_t netId) {
+    Entry* e = netId ? ById(netId) : nullptr;
+    return e ? e->ent : nullptr;
+}
 
 void Init() {
     if (Cfg().guards != 2) return;
@@ -1218,6 +1411,11 @@ void Init() {
     if (!engine::npc::InstallLifeHook(&LifeFilter)) LOGE("[Own] SetLife hook refused: hits on replicas stay local\n");
     if (Cfg().replicaSpawn && !engine::spawnlib::Install()) LOGE("[Own] spawnlib hooks refused: no replica spawns\n");
     if (!engine::fight::InstallHitWatch()) LOGE("[Own] hit watch not installed: S-combat-own cannot count hits\n");
+    if (Cfg().assassinPair || Cfg().logDetect) {   // 3E: the watch is observe-only; the pair needs it
+        if (!engine::assassin::InstallWatch()) LOGE("[Own] assassination watch refused (0x01411E80 differs): no AssassinPair\n");
+        net::OnEventType(wire::kAssassin, &OnAssassin);
+        if (Cfg().assassinPair) avatar::SetPuppetHook(&PairPuppetHook);
+    }
     tick::Register("owned", 250, &Tick);
     tick::RegisterOwnUpdate("owned-body", &OwnUpdate);
     LOGI("[Own] on (claim 50 m, release 57 m, SyncRadiusM %d, GuardDelayMs %d, near %s)\n", Cfg().syncRadiusM, Cfg().guardDelayMs,
