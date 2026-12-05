@@ -82,6 +82,7 @@ struct Config {
     // [Log]
     int  logLevel;            // Level: 0 debug, 1 info, 2 warn, 3 error
     int  logDetect;           // Detect: log every guard detection start (observe-only hook at 0x0131EFD5)
+    int  logCrowd;            // Crowd: every NPC human near our player (hired dancers / brutes census)
     int  logCtl;              // Ctl: every action controller of our player and the puppets on change (bugs 2 and 7)
     int  logHitFx;            // HitFx: the FX check's '[FX]' lines (observe-only hooks at 0x01260540 and 0x0182C0F0)
     // [Pilot] (DevTools build only)

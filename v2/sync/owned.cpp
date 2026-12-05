@@ -22,6 +22,7 @@
 #include "../core/config.h"
 #include "../core/interp.h"
 #include "../core/log.h"
+#include "../core/mem.h"
 #include "../core/tick.h"
 #include "../engine/npc.h"
 #include "../engine/assassin.h"
@@ -1436,8 +1437,65 @@ void Track() {
     }
 }
 
+// [Log] Crowd (2026-12-05, the owner: sync the hireable dancers (courtesans) and brutes (mercenaries)): once a second, every
+// NPC human within 25 m of our player, fighters or not, with its entity +0x9C kind / role, class tag, fight type, health,
+// action and whether this table knows it; a line per body whose description changed. Read-only (npc::Scan, pure reads).
+void CrowdTick(uint64_t nowUs) {
+    static uint64_t s_last = 0; static uint32_t s_lines = 0;
+    struct Seen { void* ent; uint32_t sig; };
+    static Seen s_seen[96]; static int s_nSeen = 0;
+    if (nowUs - s_last < 1000000 || s_lines >= 6000) return;
+    s_last = nowUs;
+    float me[3];
+    if (!avatar::LocalPos(me)) return;
+    float c[1][3] = { { me[0], me[1], me[2] } };
+    static engine::npc::Guard g[96];
+    const int n = engine::npc::Scan(c, 1, 25.0f, false, g, 96);
+    Seen next[96]; int nn = 0;
+    for (int i = 0; i < n; ++i) {
+        bool own = false;
+        const uint32_t id = owned::NetIdOf(g[i].ent, &own);
+        const int ft = engine::npc::FighterType(g[i].ent);
+        uint32_t sig = 2166136261u;
+        const uint32_t parts[6] = { g[i].kind, g[i].role, g[i].arch, (uint32_t)ft, id, g[i].dead };
+        for (uint32_t v : parts) sig = (sig ^ v) * 16777619u;
+        bool known = false;
+        for (int k = 0; k < s_nSeen; ++k) if (s_seen[k].ent == g[i].ent && s_seen[k].sig == sig) { known = true; break; }
+        if (nn < 96) next[nn++] = Seen{ g[i].ent, sig };
+        if (known || s_lines >= 6000) continue;
+        ++s_lines;
+        const float d = sqrtf(Dist2(g[i].pos, me));
+        LOGI("[Crowd] body %p kind %u role %u%s class %04X type %d hp %u/%u dead %u stage %u alias %08X netId %08X%s %.1f m at (%.1f, %.1f, %.1f) host %llu us\n",
+             g[i].ent, g[i].kind, g[i].role, engine::npc::IsFighterRole(g[i].role) ? " (fighter)" : "", g[i].arch, ft, g[i].hp, g[i].maxHp, g[i].dead,
+             g[i].stage, g[i].alias, id, id ? (own ? " ours" : " replica") : "", d, g[i].pos[0], g[i].pos[1], g[i].pos[2],
+             (unsigned long long)net::HostNowUs());
+    }
+    // bodies Scan skips (no AI health service): class tag and +0x9C only
+    static engine::npc::Body b[96];
+    const int nb = engine::npc::Bodies(me, 25.0f, b, 96);
+    for (int i = 0; i < nb; ++i) {
+        bool inScan = false;
+        for (int k = 0; k < n && !inScan; ++k) inScan = g[k].ent == b[i].ent;
+        if (inScan) continue;
+        const uint32_t kr = mem::ReadOr<uint32_t>((uintptr_t)b[i].ent + 0x9C, 0);
+        const int ft = engine::npc::FighterType(b[i].ent);
+        uint32_t sig = 2166136261u;
+        const uint32_t parts[3] = { kr, b[i].arch, (uint32_t)ft };
+        for (uint32_t v : parts) sig = (sig ^ v) * 16777619u;
+        bool known = false;
+        for (int k = 0; k < s_nSeen; ++k) if (s_seen[k].ent == b[i].ent && s_seen[k].sig == sig) { known = true; break; }
+        if (nn < 96) next[nn++] = Seen{ b[i].ent, sig };
+        if (known || s_lines >= 6000) continue;
+        ++s_lines;
+        LOGI("[Crowd] body %p (no health service) kind %u role %u class %04X type %d %.1f m at (%.1f, %.1f, %.1f) host %llu us\n", b[i].ent, kr & 7u,
+             (kr >> 3) & 0x3Fu, b[i].arch, ft, sqrtf(Dist2(b[i].pos, me)), b[i].pos[0], b[i].pos[1], b[i].pos[2], (unsigned long long)net::HostNowUs());
+    }
+    memcpy(s_seen, next, sizeof(Seen) * (size_t)nn); s_nSeen = nn;
+}
+
 void Tick(void*, uint64_t nowUs) {
     CheckGen();
+    if (Cfg().logCrowd) CrowdTick(nowUs);
     engine::spawnkey::Drain();
     if (Cfg().replicaSpawn) { engine::spawnlib::Tick(nowUs); AttachBuilt(); }
     if (g_self != own::kNone) CombatTick();   // the hit count runs in both arms (the S-combat-own control); engagement only with OwnCombat

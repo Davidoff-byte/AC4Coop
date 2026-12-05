@@ -114,6 +114,7 @@ Key g_keys[] = {
     S("Coop",     "AlertIds",         alertIds,         "8,257", "v1 conflict-gate-2026-11-17 s6 run 8"),
     I("Log",      "Level",            logLevel,         1,    "info"),
     I("Log",      "Detect",           logDetect,        0,    "S-stealth: '[Own] detect' lines for every guard detection start (installs the observe-only sight hooks with Guards=2)"),
+    I("Log",      "Crowd",            logCrowd,         0,    "2026-12-05 (the owner: sync the hireable dancers and brutes): [Crowd] lines, once a second every NPC human within 25 m of our player (fighters or not) with kind / role / class / fight type / health / action / NetId, on change; read-only"),
     I("Log",      "Ctl",              logCtl,           0,    "bugs 2 and 7 (2026-12-05): [Ctl] lines, every action controller (key = channel | layer << 28) and its alias, of our player (tick) and of each puppet (its own update), on change, with host time"),
     I("Log",      "HitFx",            logHitFx,         0,    "3E FX check: '[FX]' lines (native SpawnBlood captures, StartFX hit-getter counts on our player, the puppets and recently hit guards, relay counts); installs the observe-only hooks"),
     I("Pilot",    "Enabled",          pilot,            0,    "DevTools only"),
