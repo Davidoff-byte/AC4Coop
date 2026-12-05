@@ -1,7 +1,7 @@
 # Shared notoriety (wanted level) — design and RE map
 
 `[Coop] SharedNotoriety` (default 0). Code: `v2/sync/notoriety.{h,cpp}`, `v2/engine/notoriety.{h,cpp}`.
-Oracle: `tools/scenarios/S-notoriety.ps1` + `tools/notoriety_judge.py`. Evidence: `docs/v2/evidence/notoriety-2026-12-01.md`.
+Oracle: `tools/scenarios/S-notoriety.ps1` + `tools/notoriety_judge.py`. Evidence: `docs/v2/evidence/integration-2026-12-05.md` (S-notoriety arm 1 PASS, arm 0 control PASS).
 
 ## 1. Static map (IDA 9.3, `AC4BFSP.exe`, imagebase 0x400000, 2026-12-01)
 
