@@ -79,6 +79,13 @@
 #   host stayed ~1.7 km off the sea point, so neither copy had the other's ghost on its last line.
 #   Amendment 11 (2026-12-05, before run 8; checks and bars unchanged): the rig retries a phase F travel once when its route
 #   did not travel and the world did not reload (B to close a map or menu, 10 s, the route again).
+#   Run 8 (b64cbe8 build BA95B85C, 2026-12-05 04:54-05:38): FAIL on P1 and N5 only. PASS: L (8 of 8 stalls excused), C,
+#   V, F (3 of 3 travels, no retry needed), R, P2, P4, W 0.99, N1 6/6, N2, N3 663/666, N4 1/1, T2 482/488. AI hits on a
+#   ghost: 0. Cause: at S+~130 s the host's ship sailed south past the guest into Havana's harbour (y 2325 -> 2149). Its
+#   hull fell 12000 -> 9674 and its world reloaded at host log 514 s, 1.7 km away. The ships were then in range on 27 / 28
+#   of ~360 lines (P1), and the AI test hits had no partner in range (N5: 2 sent, bar 5).
+#   Amendment 12 (2026-12-05, before run 9; checks and bars unchanged): the rig keeps both ships off the coast. At each
+#   follow step, a ship south of y 2350 is steered north first (the sea point is at y ~2450, the coast's guards at ~2270).
 #   tools\scenarios\S-sea-defaults.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

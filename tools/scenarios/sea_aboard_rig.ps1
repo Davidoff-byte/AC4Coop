@@ -140,7 +140,21 @@ while (((Get-Date) - $t0).TotalSeconds -lt $SoakSec) {
     ++$k; $nextTurn += 10
     $me = if (($k % 2) -eq 1) { $hostId } else { $guestId }; $ot = if ($me -eq $hostId) { $guestId } else { $hostId }
     $a = ShipNav $me; $b = ShipNav $ot
-    if ($a -and $b) {
+    # S-sea-defaults amendment 12 (2026-12-05): keep off Havana's coast. Soak run 8: the host sailed south past the guest
+    # into the harbour (y 2325 -> 2149), its hull fell 12000 -> 9674, and its world reloaded 1.7 km away (P1, N5). A ship
+    # south of y 2350 (the sea point is at y ~2450, the coast's guards at ~2270) is steered north before any follow step.
+    $south = @(@(@($me, $a), @($ot, $b)) | Where-Object { $_[1] -and $_[1].Y -lt 2350 })
+    if ($south.Count) {
+      foreach ($sv in $south) {
+        $sh = $sv[1]; $ang = [math]::Atan2($sh.Hx * 1 - $sh.Hy * 0, $sh.Hx * 0 + $sh.Hy * 1) * 180 / [math]::PI   # + = north is to the left
+        $who = if ($sv[0] -eq $hostId) { 'host' } else { 'guest' }
+        if ([math]::Abs($ang) -gt 15) {
+          $sec = [math]::Round([math]::Min(8, 1 + [math]::Abs($ang) / 30), 1)
+          Focus $sv[0]; Stick $sv[0] $(if ($ang -gt 0) { -1 } else { 1 }) 0 $sec
+          "  S+$([int]$s) s: $who south of y 2350 (y $([int]$sh.Y)): steer $(if ($ang -gt 0) { 'left' } else { 'right' }) $sec s to the north"
+        } else { "  S+$([int]$s) s: $who south of y 2350 (y $([int]$sh.Y)): heading north, hold" }
+      }
+    } elseif ($a -and $b) {
       $dx = $b.X - $a.X; $dy = $b.Y - $a.Y; $dist = [math]::Sqrt($dx * $dx + $dy * $dy)
       if ($dist -gt 200) {
         $ang = [math]::Atan2($a.Hx * $dy - $a.Hy * $dx, $a.Hx * $dx + $a.Hy * $dy) * 180 / [math]::PI   # + = the other is to the left
