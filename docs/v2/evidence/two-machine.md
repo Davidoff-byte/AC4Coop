@@ -1,0 +1,59 @@
+# S-2pc: the two-machine test (pre-registered 2026-12-05, before run 1)
+
+The first run of v2 on two PCs: the host on one machine, the guest on another, joined by the lobby code over the
+internet (the O6/O7 gate of `docs/v2/ARCHITECTURE.md`). Everything before ran two copies on one PC.
+
+## What runs
+- The build: the Release ASI of the kit (`tools/package_2pc.ps1`, from the shipped package of the same commit).
+- The ini: the shipped template with `[Net] Mode=host` (host) or `Mode=join` (guest), plus two helpers that passed their
+  own tests, so two people can find each other: `[Coop] PartnerMarker=1` (the partner on the HUD and maps) and
+  `RegroupKey=117` (F6 goes to the partner). Nothing else differs from the shipped ini (`PropCacheGuard=1` is shipped).
+- The guest joins with F8 (the host's code copied to the clipboard) or `[Net] JoinCode=`.
+- The humans follow `tools/two_machine/TWO-MACHINE-TEST.txt` (about 30 min: meet, on foot with guards, at sea with AI
+  ships, fast travel), then each runs `2PC-COLLECT.bat`, which zips the session's log, crash files and dumps.
+
+## Judge
+`py -3.14 tools/two_machine_judge.py <host zip|dir|log> <guest zip|dir|log> [--min-minutes 20]`. The session log of
+each side is its newest `phase1_log_*.txt` with `[Net] host:` (host) or `[Net] join:` (guest).
+
+PASS iff every gating check holds:
+- **B1** both logs name the same `[Build] asi=<sha256>` and `tree=clean`.
+- **C1** the host logs `[Net] host: mode=host`, the guest `[Net] join: mode=join`.
+- **C2** the host logs `[Net] peer <n> joined` (n >= 1) and the guest `[Net] peer 0 joined`.
+- **L1** linked time: the guest's `[Stats] net peer=0 live=1` lines span >= `--min-minutes` (20). Shorter and
+  nothing else failed: **INCOMPLETE**, not PASS.
+- **L2** recovered link drops (a `[Net] link down peer n` later followed by `link up` for that peer), not inside a
+  reload window of either copy (the L6R window: leave - 30 s .. in-world + 10 s, host time, `tools/link_l6_reload.py`):
+  on each copy at most 1 per 10 linked minutes. (On one PC the bar was 0. Over the internet a burst of >= 500 ms
+  silence can be the line, not the mod; v1's flapping was ~2300 per 10 min, which this bar still catches.)
+- **L3** loss on each copy's last `[Stats] net` line for the partner: lost / (rx + lost) <= 2 %.
+- **K1** clock: the guest's `offset=` values with `sync=1` (n >= 100): |offset - least-squares line over time| p95
+  <= 2000 us. On two PCs the true offset is unknown; the line takes the clocks' drift, and the residual is the
+  estimator's error.
+- **P1** presence: `tools/link_l6_reload.py <host> <guest>` prints `L6R=True` (no 5 s stall of the partner's stream
+  outside a reload window).
+- **P2** reliable beats: both last `[Stats] presence` lines have `beatGaps=0`, and the copy that saw the other leave
+  (`[Net] peer n left`, or a last `link down` that never came back) has `beatsIn` >= the other's last `beatsOut` - 6.
+  If neither saw the other leave, both directions.
+- **A1** each copy logs `[Avatar] puppet of peer n spawned` (the partner's body was built).
+- **X1** no `AC4Coop_crashctx_<pid>_*.txt` of either session process and no `.dmp` in either bundle.
+
+Reported, not gating:
+- **C3** the address the guest joined (from `[Lobby] JoinCode ... -> host` or `join by code ... -> host`): internet
+  (public) or LAN (private, loopback, 100.64/10). **Only an internet run passes the two-machine gate**; a LAN run is
+  labelled `(LAN)`. The host's `[Lobby] host verdict=` (OK, PUBLIC, NO_UPNP, DOUBLE_NAT, CGNAT, NO_STUN).
+- **K2** RTT median and p95 (the guest's `rtt=`).
+- **Coverage:** reloads on each copy; the guards in the ownership table (`[Stats] owned entries` max); AI ships (host
+  `tracked` max, guest `bound` max); the partner's Jackdaw (`[Stats] peership builds`); naval relays (guest `toHost`,
+  host `applied`); weather and time followed (guest `applied`); boarding lines. These say what the session exercised.
+- The humans' answers to the questions at the end of the guide (the owner's look).
+
+## Local dry run (this PC, before handing the kit over)
+`tools/scenarios/S-2pc-local.ps1`: two copies on this PC with the kit's host and guest inis (the guest's set after the
+host read its own), the guest joining by the host's LAN code: arm `code` through `JoinCode=`, arm `f8` with the code
+on the clipboard and F8 pressed in the guest's window. PASS iff the judge passes with `--min-minutes 10` (13 min held after the join) and C3 says
+LAN. It tests the kit, the join path and the judge, not the internet.
+
+## Runs
+| run | date | sides | verdict | numbers |
+|---|---|---|---|---|

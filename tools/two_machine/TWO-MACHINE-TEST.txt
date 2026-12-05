@@ -1,0 +1,93 @@
+AC4Coop two-machine test (build {COMMIT})
+==========================================
+Two people, two PCs, about 45 minutes. Talk on voice chat while you play: most steps are done together.
+This is the first time the mod runs on two PCs over the internet. A crash or a failed connection is a useful result:
+collect the logs (step 12) and send them.
+
+
+BEFORE (each PC, 5 minutes)
+1. You need Assassin's Creed IV Black Flag, the same game build the mod knows (the check below tells you), and a save
+   after the first visit to Havana with the Jackdaw.
+2. Unzip this whole package INTO THE GAME FOLDER, the folder with AC4BFSP.exe. Allow it to replace files.
+3. Double-click 2PC-HOST.bat on the host's PC, or 2PC-GUEST.bat on the guest's PC.
+   (If Windows asks whether to run it, choose Run / More info -> Run anyway.)
+   It makes AC4Coop.ini the host's or the guest's, keeps your old one as AC4Coop.ini.bak-<date>, and checks the
+   install. Every line should say OK.
+   - A FAIL line: fix it as it says, or stop and send AC4Coop-2pc\preflight.txt to the owner.
+   - A WARN about the firewall: see FIREWALL at the end.
+
+Who hosts: the owner hosts first. If the guest cannot connect, swap (see IF THE GUEST CANNOT CONNECT).
+
+
+CONNECT (2 minutes)
+4. HOST: start AC4BFSP.exe directly (not through Steam or Ubisoft Connect if they give trouble). The game loads your
+   last save by itself. In the world, the window title shows "host code XXXX-XXXX-XXXX". The code is also on your
+   clipboard (F7 copies it again). Paste it to the guest in the chat.
+   Optional: double-click 2PC-STATUS.bat (alt-tab out) to see whether friends can reach you ("host verdict").
+5. GUEST: start AC4BFSP.exe and wait until you are in the world. Copy the host's code from the chat (select it,
+   Ctrl+C), click into the game window and press F8. The title shows "joining..." and then that you are connected.
+   Within a few seconds each of you sees the other's body (if you are near each other).
+
+
+PLAY (30 minutes; say each step aloud and do it together)
+6. Meet (3 min): both fast travel to Havana if you are not there. The guest presses F6: the guest is moved next to
+   the host. The partner's icon is on your minimap and map.
+7. On foot (7 min): walk, run and climb near each other for 2 minutes. Then the HOST attacks a group of guards and
+   fights for a while. Then the GUEST attacks another group. Kill some. If one of you dies, that is fine.
+8. At sea (12 min): each goes to their own Jackdaw (each player sails their own ship) and you sail out of Havana
+   together. Find AI ships. Each of you fires at a ship. The HOST cripples one and boards it. Then the GUEST cripples
+   another and boards it.
+9. Fast travel (3 min): both open the map and fast travel to the same place, then the guest presses F6 again.
+10. Free play until 30 minutes have passed.
+11. END: the GUEST closes the game first. Then the HOST.
+
+
+AFTER (3 minutes)
+12. Each of you double-clicks 2PC-COLLECT.bat. It puts AC4Coop-2pc-host-<date>.zip (or -guest-) on your Desktop and
+    shows it. Send that file to the owner. It holds the game's logs, which contain your IP address: send it only to the
+    owner.
+13. Answer in a few words each:
+    a. Did the partner's body move smoothly? Any teleports, sliding, floating or a wrong animation?
+    b. On foot: did the guards fight the guest as they fight the host? Did kills show on both screens?
+    c. At sea: did the partner's Jackdaw look right and sail smoothly? Were the AI ships the same on both screens
+       (same ships, same places, same damage)? Did a sinking show on both screens?
+    d. Did boarding work for each of you? What did the other player see meanwhile?
+    e. Did the weather and the time of day match?
+    f. Any crash, freeze or long stutter? When, and what were you doing?
+    g. Your internet: cable or Wi-Fi? Roughly which country/region (so we can judge the ping)?
+
+
+IF THE GUEST CANNOT CONNECT
+- HOST: double-click 2PC-STATUS.bat. The "host verdict" line says why:
+    OK or PUBLIC  friends can join; check the code and the guest's firewall.
+    NO_UPNP       your router did not open the port. Swap who hosts, or forward UDP port 47801 to the host's PC in the
+                  router's settings.
+    DOUBLE_NAT    two routers in a row: friends outside probably cannot join. Swap who hosts.
+    CGNAT         your internet provider shares your address: nobody outside can join. Swap who hosts.
+    NO_STUN       the internet address is unknown. Swap who hosts.
+- GUEST: the code is read from the clipboard when you press F8. Copy it again and press F8 again. 2PC-STATUS.bat shows
+  "join by code ... -> host" when it took the code.
+- To swap: both close the game. The new host runs 2PC-HOST.bat, the new guest 2PC-GUEST.bat, and you start again
+  at step 4.
+- Still nothing after a minute or two: both run 2PC-COLLECT.bat and send the zips. That is a result too.
+
+
+FIREWALL
+When the game starts the first time after the mod is installed, Windows may ask whether AC4BFSP.exe may use the
+network. Click "Allow access". If you once clicked Cancel, Windows keeps a Block rule and the partner's packets are
+dropped silently; the check in step 3 then shows "Windows Firewall BLOCKS AC4BFSP.exe". To change that is your call
+(it is your PC's firewall). One way, in PowerShell started with "Run as administrator", with the game closed:
+
+  Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like '*\AC4BFSP.exe' } | Get-NetFirewallRule | Where-Object Action -eq Block | Remove-NetFirewallRule
+
+then start the game again and click "Allow access" when Windows asks. Run 2PC-HOST.bat / 2PC-GUEST.bat again to check.
+
+
+WHAT IS IN THIS PACKAGE
+AC4Coop.asi, dinput8.dll (the ASI loader), known_builds.txt: the mod, the same files as the release.
+AC4Coop-2pc\AC4Coop-HOST.ini / AC4Coop-GUEST.ini: the release settings, plus [Net] Mode=host or join, plus two
+  helpers for this test: PartnerMarker=1 (the partner on the HUD and maps) and RegroupKey=117 (F6).
+2PC-HOST.bat / 2PC-GUEST.bat: set the ini and check the install. 2PC-STATUS.bat: the connection lines of the game log.
+2PC-COLLECT.bat: zip the logs. All scripts are in AC4Coop-2pc\ (PowerShell, readable); they only read, except that
+  setup writes AC4Coop.ini (keeping your old one) and collect writes the zip on your Desktop.
+To remove the mod: delete AC4Coop.asi and dinput8.dll from the game folder.
