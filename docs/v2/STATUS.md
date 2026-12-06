@@ -40,7 +40,7 @@ and every feature's own scenario ran again on it (`docs/v2/evidence/integration-
 | PvP: the two Jackdaws damage each other | `PvpShips=1` | S-sea-pvp run 1 PASS (12/12, mirror 465/471); real cannon fire untested |
 | crash guard | `DeadListenerGuard=1` (0x00519E66) | ee101cd. In 2 S-forts runs (no crash in either); it never fired (`deadRecv=0`) while the engine freed 74-240 guard bodies a run, so its live effect is not shown |
 | the partner on the HUD, minimap and world map | `PartnerMarker=1` | S-marker run 1 PASS; seen (marker look 3: a blue ring with the distance, e.g. "60 m") |
-| go to the partner (a key) | `RegroupKey=117` (F6) | on foot: S-regroup run 2 PASS (7/7 moves 1.2 m beside the partner, held); at your wheel at sea: your Jackdaw goes 80 m beside the partner's ship (S-regroup-sea run 3 PASS: 3/3 from 467-695 m, arrived 82-95 m beside, held). The key itself is UNVERIFIED (the rig presses through the test pilot) |
+| go to the partner (a key) | `RegroupKey=117` (F6) | on foot: S-regroup run 2 PASS (7/7 moves 1.2 m beside the partner, held); at your wheel at sea: your Jackdaw goes 80 m beside the partner's ship (S-regroup-sea run 3 PASS: 3/3 from 467-695 m, arrived 82-95 m beside, held). A real F6 (OS keyboard input to the foreground window, no test pilot) works at sea: `regroup-key-2026-12-06.md` run 1 PASS (3/3 guest moves from 342-523 m to 80 m, 1/1 host move, the window behind moved none); on foot not re-run with a real key |
 | the partner's ghost wears the partner's sails, figurehead, wheel and upgrade parts | `PeerShipLook=1` (needs `PeerShip`) | default since 2026-12-06 (the owner). works, read-back fixed (2026-12-06, play75 f00b221e): S-appearance run 3 CTRL, A1, A2, ALL, R True on both directions (every ghost after the look: the partner's 17 keys in order plus the engine's slot-33 key), 0 crash contexts; INVALID on D (each copy sent 3 versions while booting). Run 4 PASS under amendment 3 (D judges the last send): D, CTRL, A1, A2, ALL, R, L, V, 0 crash contexts; the mirror direction too. The test rotates the same key set (both copies run one save), so a visibly different ship is not shown yet. Run 1 (merged build) INVALID: the read sat after the build cleared the selector. RE: `docs/v2/design/ghost-appearance.md` |
 | the partner's broadsides fired by its ship on your screen | `PeerShipFire=1` (needs `PeerShip`) | S-shipfire run 3 PASS (captured 20/20 and relayed 20/20 each way, the ghosts fired 20/20 and 19/20; runs 1-2 FAIL on drift and a stuck menu; run 4 FAIL after the host's own test broadside angered an AI brig that sank it, every miss after the sink). The ghost's broadside makes projectile entities (Visual, Visual, VisualTrail, FX) 24-43 m from the ghost on the partner's copy (2026-12-06, entity scan); a frame of the cannonballs and smoke is still not taken |
 | the guest's copies of the host's AI ships take the host's max hull (HUD bar, cripple point) | `NavalMaxMirror=1` (needs `Naval`) | default since 2026-12-06 (the owner). S-naval run 6 PASS with it on (2026-12-06, 4c8f695 build 9d5f3631): max equal 2544/2544, hull/max ratio 2505/2505, the host's cripple shown 1/1, N1-N5 unchanged; negative control with it off: max equal 1071/1887 (350 vs 10). The engine's own max setter `sub_121F2F0` (GcLShip vt +0x130) |
@@ -55,7 +55,8 @@ and every feature's own scenario ran again on it (`docs/v2/evidence/integration-
   `DeadListenerGuard` skips a listener whose vtable is not in the exe or whose component list is gone.
 - A copy paused by the world map or a menu stops its stream: the partner's puppet freezes and S-link L6 counts a stall
   unless a reload follows (S-fortcapture-owner run 6: the capture's map, ~8 s). Whether L6 should excuse a pause, or a
-  paused copy should keep sending a paused record, is the owner's call.
+  paused copy should keep sending a paused record, is the owner's call. A beat sent from the net thread would hide a real
+  hang (L6 exists to catch one), so an exception needs the engine's own pause state as its signal (not yet located).
 - The guest's bound AI hulls keep their own max hull (S-rewards run 1: 10.0 where the host's is 350.0): fixed behind
   `NavalMaxMirror=1` (default 0, see the table).
 - Crash 0x00539D6E (three times: S-sea-aboard run 5, S-board run 2, S-rewards run 2, each on the guest right after a
@@ -65,7 +66,9 @@ and every feature's own scenario ran again on it (`docs/v2/evidence/integration-
 - Crash 0x01A64ADA (S-sea-aboard run 1, S-ship-remove arm 0): a ship's navigation handler before its navigation step;
   `NavNullGuard` returns the handler's own skip result (has not fired in a soak yet).
 - Crash 0x00520FFC (soak run 4): the partner's body built 2 km away lost its component list; fixed in 12715fd (body kept
-  within 800 m, a body with no component list forgotten), not yet re-run.
+  within 800 m, a body with no component list forgotten). Not seen since: soak runs 5-8 ran with 12715fd (run 5 crashed
+  elsewhere, 0x0052111C, fixed in 2ae74ca; runs 6-8: 0 crash contexts in 55 min each). The same 2 km set-up was not
+  re-staged.
 - The partner's body far from the ghost's deck (engine LOD), the wheel's spin, the ghost's range limit (~975 m), the
   body's range (800 m, 12715fd).
 - No defaults soak has passed as a whole. The sea and world flags became defaults on the owner's call (runs 7-8 passed
