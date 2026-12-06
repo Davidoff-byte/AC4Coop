@@ -511,6 +511,15 @@ def cmd_lifehit(p, a):
     return 0 if st == 0 else 3
 
 
+def cmd_give(p, a):
+    """Test harness (kCmdGive 44): COUNT of inventory TYPE to our own player (engine/rewards Grant, the plunder path), e.g.
+    'give 10 6' = six pistol bullets (InvItem_GunBullet = 10, ps3_enums_focus.txt)."""
+    st = p.ctl_send_u32(44, [a.type, a.count])
+    before, after = struct.unpack('<2i', ctypes.string_at(p.ctl + 116, 8))
+    print(f'give type {a.type} x{a.count}: status {st} | count {before} -> {after}')
+    return 0 if st == 0 else 3
+
+
 def cmd_fi(p, a):
     """Test harness (kCmdFightIntent 17, guest): send a fight intent (enter / attack / exit) for bound copy ENT as if Edward
     fought it (v2 sync/combat DevInjectIntent); the host replays it on the puppet."""
@@ -784,6 +793,7 @@ def main():
     sub.add_parser('regroup')
     x = sub.add_parser('smoke'); x.add_argument('--ahead', type=float, default=4.0); x.add_argument('--at', type=float, nargs=3)
     x = sub.add_parser('travel'); x.add_argument('op', choices=['go', 'goref', 'follow', 'key', 'list']); x.add_argument('arg', nargs='?', default='')
+    x = sub.add_parser('give'); x.add_argument('type', type=int); x.add_argument('count', type=int)
     x = sub.add_parser('fi'); x.add_argument('op', choices=['enter', 'attack', 'exit']); x.add_argument('ent', nargs='?', default='0')
     x = sub.add_parser('route'); x.add_argument('x', type=float); x.add_argument('y', type=float)
     x = sub.add_parser('boot'); x.add_argument('--pulses', type=int, default=6); x.add_argument('--wait', type=float, default=5)

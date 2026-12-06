@@ -84,6 +84,10 @@ struct Remote {
     uint64_t             gearAtUs = 0;        // when to try the clone (2 s after the spawn, its skeleton posed)
     bool                 gearTried = false;
     uint32_t             gearDrives = 0, gearMisses = 0;
+    engine::gear::Worn   worn[engine::gear::kMax];   // [Coop] PuppetGear=2: the peer's last worn state (kAvatarGear)
+    int                  wornN = 0;
+    bool                 wornNew = false;
+    uint32_t             wornRx = 0, wornApplies = 0, wornUnmatched = 0, wornChanges = 0, wornLines = 0;
     // shared
     std::atomic<void*>   human{nullptr};
     Plan                 plan;
@@ -134,6 +138,28 @@ void OnAnim(const net::InRecord& r) {
     v.animHead = (v.animHead + 1) % 16;
     v.anims[v.animHead] = { (int64_t)r.stampUs, a };
     if (v.animN < 16) ++v.animN;
+}
+
+void OnGear(const net::InRecord& r) {
+    if (r.peer >= net::kMaxPeers || Cfg().puppetGear < 2) return;
+    Remote& v = g_remote[r.peer];
+    engine::gear::Worn w[engine::gear::kMax]; int n = 0;
+    if (!avatarwire::DecodeGear(r.rec, w, &n) || n > engine::gear::kMax) { ++g_decodeFail; return; }
+    ++v.wornRx;
+    // a change (not the 1 Hz repeat) is logged: the S-gear2 oracle reads these against the sender's "[Gear] self" lines
+    for (int i = 0; i < n; ++i) {
+        const engine::gear::Worn* o = nullptr;
+        for (int j = 0; j < v.wornN; ++j) if (v.worn[j].type == w[i].type) o = &v.worn[j];
+        if (o && o->kind == w[i].kind && o->bone == w[i].bone && o->hidden == w[i].hidden) continue;
+        ++v.wornChanges;
+        if (v.wornLines < 400) {
+            ++v.wornLines;
+            LOGI("[Gear] peer %u weapon type %02X: kind %u bone %u hidden %u local (%.3f, %.3f, %.3f) host %llu us\n", r.peer,
+                 w[i].type, w[i].kind, w[i].bone, w[i].hidden, w[i].local.M41, w[i].local.M42, w[i].local.M43,
+                 (unsigned long long)net::HostNowUs());
+        }
+    }
+    memcpy(v.worn, w, sizeof(w[0]) * (size_t)n); v.wornN = n; v.wornNew = true;
 }
 
 // The newest anim stamped at or before T (the one the delayed pose shows); the oldest when T is before all of them.
@@ -279,11 +305,55 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     if (Cfg().puppetGear && v.ent) {
         if (!v.gearTried && hostNow >= v.gearAtUs) {
             const int n = engine::gear::Attach(v.ent, v.gear);
-            if (n >= 0) { v.gearTried = true; LOGI("[Gear] puppet of peer %u: %d clone(s)\n", id, n); }
+            if (n >= 0) { v.gearTried = true; v.wornNew = v.wornN > 0; LOGI("[Gear] puppet of peer %u: %d clone(s)\n", id, n); }
             else v.gearAtUs = hostNow + 1000000;
+        }
+        if (Cfg().puppetGear >= 2 && v.wornNew && v.gear.n) {   // the peer's draw / sheath / hide, matched by WeaponType
+            const int m = engine::gear::Apply(v.gear, v.worn, v.wornN);
+            ++v.wornApplies; v.wornUnmatched += (uint32_t)(v.wornN - m); v.wornNew = false;
         }
         if (v.gear.n) { if (engine::gear::Drive(v.ent, v.gear) == v.gear.n) ++v.gearDrives; else ++v.gearMisses; }
     }
+}
+
+// [Coop] PuppetGear=2: our worn weapons to every peer, on change (at most every 100 ms) and once a second.
+engine::gear::Worn g_wornSent[engine::gear::kMax];
+int      g_wornSentN = -1;
+uint64_t g_wornNextUs = 0, g_wornRepeatUs = 0;
+uint32_t g_wornTx = 0, g_wornSelfChanges = 0, g_wornSelfLines = 0;
+
+void GearSend(uint64_t nowUs) {
+    if (nowUs < g_wornNextUs) return;
+    engine::gear::Worn w[engine::gear::kMax];
+    const int n = engine::gear::ReadWorn(w);
+    bool changed = n != g_wornSentN;
+    for (int i = 0; i < n; ++i) {
+        const engine::gear::Worn* o = nullptr;
+        for (int j = 0; j < g_wornSentN; ++j) if (g_wornSent[j].type == w[i].type) o = &g_wornSent[j];
+        bool d = !o || o->kind != w[i].kind || o->bone != w[i].bone || o->hidden != w[i].hidden;
+        const float* a = &w[i].local.M11; const float* b = o ? &o->local.M11 : a;
+        for (int j = 0; j < 16 && !d; ++j) d = fabsf(a[j] - b[j]) > 0.002f;
+        if (!d) continue;
+        changed = true;
+        if (o && (o->kind != w[i].kind || o->bone != w[i].bone || o->hidden != w[i].hidden)) ++g_wornSelfChanges;
+        if (g_wornSelfLines < 400) {
+            ++g_wornSelfLines;
+            LOGI("[Gear] self weapon type %02X: kind %u bone %u hidden %u local (%.3f, %.3f, %.3f) host %llu us\n", w[i].type,
+                 w[i].kind, w[i].bone, w[i].hidden, w[i].local.M41, w[i].local.M42, w[i].local.M43,
+                 (unsigned long long)net::HostNowUs());
+        }
+    }
+    if (!changed && nowUs < g_wornRepeatUs) return;
+    uint8_t body[net::kMaxDatagram - net::kHeaderBytes];
+    net::Writer wr(body, sizeof(body));
+    const size_t off = net::BeginState(wr, net::HostNowUs());
+    net::Record r; r.netId = avatarwire::AvatarId(net::SelfId());
+    avatarwire::EncodeGear(w, n, r);
+    const bool ok = net::AddRecord(wr, r);
+    net::EndCount(wr, off, 1);
+    if (ok && net::SendState(body, wr.size())) ++g_wornTx;
+    memcpy(g_wornSent, w, sizeof(w[0]) * (size_t)(n > 0 ? n : 0)); g_wornSentN = n;
+    g_wornNextUs = nowUs + 100000; g_wornRepeatUs = nowUs + 1000000;
 }
 
 // [Log] Ctl (bugs 2 and 7): one line per change of a body's controller set; slot 0..kMaxPeers-1 the puppets, kMaxPeers ours.
@@ -403,6 +473,7 @@ void Tick(void*, uint64_t nowUs) {
             ++g_noCapture;
         }
     }
+    if (Cfg().puppetGear >= 2 && net::LivePeers() > 0) GearSend(nowUs);
     const uint64_t hostNow = net::HostNowUs();
     if (Cfg().avatar >= 2) for (uint8_t id = 0; id < net::kMaxPeers; ++id) TickRemote(id, g_remote[id], hostNow);
     // S-foot inputs (tools/foot_metrics.py), 10 Hz, host time: our own position, and each puppet's target and actual.
@@ -455,8 +526,9 @@ void Tick(void*, uint64_t nowUs) {
                 if (!v.gear.clone[k] || !mem::Read((const void*)((uintptr_t)v.gear.clone[k] + 0x40), c, sizeof(c))) continue;
                 ++live; worst = fmaxf(worst, sqrtf((c[0] - px) * (c[0] - px) + (c[1] - py) * (c[1] - py) + (c[2] - pz) * (c[2] - pz)));
             }
-            LOGI("[Stats] gear peer=%u clones=%d live=%d drives=%u misses=%u maxDistFromBody=%.2f m\n", id, v.gear.n, live,
-                 v.gearDrives, v.gearMisses, worst);
+            LOGI("[Stats] gear peer=%u clones=%d live=%d drives=%u misses=%u maxDistFromBody=%.2f m stream tx=%u selfChanges=%u "
+                 "rx=%u changes=%u applies=%u unmatched=%u\n", id, v.gear.n, live, v.gearDrives, v.gearMisses, worst, g_wornTx,
+                 g_wornSelfChanges, v.wornRx, v.wornChanges, v.wornApplies, v.wornUnmatched);
         }
         if (v.ent) {   // differential state for the own-update stall (S-combat: ~30 s after the host's fight starts)
             void* hu = v.human.load();
@@ -539,6 +611,7 @@ void Init() {
     if (!mode) { LOGI("[Avatar] off ([Coop] Avatar=0)\n"); return; }
     net::OnRecordKind(wire::kAvatarPose, &OnPose);
     net::OnRecordKind(wire::kAvatarAnim, &OnAnim);
+    net::OnRecordKind(wire::kAvatarGear, &OnGear);
     tick::Register("avatar", 300, &Tick);
     if (mode >= 2) {
         if (!engine::puppet::InstallPadGuard()) { LOGE("[Avatar] pad guard refused - no puppet (stream only)\n"); return; }

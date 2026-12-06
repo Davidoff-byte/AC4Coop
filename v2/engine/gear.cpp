@@ -7,11 +7,13 @@
 #include "Hook.h"
 
 #include <cmath>
+#include <cstring>
 
 namespace v2::engine::gear {
 namespace {
 
 constexpr uint32_t kSkeletonVt = 0x01E41E58;   // SkeletonComponent (ops/evidence/class-info-map.tsv)
+constexpr uint32_t kWeaponVt = 0x027106A8;     // WeaponComponent (class-info-map.tsv, size 0x80); WeaponType u32 at +0x30
 constexpr uint32_t kHierLocal = 0x00, kHierOwner = 0x40, kHierKind = 0x50, kHierFather = 0x58, kHierBone = 0x5C;
 
 // The SkeletonComponent of an entity: its component array (+0x60, u16 count +0x66), first one with that vtable.
@@ -23,6 +25,37 @@ uint32_t SkeletonOf(uint32_t ent) {
         if (mem::Read(arr + 4u * i, &c) && c && mem::Vtable((void*)(uintptr_t)c) == kSkeletonVt) return c;
     }
     return 0;
+}
+
+// The WeaponType of an entity's WeaponComponent (+0x30), or -1.
+int WeaponTypeOf(uint32_t ent) {
+    uint32_t arr = 0; uint16_t n = 0;
+    if (!ent || !mem::Read(ent + 0x60, &arr) || !arr || !mem::Read(ent + 0x66, &n) || n > 96) return -1;
+    for (uint16_t i = 0; i < n; ++i) {
+        uint32_t c = 0, t = 0;
+        if (mem::Read(arr + 4u * i, &c) && c && mem::Vtable((void*)(uintptr_t)c) == kWeaponVt && mem::Read(c + 0x30, &t))
+            return t < 256 ? (int)t : -1;
+    }
+    return -1;
+}
+
+// The local player's bone-attached entities whose owner is themselves (the worn weapons): `src` up to kMax.
+int ScanWorn(World* world, uint32_t player, uint32_t pskel, uint32_t skip, uint32_t src[kMax]) {
+    BigArrayData list;
+    if (!mem::Read(&world->m_EntityManager.m_Entities, &list, sizeof(list)) || !list.m_ArrayData || list.m_Size <= 0) return -1;
+    const int nobj = list.m_Size > 30000 ? 30000 : list.m_Size;
+    int ns = 0;
+    for (int i = 0; i < nobj && ns < kMax; ++i) {
+        uint32_t hc = 0, e = 0, hier = 0, kind = 0, fh = 0;
+        if (!mem::Read((uintptr_t)list.m_ArrayData + 4u * i, &hc) || !hc || !mem::Read(hc, &e) || !e) continue;
+        if (e == player || e == skip) continue;
+        if (!mem::Read(e + 0x8, &hier) || !hier || !mem::Read(hier + kHierKind, &kind) || kind != 2) continue;
+        if (!mem::Read(hier + kHierFather, &fh) || !fh || (uint32_t)(uintptr_t)mem::HandleObject((void*)(uintptr_t)fh) != pskel) continue;
+        uint32_t owner = 0;
+        if (!mem::Read(hier + kHierOwner, &owner) || owner != e) continue;
+        src[ns++] = e;
+    }
+    return ns;
 }
 
 bool BoneWorld(uint32_t skel, uint8_t bone, HookMath::Transform& out) {
@@ -54,20 +87,9 @@ int Attach(void* puppet, Set& s) {
     Entity* player = world ? world->GetPlayer() : nullptr;
     const uint32_t pskel = player ? SkeletonOf((uint32_t)(uintptr_t)player) : 0;
     if (!pskel || !SkeletonOf((uint32_t)(uintptr_t)puppet)) return -1;
-    BigArrayData list;
-    if (!mem::Read(&world->m_EntityManager.m_Entities, &list, sizeof(list)) || !list.m_ArrayData || list.m_Size <= 0) return -1;
-    const int nobj = list.m_Size > 30000 ? 30000 : list.m_Size;
-    uint32_t src[kMax] = {}; int ns = 0;
-    for (int i = 0; i < nobj && ns < kMax; ++i) {
-        uint32_t hc = 0, e = 0, hier = 0, kind = 0, fh = 0;
-        if (!mem::Read((uintptr_t)list.m_ArrayData + 4u * i, &hc) || !hc || !mem::Read(hc, &e) || !e) continue;
-        if (e == (uint32_t)(uintptr_t)player || e == (uint32_t)(uintptr_t)puppet) continue;
-        if (!mem::Read(e + 0x8, &hier) || !hier || !mem::Read(hier + kHierKind, &kind) || kind != 2) continue;
-        if (!mem::Read(hier + kHierFather, &fh) || !fh || (uint32_t)(uintptr_t)mem::HandleObject((void*)(uintptr_t)fh) != pskel) continue;
-        uint32_t owner = 0;
-        if (!mem::Read(hier + kHierOwner, &owner) || owner != e) continue;
-        src[ns++] = e;
-    }
+    uint32_t src[kMax] = {};
+    const int ns = ScanWorn(world, (uint32_t)(uintptr_t)player, pskel, (uint32_t)(uintptr_t)puppet, src);
+    if (ns < 0) return -1;
     for (int k = 0; k < ns; ++k) {
         const uint32_t e = src[k];
         uint32_t hier = 0; uint8_t bone = 0; HookMath::Transform local, global, bw;
@@ -87,8 +109,10 @@ int Attach(void* puppet, Set& s) {
         }
         *(uint32_t*)(uintptr_t)(ch + kHierKind) = 0;   // the clone's father kind: none (no engine pull/push to the player)
         world->AddEntity((Entity*)out);                   // deferred by the engine to the next frame
-        s.clone[s.n] = out; s.bone[s.n] = bone; s.local[s.n] = local; ++s.n;
-        LOGI("[Gear] source %08X bone %u -> clone %p; self-check local x bone %.3f m (bone x local %.3f m)\n", e, bone, out, err, alt);
+        const int wt = WeaponTypeOf(e);
+        s.clone[s.n] = out; s.bone[s.n] = bone; s.local[s.n] = local; s.wtype[s.n] = (uint8_t)(wt < 0 ? 0xFF : wt);
+        s.hidden[s.n] = (uint8_t)((mem::ReadOr<uint32_t>(e + 0x50, 0) >> 7) & 1); ++s.n;
+        LOGI("[Gear] source %08X bone %u -> clone %p (weapon type %d); self-check local x bone %.3f m (bone x local %.3f m)\n", e, bone, out, wt, err, alt);
     }
     return s.n;
 }
@@ -105,6 +129,76 @@ int Drive(void* puppet, const Set& s) {
         ++w;
     }
     return w;
+}
+
+namespace {
+uint32_t g_src[kMax] = {}; int g_srcN = 0; uint32_t g_srcPlayer = 0; uint64_t g_srcScanTick = 0, g_tick = 0;
+}
+
+int ReadWorn(Worn out[kMax]) {
+    ++g_tick;
+    World* world = World::GetCurrentWorld();
+    Entity* player = world ? world->GetPlayer() : nullptr;
+    const uint32_t pl = (uint32_t)(uintptr_t)player, pskel = pl ? SkeletonOf(pl) : 0;
+    if (!pskel) { g_srcN = 0; return 0; }
+    // a cached source is valid while it is still its own owner and keeps a WeaponComponent (its father may change on a draw)
+    bool ok = pl == g_srcPlayer && g_srcN > 0 && g_tick - g_srcScanTick < 150;   // ~5 s at 30 Hz
+    for (int k = 0; ok && k < g_srcN; ++k) {
+        uint32_t hier = 0, owner = 0;
+        ok = mem::Read(g_src[k] + 0x8, &hier) && hier && mem::Read(hier + kHierOwner, &owner) && owner == g_src[k] &&
+             WeaponTypeOf(g_src[k]) >= 0;
+    }
+    if (!ok) {
+        // keep the known set when a rescan finds fewer (a drawn weapon may leave kind 2 on our skeleton): union by entity
+        uint32_t found[kMax] = {}; const int nf = ScanWorn(world, pl, pskel, 0, found);
+        if (nf < 0) return 0;
+        uint32_t keep[kMax] = {}; int nk = 0;
+        if (pl == g_srcPlayer)
+            for (int k = 0; k < g_srcN; ++k) {
+                uint32_t hier = 0, owner = 0;
+                if (mem::Read(g_src[k] + 0x8, &hier) && hier && mem::Read(hier + kHierOwner, &owner) && owner == g_src[k] &&
+                    WeaponTypeOf(g_src[k]) >= 0)
+                    keep[nk++] = g_src[k];
+            }
+        for (int i = 0; i < nf && nk < kMax; ++i) {
+            bool dup = false;
+            for (int k = 0; k < nk; ++k) dup = dup || keep[k] == found[i];
+            if (!dup) keep[nk++] = found[i];
+        }
+        memcpy(g_src, keep, sizeof(g_src)); g_srcN = nk; g_srcPlayer = pl; g_srcScanTick = g_tick;
+    }
+    int n = 0;
+    for (int k = 0; k < g_srcN; ++k) {
+        const uint32_t e = g_src[k];
+        uint32_t hier = 0, kind = 0;
+        Worn& w = out[n];
+        if (!mem::Read(e + 0x8, &hier) || !hier || !mem::Read(hier + kHierKind, &kind) || !mem::Read(hier + kHierBone, &w.bone) ||
+            !mem::Read(hier + kHierLocal, &w.local))
+            continue;
+        const int wt = WeaponTypeOf(e);
+        if (wt < 0) continue;
+        w.type = (uint8_t)wt; w.kind = (uint8_t)(kind > 255 ? 255 : kind);
+        w.hidden = (uint8_t)((mem::ReadOr<uint32_t>(e + 0x50, 0) >> 7) & 1);
+        ++n;
+    }
+    return n;
+}
+
+int Apply(Set& s, const Worn* w, int n) {
+    int matched = 0;
+    for (int i = 0; i < n; ++i)
+        for (int k = 0; k < s.n; ++k) {
+            if (!s.clone[k] || s.wtype[k] != w[i].type) continue;
+            ++matched;
+            if (w[i].kind == 2) { s.bone[k] = w[i].bone; s.local[k] = w[i].local; }
+            if (w[i].hidden != s.hidden[k]) {
+                CrashCtx::Crumb("gear hide", (uint32_t)(uintptr_t)s.clone[k], w[i].hidden);
+                ((Entity*)s.clone[k])->SetIsHidden(w[i].hidden ? 1 : 0);
+                s.hidden[k] = w[i].hidden;
+            }
+            break;
+        }
+    return matched;
 }
 
 void Release(Set& s, bool engineFreed) {

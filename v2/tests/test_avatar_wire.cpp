@@ -2,6 +2,7 @@
 #include "../sync/avatar_wire.h"
 
 #include <cstring>
+#include <cmath>
 
 using namespace v2;
 
@@ -45,4 +46,32 @@ TEST(avatar_wire_rejects) {
     a.blendCount = 47;                             // clamped on encode
     avatarwire::EncodeAnim(a, r);
     CHECK(r.len == 39 + 4 * 46);
+}
+
+TEST(avatar_wire_gear) {
+    engine::gear::Worn g[3];
+    const float ang = 0.7f;
+    for (int i = 0; i < 3; ++i) {
+        HookMath::Quaternion q = HookMath::MakeRotation(30.0f * (float)i + 10.0f, 0.0f, 0.0f, 1.0f);
+        HookMath::ToMatrix(&q, &g[i].local);
+        g[i].local.M41 = 0.01f * (float)i; g[i].local.M42 = -0.02f; g[i].local.M43 = ang; g[i].local.M44 = 1.0f;
+        g[i].type = (uint8_t)(0x1A + i); g[i].kind = 2; g[i].bone = (uint8_t)(224 + i); g[i].hidden = (uint8_t)(i & 1);
+    }
+    net::Record r;
+    avatarwire::EncodeGear(g, 3, r);
+    CHECK(r.kind == wire::kAvatarGear && r.len == 2 + 32 * 3);
+    engine::gear::Worn h[avatarwire::kMaxGear]; int n = 0;
+    CHECK(avatarwire::DecodeGear(r, h, &n) && n == 3);
+    float worst = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        CHECK(h[i].type == g[i].type && h[i].kind == 2 && h[i].bone == g[i].bone && h[i].hidden == g[i].hidden);
+        const float* a = &g[i].local.M11; const float* b = &h[i].local.M11;
+        for (int j = 0; j < 16; ++j) worst = fmaxf(worst, fabsf(a[j] - b[j]));
+    }
+    CHECK(worst < 1e-5f);
+    engine::gear::Worn many[9] = {};
+    avatarwire::EncodeGear(many, 9, r);   // clamped to kMaxGear, still under the record cap
+    CHECK(r.len == 2 + 32 * avatarwire::kMaxGear && r.len <= net::kMaxRecordPayload);
+    r.len = 33;                            // a truncated record is refused
+    CHECK(!avatarwire::DecodeGear(r, h, &n));
 }

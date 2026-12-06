@@ -28,7 +28,18 @@ struct Set {
     void*               clone[kMax] = {};
     uint8_t             bone[kMax] = {};
     HookMath::Transform local[kMax];
+    uint8_t             wtype[kMax] = {};     // the clone's WeaponComponent +0x30 (WeaponType): the key across copies
+    uint8_t             hidden[kMax] = {};    // the hidden bit last applied to the clone (Entity flags +0x50 bit 7)
     int                 n = 0;
+};
+
+// [Coop] PuppetGear=2: one worn weapon of the local player as the partner needs it to mirror draw / sheath / hide.
+// Live 2026-12-06 (host pid 9664): the 5 worn weapons carry WeaponType 0x1A, 7, 8, 0x1E, 0xE (WeaponComponent vtable
+// 0x027106A8, u32 +0x30), the same on both copies, and kind 2 / bones 232, 227, 25, 224, 230 / local translation 0 while
+// sheathed. How a draw changes them (bone, kind, local or the hidden bit) is UNVERIFIED: the stream carries all four.
+struct Worn {
+    uint8_t             type, kind, bone, hidden;   // kind: the source's Hierarchy +0x50 (2 = bone)
+    HookMath::Transform local;
 };
 
 // Tick (local player's update): clone the local player's bone-attached entities onto `puppet`'s world. Logs a self-check per
@@ -36,6 +47,11 @@ struct Set {
 int  Attach(void* puppet, Set& s);
 // Tick: every clone onto its bone of `puppet`'s skeleton. Returns how many were written (0 when the pose is not readable).
 int  Drive(void* puppet, const Set& s);
+// Tick: the local player's bone-attached weapons (cached; rescanned when one fails validation or every 5 s).
+int  ReadWorn(Worn out[kMax]);
+// Tick: mirror the partner's worn state on the clones, matched by WeaponType. kind 2 sets bone + local; other kinds keep
+// the last pose. A hidden change goes through Entity::SetIsHidden (0x0050EA80). Returns the entries that matched a clone.
+int  Apply(Set& s, const Worn* w, int n);
 // Removes the clones (World::RemoveEntity); engineFreed: the world was reloaded and freed them, only forget the pointers.
 void Release(Set& s, bool engineFreed);
 // The world-space matrix of `bone` of the SkeletonComponent of `ent`; false when unreadable.

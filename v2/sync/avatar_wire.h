@@ -3,6 +3,7 @@
 // Pure code (header only), unit-tested in v2/tests/test_avatar_wire.cpp.
 #include "kinds.h"
 #include "../engine/avatar.h"
+#include "../engine/gear.h"
 #include "../net/codec.h"
 
 namespace v2::avatarwire {
@@ -69,6 +70,39 @@ inline bool DecodeAnim(const net::Record& r, engine::avatar::Anim& a) {
         if (a.ovBlendN > engine::avatar::kOvBlends || extra != 8 + 4 * a.ovBlendN) return false;
         for (int i = 0; i < a.ovBlendN; ++i) a.ovBlends[i] = rd.F32();
     }
+    return rd.ok();
+}
+
+// gear ([Coop] PuppetGear=2): fmt u8 (1) | n u8 | n x (type u8 | kind u8 | bone u8 | hidden u8 | quat f32x4 | pos f32x3)
+// = 2 + 32 n B (n <= kMaxGear: <= 226 B). The local matrix goes as rotation (HookMath::FromMatrix) + translation row.
+constexpr int kMaxGear = 7;
+inline void EncodeGear(const engine::gear::Worn* g, int n, net::Record& r) {
+    if (n > kMaxGear) n = kMaxGear;
+    if (n < 0) n = 0;
+    net::Writer w(r.data, sizeof(r.data));
+    w.U8(1); w.U8((uint8_t)n);
+    for (int i = 0; i < n; ++i) {
+        w.U8(g[i].type); w.U8(g[i].kind); w.U8(g[i].bone); w.U8(g[i].hidden);
+        HookMath::Transform m = g[i].local; HookMath::Quaternion q; HookMath::FromMatrix(&m, &q);
+        w.F32(q.x); w.F32(q.y); w.F32(q.z); w.F32(q.w);
+        w.F32(m.M41); w.F32(m.M42); w.F32(m.M43);
+    }
+    r.kind = wire::kAvatarGear; r.mask = 0; r.len = (uint8_t)w.size();
+}
+inline bool DecodeGear(const net::Record& r, engine::gear::Worn* g, int* n) {
+    if (r.kind != wire::kAvatarGear || r.len < 2) return false;
+    net::Reader rd(r.data, r.len);
+    if (rd.U8() != 1) return false;
+    const int k = rd.U8();
+    if (k > kMaxGear || r.len != 2 + 32 * k) return false;
+    for (int i = 0; i < k; ++i) {
+        g[i].type = rd.U8(); g[i].kind = rd.U8(); g[i].bone = rd.U8(); g[i].hidden = rd.U8();
+        HookMath::Quaternion q; q.x = rd.F32(); q.y = rd.F32(); q.z = rd.F32(); q.w = rd.F32();
+        HookMath::Transform m; HookMath::ToMatrix(&q, &m);
+        m.M41 = rd.F32(); m.M42 = rd.F32(); m.M43 = rd.F32(); m.M44 = 1.0f;
+        g[i].local = m;
+    }
+    *n = k;
     return rd.ok();
 }
 

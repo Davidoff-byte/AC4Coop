@@ -15,6 +15,7 @@
 #include "../engine/stim.h"
 #include "../engine/assassin.h"
 #include "../engine/notoriety.h"
+#include "../engine/rewards.h"
 #include "../sync/regroup.h"
 #include "../sync/smoke.h"
 #include "../sync/travel.h"
@@ -714,6 +715,17 @@ void RunCommand(Entity* pl)
     } else if (c->cmd == kCmdSmoke) {
         // S-smoke: a throw as the throw states make it; f0 metres ahead, or f1..f3 a point when f4 == 1
         status = pl ? v2::smoke::DevThrow(pl, c->f[0] > 0 ? c->f[0] : 4.0f, c->f[4] == 1.0f ? &c->f[1] : nullptr) : -1;
+    } else if (c->cmd == kCmdGive) {
+        // test harness (S-gear2): an item for our own player through the engine's plunder path, e.g. type 10 InvItem_GunBullet
+        // (ps3_enums_focus.txt) so the pistol fires on the Pilot pad
+        uint32_t u[2]; memcpy(u, c->f, sizeof(u));
+        uint32_t before = 0, after = 0;
+        const bool hb = v2::engine::rewards::Count(u[0], &before);
+        const bool ok = pl && u[1] > 0 && u[1] <= 100 && v2::engine::rewards::Grant(u[0], u[1]);
+        const bool ha = v2::engine::rewards::Count(u[0], &after);
+        const int32_t r[2] = { hb ? (int32_t)before : -1, ha ? (int32_t)after : -1 }; memcpy(c->res, r, sizeof(r)); c->rcount = 2;
+        Log("[Pilot] give type %u x%u: ok %d count %d -> %d\n", u[0], u[1], ok ? 1 : 0, r[0], r[1]);
+        status = ok ? 0 : -1;
     } else if (c->cmd == kCmdTravel) {
         uint32_t u[8]; memcpy(u, c->f, sizeof(u));
         char name[29] = {}; memcpy(name, &u[1], 28);   // S-travel: op 1, f1..f7 the entry's name; op 5, f1 / f2 its reference id
