@@ -47,7 +47,7 @@ def ftype(logs):
     for name, p in logs:
         ls = lines(p)
         last = [m for l in ls for m in [OWNED.search(l)] if m]
-        mm = sum(1 for l in ls if '[Own] type mismatch ' in l)
+        mm = sum(1 for l in ls if '[Own] type mismatch ' in l and '[Config]' not in l)   # the [Config] description names it too
         if last:
             a, b, c = (int(last[-1].group(i)) for i in (1, 2, 3))
             match += a; mis += b
