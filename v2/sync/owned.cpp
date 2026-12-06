@@ -1259,6 +1259,14 @@ void AttachBuilt() {
             if (s_edges < 800) { ++s_edges; LOGI("[Own] replica build for %08X orphaned (%s): body %p stays the engine's\n", tag, why, ent); }
             continue;
         }
+        // crash 0x006F5F88 (S-appearance run 2, 2026-12-06, host: owned::Tick -> AttachBuilt -> Attach -> HealthService ->
+        // sub_6F5F70 read *(ent+0xE8) = 3): a body built for us and freed by the engine before this tick took it; the
+        // engine calls in Attach need a live body (the same crash in S-fortcapture run 1)
+        if (!engine::npc::Alive(ent)) {
+            ++s_spawnOrphans;
+            if (s_edges < 800) { ++s_edges; LOGI("[Own] replica build for %08X dropped: body %p freed before it was taken\n", tag, ent); }
+            continue;
+        }
         engine::npc::Guard g{};
         g.ent = ent; g.arch = engine::npc::ArchOf(ent);
         if (!engine::npc::Position(ent, g.pos)) { ++s_spawnOrphans; continue; }
