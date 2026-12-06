@@ -1437,6 +1437,18 @@ void OnAssassin(const net::InEvent& in) {
                                                     (unsigned long long)net::HostNowUs()); }
         return;
     }
+    // One pair per killer at a time. Two-machine run 1's retry (2026-12-07, host crash context 21160_1): the guest's
+    // double assassination sent two pairs 5 us apart (00000016, 00000017); the host's replay with one puppet as the killer
+    // of both read null in the engine (eip 0x014F3CDC, under DoAssassinate 0x01D790F0 <- AssassinationRequest
+    // 0x01411E80 called by this module). UNVERIFIED that the second pair is the cause; one pair at a time is safe either
+    // way: the other victim dies on the normal path (the owner's death report, generic kill).
+    for (const Entry& o : g_e)
+        if (o.used && &o != e && o.pairPeer == in.peer && o.pair.load(std::memory_order_acquire) != 0) {
+            ++s_asnNoBody;
+            if (s_asnLines < 200) { ++s_asnLines; LOGI("[Asn] pair %08X from peer %u: pair %08X of that killer still running: normal path host %llu us\n",
+                                                        in.ev.netId, in.peer, o.id, (unsigned long long)net::HostNowUs()); }
+            return;
+        }
     e->pairP = p; e->pairPeer = in.peer; e->pairUs = net::HostNowUs(); e->pairLogged = false; e->pairAnswer.store(0);
     e->pairBody.store(e->ent, std::memory_order_relaxed); e->pairNoPuppet.store(0); e->pairKillerStep.store(-1);
     if (avatar::PuppetEntity(in.peer)) { avatar::SetPuppetFight(in.peer, true); e->pairFight = true; }   // its own FSM animates it
