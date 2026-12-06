@@ -208,9 +208,31 @@ constexpr uint64_t kSpotUs = 500000, kDropUs = 1500000;
 engine::coord::Member g_spot[128]; int g_nSpot = 0; uint64_t g_spotUs = 0;
 struct HireMemo { void* ent; uint16_t arch; float spot[3]; };
 HireMemo g_memo[96]; int g_nMemo = 0;
-uint32_t s_hireAlloc = 0, s_hireBack = 0, s_hirePaired = 0, s_hireDrop = 0, s_hireDropLate = 0, s_hireHeld = 0, s_hireLines = 0;
+uint32_t s_hireAlloc = 0, s_hireBack = 0, s_hireBehind = 0, s_hirePaired = 0, s_hireDrop = 0, s_hireDropLate = 0, s_hireHeld = 0, s_hireLines = 0;
 bool IsHireRole(uint8_t role) { return role == 4 || role == 5; }
 const engine::coord::Member* AtSpot(void* ent) { for (int i = 0; i < g_nSpot; ++i) if (g_spot[i].ent == ent) return &g_spot[i]; return nullptr; }
+// At home = in a member list and near that spot (2026-12-06, run 63: a plain hire keeps the dancers in the member list while
+// they follow the player 45 m away; play60's list emptied only when the group dissolved, state 0003004A). Claimed past
+// kAwayM, released within kHomeM: the gap keeps a follower standing near its spot from flapping.
+constexpr float kAwayM = 6.0f, kHomeM = 3.0f, kLeashM = 50.0f;
+const engine::coord::Member* Home(void* ent, float r) {
+    const engine::coord::Member* m = AtSpot(ent);
+    float p[3];
+    if (!m || !engine::npc::Position(ent, p)) return m;
+    return Dist2(p, m->spot) <= r * r ? m : nullptr;
+}
+// Bodies a peer released (its follower went home or was left behind there): not hired here, so this copy's AI walks them
+// home; never claimed as ours on the way, only once they were home again.
+void* g_released[32]; int g_nReleased = 0;
+void MarkReleased(void* ent) { if (ent && g_nReleased < 32) g_released[g_nReleased++] = ent; }
+bool ReleasedAway(void* ent) {
+    for (int i = 0; i < g_nReleased; ++i) {
+        if (g_released[i] != ent) continue;
+        if (Home(ent, kHomeM)) { g_released[i] = g_released[--g_nReleased]; return false; }
+        return true;
+    }
+    return false;
+}
 const HireMemo* MemoOf(void* ent) { for (int i = 0; i < g_nMemo; ++i) if (g_memo[i].ent == ent) return &g_memo[i]; return nullptr; }
 void RefreshSpots(uint64_t nowUs) {
     if (nowUs - g_spotUs < kSpotUs) return;
@@ -342,7 +364,7 @@ public:
     bool HoldEngaged(own::Key k) override {
         Entry* e = ById((uint32_t)k);
         if (!e) return false;
-        if (Cfg().hiredSync && e->hireRole && e->ent && !AtSpot(e->ent)) { ++s_hireHeld; return true; }   // with our player, away from its spot
+        if (Cfg().hiredSync && e->hireRole && e->ent && !Home(e->ent, kHomeM)) { ++s_hireHeld; return true; }   // with our player, away from its spot
         const uint64_t now = net::HostNowUs();
         if (Cfg().ownCombat && e->engagedUs && now - e->engagedUs < kLatchUs) return true;
         return Cfg().ownNear && e->detectUs && now - e->detectUs < kLatchUs;
@@ -555,15 +577,24 @@ void Scan(uint64_t nowUs) {
         else if (!engine::npc::StillIs(e.handle, e.ent)) Detach(e, "freed (scan)", false);
         else if (nowUs - e.lastSeenUs > kUnseenUs) Detach(e, "unseen 10 s");
     }
-    if (Cfg().hiredSync)   // ours, back at its spot: nobody's again
+    if (Cfg().hiredSync) {   // ours, back at its spot or left behind: nobody's again
+        // Left behind (run 64, 2026-12-06): the guest teleported 165 m away from its four followers; 11 s later the game
+        // despawned them, the scan read that as four deaths (EngineIsAlive 0x0133F550 false, hp 65535) and the host played
+        // four death copies. A follower that far from our player is dismissed by the game anyway: release it first.
+        float me[3];
+        const bool haveMe = avatar::LocalPos(me);
         for (Entry& e : g_e) {
-            if (!e.used || !e.ent || !e.hireRole || e.alloc != g_self || e.role != own::Role::Owner || e.life.load() != 0 || !AtSpot(e.ent)) continue;
-            if (s_hireLines < 400) { ++s_hireLines; LOGI("[Hire] %08X (role %u, body %p) back at its spot: removed host %llu us\n", e.id, e.hireRole, e.ent, (unsigned long long)net::HostNowUs()); }
+            if (!e.used || !e.ent || !e.hireRole || e.alloc != g_self || e.role != own::Role::Owner || e.life.load() != 0) continue;
+            const bool home = Home(e.ent, kHomeM) != nullptr;
+            const bool behind = !home && haveMe && e.haveSnap && Dist2(e.snap.pos, me) > kLeashM * kLeashM;
+            if (!home && !behind) continue;
+            if (s_hireLines < 400) { ++s_hireLines; LOGI("[Hire] %08X (role %u, body %p) %s: removed host %llu us\n", e.id, e.hireRole, e.ent, home ? "back at its spot" : "left behind (over 50 m from our player)", (unsigned long long)net::HostNowUs()); }
             net::Event ev; ev.type = wire::kGuardRemoved; ev.netId = e.id; ev.len = 0; net::PostEvent(net::kAllPeers, ev);
-            Detach(e, "back at its spot");
+            Detach(e, home ? "back at its spot" : "left behind");
             Reset(e);
-            ++s_hireBack;
+            if (home) ++s_hireBack; else ++s_hireBehind;
         }
+    }
 }
 
 const engine::npc::Guard* ScanRow(void* ent) { for (int i = 0; i < g_nScan; ++i) if (g_scan[i].ent == ent) return &g_scan[i]; return nullptr; }
@@ -597,7 +628,7 @@ void Pair(uint64_t nowUs) {
             } else {
                 if (e.hireRole) {   // HiredSync: a body of the same kind still at that spot here
                     if (g->role != e.hireRole || d > kPosPairM * kPosPairM) continue;
-                    const engine::coord::Member* sp = AtSpot(g->ent);
+                    const engine::coord::Member* sp = Home(g->ent, kAwayM);
                     if (!sp || (e.annSpot && Dist2(sp->spot, e.annPos) > 9.0f)) continue;
                 } else if (g->arch != e.arch || d > kPosPairM * kPosPairM) continue;
                 if (Cfg().fighterType && e.ftype >= 2) {   // bug 4: the class tag is shared by soldier types (0x35F7)
@@ -668,6 +699,8 @@ void Pair(uint64_t nowUs) {
     float lowPlayers[net::kMaxPeers][3]; int nLow = 0;
     for (uint8_t p = 0; p < g_self && p < net::kMaxPeers; ++p) if (net::PeerLive(p) && avatar::PeerPos(p, lowPlayers[nLow])) ++nLow;
     auto nearLow = [&](const float* at) { for (int i = 0; i < nLow; ++i) if (Dist2(at, lowPlayers[i]) <= 3600.0f) return true; return false; };
+    float myPos[3];
+    const bool haveMyPos = avatar::LocalPos(myPos);   // HiredSync: a follower past kLeashM is not ours to claim (run 65: re-claimed every 4 s)
     for (int j = 0; j < g_nLoose;) {
         const engine::npc::Guard* g = ScanRow(g_loose[j].ent);
         if (g && !g->dead) {   // a replacement for one of our NetIds whose body was just freed (same class within 12 m)
@@ -679,7 +712,7 @@ void Pair(uint64_t nowUs) {
             }
             if (best) { Attach(*best, *g, 0); memcpy(best->annPos, g->pos, sizeof(best->annPos)); ++s_reattached; g_loose[j] = g_loose[--g_nLoose]; continue; }
         }
-        if (Cfg().hiredSync && g && IsHireRole(g->role) && AtSpot(g->ent)) { ++j; continue; }   // at its spot: each copy's own
+        if (Cfg().hiredSync && g && IsHireRole(g->role) && (Home(g->ent, kAwayM) || ReleasedAway(g->ent) || (haveMyPos && Dist2(g->pos, myPos) > kLeashM * kLeashM))) { ++j; continue; }   // at its spot: each copy's own
         const uint64_t grace = g_self == 0 ? kGraceHostUs : (g && nearLow(g->pos)) ? kGraceNearLowUs : kGraceUs;
         if (!g || g->dead || nowUs - g_loose[j].firstUs < grace) { ++j; continue; }
         Entry* e = NewEntry();
@@ -1702,7 +1735,7 @@ void Tick(void*, uint64_t nowUs) {
             if (e.taken) ++s_hireDropLate;
             ++s_hireDrop;
             if (s_hireLines < 400) { ++s_hireLines; LOGI("[Hire] %08X removed by peer %u: body %p %s host %llu us\n", e.id, e.alloc, e.ent, e.taken ? "still taken after 1.5 s" : "released to its AI", (unsigned long long)net::HostNowUs()); }
-            if (e.ent) Detach(e, "removed by its announcer");
+            if (e.ent) { MarkReleased(e.ent); Detach(e, "removed by its announcer"); }
             Reset(e);
         }
         static uint64_t s_hireStatsUs = 0;
@@ -1710,8 +1743,8 @@ void Tick(void*, uint64_t nowUs) {
             s_hireStatsUs = nowUs;
             int ours = 0, theirs = 0, driven = 0;
             for (const Entry& e : g_e) if (e.used && e.hireRole) { if (e.alloc == g_self) ++ours; else { ++theirs; if (e.ent && e.taken) ++driven; } }
-            LOGI("[Stats] hire spots=%d memo=%d ours=%d theirs=%d driven=%d alloc=%u back=%u paired=%u drop=%u late=%u held=%u\n", g_nSpot, g_nMemo, ours, theirs, driven,
-                 s_hireAlloc, s_hireBack, s_hirePaired, s_hireDrop, s_hireDropLate, s_hireHeld);
+            LOGI("[Stats] hire spots=%d memo=%d ours=%d theirs=%d driven=%d alloc=%u back=%u behind=%u paired=%u drop=%u late=%u held=%u\n", g_nSpot, g_nMemo, ours, theirs, driven,
+                 s_hireAlloc, s_hireBack, s_hireBehind, s_hirePaired, s_hireDrop, s_hireDropLate, s_hireHeld);
         }
     }
     g_table.Tick(net::HostNowUs());
