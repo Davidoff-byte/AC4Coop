@@ -47,7 +47,10 @@ function WaitLine($id, $pat, $sec) {
   $end = (Get-Date).AddSeconds($sec)
   while ((Get-Date) -lt $end) {
     $p = LogOf $id
-    if (Test-Path $p) { $m = Select-String -LiteralPath $p -Pattern $pat | Select-Object -Last 1; if ($m) { return $m } }
+    # 2026-12-06 (S-clock arm F try 1): a reused pid leaves an older run's log under the same name until the new copy
+    # truncates it; that log's "[Tick] in world" sent F8 at 5 s. Only a log written since the process started counts.
+    $st = (Get-Process -Id $id -ErrorAction SilentlyContinue).StartTime
+    if ((Test-Path $p) -and $st -and (Get-Item -LiteralPath $p).LastWriteTime -ge $st.AddSeconds(-1)) { $m = Select-String -LiteralPath $p -Pattern $pat | Select-Object -Last 1; if ($m) { return $m } }
     if (-not (Get-Process -Id $id -ErrorAction SilentlyContinue)) { return $null }
     Start-Sleep 2
   }

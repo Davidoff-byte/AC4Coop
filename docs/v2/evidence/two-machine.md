@@ -102,6 +102,12 @@ LAN. It tests the kit, the join path and the judge, not the internet.
   ASI of the commit that moves the clock to `v2/net/hostclock.h`. Arm C 5 min, arm F 13 min, the same checks as
   amendment 3.
 
+- **Amendment 5 (2026-12-07, after S-clock arm F try 1, before try 2; checks unchanged).** Try 1 is INVALID by procedure.
+  The guest got the control's pid (16980), and S-2pc-local read the control's old log of that name: its
+  `[Tick] in world` sent F8 at 5 s, before the world loaded, so it was not run 1's order. S-2pc-local now only reads a log
+  written since that process started. Arm C (try 2, F8 after the world, ended by the owner after ~1.5 linked min) stands
+  VALID.
+
 ## Runs
 | run | date | sides | verdict | numbers |
 |---|---|---|---|---|
