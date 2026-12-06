@@ -15,6 +15,8 @@ Arm 1 (Coop.SharedNotoriety=1):
 Arm 0 (control, the key off):
   N1      F1 and F3 read no follow in 6 s (the follower stays at 0 while the leader is at 3)
   V0      neither log has "[Notoriety] on"; every rig leader command returned status 0
+Kind naval (5th argument; 2026-12-06, before the first naval run): the same checks on the naval level, with 4 for 3 in H,
+the naval counts in E (local and apply <= 6) and "[Notoriety] resume naval" in V.
 The last line is the machine-readable verdict: "F1=True F2=... ".
 """
 import re
@@ -30,10 +32,15 @@ def lines(path):
 
 
 def main():
-    if len(sys.argv) != 5:
+    if len(sys.argv) not in (5, 6):
         print(__doc__)
         return 2
     rig, hl, gl, arm = lines(sys.argv[1]), lines(sys.argv[2]), lines(sys.argv[3]), int(sys.argv[4])
+    kind = sys.argv[5] if len(sys.argv) == 6 else 'land'
+    if kind not in ('land', 'naval'):
+        print(__doc__)
+        return 2
+    top = 4 if kind == 'naval' else 3
     r = {}
     follow = {}
     for ln in rig:
@@ -55,7 +62,7 @@ def main():
             r[n] = follow.get(n) is not None and follow[n] <= 2.0
         h1 = [ln for ln in rig if ln.startswith('H1 sample')]
         h2 = [ln for ln in rig if ln.startswith('H2 sample')]
-        r['H'] = (len(h1) == 4 and all(re.search(r'host 3 guest 3$', ln) for ln in h1)
+        r['H'] = (len(h1) == 4 and all(re.search(rf'host {top} guest {top}$', ln) for ln in h1)
                   and len(h2) == 1 and re.search(r'host 0 guest 0$', h2[0]) is not None)
         print(f'hold: {h1 + h2}')
         e = True
@@ -70,13 +77,14 @@ def main():
                 print(f'E: {name} has no [Stats] notoriety line')
             else:
                 print(f'E: {name} land local {m.group(1)} apply {m.group(3)} (naval {m.group(2)} / {m.group(4)})')
-                if int(m.group(1)) > 6 or int(m.group(3)) > 6:
+                li, ai = (2, 4) if kind == 'naval' else (1, 3)
+                if int(m.group(li)) > 6 or int(m.group(ai)) > 6:
                     e = False
         r['E'] = e
-        res_h = any('[Notoriety] resume land' in ln for ln in hl)
-        res_g = any('[Notoriety] resume land' in ln for ln in gl)
+        res_h = any(f'[Notoriety] resume {kind}' in ln for ln in hl)
+        res_g = any(f'[Notoriety] resume {kind}' in ln for ln in gl)
         r['V'] = on_h and on_g and res_h and res_g and cmd_ok
-        print(f'V: on {on_h}/{on_g} resume land {res_h}/{res_g} commands {cmd_ok}')
+        print(f'V: on {on_h}/{on_g} resume {kind} {res_h}/{res_g} commands {cmd_ok}')
     else:
         r['N1'] = 'F1' in follow and 'F3' in follow and follow['F1'] is None and follow['F3'] is None
         r['V0'] = not on_h and not on_g and cmd_ok
