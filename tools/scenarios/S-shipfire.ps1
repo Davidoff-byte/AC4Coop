@@ -21,6 +21,11 @@
 #   (only its net thread logged; sea_route's B closed it in F), so the host fired 3 tests and the guest ordered 3. The guest
 #   side held: F1 20/20. -Follow kept the ships 31-359 m apart.
 #   Amendment 2 (before run 3; bars unchanged): the rig taps B on a copy whose player frames stall 20 s in S.
+#   Run 3: PASS (docs/v2/STATUS.md). Run 4 (2026-12-06, ccaa7cb build 262e2caf, amendment 2): FAIL on F2 (guest -> host
+#   9/20) and F3 (host's ghost 8/9), not a sync fault: at S+186 s the host's own test broadside hit AI brig 00800007
+#   (900 -> 860), which fired back and sank the host's Jackdaw in 12 s (hull 3145 -> -1 at 573 s, death reload 583 s);
+#   every miss is after the sink (no host stream, no ghost). F1 8/8 and 20/20, F2 host -> guest 8/8, L, C, V held.
+#   Ships hit by test fire answer it: a test run near AI traffic measures the AI, not the relay.
 #   tools\scenarios\S-shipfire.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
