@@ -91,6 +91,11 @@
 #   Boarding=1, WorldTime=1, WorldWeather=1, NavNullGuard=1) and GhostNeutral=1 (S-ghostneutral run 6 PASS) became the code
 #   and shipped-ini defaults. Runs 7 and 8 between them passed every check (7: all but F / R; 8: F, R and all but P1 / N5),
 #   with 0 crash contexts in 110 min. Every remaining failure was the rig's travel or steering.
+#   Amendment 13 (2026-12-06, before run 10; checks and bars unchanged, one check added): a regression soak of the current
+#   defaults, no decision rule. The run sets no Coop key: all of the keys above are code and shipped-ini defaults now, as
+#   are PeerShipLook, NavalMaxMirror, FortCapture, Forts and DeadListenerGuard (default 1 since 2026-12-06). New check D:
+#   both copies' "[Config]" lines read each of those 14 keys at its default (a key set by -Set would hide a broken one).
+#   PASS iff every check above and D. A FAIL names its check; a non-rig failure goes to the owner with the flag behind it.
 #   tools\scenarios\S-sea-defaults.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -105,8 +110,10 @@ $runStart = Get-Date   # crash contexts count only when written during this run 
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', '1800', '-EWaitSec', '120', '-Follow') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.Naval=1', 'Coop.Boarding=1', 'Coop.WorldTime=1', 'Coop.WorldWeather=1', 'Coop.NavNullGuard=1', 'Coop.PropCacheGuard=1', 'Coop.GhostNeutral=1',
-         'Dev.WeatherCycleSec=600', 'Dev.NavalTestHitSec=60', 'Dev.NavalAiHitSec=60', 'Pilot.KeepFocus=1')
+# amendment 13: no Coop key set (all defaults now); D below reads them from the logs
+$want = [ordered]@{ PeerShip = 1; ShipReplaySettleMs = 15000; Naval = 1; Boarding = 1; WorldTime = 1; WorldWeather = 1; NavNullGuard = 1; PropCacheGuard = 1; GhostNeutral = 1;
+                    PeerShipLook = 1; NavalMaxMirror = 1; FortCapture = 1; Forts = 1; DeadListenerGuard = 1 }
+$set = @('Dev.WeatherCycleSec=600', 'Dev.NavalTestHitSec=60', 'Dev.NavalAiHitSec=60', 'Pilot.KeepFocus=1')
 # the rig waits for any two copies in the world: if S-link cannot start (the shared rig taken by another session's run),
 # stop it at once, or it would drive that run's copies (2026-12-01, S-ghoststealth run 1's first try)
 try { $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set } catch { if ($rig -and -not $rig.HasExited) { $rig | Stop-Process -Force }; throw }
@@ -133,6 +140,16 @@ if (-not $r.L -and $ll -match 'L6=False' -and $ll -notmatch 'L[1-5]=False') {
   $r.L = "$($l6r | Select-Object -Last 1)" -match '^L6R=True'
 }
 $r.C = $crash -eq 0
+$d = $true
+foreach ($p in $lh, $lj) {
+  $lines = @(Get-Content $p -TotalCount 3000)
+  foreach ($k in $want.Keys) {
+    $c = $lines | Select-String "\[Config\] . \[Coop\] $k=(-?\d+)" | Select-Object -First 1
+    $v = if ($c) { [int]$c.Matches[0].Groups[1].Value } else { $null }
+    if ($v -ne $want[$k]) { $d = $false; "D $(Split-Path $p -Leaf): $k=$v (want $($want[$k]))" }
+  }
+}
+$r.D = $d
 $r.V = ("$rigOut" -match 'at sea host: yes') -and ("$rigOut" -match 'at sea guest: yes')
 $ft = @($rigOut | Where-Object { $_ -match '^ft\d ' })
 $r.F = ($ft.Count -eq 3) -and -not ($ft | Where-Object { $_ -notmatch 'confirmed True' -or $_ -notmatch 'both alive True' -or ([regex]::Match($_, 'reloads (\d+) -> (\d+)') | ForEach-Object { [int]$_.Groups[2].Value -le [int]$_.Groups[1].Value }) })

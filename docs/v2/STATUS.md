@@ -59,7 +59,7 @@ and every feature's own scenario ran again on it (`docs/v2/evidence/integration-
   paused copy should keep sending a paused record, is the owner's call. A beat sent from the net thread would hide a real
   hang (L6 exists to catch one), so an exception needs the engine's own pause state as its signal (not yet located).
 - The guest's bound AI hulls keep their own max hull (S-rewards run 1: 10.0 where the host's is 350.0): fixed behind
-  `NavalMaxMirror=1` (default 0, see the table).
+  `NavalMaxMirror=1`, on by default since 2026-12-06 (see the table).
 - Crash 0x00539D6E (three times: S-sea-aboard run 5, S-board run 2, S-rewards run 2, each on the guest right after a
   replay-built hull; the replay is on by default): an NPC prop release using a cached component. S-ship-remove could not decide the crew hypothesis (its probe
   does not see crews); `PropCacheGuard` re-resolves that cache and is on by default (no crash with it on: the defaults
