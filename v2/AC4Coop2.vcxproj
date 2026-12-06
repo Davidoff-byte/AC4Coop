@@ -118,6 +118,7 @@
     <ClCompile Include="engine\assassin.cpp" />
     <ClCompile Include="engine\hitfx.cpp" />
     <ClCompile Include="engine\smoke.cpp" />
+    <ClCompile Include="engine\gear.cpp" />
     <ClCompile Include="engine\actguard.cpp" />
     <ClCompile Include="engine\sense.cpp" />
     <ClCompile Include="engine\npc.cpp" />

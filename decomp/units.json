@@ -72,6 +72,15 @@
    "size": 45,
    "status": "unknown"
   },
+  "0043ACE0": {
+   "addr": "0043ACE0",
+   "claimed_at": null,
+   "name": "SkeletonComponent pose refresh on demand (thiscall(skeleton, char withExtra, int), retn 8; runs when byte +0x335 bit 0x20 (stale) is set, under the skeleton's critical section +0x104, then clears the bit; called by sub_4A1C90 before the bone read; v2 engine/gear does the same)",
+   "owner": null,
+   "receipts": [],
+   "size": 284,
+   "status": "unknown"
+  },
   "0044DB80": {
    "addr": "0044DB80",
    "claimed_at": null,
@@ -1432,6 +1441,15 @@
    "owner": null,
    "receipts": [],
    "size": 234,
+   "status": "unknown"
+  },
+  "0075A3D0": {
+   "addr": "0075A3D0",
+   "claimed_at": null,
+   "name": "Skeleton pose bone world matrix (thiscall(this = *(SkeletonComponent + 0x138), int bone, Transform* out), retn 8, aligns its own stack; sub_758E50 + sub_430E60; caller sub_4A1C90 = the Hierarchy bone-father matrix; v2 engine/gear drives the puppet's weapon clones with it)",
+   "owner": null,
+   "receipts": [],
+   "size": 57,
    "status": "unknown"
   },
   "00769150": {

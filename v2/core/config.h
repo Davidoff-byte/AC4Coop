@@ -35,6 +35,7 @@ struct Config {
     int  puppetBlendLerp;     // PuppetBlendLerp: the puppet's blend factors interpolated between the two anims around T
     int  puppetOverlay;       // PuppetOverlay: the peer's layer-1 overlay on its puppet, stopped when idle (bugs 2 and 7)
     int  puppetNav;           // PuppetNav: start the guest's body's CSrvNavigation (v1 PuppetNavService)
+    int  puppetGear;          // PuppetGear: the local player's worn weapons cloned onto the puppet's bones (bug 7 remainder)
     int  ownCombat;           // OwnCombat: Guards=2 hands a guard to the player fighting it and seeds the fight there (R-own-4/5)
     int  ownConflict;         // OwnConflict: with OwnCombat, the seed's stimuli wait for the released guard's AI and its own reaction starts the fight
     int  replicaAliasKeep;    // ReplicaAliasKeep: a replica guard body that drops the streamed action for 2 updates plays it again

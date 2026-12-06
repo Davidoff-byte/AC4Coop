@@ -16,6 +16,7 @@
 #include "../core/tick.h"
 #include "../engine/buildlock.h"
 #include "../engine/fight.h"
+#include "../engine/gear.h"
 #include "../engine/npc.h"
 #include "../engine/puppet.h"
 #include "../engine/ship.h"
@@ -79,6 +80,10 @@ struct Remote {
     uint64_t             stallSinceUs = 0;
     bool                 stallLogged = false;
     engine::puppet::Fail lastFail = engine::puppet::Fail::None;
+    engine::gear::Set    gear;                // [Coop] PuppetGear: the local player's worn weapons cloned onto ent (tick only)
+    uint64_t             gearAtUs = 0;        // when to try the clone (2 s after the spawn, its skeleton posed)
+    bool                 gearTried = false;
+    uint32_t             gearDrives = 0, gearMisses = 0;
     // shared
     std::atomic<void*>   human{nullptr};
     Plan                 plan;
@@ -179,6 +184,7 @@ void Despawn(Remote& v, uint8_t id, const char* why) {
     v.human.store(nullptr, std::memory_order_release);       // the own update stops touching it first
     g_puppetPub[id].store(nullptr, std::memory_order_release);
     v.fightWant.store(0); v.bhvSeen.store(-1);
+    engine::gear::Release(v.gear, false); v.gearTried = false;
     engine::puppet::Remove(v.ent);                           // deferred by the engine to the next frame
     LOGI("[Avatar] puppet of peer %u removed (%s)\n", id, why);
     v.ent = nullptr; ++v.despawns;   // v.drive is reset at the next spawn (an own update may still be inside Drive now)
@@ -196,6 +202,7 @@ void Forget(Remote& v, uint8_t id, uint64_t hostNow, bool reload) {
              v.gen, tick::WorldGen());
     else
         LOGW("[Avatar] puppet of peer %u forgotten: its handle no longer names it (the engine freed it); a new one follows\n", id);
+    engine::gear::Release(v.gear, true); v.gearTried = false;   // freed with the world: only the pointers go
     v.ent = nullptr; v.handle = 0; ++v.forgets;
     v.firstRxUs = hostNow; v.retryAtUs = hostNow + kSpawnRetryUs;   // let the new world settle (v1: 120 frames)
 }
@@ -247,6 +254,7 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
         }
         engine::puppet::AddToWorld(ent, p.pos);
         v.ent = ent; v.gen = tick::WorldGen(); v.handle = 0; ++v.spawns;
+        v.gearTried = false; v.gearAtUs = hostNow + 2000000;
         v.drive = engine::puppet::DriveState{};
         v.human.store(engine::puppet::HumanOf(ent), std::memory_order_release);
         g_puppetPub[id].store(ent, std::memory_order_release);
@@ -266,6 +274,16 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     v.target[0] = p.pos[0]; v.target[1] = p.pos[1]; v.target[2] = p.pos[2];
     v.facing[0] = m.M21; v.facing[1] = m.M22; v.aboard = ghost != nullptr;
     Publish(v, m, a ? *a : kNone, v.ctx, ghost, ghost ? &gm : nullptr, planUs);
+    // [Coop] PuppetGear (bug 7 remainder): the local player's worn weapons, cloned once, ride the puppet's bones. The bone
+    // pose read here is the one the engine finished last frame (one frame behind the body, like every tick read).
+    if (Cfg().puppetGear && v.ent) {
+        if (!v.gearTried && hostNow >= v.gearAtUs) {
+            const int n = engine::gear::Attach(v.ent, v.gear);
+            if (n >= 0) { v.gearTried = true; LOGI("[Gear] puppet of peer %u: %d clone(s)\n", id, n); }
+            else v.gearAtUs = hostNow + 1000000;
+        }
+        if (v.gear.n) { if (engine::gear::Drive(v.ent, v.gear) == v.gear.n) ++v.gearDrives; else ++v.gearMisses; }
+    }
 }
 
 // [Log] Ctl (bugs 2 and 7): one line per change of a body's controller set; slot 0..kMaxPeers-1 the puppets, kMaxPeers ours.
@@ -428,6 +446,18 @@ void Tick(void*, uint64_t nowUs) {
              v.how[3], v.how[4], v.how[5], g_tx, g_txFail, g_noCapture, g_decodeFail, v.fightWant.load(), v.drive.bhvToggles,
              v.drive.fightFrames, v.forgets, v.gen, v.farDrops, v.drive.navStarts, v.drive.navTicks, v.drive.navSkips,
              v.drive.ovSets, v.drive.ovWhole, v.drive.ovKeyRejects, v.drive.ovStops, v.drive.ovStopCtrls, v.drive.ovBlendWrites, v.drive.allBlendWrites, v.blendLerps);
+        if (Cfg().puppetGear && v.ent) {   // S-gear oracle: every clone within ~1.5 m of the body it rides
+            float worst = 0.0f; int live = 0;
+            const float px = mem::ReadOr<float>((uintptr_t)v.ent + 0x40, 0.0f), py = mem::ReadOr<float>((uintptr_t)v.ent + 0x44, 0.0f),
+                        pz = mem::ReadOr<float>((uintptr_t)v.ent + 0x48, 0.0f);
+            for (int k = 0; k < v.gear.n; ++k) {
+                float c[3];
+                if (!v.gear.clone[k] || !mem::Read((const void*)((uintptr_t)v.gear.clone[k] + 0x40), c, sizeof(c))) continue;
+                ++live; worst = fmaxf(worst, sqrtf((c[0] - px) * (c[0] - px) + (c[1] - py) * (c[1] - py) + (c[2] - pz) * (c[2] - pz)));
+            }
+            LOGI("[Stats] gear peer=%u clones=%d live=%d drives=%u misses=%u maxDistFromBody=%.2f m\n", id, v.gear.n, live,
+                 v.gearDrives, v.gearMisses, worst);
+        }
         if (v.ent) {   // differential state for the own-update stall (S-combat: ~30 s after the host's fight starts)
             void* hu = v.human.load();
             uint16_t pp[6] = {};
