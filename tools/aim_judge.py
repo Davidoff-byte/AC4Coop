@@ -9,6 +9,15 @@ test:
   V    the guest's layer-1 set changed >= 6 times, >= 3 of them to a non-empty set (else INVALID: no overlay raised)
   OV1  >= 80 % of the guest's layer-1 changes (set S at host time t) show on the host's puppet: its layer-1 set is S at
        some moment in [t + delay - 0.1 s, t + delay + 1.0 s] (delay = the host's PuppetDelayMs)
+  Amendment 1 (2026-12-06, after runs 1 (control, A, B), before run 2; OV1 kept and reported, not judged): OV1 also counted
+  the guest's short primary actions (1E8A3028 / 1E8A301E / 1E8A302B: "[Aim] self ... ch=0 ly=0"), which [Ctl] lists on
+  every controller key. OV2 judges the overlay controller alone, key 0x10000001 (channel 1 | layer 1 << 28, the (1, 1)
+  controller of puppet_drive.cpp:32):
+  [Ctl] reads the same current alias on every key, so an overlay action is one the guest's own "[Aim] self" lines show
+  with ly >= 1 (in the probe and runs 1: 6E447019 only).
+  OV2  of the guest's (1, 1) changes, (a) every change to an overlay action shows as that alias on the puppet's key
+       10000001 at some moment in [t, t + 1.1 s], >= 80 %; (b) every change to 0 (the overlay released) reads 0 on the
+       puppet's key 10000001 at every logged moment in [t + 0.6 s, t + 1.1 s], >= 80 %; V2 needs >= 4 of each (else INVALID)
   Reported (the PuppetBlendLerp differential across arms): the aim error, |puppet (1,1) blend i - the guest's overlay
   blend i| (i < 4) for every "[Aim] pup" line whose (1,1) alias is the guest's overlay alias at (host time - delay), the
   guest's blends interpolated between its "[Aim] self" lines; median and p90; and the host's lerps count."""
@@ -106,7 +115,33 @@ def test(hl, gl, peer):
         print(f'aim error (reported): n {len(e)} median {statistics.median(e):.3f} p90 {e[int(0.9 * (len(e) - 1))]:.3f}; host lerps {lerps[-1] if lerps else 0}')
     else:
         print(f'aim error (reported): no comparable [Aim] pup line; host lerps {lerps[-1] if lerps else 0}')
-    return {'V': len(ch) >= 6 and busy >= 3, 'OV1': len(ch) >= 6 and busy >= 3 and ok >= 0.8 * len(ch)}
+    # OV2 (amendment 1): the (1, 1) controller only
+    def key1(ls, who, pr=None):
+        out = []
+        for l in ls:
+            m = CTL.search(l)
+            if m and m.group(1) == who and (pr is None or int(m.group(2)) == pr):
+                kv = dict(x.split(':') for x in m.group(5).split())
+                out.append((int(m.group(3)), kv.get('10000001', '00000000')))
+        return out
+    g1, h1 = key1(gls, 'self'), key1(hls, 'pup', peer)
+    ova = {m.group(1) for l in gls for m in [re.search(r'\[Aim\] self ov=([0-9A-F]{8}) ch=\d+ ly=(\d+)', l)] if m and int(m.group(2)) >= 1}
+    h1t = [t for t, _ in h1]
+    def states(lo, hi):
+        i = bisect.bisect_right(h1t, lo) - 1
+        return ([h1[i][1]] if i >= 0 else []) + [a for t, a in h1 if lo < t <= hi]
+    on = onok = off = offok = 0; prev = None
+    for t, a in g1:
+        if a != prev and prev is not None:
+            if a in ova:
+                on += 1; onok += a in states(t, t + 1100000)
+            elif a == '00000000':
+                off += 1; st = states(t + 600000, t + 1100000); offok += bool(st) and all(x == '00000000' for x in st)
+        prev = a
+    print(f'OV2: overlay actions {sorted(ova)}; (1,1) onsets {on}, shown within 1.1 s {onok}; releases {off}, puppet (1,1) empty 0.6-1.1 s after {offok}')
+    v2 = on >= 4 and off >= 4
+    return {'V': len(ch) >= 6 and busy >= 3, 'OV1': len(ch) >= 6 and busy >= 3 and ok >= 0.8 * len(ch),
+            'V2': v2, 'OV2': v2 and onok >= 0.8 * on and offok >= 0.8 * off}
 
 
 def main():

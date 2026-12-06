@@ -44,7 +44,9 @@ $r.C = $crash -eq 0
 $gpeer = '1'   # two copies: the host is peer 0, the guest peer 1
 $j = @(& py -3.14 (Join-Path $tools 'aim_judge.py') test $lh $lj $gpeer); $j
 $jl = "$($j | Select-Object -Last 1)"
-foreach ($n in 'V', 'OV1') { $r[$n] = [regex]::Match($jl, "\b$n=(\w+)").Groups[1].Value -eq 'True' }
+# amendment 1 (before run 2): V2 and OV2 judged; OV1 reported only
+"OV1 (reported since amendment 1): $([regex]::Match($jl, '\bOV1=(\w+)').Groups[1].Value)"
+foreach ($n in 'V', 'V2', 'OV2') { $r[$n] = [regex]::Match($jl, "\b$n=(\w+)").Groups[1].Value -eq 'True' }
 "S-aim L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ') + " (crash contexts $crash; Overlay $Overlay Lerp $Lerp)"
-$verdict = if (-not $r.C) { 'FAIL' } elseif (-not $r.V) { 'INVALID (no overlay raised)' } elseif ($r.Values -contains $false) { 'FAIL' } else { 'PASS' }
+$verdict = if (-not $r.C) { 'FAIL' } elseif (-not $r.V -or -not $r.V2) { 'INVALID (no overlay raised)' } elseif ($r.Values -contains $false) { 'FAIL' } else { 'PASS' }
 "S-aim " + $verdict
