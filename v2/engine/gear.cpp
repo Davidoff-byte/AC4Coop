@@ -6,6 +6,7 @@
 #include "scimitar/Entity.h"
 #include "Hook.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstring>
 
@@ -58,9 +59,36 @@ int ScanWorn(World* world, uint32_t player, uint32_t pskel, uint32_t skip, uint3
     return ns;
 }
 
+// The bone's data address as sub_758E50 (the callee of 0x0075A3D0, IDA 2026-12-07) computes it, by safe reads: t =
+// pose+0xA0; i = u16[[t+0x38] + 2*bone] + 2; j = u16[[t+0x58] + 2*i]; mode = pose+0x90; mode 1: [pose+0xA4] +
+// u16[[t+4] + 12*j + 6] (read as 3 int16 by sub_7558E0); else [pose+0xA4] + u16[[t+4] + 2*(mode + 6*j) + 4] (32 bytes).
+// Two-machine run 1's second retry (2026-12-07, host crash context 5084_1): the partner's body's pose held a float
+// where pose+0xA4 belongs (ecx 0x426EAC30) and sub_7558E0 faulted at 0x007558F9 under this module's call. UNVERIFIED
+// why the pose was stale (a freed / rebuilt pose, or another thread replacing it); a pose whose chain does not read is
+// skipped for that frame.
+std::atomic<uint32_t> g_poseRejects{0};
+
+bool PoseReadable(uint32_t pose, uint8_t bone) {
+    uint32_t t = 0, a38 = 0, a58 = 0, a4 = 0, base = 0, mode = 0;
+    uint16_t w1 = 0, w2 = 0, w3 = 0;
+    if (!mem::Read(pose + 0xA0, &t) || !t || !mem::Read(pose + 0x90, &mode) || !mem::Read(pose + 0xA4, &base) || !base) return false;
+    if (!mem::Read(t + 0x38, &a38) || !mem::Read(t + 0x58, &a58) || !mem::Read(t + 4, &a4) || !a38 || !a58 || !a4) return false;
+    if (!mem::Read(a38 + 2u * bone, &w1)) return false;
+    const uint32_t i = (uint16_t)(w1 + 2);
+    if (!mem::Read(a58 + 2u * i, &w2)) return false;
+    const uint32_t at = mode == 1 ? a4 + 12u * w2 + 6 : a4 + 2u * (mode + 6u * w2) + 4;
+    if (!mem::Read(at, &w3)) return false;
+    uint8_t probe[32];
+    return mem::Read((const void*)(uintptr_t)(base + w3), probe, mode == 1 ? 6 : 32);
+}
+
 bool BoneWorld(uint32_t skel, uint8_t bone, HookMath::Transform& out) {
     uint32_t pose = 0; uint8_t f = 0;
     if (!skel || !mem::Read(skel + 0x138, &pose) || !pose || !mem::Read(skel + 0x335, &f)) return false;
+    if (!PoseReadable(pose, bone)) {
+        if (g_poseRejects.fetch_add(1) < 10) LOGW("[Gear] skeleton %08X pose %08X bone %u: its bone chain does not read; skipped\n", skel, pose, bone);
+        return false;
+    }
     // bit 0x20: the pose is stale. The engine's own reader (sub_4A1C90) then runs the skeleton's on-demand refresh
     // sub_43ACE0 thiscall(skeleton, char 0, int 0), retn 8: under the skeleton's critical section (+0x104) it rebuilds the
     // pose and clears the bit (play68: without it 90 % of the puppet's ticks found the bit set and skipped the drive).
