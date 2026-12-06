@@ -226,6 +226,22 @@ def cmd_tap(p, a):
     print(f'tapped {a.button} for {a.sec}s')
 
 
+def cmd_pad(p, a):
+    """Hold a pad state for --sec (2026-12-06, the S-aim probe): buttons joined by '+', triggers 0..255, sticks -1..1."""
+    b = 0
+    for name in (a.buttons.split('+') if a.buttons else []):
+        b |= BUTTONS[name.upper()]
+    p.set_pad(buttons=b, lx=a.lx, ly=a.ly, rx=a.rx, ry=a.ry, lt=a.lt, rt=a.rt)
+    if a.rx2 is not None:   # the right stick changes to rx2 at half time, the rest held (no release between)
+        time.sleep(a.sec / 2)
+        p.set_pad(buttons=b, lx=a.lx, ly=a.ly, rx=a.rx2, ry=a.ry, lt=a.lt, rt=a.rt)
+        time.sleep(a.sec / 2)
+    else:
+        time.sleep(a.sec)
+    p.neutral()
+    print(f'pad buttons {a.buttons or "-"} lt {a.lt} rt {a.rt} l ({a.lx},{a.ly}) r ({a.rx},{a.ry}) for {a.sec}s')
+
+
 def cmd_stick(p, a):
     p.set_pad(lx=a.x, ly=a.y, rt=255 if a.run else 0)
     time.sleep(a.sec)
@@ -771,6 +787,10 @@ def main():
     sub.add_parser('status')
     x = sub.add_parser('scan'); x.add_argument('--r', type=float, default=40)
     x = sub.add_parser('tap'); x.add_argument('button'); x.add_argument('--sec', type=float, default=0.15)
+    x = sub.add_parser('pad'); x.add_argument('--buttons', default=''); x.add_argument('--lt', type=int, default=0); x.add_argument('--rt', type=int, default=0)
+    x.add_argument('--lx', type=float, default=0.0); x.add_argument('--ly', type=float, default=0.0); x.add_argument('--rx', type=float, default=0.0)
+    x.add_argument('--ry', type=float, default=0.0); x.add_argument('--sec', type=float, default=1.0)
+    x.add_argument('--rx2', type=float)
     x = sub.add_parser('stick'); x.add_argument('x', type=float); x.add_argument('y', type=float)
     x.add_argument('--sec', type=float, default=1.0); x.add_argument('--run', action='store_true')
     x = sub.add_parser('goto'); x.add_argument('x', type=float); x.add_argument('y', type=float)
