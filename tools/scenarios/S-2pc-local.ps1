@@ -12,6 +12,8 @@ param(
   [int]$Minutes = 13,
   [ValidateSet(1, 2)][int]$Session = 1,   # 2026-12-06 (infrastructure): 2 = the kit's session-2 inis (every feature on)
   [string]$SaveFrom = '',
+  [string]$Asi = '',          # 2026-12-06 (JoinerClock): this ASI replaces the kit's (DevTools for [Net] ClockSkewSec)
+  [string[]]$GuestSet = @(),  # Section.Key=Value lines set in the guest's ini (each key must be in it)
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
 $ErrorActionPreference = 'Stop'
@@ -65,6 +67,7 @@ try {
   "kit $Kit -> game (added: $(($added | ForEach-Object { Split-Path $_ -Leaf }) -join ', '); replaced: $($replaced -join ', ')); backup $bk"
   Copy-Item -Path (Join-Path $Kit '*') -Destination $GameDir -Recurse -Force
   if ($SaveFrom) { Copy-Item (Join-Path $SaveFrom '*.save') $saves -Force }
+  if ($Asi) { Copy-Item -LiteralPath $Asi -Destination (Join-Path $GameDir 'AC4Coop.asi') -Force; "asi $Asi -> game" }
   # the kit's own setup for the host: the ini and the preflight, as a tester would run it
   & (Join-Path $GameDir 'AC4Coop-2pc\setup.ps1') -Role host -Session $Session *>&1 | ForEach-Object { "setup: $_" }
   Copy-Item -LiteralPath (Join-Path $GameDir 'AC4Coop-2pc\preflight.txt') -Destination (Join-Path $run 'preflight-host.txt') -ErrorAction SilentlyContinue
@@ -77,6 +80,12 @@ try {
   # the guest's ini: the kit's, written after the host read its own (one game folder for both copies)
   $g = [IO.File]::ReadAllLines((Join-Path $GameDir "AC4Coop-2pc\AC4Coop-GUEST$(if ($Session -eq 2) { '-ALL' }).ini"))
   if ($Arm -eq 'code') { $g = $g | ForEach-Object { if ($_ -match '^JoinCode=') { "JoinCode=$lan" } else { $_ } } }
+  foreach ($kv in $GuestSet) {
+    $sk, $v = $kv -split '=', 2; $sec, $k = $sk -split '\.', 2; $cur = ''; $hit = $false
+    $g = $g | ForEach-Object { if ($_ -match '^\s*\[(.+)\]') { $cur = $Matches[1] }; if ($cur -eq $sec -and $_ -match "^$k=") { $hit = $true; "$k=$v" } else { $_ } }
+    if (-not $hit) { throw "guest ini has no $sk" }
+    "guest ini: $sk=$v"
+  }
   [IO.File]::WriteAllLines($gameIni, [string[]]$g, (New-Object Text.UTF8Encoding $false))
   $gp = Start-Process -FilePath $exe -WorkingDirectory $GameDir -PassThru
   "guest pid $($gp.Id)"

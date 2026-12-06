@@ -85,6 +85,18 @@ LAN. It tests the kit, the join path and the judge, not the internet.
   `Check-Connection.bat` and `Collect-Logs.bat`. The guide is `HOW-TO-TEST.txt` ("test 1 / test 2" for sessions 1 /
   2), the log zips are `AC4Coop-Logs-Host|Guest-<date>.zip`, and the release README is dropped from the kit.
 
+- **Amendment 3 (2026-12-06, after two-machine run 1, before its fix's test; the judge unchanged).** Run 1's guest
+  never built the host's body because its host time stood still (below). The fix is `[Net] JoinerClock=1` (8cb80b0).
+  Its test, `S-clock`, runs on this PC: `S-2pc-local -Arm code -Session 1` on a kit of 8cb80b0 with the DevTools ASI and
+  the guest's ini `[Net] ClockSkewSec=232833` (run 1's offset: the guest's clock that far ahead of the host's).
+  - Arm C (control, `JoinerClock=0` on the guest): it must reproduce run 1. Valid iff the guest logs
+    `[Avatar] first pose` and no `[Avatar] puppet of peer 0 spawned`, and every `[Stats] avatar peer=0` sample of the
+    guest is `ext`. Else the test cannot see the bug and arm F's verdict is INVALID. 5 min.
+  - Arm F (`JoinerClock=1` on the guest): PASS iff the judge's A1, P1, P2, L3 and X1 are True, the guest logs
+    `[Net] host clock synced`, and of the summed `how hold/lin/spl/step/ext` samples of `[Stats] avatar` lines,
+    lin + spl >= 50 % on each side (the guest's of peer 0, the host's of peer 1; run 1: guest ext 8327 of 8327, host
+    hold 12600 of 12600). 13 min (the judge's `--min-minutes 10`); its last line is reported, K1 included.
+
 ## Runs
 | run | date | sides | verdict | numbers |
 |---|---|---|---|---|
@@ -93,3 +105,4 @@ LAN. It tests the kit, the join path and the judge, not the internet.
 | dry try 2 `f8` (queue51) | 2026-12-05 | this PC, kit 82a372c | **FAIL** (not joined by F8) | the guest joined 127.0.0.1:47801 from `PeerIP` by itself (empty `JoinCode`); F8 pressed 4 times with the window in front, each refused "already connected to a host" (kit change above) |
 | dry try 4 session 1 `f8` | 2026-12-06 21:38 | this PC, kit d54a375 (ASI f6ff45bd) | **stopped** (no verdict) | the owner closed both copies ~15 s after the guest reached the world ("no need for dry run"); B1 both f6ff45bd / d54a375 clean, X1 0 crash files |
 | dry try 4 session 2 `code` | 2026-12-06 21:39 | this PC, kit d54a375 | **stopped** (no verdict) | closed by the owner after 0.3 linked min: C1, C2 (joined 10.2.0.2:47801, LAN), L3 0 lost of 430 / 390, clock offset -8..18 us, X1 0; host verdict NO_STUN (no STUN answer on this PC) |
+| run 1 (Radmin) | 2026-12-06 | the owner hosts (Ethernet + Radmin 26.113.208.88), a friend joins by the Radmin code 39RX-0P5T-Q78S; kit d54a375 (ASI f6ff45bd both) | **FAIL** (K1, P1, P2, A1) | the guest used test 2's ini, the host test 1's. B1, C1, C2, X1 pass; L1 4.3 min; L2 / L3 0 lost (host rx 16904, guest rx 16732); RTT 81.5 ms; K1 n 30 < 100 (drift -57.9 us/s); P1 82 stalls. **Cause of A1 (found from the logs):** the guest PC's clock read 232833 s ahead of the host's (offset -232832.8 s). Before the clock sync the guest took its own clock as host time; the clamp that keeps host time from running back then held it at that reading (every guest line from 261.95 s to 407 s says `host 394372977932 us`). So the guest's `hostNow - firstRxUs` stayed 0 < 1 s and it never built the host's body (first pose 261.95 s, spawns 0, spawnFails 0, samples ext 8327 of 8327), and its poses all bore one stamp, so the host's body of the guest held one pose (hold 12600 of 12600; built 15 times, each removed 20 s after the guest's link went). On one PC both copies read one QPC, so no earlier run could show it. **Early drops (UNVERIFIED cause):** in 7 tries 21 s apart (guest 63-240 s) the guest got 3-4 host packets, then none for 0.5 s (link down, left; on the host each try lasted ~2.1 s, with no stats line inside it to show its tx); no drop counter of the mod moved; from 261.86 s on 0 loss. The guest PC's firewall or the Radmin tunnel is the lead, not checked |
