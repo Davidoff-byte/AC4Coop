@@ -12,6 +12,7 @@
 #include "lobby.h"
 #include "lobby_ui.h"
 #include "lobbycode.h"
+#include "hostclock.h"
 #include "session.h"
 #include "stun.h"
 #include "../core/clock.h"
@@ -47,8 +48,7 @@ std::atomic<int>      g_isHost{0};
 std::atomic<int>      g_self{kNoPeer};
 std::atomic<uint32_t> g_liveMask{0};
 std::atomic<int>      g_synced{0};
-std::atomic<int64_t>  g_offsetUs{0};
-std::atomic<uint64_t> g_lastHostNow{0};
+HostClock             g_hc;   // host time (hostclock.h; [Net] JoinerClock)
 
 SOCKET   g_sock = INVALID_SOCKET;
 WSAEVENT g_sockEvent = WSA_INVALID_EVENT;
@@ -205,31 +205,24 @@ struct Sink : SessionSink {
 };
 Sink g_sink;
 
-// [Net] JoinerClock (two-machine run 1): the host time a joiner reads before its first sync is 600 s + time since Start,
-// below almost any host PC's clock (QPC = uptime), so the sync steps it forward (a step back over 1 s is taken too);
-// while not synced (before it, and in each rejoin until the new sync) the last synced offset stays. With 0 the joiner
-// read its own clock until then and the clamp in HostNowUs held host time at that reading: a guest PC up 232833 s longer
-// than the host's had its host time stand still (the guest never built the host's body; its poses all bore one stamp).
-std::atomic<uint32_t> g_clockSteps{0}, g_clockStepsLogged{0};
-std::atomic<int64_t>  g_clockStepUs{0};
-bool g_wasSynced = false;
+uint32_t g_clockStepsLogged = 0;
+bool     g_wasSynced = false;
 
 void Publish() {
     g_self.store(g_session->SelfId());
     const bool synced = g_session->HostClockSynced();
     g_synced.store(synced ? 1 : 0);
-    if (!Cfg().joinerClock || synced) {
-        const int64_t before = g_offsetUs.load(), off = g_session->HostOffsetUs();
-        g_offsetUs.store(off);
-        if (Cfg().joinerClock && synced && !g_wasSynced && !g_isHost.load())
+    const int64_t before = g_hc.offsetUs.load(), off = g_session->HostOffsetUs();
+    if (g_hc.Publish(synced, off)) {
+        if (g_hc.joinerClock && synced && !g_wasSynced && !g_isHost.load())
             LOGI("[Net] host clock synced: offset %lld us (was %lld): host time %llu us\n", (long long)off, (long long)before,
                  (unsigned long long)(clock::NowUs() + (uint64_t)off));
     }
     g_wasSynced = synced;
-    const uint32_t n = g_clockSteps.load();
-    if (n != g_clockStepsLogged.load()) {
-        g_clockStepsLogged.store(n);
-        LOGW("[Net] host time stepped back %lld us (JoinerClock; %u step(s))\n", (long long)g_clockStepUs.load(), n);
+    const uint32_t n = g_hc.steps.load();
+    if (n != g_clockStepsLogged) {
+        g_clockStepsLogged = n;
+        LOGW("[Net] host time stepped back %lld us (JoinerClock; %u step(s))\n", (long long)g_hc.lastStepUs.load(), n);
     }
 }
 
@@ -360,8 +353,8 @@ bool Start() {
     if (!sc.nonce) sc.nonce = 1;
     g_session->Start(sc, &g_sink, clock::NowUs());
     g_isHost.store(host ? 1 : 0);
-    // [Net] JoinerClock: host time from 600 s (not 0: no "now - window" underflows before the sync)
-    if (!host && c.joinerClock) g_offsetUs.store(600000000ll - (int64_t)clock::NowUs());
+    g_hc.joinerClock = c.joinerClock != 0;
+    g_hc.Start(host, clock::NowUs());   // [Net] JoinerClock: a joiner's host time from 600 s
     Publish();
     char ipb[20];
     if (host) LOGI("[Net] host: mode=%s slot=%d bound port %u, up to %u players (protocol v2 proto %u)\n", c.netMode, slot,
@@ -399,18 +392,7 @@ bool     PeerLive(uint8_t peer) { return peer < 32 && (g_liveMask.load() >> peer
 int      LivePeers() { uint32_t m = g_liveMask.load(); int n = 0; while (m) { n += m & 1; m >>= 1; } return n; }
 bool     HostClockSynced() { return g_synced.load() != 0; }
 
-uint64_t HostNowUs() {
-    const uint64_t t = clock::NowUs() + (uint64_t)g_offsetUs.load();
-    // v1 PeerClock clamp (peer_clock.cpp:139-150): host time never runs backwards, even across an offset step.
-    uint64_t last = g_lastHostNow.load();
-    // [Net] JoinerClock: a step back over 1 s is a new timeline (a sync to another host), not estimator noise: take it
-    if (Cfg().joinerClock && t + 1000000 < last && g_lastHostNow.compare_exchange_strong(last, t)) {
-        g_clockStepUs.store((int64_t)(last - t)); g_clockSteps.fetch_add(1);
-        return t;
-    }
-    while (t > last && !g_lastHostNow.compare_exchange_weak(last, t)) {}
-    return t > last ? t : last;
-}
+uint64_t HostNowUs() { return g_hc.Now(clock::NowUs()); }   // never runs back (hostclock.h)
 
 bool PostEvent(uint8_t peer, const Event& e) {
     OutEvent* s = g_outEvents.Reserve();

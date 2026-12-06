@@ -157,6 +157,15 @@ unsigned __stdcall HostThread(void*) {
     } else {
         LOGW("[Lobby] host LAN address not found (no IPv4 route) - no LAN code\n");
     }
+    {   // every other adapter's code (a VPN LAN such as Radmin, ZeroTier, Hamachi; a second network card): log only
+        uint32_t ips[8]; char names[8][64];
+        const int n = upnp::OtherIPv4(f.haveLan ? f.lanIp : 0, ips, names, 8);
+        for (int i = 0; i < n; ++i) {
+            lobbycode::Encode(ips[i], port, code);
+            LOGI("[Lobby] host code %s (%s:%u, adapter %s) - a guest on that adapter's network\n", code,
+                 Ip(ips[i], a, sizeof(a)), port, names[i]);
+        }
+    }
     lobbycode::Encode(0x7F000001u, port, code);
     LOGI("[Lobby] host same-PC code %s (127.0.0.1:%u)\n", code, port);
     char vpn[256];

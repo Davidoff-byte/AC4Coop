@@ -97,6 +97,11 @@ LAN. It tests the kit, the join path and the judge, not the internet.
     lin + spl >= 50 % on each side (the guest's of peer 0, the host's of peer 1; run 1: guest ext 8327 of 8327, host
     hold 12600 of 12600). 13 min (the judge's `--min-minutes 10`); its last line is reported, K1 included.
 
+- **Amendment 4 (2026-12-06 night, after S-clock arm C was INVALID, before its rerun; checks and bars unchanged).**
+  Both arms run `S-2pc-local -Arm f8` (the guest reaches the world, then F8 joins, as in run 1), on the kit and DevTools
+  ASI of the commit that moves the clock to `v2/net/hostclock.h`. Arm C 5 min, arm F 13 min, the same checks as
+  amendment 3.
+
 ## Runs
 | run | date | sides | verdict | numbers |
 |---|---|---|---|---|

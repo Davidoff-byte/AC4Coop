@@ -268,6 +268,29 @@ int VpnLikeAdapters(char* out, size_t n) {
     return count;
 }
 
+int OtherIPv4(uint32_t skip, uint32_t* ips, char (*names)[64], int max) {
+    ULONG len = 16 * 1024;
+    std::string buf(len, '\0');
+    const ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    ULONG rc = GetAdaptersAddresses(AF_INET, flags, nullptr, (IP_ADAPTER_ADDRESSES*)&buf[0], &len);
+    if (rc == ERROR_BUFFER_OVERFLOW) { buf.assign(len, '\0'); rc = GetAdaptersAddresses(AF_INET, flags, nullptr, (IP_ADAPTER_ADDRESSES*)&buf[0], &len); }
+    if (rc != NO_ERROR) return 0;
+    int n = 0;
+    for (auto* a = (IP_ADAPTER_ADDRESSES*)&buf[0]; a && n < max; a = a->Next) {
+        if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+        for (IP_ADAPTER_UNICAST_ADDRESS* u = a->FirstUnicastAddress; u && n < max; u = u->Next) {
+            if (!u->Address.lpSockaddr || u->Address.lpSockaddr->sa_family != AF_INET) continue;
+            const uint32_t ip = ntohl(((sockaddr_in*)u->Address.lpSockaddr)->sin_addr.s_addr);
+            if (ip == skip || (ip >> 24) == 127 || (ip >> 16) == 0xA9FE || ip == 0) continue;
+            ips[n] = ip;
+            if (!WideCharToMultiByte(CP_UTF8, 0, a->FriendlyName, -1, names[n], 64, nullptr, nullptr)) lstrcpynA(names[n], "(long name)", 64);
+            names[n][63] = 0;
+            ++n;
+        }
+    }
+    return n;
+}
+
 bool DefaultRouteIPv4(uint32_t* ipHost) {
     if (PrimaryIPv4(ipHost, nullptr, 0)) return true;   // routing table first (see PrimaryIPv4)
     SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);

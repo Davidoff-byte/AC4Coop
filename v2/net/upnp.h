@@ -50,4 +50,9 @@ bool PrimaryIPv4(uint32_t* ip, char* name, size_t nameN);
 // the player and the log only.
 int VpnLikeAdapters(char* out, size_t n);
 
+// Every other up adapter's IPv4 (host order), not `skip`, loopback or link-local 169.254/16, with its friendly name in
+// names[i] (64 bytes each). Two-machine run 1 (2026-12-06): the host's Radmin VPN address 26.113.208.88 had no code in
+// the log; its code was worked out by hand. Returns how many (<= max).
+int OtherIPv4(uint32_t skip, uint32_t* ips, char (*names)[64], int max);
+
 }  // namespace v2::net::upnp

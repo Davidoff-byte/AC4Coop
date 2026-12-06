@@ -5,7 +5,7 @@
 replicadie ([Coop] ReplicaDie=2, beside S-kills-own -AsShipped):
   V    >= 2 "[Own] replica dies as its owner" lines on the two copies together (else INVALID: no replica death to judge)
   RD1  >= 75 % of them get "[Own] replica corpse <id>: held" (not "timeout") on the same copy within 10.5 s, host time
-ftype ([Coop] FighterType=1, beside S-kills-own -AsShipped), from each copy's last "[Stats] owned" line:
+ftype ([Coop] FighterType=1, beside S-kills-own -AsShipped), from each copy's last "[Stats] ownedtype" line (2026-12-06 night; before it the fields were cut off "[Stats] owned", lesson 116):
   V    match + mismatch >= 5 on the two copies together (else INVALID: no paired body was type-checked)
   FT1  mismatch <= 5 % of match + mismatch
 nav ([Coop] PuppetNav=1, beside S-combat-own arm 1), from each copy's last "[Stats] avatar" line of its peer:
@@ -16,7 +16,7 @@ import sys
 
 DIES = re.compile(r'\[Own\] replica dies as its owner ([0-9A-F]{8}) body \S+ \(playing [0-9A-F]{8}\) host (\d+) us')
 CORPSE = re.compile(r'\[Own\] replica corpse ([0-9A-F]{8}): (held|timeout), .*? host (\d+) us')
-OWNED = re.compile(r'\[Stats\] owned .*?ftype match/mismatch/rej=(\d+)/(\d+)/(\d+) die copy/held/clip/timeout/replay=(\d+)/(\d+)/(\d+)/(\d+)/(\d+)')
+OWNED = re.compile(r'\[Stats\] owned(?:type)? .*?ftype match/mismatch/rej=(\d+)/(\d+)/(\d+) die copy/held/clip/timeout/replay=(\d+)/(\d+)/(\d+)/(\d+)/(\d+)')
 AVATAR = re.compile(r'\[Stats\] avatar peer=(\d+) .*?nav start/tick/skip=(\d+)/(\d+)/(\d+)')
 
 
