@@ -27,12 +27,22 @@
 #   cripple rule held), and the mirror did not retry the same value: the two copies split (sunk / crippled), which is
 #   also most of N3's misses. For run 4, checks unchanged: the host sends its ship's Sinking / Sunk with the hull; the
 #   guest then posts the engine's sink event once and follows the hull raw.
+#   Amendment 3 (2026-12-06, [Coop] NavalMaxMirror; N1-N5 unchanged): -Extra adds ini keys; tools\navalmax_judge.py
+#   reports M1 (guest max = host max within 0.01 on >= 99 % of >= 20 paired track lines), M2 (hull/max ratio within 0.01
+#   on >= 98 % of steady pairs) and M3 (every host cripple on the guest within 1.5 s, no guest cripple without one; n/a
+#   when none). With Coop.NavalMaxMirror=1 in -Extra the verdict needs M1-M3 too. Negative control: the same run with
+#   NavalMaxMirror=0 must fail M1 (S-rewards run 1 read 10.0 vs 350.0).
+#   Negative control (S-shipfire run 4 logs, NavalMaxMirror off): M1 1071/1887 (350 vs 10), M1=False M2=False.
+#   Run 5 (9d5f3631, mirror on): INVALID (two rigs drove the copies, see the guard below; informative only: M1 3130/3130).
+#   Run 6 (9d5f3631, mirror on): PASS: N1 16/16, N2 16/16, N3 559/565, N4 3/3, N5 12/12 and 12/12, M1 2544/2544, M2
+#   2505/2505, M3 1/1 (cripple 00800006), L (L6 reload exception), C 0.
 #   tools\scenarios\S-naval.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
   [Parameter(Mandatory)][string]$Ini,
   [Parameter(Mandatory)][string]$SaveFrom,
   [int]$Minutes = 14,
+  [string[]]$Extra = @(),
   [string]$Out = $(Join-Path $env:TEMP 'snaval'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
@@ -42,7 +52,11 @@ $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $rep
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', '240', '-Pvp') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.Naval=1', 'Dev.NavalTestHitSec=15', 'Dev.NavalTestHitPct=100', 'Dev.NavalAiHitSec=20', 'Pilot.KeepFocus=1')
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
+$set += $Extra
+# run 5 (2026-12-06) INVALID: a first attempt threw in S-boot (a key missing from the ini) and left its rig waiting; it
+# drove the next attempt's copies beside that run's own rig. A throwing S-link now stops its rig (as S-fortcapture).
+try { $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set }
+catch { if (-not $rig.HasExited) { $rig | Stop-Process -Force }; "S-naval INVALID (S-link threw: $_)"; return }
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
@@ -71,6 +85,14 @@ $j = @(& py -3.14 (Join-Path $tools 'naval_judge.py') $lh $lj $s.Groups[2].Value
 $j
 $jl = "$($j | Select-Object -Last 1)"
 foreach ($n in 'N1', 'N2', 'N3', 'N4', 'N5') { $r[$n] = [regex]::Match($jl, "\b$n=(\w+)").Groups[1].Value -eq 'True' }
+$mj = @(& py -3.14 (Join-Path $tools 'navalmax_judge.py') $lh $lj $s.Groups[2].Value $f.Groups[2].Value $s.Groups[1].Value $f.Groups[1].Value)
+$mj
+if ($Extra -contains 'Coop.NavalMaxMirror=1') {
+  $ml = "$($mj | Select-Object -Last 1)"
+  foreach ($n in 'M1', 'M2') { $r[$n] = [regex]::Match($ml, "\b$n=(\w+)").Groups[1].Value -eq 'True' }
+  $m3 = [regex]::Match($ml, '\bM3=(\S+)').Groups[1].Value
+  if ($m3 -ne 'n/a') { $r.M3 = $m3 -eq 'True' }
+}
 "S-naval L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ') + " (crash contexts $crash)"
 $falses = @($r.Values | Where-Object { $_ -is [bool] -and -not $_ }).Count
 $verdict = if (-not $r.C) { 'FAIL' } elseif (-not $r.V) { 'INVALID (not at sea)' } elseif ($falses) { 'FAIL' } else { 'PASS' }

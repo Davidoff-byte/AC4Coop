@@ -78,6 +78,11 @@ NavalStats GetNavalStats();
 // *0x04DEAD5C) at max x settings+0x58 and the sink event (*0x04DEADE0) at <= 0; then +0xD0, sub_1220B60, hull event 6.
 // Checked: vtable and +0xA4 == ent. Game tick only.
 bool SetHullEngine(void* gcl, void* ent, float hp);
+// [Coop] NavalMaxMirror: a ship's max hull through its own setter: slot +0x130 = sub_121F2F0 (thiscall, one float, retn 4):
+// +0xB4 = max(1.0, mx) (0x0121F308), nothing else (IDA 2026-12-06). Its only engine caller found is sub_1226A70 (slot +0xC8),
+// which reads the max from the ship's own data (*(*(gcl+0x60)+0x68)+8): a bound hull built from another spec has another
+// max (S-rewards run 1: 10.0 vs the host's 350.0), and sub_1225A10's cripple floor is settings+0x58 x max. Game tick only.
+bool SetMaxHullEngine(void* gcl, void* ent, float mx);
 // [Coop] SharedRewards: the time (GetTickCount ms) of our own Jackdaw's last hit on each registered ship (the detour above
 // sees every ShipDamageEvent: DamageSourceEntity +0x68 == our ship; host: a streamed AI ship, guest: a bound hull, whose
 // hit is relayed). Reset when a slot gets another ship. Any thread: atomics only.

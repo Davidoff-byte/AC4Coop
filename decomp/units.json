@@ -126,6 +126,15 @@
    "size": 79,
    "status": "unknown"
   },
+  "0046D8E0": {
+   "addr": "0046D8E0",
+   "claimed_at": null,
+   "name": "SpawningParams build (thiscall(params, int), retn 4): builds from +0x4C with the RowSelector +0x3C, then clears it via sub_469D10 unless +0x94 & 1; v2 engine/spawnlib DetBuildParams reads the selector at entry (read-only detour)",
+   "owner": null,
+   "receipts": [],
+   "size": 120,
+   "status": "unknown"
+  },
   "0047A980": {
    "addr": "0047A980",
    "claimed_at": null,
@@ -2110,6 +2119,15 @@
    "owner": null,
    "receipts": [],
    "size": 85,
+   "status": "unknown"
+  },
+  "0121F2F0": {
+   "addr": "0121F2F0",
+   "claimed_at": null,
+   "name": "GcLShip max hull setter (vtable 0x026A34E8 slot +0x130; thiscall(float), retn 4: +0xB4 = max(1.0, a); v2 engine/pvp SetMaxHullEngine)",
+   "owner": null,
+   "receipts": [],
+   "size": 36,
    "status": "unknown"
   },
   "01220960": {

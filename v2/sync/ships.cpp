@@ -207,7 +207,7 @@ struct Bound {
     uint32_t st = 0; bool boarding = false, overPending = false; uint64_t overUs = 0;
 };
 Bound g_b[kMax];
-uint32_t g_navMirrors = 0, g_navMirrorFail = 0;
+uint32_t g_navMirrors = 0, g_navMirrorFail = 0, g_navMaxSets = 0, g_navMaxFail = 0;
 uint32_t g_gen = 0;
 uint32_t g_rx = 0, g_binds = 0, g_unbinds = 0, g_noClass = 0, g_writes = 0, g_ext = 0, g_driveOff = 0, g_noDrive = 0;
 uint32_t g_accFrames = 0, g_accJit = 0, g_pops = 0, g_frames = 0;
@@ -380,6 +380,18 @@ void Drive(uint64_t nowUs) {
         }
         if (Cfg().naval && b.gcl && b.hostMax > 0.0f) {   // the host's hull, through our hull's own setter (cripple, sink)
             float lh = -1.0f, lm = -1.0f; int lc = -1;
+            // [Coop] NavalMaxMirror: the host's max first, so the setter's cripple floor (settings+0x58 x max) and the hull
+            // ratio match the host's; re-checked every tick (the ship's data setter sub_1226A70 may reset it)
+            if (Cfg().navalMaxMirror && engine::pvp::ShipHull(b.gcl, b.ent, &lh, &lm, &lc) && fabsf(lm - b.hostMax) > 0.01f) {
+                const bool ok = engine::pvp::SetMaxHullEngine(b.gcl, b.ent, b.hostMax);
+                float nm = -1.0f; engine::pvp::ShipHull(b.gcl, b.ent, nullptr, &nm, nullptr);
+                if (ok) ++g_navMaxSets; else ++g_navMaxFail;
+                b.tried = false;   // the hull goes through the setter again against the new max
+                static uint32_t s_mx = 0;
+                if (s_mx++ < 500)
+                    LOGI("[Naval] max %08X %.1f -> %.1f (host %.1f) ok %d host %llu us\n", b.netId, lm, nm, b.hostMax, ok ? 1 : 0,
+                         (unsigned long long)HostAtTick(nowUs));
+            }
             if (b.hostSink && engine::pvp::ShipHull(b.gcl, b.ent, &lh, &lm, &lc)) {
                 // S-naval run 3: a host ship rammed from 900 to -400 sank there, while our setter floored the same value at
                 // 1 and crippled ours (its cripple rule saw no attacker here): the host's sink is the engine's sink event
@@ -705,9 +717,9 @@ void NavalStatsLine() {
     float sh = -1.0f, sm = -1.0f; int sc = -1;
     engine::pvp::ShipHull(g_selfGcl, g_selfGclOf, &sh, &sm, &sc);
     LOGI("[Stats] naval %s replicaEvents=%u replicaOther=%u toHost=%u aiOnGhost=%u ownDropped=%u dropped=%u | tx=%u txFail=%u rx=%u applied=%u applyFail=%u "
-         "noShip=%u noAttacker=%u test=%u aiTest=%u | mirrors=%u mirrorFail=%u | self hull %.1f/%.1f | aiGated=%u\n",
+         "noShip=%u noAttacker=%u test=%u aiTest=%u | mirrors=%u mirrorFail=%u maxSets=%u maxFail=%u | self hull %.1f/%.1f | aiGated=%u\n",
          net::IsHost() ? "host" : "guest", s.replicaEvents, s.replicaOther, s.toHost, s.aiOnGhost, s.ownDropped, s.dropped, n_tx, n_txFail, n_rx, n_applied,
-         n_applyFail, n_noShip, n_noAttacker, n_test, n_aiTest, g_navMirrors, g_navMirrorFail, sh, sm, n_aiGated);
+         n_applyFail, n_noShip, n_noAttacker, n_test, n_aiTest, g_navMirrors, g_navMirrorFail, g_navMaxSets, g_navMaxFail, sh, sm, n_aiGated);
 }
 
 // ---- [Coop] Boarding (phase 5b; docs/v2/design/phase5-naval.md) --------------------------------------------------------

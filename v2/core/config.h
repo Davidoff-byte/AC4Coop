@@ -58,6 +58,7 @@ struct Config {
     int  peerShipSails;
     int  peerShipRangeM;
     int  peerShipKeepFar;
+    int  navalMaxMirror;      // NavalMaxMirror: the guest's bound AI hulls take the host's max hull (engine/pvp SetMaxHullEngine)
     int  propCacheGuard;      // PropCacheGuard: crash 0x00539D6E guard (engine/naval)
     int  navNullGuard;        // NavNullGuard: crash 0x01A64ADA guard (engine/naval)
     int  deadListenerGuard;   // DeadListenerGuard: crash 0x00519E66 guard (engine/fight)

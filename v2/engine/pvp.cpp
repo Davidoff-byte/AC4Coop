@@ -333,6 +333,13 @@ bool SetHullEngine(void* gcl, void* ent, float hp) {
     return true;
 }
 
+bool SetMaxHullEngine(void* gcl, void* ent, float mx) {
+    if (!Checked(gcl, ent) || !(mx >= 1.0f && mx < 1.0e7f)) return false;
+    if (mem::ReadOr<uint32_t>(0x026A34E8u + 0x130, 0) != 0x0121F2F0u) return false;   // slot +0x130 (IDA)
+    ((void(__thiscall*)(void*, float))0x0121F2F0u)(gcl, mx);
+    return true;
+}
+
 bool ShipHull(void* gcl, void* ent, float* hp, float* maxHull, int* crippled) {
     if (!Checked(gcl, ent)) return false;
     float h = -1.0f, m = -1.0f;
