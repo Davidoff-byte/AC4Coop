@@ -28,6 +28,7 @@ struct Config {
     int  upnp;                // Upnp: Mode=host maps LocalPort on the router (UPnP-IGD)
     char stunServer[128];     // StunServer: Mode=host asks it through the game socket; empty = none
     int  joinerClock;         // JoinerClock: a joiner's host time before its first sync and across rejoins
+    int  vpnCode;             // VpnCode: share a VPN adapter's code when no internet code is good
     int  clockSkewSec;        // ClockSkewSec (DevTools): seconds added to this copy's clock
     // [Coop]
     int  players;             // Players

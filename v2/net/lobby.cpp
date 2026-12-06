@@ -43,6 +43,11 @@ uint16_t g_port = 0;
 SRWLOCK  g_codeLock = SRWLOCK_INIT;
 char     g_code[lobbycode::kTextBytes] = {};
 
+// [Net] VpnCode (2026-12-07, the owner: "fix the issue with my game copying the wrong code"): the first VPN-like
+// adapter's code (Radmin, ZeroTier, Hamachi, ...), shared instead of the LAN code when no internet code is good.
+char     g_vpnCode[lobbycode::kTextBytes] = {};
+char     g_vpnName[64] = {};
+
 void SetCode(const char* code) {
     AcquireSRWLockExclusive(&g_codeLock);
     strncpy_s(g_code, code, _TRUNCATE);
@@ -94,14 +99,22 @@ bool StunOnce(uint32_t srvIp, uint16_t srvPort, DWORD waitMs, uint32_t* ip, uint
 void Announce(const lobbycode::HostFacts& f) {
     const lobbycode::HostChoice h = lobbycode::PickHostCode(f);
     char a[20];
+    const bool good = h.ip && (h.verdict == lobbycode::Verdict::kOk || h.verdict == lobbycode::Verdict::kPublic);
+    // [Net] VpnCode: no good internet code, a VPN adapter up -> its code goes to the title, clipboard and F7. Two-machine
+    // run 1 and its retry: NO_STUN, the clipboard held the LAN code 192.168.0.139, the guest on Radmin hung on "joining".
+    const bool vpn = !good && Cfg().vpnCode && g_vpnCode[0];
+    if (vpn) {
+        SetCode(g_vpnCode);
+        LOGW("[Lobby] host code to share %s (adapter %s): no internet code works (verdict=%s); a guest on the same %s "
+             "network joins with it\n", g_vpnCode, g_vpnName, lobbycode::VerdictName(h.verdict), g_vpnName);
+    }
     if (!h.ip) {
         LOGW("[Lobby] host verdict=%s - %s\n", lobbycode::VerdictName(h.verdict), lobbycode::VerdictAdvice(h.verdict));
         return;
     }
     char code[lobbycode::kTextBytes];
     lobbycode::Encode(h.ip, h.port, code);
-    SetCode(code);
-    const bool good = h.verdict == lobbycode::Verdict::kOk || h.verdict == lobbycode::Verdict::kPublic;
+    if (!vpn) SetCode(code);
     ::v2::log::Write(good ? ::v2::log::kInfo : ::v2::log::kWarn, "[Lobby] host internet code %s (%s:%u) verdict=%s - %s\n", code,
                Ip(h.ip, a, sizeof(a)), h.port, lobbycode::VerdictName(h.verdict), lobbycode::VerdictAdvice(h.verdict));
 }
@@ -160,10 +173,15 @@ unsigned __stdcall HostThread(void*) {
     {   // every other adapter's code (a VPN LAN such as Radmin, ZeroTier, Hamachi; a second network card): log only
         uint32_t ips[8]; char names[8][64];
         const int n = upnp::OtherIPv4(f.haveLan ? f.lanIp : 0, ips, names, 8);
+        char vpnNames[256] = {};
+        upnp::VpnLikeAdapters(vpnNames, sizeof(vpnNames));
         for (int i = 0; i < n; ++i) {
             lobbycode::Encode(ips[i], port, code);
             LOGI("[Lobby] host code %s (%s:%u, adapter %s) - a guest on that adapter's network\n", code,
                  Ip(ips[i], a, sizeof(a)), port, names[i]);
+            if (!g_vpnCode[0] && names[i][0] && strstr(vpnNames, names[i])) {   // the first VPN-like one ([Net] VpnCode)
+                strncpy_s(g_vpnCode, code, _TRUNCATE); strncpy_s(g_vpnName, names[i], _TRUNCATE);
+            }
         }
     }
     lobbycode::Encode(0x7F000001u, port, code);

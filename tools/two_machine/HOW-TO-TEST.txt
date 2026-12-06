@@ -133,9 +133,9 @@ IF THE GUEST CANNOT CONNECT
 - To swap: both close the game. The new host runs Test1-Host.bat (Test2-Host.bat in test 2), the new guest the
   GUEST one, and you start again at step 4.
 - RADMIN VPN (when the host's verdict is NO_STUN / NO_UPNP / CGNAT and swapping does not help): both install Radmin
-  VPN and join one Radmin network. The host starts the game and double-clicks Check-Connection.bat: a line
-  "host code XXXX-XXXX-XXXX (26.x.x.x:47801, adapter Radmin VPN)" is the Radmin code. The guest copies that code and
-  presses F8 as usual. Or, without the code: the host reads its Radmin address in Radmin (26.x.x.x); the guest closes
+  VPN and join one Radmin network, then the host starts the game. About 10 s after the world loads, the window title
+  and the clipboard switch to the Radmin code by themselves (Check-Connection.bat shows "host code to share ...
+  (adapter Radmin VPN)"); F7 copies it again. The guest copies that code and presses F8 as usual. Or, without the code: the host reads its Radmin address in Radmin (26.x.x.x); the guest closes
   the game, opens AC4Coop.ini in the game folder and sets, under [Net]:
       JoinCode=
       PeerIP=<the host's Radmin address>
