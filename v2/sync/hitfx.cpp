@@ -62,7 +62,6 @@ void OnHitFx(const net::InEvent& in) {
     net::Reader rd(in.ev.data, in.ev.len);
     const uint32_t aRef = rd.U32(), tRef = rd.U32(), wt = rd.U32();
     const uint8_t a3 = rd.U8(), a4 = rd.U8(), a5 = rd.U8();
-    (void)a4;
     if (!rd.ok()) return;
     ++s_rx;
     void* me = engine::LocalPlayerEntity();
@@ -77,13 +76,16 @@ void OnHitFx(const net::InEvent& in) {
         return;
     }
     void* weapon = engine::hitfx::WeaponOf(engine::npc::HumanOf(att));
-    // a player target (our player or a puppet): our own player's pack is that character's (relay 2: the puppet had none)
-    const bool playerTarget = (tRef & 0xFF000000u) == kPlayerRef;
-    const int done = engine::hitfx::Replay(att, tgt, weapon, wt, a3, a5, playerTarget ? me : nullptr);
+    const int done = engine::hitfx::Replay(att, tgt, weapon, wt, a3, a4, a5);
     ++s_replayed; if (done & 1) ++s_fx; if (done & 2) ++s_sound; if (done & 4) ++s_soundSet;
-    if (s_lines < kLineCap) { ++s_lines; LOGI("[FX] replay from peer %u: attacker %s target %s wt %u a3 %u a5 %u weapon %p pack %s: fx %d sound %d set %d host %llu us\n",
-                                              in.peer, RefName(aRef, b1), RefName(tRef, b2), wt, a3, a5, weapon, (done & 8) ? "ours" : "target",
-                                              done & 1, (done >> 1) & 1, (done >> 2) & 1, (unsigned long long)net::HostNowUs()); }
+    if (s_lines < kLineCap) {   // the first line's shape is tools/hitfx_judge.py's REPLAY (unchanged since 2026-12-01)
+        ++s_lines;
+        LOGI("[FX] replay from peer %u: attacker %s target %s wt %u a3 %u a5 %u weapon %p: fx %d sound %d set %d host %llu us\n",
+             in.peer, RefName(aRef, b1), RefName(tRef, b2), wt, a3, a5, weapon, done & 1, (done >> 1) & 1, (done >> 2) & 1,
+             (unsigned long long)net::HostNowUs());
+        LOGI("[FX] replay detail: a4 %u attacker fx %d player-target fx %d real handle %d\n", a4, (done >> 3) & 1, (done >> 5) & 1,
+             (done >> 4) & 1);
+    }
 }
 
 void Tick(void*, uint64_t nowUs) {
@@ -124,7 +126,7 @@ void Tick(void*, uint64_t nowUs) {
     }
     if (Cfg().logHitFx && nowUs - g_lastCountUs >= kCountUs) {
         g_lastCountUs = nowUs;
-        char line[600]; int k = 0;
+        char line[1000]; int k = 0;
         k += sprintf_s(line + k, sizeof(line) - k, "[FX] counts hitT/hitS/otherT/otherS:");
         const char* names[8] = { "self", "puppet", "puppet2", "puppet3", "g0", "g1", "g2", "g3" };
         for (int i = 0; i < 8; ++i) {
@@ -132,8 +134,9 @@ void Tick(void*, uint64_t nowUs) {
             if (i >= 4 && i - 4 < g_recentN) k += sprintf_s(line + k, sizeof(line) - k, " %s=%08X %u/%u/%u/%u", names[i], g_recent[i - 4], c.hitAsTarget, c.hitAsSource, c.otherAsTarget, c.otherAsSource);
             else if (i < 2) k += sprintf_s(line + k, sizeof(line) - k, " %s %u/%u/%u/%u", names[i], c.hitAsTarget, c.hitAsSource, c.otherAsTarget, c.otherAsSource);
         }
-        sprintf_s(line + k, sizeof(line) - k, " | hitTotal %u native %u synced %u tx %u rx %u replayed %u noBody %u fx %u sound %u set %u host %llu us\n",
-                  engine::hitfx::HitTotal(), s_native, s_nativeSynced, s_tx, s_rx, s_replayed, s_noBody, s_fx, s_sound, s_soundSet,
+        char gs[300]; engine::hitfx::GetterStats(gs, sizeof(gs));
+        sprintf_s(line + k, sizeof(line) - k, " | getters real/empty%s | hitTotal %u native %u synced %u tx %u rx %u replayed %u noBody %u fx %u sound %u set %u host %llu us\n",
+                  gs, engine::hitfx::HitTotal(), s_native, s_nativeSynced, s_tx, s_rx, s_replayed, s_noBody, s_fx, s_sound, s_soundSet,
                   (unsigned long long)net::HostNowUs());
         LOGI("%s", line);
     }

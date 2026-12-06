@@ -2211,6 +2211,15 @@
    "size": 91,
    "status": "unknown"
   },
+  "012605A0": {
+   "addr": "012605A0",
+   "claimed_at": null,
+   "name": "HumanFxPackStopFX (cdecl(Entity* e, HumanFXPack getter): the resource e's pack gives for the getter, if loaded, has its FX stopped via sub_6917E0(res, 0) through sub_124FF30; SpawnBlood 0x0182C0F0 stops 0x017FCCA0 and 0x01629570 on a player target before starting one; v2 engine/hitfx replays it)",
+   "owner": null,
+   "receipts": [],
+   "size": 64,
+   "status": "unknown"
+  },
   "0126FAC0": {
    "addr": "0126FAC0",
    "claimed_at": null,

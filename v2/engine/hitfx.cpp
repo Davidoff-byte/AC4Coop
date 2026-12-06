@@ -5,6 +5,7 @@
 #include "npc.h"
 
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <intrin.h>
 
@@ -32,12 +33,21 @@ std::atomic<uint32_t>  g_lastGetter{0};
 std::atomic<uint32_t>  g_hitTotal{0};
 
 bool IsHitGetter(uint32_t g) { for (uint32_t h : kHitGetters) if (h == g) return true; return false; }
+constexpr int kNGetters = (int)(sizeof(kHitGetters) / sizeof(kHitGetters[0]));
+// 2026-12-06 probe: per hit getter, how many StartFX calls handed back a real handle vs the empty one (0x04DD5F8C, what
+// sub_692C70 / sub_124FEC0's refusal leaves): the native calls' outcome beside the replay's
+std::atomic<uint32_t> g_getterReal[kNGetters], g_getterEmpty[kNGetters];
+int GetterIndex(uint32_t g) { for (int i = 0; i < kNGetters; ++i) if (kHitGetters[i] == g) return i; return -1; }
 
 typedef void*(__cdecl* StartFx_t)(void*, void*, void*, uint32_t);
 StartFx_t g_origStart = nullptr;
 void* __cdecl MyStartFx(void* out, void* src, void* tgt, uint32_t getter) {
     void* r = g_origStart(out, src, tgt, getter);
     const bool hit = IsHitGetter(getter);
+    if (const int gi = GetterIndex(getter); gi >= 0) {
+        const uint32_t h = mem::ReadOr<uint32_t>((uintptr_t)out, 0);
+        (h && h != 0x04DD5F8Cu ? g_getterReal[gi] : g_getterEmpty[gi]).fetch_add(1, std::memory_order_relaxed);
+    }
     if (hit) g_hitTotal.fetch_add(1, std::memory_order_relaxed);
     for (int i = 0; i < kWatch; ++i) {
         const uintptr_t b = g_body[i].load(std::memory_order_relaxed);
@@ -120,6 +130,15 @@ FxCount Counts(int slot) {
 uint32_t LastHitGetter() { return g_lastGetter.load(std::memory_order_relaxed); }
 uint32_t HitTotal() { return g_hitTotal.load(std::memory_order_relaxed); }
 
+int GetterStats(char* buf, size_t n) {
+    int k = 0; buf[0] = 0;
+    for (int i = 0; i < kNGetters; ++i) {
+        const uint32_t r = g_getterReal[i].load(std::memory_order_relaxed), e = g_getterEmpty[i].load(std::memory_order_relaxed);
+        if (r || e) k += sprintf_s(buf + k, n - k, " %08X %u/%u", kHitGetters[i], r, e);
+    }
+    return k;
+}
+
 void* WeaponOf(void* human) {
     const uintptr_t hg = human ? mem::ReadOr<uintptr_t>((uintptr_t)human + 0x720, 0) : 0;
     if (!hg || mem::Vtable((void*)hg) != 0x026E8AE8u) return nullptr;
@@ -130,37 +149,61 @@ void* WeaponOf(void* human) {
 namespace {
 // StartFX(&h, src, tgt, getter): the FX resource comes from src's HumanFXPack (0x01260540: a component of src, its +0xF0
 // handle, type-checked by 0x01217460) and is attached to tgt (0x0124FEC0 -> 0x00692C70). Bit 1: an FX instance (it has a
-// manager) got the hit position.
+// manager), given the hit position when pos is set (SpawnBlood sets none for 0x017FCCA0 / 0x01629570). Bit 16: a real
+// handle (0x0124FEC0 / 0x00692C70 leave the empty handle dword_4DD5F8C when they refuse).
 int StartAt(void* src, void* tgt, uint32_t getter, float* pos) {
     uint32_t h = 0;
     ((void*(__cdecl*)(void*, void*, void*, uint32_t))0x01260540)(&h, src, tgt, getter);
     if (!h) return 0;
-    int done = 0;
+    int done = h != 0x04DD5F8Cu ? 16 : 0;
     AddRef(h);
     void* mgr = ((void*(__cdecl*)(uint32_t))0x006802B0)(h);
-    if (mgr) { AddRef(h); ((void(__thiscall*)(void*, uint32_t, uint32_t, float*))0x0067CE70)(mgr, h, kFxPosition, pos); done = 1; }
+    if (mgr) {
+        done |= 1;
+        if (pos) { AddRef(h); ((void(__thiscall*)(void*, uint32_t, uint32_t, float*))0x0067CE70)(mgr, h, kFxPosition, pos); }
+    }
     Release(h);
     return done;
 }
 }  // namespace
 
-int Replay(void* attacker, void* target, void* weapon, uint32_t weaponType, uint8_t a3, uint8_t a5, void* packFallback) {
+// Replay of FightScope::SpawnBlood's FX (0x0182C0F0, IDA AC4BFSP.exe), all under its `sub_45BE70()+858` byte:
+//   kill (a3)   StartFX(attacker, attacker, 0x017FCBB0) at the hit position; the weapon's 0x017B81D0; the target's 0x017FCBC0
+//   else        StartFX(attacker, attacker, 0x017FCBD0) at the hit position; the weapon's 0x017FCBF0; the target's 0x017FCBE0
+//   then, a target with (+0x9C & 7) == 1: StopFX(target, 0x017FCCA0), StopFX(target, 0x01629570) (0x012605A0), and
+//   StartFX(target, target, a4 ? 0x01629570 : 0x017FCCA0); the hit sound (a5) on the target.
+// HitFx probe runs 2-3 (docs/v2/evidence/hitfx-2026-12-06.md): on the fighter's copy, native 0x017FCBE0 gave the empty
+// handle 4 of 4 (the shared pack's slot holds no resource) and 0x017FCBF0 0 of 4, while 0x017FCBD0 gave a real one 4 of 4
+// and 0x01629570 4 of 4. Until then the replay made only the target's call. The weapon's call is not replayed (its FX is
+// empty natively too). The hit position: native sub_181DB90 reads an attacker marker (hash 0x3FB25FE5), else the
+// attacker's translation; the replay uses the translation (UNVERIFIED that the marker branch's offset matters).
+int Replay(void* attacker, void* target, void* weapon, uint32_t weaponType, uint8_t a3, uint8_t a4, uint8_t a5) {
     // review 2026-12-05: bodies from the owned table / puppet can be mid-teardown (a world reload, a freed guard): StartFX
     // walks src's components, so every entity handed to the engine is checked live first
     if (!attacker || !target || !npc::Alive(attacker) || !npc::Alive(target)) return 0;
-    if (packFallback && !npc::Alive(packFallback)) packFallback = nullptr;
     if (weapon && !npc::Alive(weapon)) weapon = nullptr;   // the sound then comes from the attacker
     int done = 0;
+    alignas(16) float apos[4] = {};
+    if (npc::Position(attacker, apos)) {
+        apos[3] = 0.0f;
+        const int r = StartAt(attacker, attacker, a3 ? 0x017FCBB0u : 0x017FCBD0u, apos);
+        if (r & 1) done |= 1 | 8;
+        if (r & 16) done |= 16;
+    }
     // pos = GetFXPositionOnTarget (0x0181DD20): the target's global matrix translation (its `e+0x10` matrix when e+8 is
     // null, else sub_6BC3A0's), w 0, + 1.4 m z. Read as engine/npc Position does (m_GlobalMatrix.M41): the top-level case.
     alignas(16) float pos[4] = {};
-    if (!npc::Position(target, pos)) return 0;
+    if (!npc::Position(target, pos)) return done;
     pos[2] += 1.4f; pos[3] = 0.0f;
-    const uint32_t getter = a3 ? kGetTargetKill : kGetTarget;
-    done |= StartAt(target, target, getter, pos);   // as SpawnBlood: the target's own pack
-    // FX relay 2 (2026-12-01): a puppet target gave no FX instance from its own pack (4 of 4); the caller's fallback (our
-    // own player: the same character's pack the native hit used) supplies it, attached to the same target
-    if (!(done & 1) && packFallback && packFallback != target && StartAt(packFallback, target, getter, pos)) done |= 1 | 8;
+    if (StartAt(target, target, a3 ? kGetTargetKill : kGetTarget, pos) & 1) done |= 1;
+    if ((mem::ReadOr<uint32_t>((uintptr_t)target + 0x9C, 0) & 7) == 1) {   // SpawnBlood `(v6[39] & 7) == 1`
+        typedef void(__cdecl* StopFx_t)(void*, uint32_t);
+        ((StopFx_t)0x012605A0)(target, 0x017FCCA0u);
+        ((StopFx_t)0x012605A0)(target, 0x01629570u);
+        const int r = StartAt(target, target, a4 ? 0x01629570u : 0x017FCCA0u, nullptr);
+        if (r & 1) done |= 1 | 32;
+        if (r & 16) done |= 16;
+    }
     if (a5) {
         alignas(16) uint32_t si[8] = {};
         ((void(__thiscall*)(void*))0x006F79A0)(si);

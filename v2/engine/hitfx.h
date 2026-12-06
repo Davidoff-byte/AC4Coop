@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 // Engine layer: melee hit FX and hit sounds (phase 3E, docs/v2/evidence/combat3e-2026-12-01.md). Read in IDA 2026-12-01
 // (names from the PS3 linker map; every PC address read in IDA):
 //   The ATTACKER's fight scope plays them (PS3 fsm_humanground::FightScope): Enter_AttackHit -> PlayHitFX (PC 0x01812FD0,
@@ -29,12 +30,14 @@ int  DrainBlood(Blood* out, int cap);   // tick
 void Watch(int slot, void* body);    // tick: StartFX calls with this body as source or target are counted in slot
 FxCount Counts(int slot);            // any thread
 uint32_t LastHitGetter();            // the newest hit getter seen for a watched body (0 = none)
+int GetterStats(char* buf, size_t n);  // " <getter> real/empty" per hit getter seen (2026-12-06 probe); any thread
 uint32_t HitTotal();                 // StartFX calls with a hit getter, any bodies, since start
 
-// The tick: SpawnBlood's normal-hit FX on `target` (bit 1) and, with a5, its hit sound on `target` (bit 2: played; bit 4:
-// the sound set resolved). `weapon` may be null (the attacker stands in, as the engine does for types 0 and 11).
-// packFallback: an entity whose HumanFXPack supplies the FX when the target's own gives none (bit 8 set when used).
-int  Replay(void* attacker, void* target, void* weapon, uint32_t weaponType, uint8_t a3, uint8_t a5, void* packFallback);
+// The tick: FightScope::SpawnBlood's FX for a relayed hit (see hitfx.cpp): the attacker's own (bit 8 when an instance),
+// the target's, and a player target's (bit 32); bit 1: any FX instance; bit 16: any real handle. With a5 its hit sound on
+// `target` (bit 2: played; bit 4: the sound set resolved). `weapon` may be null (the attacker stands in, as the engine does
+// for types 0 and 11).
+int  Replay(void* attacker, void* target, void* weapon, uint32_t weaponType, uint8_t a3, uint8_t a4, uint8_t a5);
 
 // The weapon entity a body's own fight scope would use: handle at *(*(Human+0x720)+8)+0x60. The scope ctor 0x01D47180
 // copies {+0, +4, +8} from the FSM's 0x1C block (fsm+0x10), which HumanGround slot 11 (0x01D2EEF0) fills with
