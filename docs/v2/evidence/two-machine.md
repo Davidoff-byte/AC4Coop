@@ -80,6 +80,11 @@ LAN. It tests the kit, the join path and the judge, not the internet.
   - Local dry try 4: `S-2pc-local -Arm f8 -Session 1` and `-Arm code -Session 2` on the new kit. Session 1 PASSes iff
     the judge passes with `--min-minutes 10` and C3 says LAN; session 2 is reported.
 
+- **Kit names (2026-12-06, the owner: "name the files more clearly and simply"; no check changed).** The kit is
+  `AC4Coop-CoopTest-<commit>`. Its bats are `Test1-Host.bat` / `Test1-Guest.bat` (session 1), `Test2-*` (session 2),
+  `Check-Connection.bat` and `Collect-Logs.bat`. The guide is `HOW-TO-TEST.txt` ("test 1 / test 2" for sessions 1 /
+  2), the log zips are `AC4Coop-Logs-Host|Guest-<date>.zip`, and the release README is dropped from the kit.
+
 ## Runs
 | run | date | sides | verdict | numbers |
 |---|---|---|---|---|

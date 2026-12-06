@@ -23,7 +23,7 @@ $stage = Join-Path $env:TEMP ("AC4Coop-2pc-collect-" + [guid]::NewGuid().ToStrin
 New-Item -ItemType Directory -Path $stage | Out-Null
 foreach ($f in $files) { Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $stage $f.Name) -Force }
 $desk = if ($OutDir) { $OutDir } else { [Environment]::GetFolderPath('Desktop') }
-$zip = Join-Path $desk ("AC4Coop-2pc-{0}-{1}.zip" -f $role, (Get-Date -Format 'yyyyMMdd-HHmm'))
+$zip = Join-Path $desk ("AC4Coop-Logs-{0}-{1}.zip" -f $(if ($role -eq 'host') { 'Host' } elseif ($role -eq 'guest') { 'Guest' } else { $role }), (Get-Date -Format 'yyyyMMdd-HHmm'))
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
 Remove-Item -LiteralPath $stage -Recurse -Force
 Write-Host "`n$($files.Count) file(s) zipped:" -ForegroundColor Cyan

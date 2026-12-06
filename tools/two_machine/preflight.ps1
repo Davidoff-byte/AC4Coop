@@ -1,5 +1,5 @@
 # AC4Coop two-machine kit: read-only checks of this PC's install. Writes AC4Coop-2pc\preflight.txt.
-# It changes nothing: no files, no firewall, no network. Run by the 2PC-1-/2PC-2- HOST / GUEST .bat files, or alone.
+# It changes nothing: no files, no firewall, no network. Run by the Test1-/Test2- Host / Guest .bat files, or alone.
 param([string]$Role = '')
 $ErrorActionPreference = 'Continue'
 $kit = $PSScriptRoot
@@ -57,7 +57,7 @@ if ($hooks) { Say 'WARN' "other proxy DLLs in the game folder (ReShade, overlays
 
 # 3 the ini
 $ini = Join-Path $game 'AC4Coop.ini'
-if (-not (Test-Path -LiteralPath $ini)) { Say 'FAIL' 'AC4Coop.ini missing: run 2PC-1-HOST.bat or 2PC-1-GUEST.bat' }
+if (-not (Test-Path -LiteralPath $ini)) { Say 'FAIL' 'AC4Coop.ini missing: run Test1-Host.bat or Test1-Guest.bat' }
 else {
   $sec = ''; $net = @{}
   foreach ($l in Get-Content -LiteralPath $ini) {
@@ -65,7 +65,7 @@ else {
   }
   $mode = $net.Mode
   if ($Role -and $mode -ne $Role.Replace('guest', 'join')) { Say 'FAIL' "AC4Coop.ini [Net] Mode=$mode, expected $($Role.Replace('guest', 'join'))" }
-  elseif ($mode -notin 'host', 'join') { Say 'FAIL' "AC4Coop.ini [Net] Mode=${mode}: run 2PC-1-HOST.bat or 2PC-1-GUEST.bat" }
+  elseif ($mode -notin 'host', 'join') { Say 'FAIL' "AC4Coop.ini [Net] Mode=${mode}: run Test1-Host.bat or Test1-Guest.bat" }
   else { Say 'OK' "AC4Coop.ini [Net] Mode=$mode$(if ($mode -eq 'host') { ", LocalPort=$($net.LocalPort), Upnp=$($net.Upnp)" } elseif ($net.JoinCode) { ", JoinCode=$($net.JoinCode)" } else { ' (join with F8)' })" }
 }
 
@@ -78,7 +78,7 @@ if (Test-Path -LiteralPath $exe) {
     $allow = @($inb | Where-Object Action -eq 'Allow')
     foreach ($r in $rules) { Say 'INFO' "firewall rule '$($r.DisplayName)' $($r.Direction) $($r.Action) enabled=$($r.Enabled) profile=$($r.Profile)" }
     if ($block.Count) {
-      Say 'WARN' "Windows Firewall BLOCKS AC4BFSP.exe inbound ($($block.Count) rule(s)): the partner's packets may not arrive. Fix: TWO-MACHINE-TEST.txt, 'Firewall'"
+      Say 'WARN' "Windows Firewall BLOCKS AC4BFSP.exe inbound ($($block.Count) rule(s)): the partner's packets may not arrive. Fix: HOW-TO-TEST.txt, 'Firewall'"
     } elseif (-not $allow.Count) {
       Say 'WARN' 'no firewall rule for AC4BFSP.exe yet: when Windows asks at the first start, click "Allow access"'
     } else { Say 'OK' "firewall allows AC4BFSP.exe inbound ($($allow.Count) rule(s))" }
@@ -112,5 +112,5 @@ if (Get-Process AC4BFSP -ErrorAction SilentlyContinue) { Say 'WARN' 'the game is
 Say 'INFO' "result: $bad FAIL, $warn WARN"
 [IO.File]::WriteAllLines((Join-Path $kit 'preflight.txt'), [string[]]$out)
 if ($bad) { Write-Host "`nFix the FAIL lines first. preflight.txt is in AC4Coop-2pc\ - send it to the owner if unsure." -ForegroundColor Red }
-elseif ($warn) { Write-Host "`nReady, with warnings above. See TWO-MACHINE-TEST.txt." -ForegroundColor Yellow }
+elseif ($warn) { Write-Host "`nReady, with warnings above. See HOW-TO-TEST.txt." -ForegroundColor Yellow }
 else { Write-Host "`nReady." -ForegroundColor Green }

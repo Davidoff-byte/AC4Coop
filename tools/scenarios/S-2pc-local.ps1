@@ -5,7 +5,7 @@
 # the guest first and then the host (the guide's order), zips the logs with the kit's collect.ps1 and judges the zip
 # with tools\two_machine_judge.py --min-minutes 10.
 # PASS iff the judge's last line is "S-2pc PASS (LAN)". Everything installed is backed up first and restored after.
-#   tools\scenarios\S-2pc-local.ps1 -Kit <dist\AC4Coop-v2-<commit>-2pc> -Arm code|f8 [-Minutes 13] [-SaveFrom <dir>]
+#   tools\scenarios\S-2pc-local.ps1 -Kit <dist\AC4Coop-CoopTest-<commit>> -Arm code|f8 [-Minutes 13] [-SaveFrom <dir>]
 param(
   [Parameter(Mandatory)][string]$Kit,
   [Parameter(Mandatory)][ValidateSet('code', 'f8')][string]$Arm,
@@ -120,7 +120,7 @@ try {
   if ($awake) { $awake | Stop-Process -Force -ErrorAction SilentlyContinue }
   "restored the game folder; lock released"
 }
-$zip = Get-ChildItem -LiteralPath $run -Filter 'AC4Coop-2pc-*.zip' | Select-Object -First 1
+$zip = Get-ChildItem -LiteralPath $run -Filter 'AC4Coop-Logs-*.zip' | Select-Object -First 1
 if ($zip) {
   $j = @(& py -3.14 (Join-Path $tools 'two_machine_judge.py') $zip.FullName $zip.FullName --min-minutes 10)
   $j

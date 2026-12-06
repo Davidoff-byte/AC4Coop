@@ -1,25 +1,25 @@
-AC4Coop two-machine test (build {COMMIT})
-==========================================
-Two people, two PCs, two sessions of about 30 minutes each (about 1 h 30 min with setup). Talk on voice chat while you
+AC4Coop: how to test co-op on two PCs (build {COMMIT})
+======================================================
+Two people, two PCs, two tests of about 30 minutes each (about 1 h 30 min with setup). Talk on voice chat while you
 play: most steps are done together. This is the first time the mod runs on two PCs over the internet. A crash or a
 failed connection is a useful result: collect the logs and send them.
 
-  SESSION 1  the network test: the release settings. This one decides whether co-op works over the internet.
-  SESSION 2  the feature test: every co-op feature switched on. It shows how each one looks and plays.
-Do session 1 first. If session 1 cannot connect, skip session 2 and send the logs.
+  TEST 1  the network test: the release settings. This one decides whether co-op works over the internet.
+  TEST 2  the feature test: every co-op feature switched on. It shows how each one looks and plays.
+Do test 1 first. If test 1 cannot connect, skip test 2 and send the logs.
 
-KEYS (both sessions, inside the game window)
+KEYS (both tests, inside the game window)
   F7   host: copy the host code to the clipboard again
   F8   guest: join the code on the clipboard
   F6   move next to your partner (both on foot, same area)
-  F9   session 2 only: fast travel to where your partner went
+  F9   test 2 only: fast travel to where your partner went
 
 
 BEFORE (each PC, 5 minutes)
 1. You need Assassin's Creed IV Black Flag, the same game build the mod knows (the check below tells you), and a save
    after the first visit to Havana with the Jackdaw.
 2. Unzip this whole package INTO THE GAME FOLDER, the folder with AC4BFSP.exe. Allow it to replace files.
-3. Double-click 2PC-1-HOST.bat on the host's PC, or 2PC-1-GUEST.bat on the guest's PC.
+3. Double-click Test1-Host.bat on the host's PC, or Test1-Guest.bat on the guest's PC.
    (If Windows asks whether to run it, choose Run / More info -> Run anyway.)
    It makes AC4Coop.ini the host's or the guest's, keeps your old one as AC4Coop.ini.bak-<date>, and checks the
    install. Every line should say OK.
@@ -31,17 +31,17 @@ BEFORE (each PC, 5 minutes)
 Who hosts: the owner hosts first. If the guest cannot connect, swap (see IF THE GUEST CANNOT CONNECT).
 
 
-CONNECT (2 minutes; the same in both sessions)
+CONNECT (2 minutes; the same in both tests)
 4. HOST: start AC4BFSP.exe directly (not through Steam or Ubisoft Connect if they give trouble). The game loads your
    last save by itself. In the world, the window title shows "host code XXXX-XXXX-XXXX". The code is also on your
    clipboard (F7 copies it again). Paste it to the guest in the chat.
-   Optional: double-click 2PC-STATUS.bat (alt-tab out) to see whether friends can reach you ("host verdict").
+   Optional: double-click Check-Connection.bat (alt-tab out) to see whether friends can reach you ("host verdict").
 5. GUEST: start AC4BFSP.exe and wait until you are in the world. Copy the host's code from the chat (select it,
    Ctrl+C), click into the game window and press F8. The title shows "joining..." and then that you are connected.
    Within a few seconds each of you sees the other's body (if you are near each other).
 
 
-SESSION 1: THE NETWORK TEST (30 minutes; say each step aloud and do it together)
+TEST 1: THE NETWORK TEST (30 minutes; say each step aloud and do it together)
 6. Meet (3 min): both fast travel to Havana if you are not there. The guest presses F6: the guest is moved next to
    the host. The partner's icon is on your minimap and map.
 7. On foot (7 min): walk, run and climb near each other for 2 minutes. Then the HOST attacks a group of guards and
@@ -52,12 +52,12 @@ SESSION 1: THE NETWORK TEST (30 minutes; say each step aloud and do it together)
 9. Fast travel (3 min): both open the map and fast travel to the same place, then the guest presses F6 again.
 10. Free play until 30 minutes have passed.
 11. END: the GUEST closes the game first. Then the HOST.
-12. Each of you double-clicks 2PC-COLLECT.bat. It puts AC4Coop-2pc-host-<date>.zip (or -guest-) on your Desktop.
-    Keep it for the end. Answer the SESSION 1 QUESTIONS below in a few words (write them down while you remember).
+12. Each of you double-clicks Collect-Logs.bat. It puts AC4Coop-Logs-Host-<date>.zip (or -Guest-) on your Desktop.
+    Keep it for the end. Answer the TEST 1 QUESTIONS below in a few words (write them down while you remember).
 
 
-SESSION 2: THE FEATURE TEST (30 minutes)
-13. Both close the game. HOST: double-click 2PC-2-HOST.bat. GUEST: 2PC-2-GUEST.bat. Every line should say OK again.
+TEST 2: THE FEATURE TEST (30 minutes)
+13. Both close the game. HOST: double-click Test2-Host.bat. GUEST: Test2-Guest.bat. Every line should say OK again.
 14. Connect as in steps 4-5.
 15. Look closely at each item below and note what you see. Each line says what should happen. Swap roles where it says
     "each": first the host does it while the guest watches, then the other way round.
@@ -81,7 +81,7 @@ SESSION 2: THE FEATURE TEST (30 minutes)
     j. Wanted level: one of you gets noticed and wanted. The wanted level shows the same for both of you; losing it
        clears it for both.
     k. F6 next to the partner, and F9 (travel to the partner's last fast-travel destination) after the partner fast
-       travels somewhere: you arrive at the same place. In this session a fast travel by one player also takes the
+       travels somewhere: you arrive at the same place. In this test a fast travel by one player also takes the
        other along at once: say "travelling" before you do it.
 
     AT SEA
@@ -94,17 +94,17 @@ SESSION 2: THE FEATURE TEST (30 minutes)
        repair after.
     p. Shared loot: both of you fire at the same AI ship until it sinks. Both get the loot (the floating cargo or the
        crew) on their own screen.
-16. END: the GUEST closes the game first. Then the HOST. Both double-click 2PC-COLLECT.bat again (a second zip with a
+16. END: the GUEST closes the game first. Then the HOST. Both double-click Collect-Logs.bat again (a second zip with a
     later time in its name).
 
 
 AFTER (3 minutes)
-17. Send the owner both zips from each PC (session 1 and session 2) and your answers. The zips hold the game's logs,
+17. Send the owner both zips from each PC (test 1 and test 2) and your answers. The zips hold the game's logs,
     which contain your IP address: send them only to the owner.
-18. To return to the release settings afterwards, double-click 2PC-1-HOST.bat or 2PC-1-GUEST.bat once more, or put back
+18. To return to the release settings afterwards, double-click Test1-Host.bat or Test1-Guest.bat once more, or put back
     your AC4Coop.ini.bak-<date>.
 
-SESSION 1 QUESTIONS (a few words each)
+TEST 1 QUESTIONS (a few words each)
     a. Did the partner's body move smoothly? Any teleports, sliding, floating or a wrong animation?
     b. On foot: did the guards fight the guest as they fight the host? Did kills show on both screens?
     c. At sea: did the partner's Jackdaw look right and sail smoothly? Were the AI ships the same on both screens
@@ -114,13 +114,13 @@ SESSION 1 QUESTIONS (a few words each)
     f. Any crash, freeze or long stutter? When, and what were you doing?
     g. Your internet: cable or Wi-Fi? Roughly which country/region (so we can judge the ping)?
 
-SESSION 2 QUESTIONS
+TEST 2 QUESTIONS
     For each item a-p of step 15: worked / partly / not at all / not tried, plus a few words on anything that looked
     wrong. And again: any crash, freeze or long stutter, when, and what you were doing.
 
 
 IF THE GUEST CANNOT CONNECT
-- HOST: double-click 2PC-STATUS.bat. The "host verdict" line says why:
+- HOST: double-click Check-Connection.bat. The "host verdict" line says why:
     OK or PUBLIC  friends can join; check the code and the guest's firewall.
     NO_UPNP       your router did not open the port. Swap who hosts, or forward UDP port 47801 to the host's PC in the
                   router's settings.
@@ -128,15 +128,15 @@ IF THE GUEST CANNOT CONNECT
     CGNAT         your internet provider shares your address: nobody outside can join. Swap who hosts.
     NO_STUN       the internet address is unknown; most often a VPN is connected on the host. Disconnect it and start
                   again, or swap who hosts.
-- GUEST: the code is read from the clipboard when you press F8. Copy it again and press F8 again. 2PC-STATUS.bat shows
+- GUEST: the code is read from the clipboard when you press F8. Copy it again and press F8 again. Check-Connection.bat shows
   "join by code ... -> host" when it took the code.
-- To swap: both close the game. The new host runs 2PC-1-HOST.bat (2PC-2-HOST.bat in session 2), the new guest the
+- To swap: both close the game. The new host runs Test1-Host.bat (Test2-Host.bat in test 2), the new guest the
   GUEST one, and you start again at step 4.
-- Still nothing after a minute or two: both run 2PC-COLLECT.bat and send the zips. That is a result too.
+- Still nothing after a minute or two: both run Collect-Logs.bat and send the zips. That is a result too.
 
 
 IF THE GAME CRASHES
-Note the time and what you were doing. Do not run anything else first: double-click 2PC-COLLECT.bat right away (it
+Note the time and what you were doing. Do not run anything else first: double-click Collect-Logs.bat right away (it
 picks up the crash files), then start again from step 4 if you want to go on. Send every zip.
 
 
@@ -148,18 +148,18 @@ dropped silently; the check in step 3 then shows "Windows Firewall BLOCKS AC4BFS
 
   Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like '*\AC4BFSP.exe' } | Get-NetFirewallRule | Where-Object Action -eq Block | Remove-NetFirewallRule
 
-then start the game again and click "Allow access" when Windows asks. Run 2PC-1-HOST.bat / 2PC-1-GUEST.bat again to check.
+then start the game again and click "Allow access" when Windows asks. Run Test1-Host.bat / Test1-Guest.bat again to check.
 
 
 WHAT IS IN THIS PACKAGE
 AC4Coop.asi, dinput8.dll (the ASI loader), known_builds.txt: the mod, the same files as the release.
-AC4Coop-2pc\AC4Coop-HOST.ini / AC4Coop-GUEST.ini (session 1): the release settings, plus [Net] Mode=host or join (the
+AC4Coop-2pc\AC4Coop-HOST.ini / AC4Coop-GUEST.ini (test 1): the release settings, plus [Net] Mode=host or join (the
   guest's JoinCode=F8 is not a code: the game waits for F8; you may instead write the host's code there), plus three
   helpers for this test: PartnerMarker=1 (the partner on the HUD and maps), RegroupKey=117 (F6) and ActionNullGuard=1
   (a guard against a crash seen in a local test).
-AC4Coop-2pc\AC4Coop-HOST-ALL.ini / AC4Coop-GUEST-ALL.ini (session 2): the same, with every co-op feature on.
-2PC-1-HOST.bat / 2PC-1-GUEST.bat / 2PC-2-HOST.bat / 2PC-2-GUEST.bat: set the ini of that session and check the install.
-2PC-STATUS.bat: the connection lines of the game log. 2PC-COLLECT.bat: zip the logs.
+AC4Coop-2pc\AC4Coop-HOST-ALL.ini / AC4Coop-GUEST-ALL.ini (test 2): the same, with every co-op feature on.
+Test1-Host.bat / Test1-Guest.bat / Test2-Host.bat / Test2-Guest.bat: set the ini of that test and check the install.
+Check-Connection.bat: the connection lines of the game log. Collect-Logs.bat: zip the logs.
 All scripts are in AC4Coop-2pc\ (PowerShell, readable); they only read, except that setup writes AC4Coop.ini (keeping
   your old one) and collect writes the zip on your Desktop.
 To remove the mod: delete AC4Coop.asi and dinput8.dll from the game folder.

@@ -16,5 +16,5 @@ if (Test-Path -LiteralPath $dst) {
   }
 }
 Copy-Item -LiteralPath $src -Destination $dst -Force
-Write-Host "AC4Coop.ini is now the $Role's for session $Session ($(Split-Path $src -Leaf))`n" -ForegroundColor Cyan
+Write-Host "AC4Coop.ini is now the $Role's for test $Session ($(Split-Path $src -Leaf))`n" -ForegroundColor Cyan
 & (Join-Path $kit 'preflight.ps1') -Role $Role

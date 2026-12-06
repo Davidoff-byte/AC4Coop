@@ -13,6 +13,7 @@ $template = Join-Path $root 'v2\AC4Coop.ini'
 $kit = Join-Path $pkg 'AC4Coop-2pc'
 New-Item -ItemType Directory -Force $kit | Out-Null
 Remove-Item -LiteralPath (Join-Path $pkg 'AC4Coop.ini')
+Remove-Item -LiteralPath (Join-Path $pkg 'README.txt')   # the guide covers the install; one text file for the testers
 
 # The template with Section.Key overrides; every key must exist; no BOM (GetPrivateProfileStringA misses the first section).
 function Write-Ini($dst, [string[]]$set, [string]$head) {
@@ -47,18 +48,24 @@ foreach ($f in 'setup.ps1', 'preflight.ps1', 'collect.ps1', 'status.ps1') { Copy
 $asiHash = (Get-FileHash -LiteralPath (Join-Path $pkg 'AC4Coop.asi') -Algorithm SHA256).Hash.ToLower()
 [IO.File]::WriteAllLines((Join-Path $kit 'kit.txt'), [string[]]@("commit=$commit", "asi=$asiHash", "asi_commit=$AsiCommit", "built=$(Get-Date -Format s)"))
 $bat = @{
-  '2PC-1-HOST.bat'  = 'setup.ps1" -Role host -Session 1'
-  '2PC-1-GUEST.bat' = 'setup.ps1" -Role guest -Session 1'
-  '2PC-2-HOST.bat'  = 'setup.ps1" -Role host -Session 2'
-  '2PC-2-GUEST.bat' = 'setup.ps1" -Role guest -Session 2'
-  '2PC-STATUS.bat'  = 'status.ps1"'
-  '2PC-COLLECT.bat' = 'collect.ps1"'
+  'Test1-Host.bat'  = 'setup.ps1" -Role host -Session 1'
+  'Test1-Guest.bat' = 'setup.ps1" -Role guest -Session 1'
+  'Test2-Host.bat'  = 'setup.ps1" -Role host -Session 2'
+  'Test2-Guest.bat' = 'setup.ps1" -Role guest -Session 2'
+  'Check-Connection.bat'  = 'status.ps1"'
+  'Collect-Logs.bat' = 'collect.ps1"'
 }
 foreach ($k in $bat.Keys) {
   [IO.File]::WriteAllLines((Join-Path $pkg $k), [string[]]@('@echo off', "powershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0AC4Coop-2pc\$($bat[$k])", 'pause'), (New-Object Text.ASCIIEncoding))
 }
-$guide = (Get-Content -LiteralPath (Join-Path $src 'TWO-MACHINE-TEST.txt') -Raw).Replace('{COMMIT}', "mod $AsiCommit, kit $commit")
-[IO.File]::WriteAllText((Join-Path $pkg 'TWO-MACHINE-TEST.txt'), $guide.Replace("`r`n", "`n").Replace("`n", "`r`n"), (New-Object Text.ASCIIEncoding))
+$guide = (Get-Content -LiteralPath (Join-Path $src 'HOW-TO-TEST.txt') -Raw).Replace('{COMMIT}', "mod $AsiCommit, kit $commit")
+[IO.File]::WriteAllText((Join-Path $pkg 'HOW-TO-TEST.txt'), $guide.Replace("`r`n", "`n").Replace("`n", "`r`n"), (New-Object Text.ASCIIEncoding))
+# a plain name for the testers: AC4Coop-CoopTest-<commit> (the commit and the ASI hash are in AC4Coop-2pc\kit.txt)
+$final = Join-Path (Split-Path $pkg) "AC4Coop-CoopTest-$commit"
+if (Test-Path -LiteralPath $final) { Remove-Item -LiteralPath $final -Recurse -Force }
+Move-Item -LiteralPath $pkg -Destination $final
+if (Test-Path -LiteralPath "$pkg.zip") { Remove-Item -LiteralPath "$pkg.zip" -Force }
+$pkg = $final
 $zip = "$pkg.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }
 Compress-Archive -Path (Join-Path $pkg '*') -DestinationPath $zip
