@@ -139,3 +139,24 @@ guarantee for the part the engine tests:
   defences, land, kill the commander) and send the two logs: the `[Fort] action` / `capture` / `icon .. CHANGED` lines
   say which signal a real capture gives, and whether the partner's copy follows (its own chain through the kill sync,
   or the sync).
+
+## 7. The land capture, live (2026-12-06, the owner's save, play73 / play74)
+The owner's save is mid-capture of the naval fort at about (-4030, 4045) (Dry Tortuga region, map icon (-4031, 4083)): the
+defences are down and the HUD reads "kill the fort's officers 0/1". Mapped by hand (recon session, then S-fortcapture-owner):
+- **No manager before the capture.** With the defences down, neither copy has the fort's FortTowerManager in the world
+  (census forts=0 the whole time); the map icon's settings / flags (086CAD98 / 23081009) do not change with the capture.
+- **The chain:** the officer is one of three Templars at ~(-4000, 4022, 27.6) -> "reach the war room": its door prompt
+  "open door" (B) shows inside at (-3996.5, 4047.5, 34.9) (the marker was triangulated from three HUD distances) ->
+  "kill the fort's Commander" (in the room) -> his death plays the capture: cinematic, autosave, the world map.
+- **After the capture** a new FortTowerManager is in the world on the capturing copy: 3 towers, friendly 1, destroyed 0.
+- **The sync as built missed it:** its census rule wanted the fort seen hostile first. Now (d704ae13) a first sight that is
+  friendly with the player ashore within 250 m also counts and is sent; run 2: the host sent it in the same census pass.
+- **The partner's copy has no manager to apply it to** (its fort is still in the defences-down state of its own save):
+  the capture is kept for the session and applied when a census there sees that fort hostile. That late apply, the
+  partner's map icon and its save are not shown live; the partner's own chain (officer, war room, Commander) still
+  decides its save. UNVERIFIED: whether a kept capture applied to a hostile manager survives that manager's reload.
+- **S-fortcapture-owner run 6 (play75 asi f00b221e): K0, K1, KS, K3 True, 0 crash contexts; FAIL on L only.** The rig
+  plays the whole chain (amendments 3-5: ship back to its save spot, the door tap repeated, B taps until the capture's map
+  closes). The host sent the capture 2 us before its census logged the fort friendly; the guest kept it. L: the capture's
+  world map pauses the host's game (~8 s), the guest's presence records stop for over 5 s, and no reload follows, so the
+  L6 reload exception does not cover it. Any map or menu that pauses a copy does the same; open (owner's call).

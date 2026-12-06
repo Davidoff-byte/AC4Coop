@@ -13,6 +13,14 @@ player), logged by the census ("[Fort] fort .. friendly f") every 5 s and around
   K3  the guest logged the outcome of the host's capture message ("[Fort] capture from peer 0: .. own chain | applied")
   C0  control: every guest census sample from K to T says friendly 0 (>= 1 sample): the guest is not friendly before a capture
 Reported: every Execute seen on each copy, which path made the guest friendly (its own chain or the sync).
+Owner mode (8th argument "owner"; amendment 2026-12-06 for S-fortcapture-owner, before its run 2): the owner's save
+starts with the fort's defences down, so neither copy has its FortTowerManager in the world before the land capture:
+  K0  both copies' "[Stats] forts" lines before K read forts=0 (no manager: the defences are down), >= 1 each
+  K1  as above (the host's census sees the fort friendly in K..F: the manager the capture brings in)
+  KS  the host logs "[Fort] capture sent ... ok 1" in K..F within 10 s of K1 (amendment 2, after run 2: either side; the
+      send is logged in the same census pass just before the census line)
+  K3  the guest logs the outcome of that capture message ("capture from peer ... friendly .. -> .. after N ms")
+  K2, C0  n/a (the guest has no manager to read; its late apply when the fort shows hostile there is not staged)
 Prints one line per check and "K0=.. K1=.. K2=.. K3=.. C0=.." last.
 """
 import math
@@ -42,6 +50,7 @@ def read(path, a, b):
 
 def main():
     hk, hf, gk, gf = map(int, sys.argv[3:7])
+    owner = len(sys.argv) > 7 and sys.argv[7] == 'owner'
     h = read(sys.argv[1], 1, hf)
     g = read(sys.argv[2], 1, gf)
     r = {}
@@ -78,6 +87,27 @@ def main():
             print(f"  {name} line {i}: action {m.group(1)} applyAll {m.group(5)} target type {m.group(6)} factions {m.group(7)} friendly {m.group(8)} -> {m.group(9)}")
         for i, m in o['sent']:
             print(f"  {name} line {i}: capture sent type {m.group(4)} factions {m.group(5)} ok {m.group(6)}")
+    if owner:
+        def zero_forts(path, k):
+            n = z = 0
+            with open(path, encoding='utf-8', errors='replace') as fh:
+                for i, ln in enumerate(fh, 1):
+                    if i >= k:
+                        break
+                    m = re.search(r'\[Stats\] forts .* forts=(\d+) ', ln)
+                    if m:
+                        n += 1
+                        z += m.group(1) == '0'
+            return n, z
+        nh, zh = zero_forts(sys.argv[1], hk)
+        ng, zg = zero_forts(sys.argv[2], gk)
+        r['K0'] = nh >= 1 and ng >= 1 and zh == nh and zg == ng
+        print(f"K0 (owner): stats lines before K with forts=0: host {zh}/{nh} guest {zg}/{ng}")
+        sent = [int(m.group(7)) for i, m in h['sent'] if hk <= i <= hf and m.group(6) == '1']
+        r['KS'] = T is not None and any(abs(t - T) <= 10000000 for t in sent)   # amendment 2: the send is logged in the same census pass, before the census line (run 2: 2 us before)
+        print(f"KS: capture sent ok at {sent} (K1 at {T})")
+        r['K2'] = 'n/a'
+        r['C0'] = 'n/a'
     print(' '.join(f'{k}={v}' for k, v in r.items()))
 
 

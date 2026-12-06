@@ -30,13 +30,19 @@ constexpr float kCoreMax = 100000.0f;   // a "core" tower (S-forts run 3: max 1,
 constexpr uint64_t kCapGraceUs = 10000000, kCapRetryUs = 2000000, kCapForUs = 60000000;
 struct CapIn { uint8_t peer; float pos[3]; uint32_t ptype, pcount; uint8_t action; uint64_t firstUs, nextUs; };
 CapIn    g_cap[8]; int g_capN = 0;
+// a partner's capture whose fort had no manager here within kCapForUs (live 2026-12-06, the owner's save: a fort whose
+// defences are down has no FortTowerManager in the world until its land capture): kept for the session and applied when a
+// census here sees that fort hostile
+struct CapKeep { float pos[3]; uint32_t ptype; uint8_t peer; };
+CapKeep  g_capKeep[8]; int g_capKeepN = 0;
+uint32_t s_capLate = 0;
 uint32_t s_capTx = 0, s_capRx = 0, s_capOwn = 0, s_capApplied = 0, s_capFail = 0, s_actions = 0;
 
 // The forts the census found, watched every tick (S-forts run 4: once the 7 normal towers fell, both copies' census
 // lost the fort's manager and all 8 towers within ~6 s, the 5 s census never saw FortIsDestroyed): FortIsDestroyed
 // (+0x83) 0 -> 1, and the manager leaving the world (its vtable 0x02722048 gone), each logged once with our distance.
 // A fort seen hostile and later friendly (by position, any manager) is our capture too (FortCapture).
-struct Track { float pos[3]; void* mgr; uint8_t destroyed, gone, everHostile, captureSent; };
+struct Track { float pos[3]; void* mgr; uint8_t destroyed, gone, everHostile, captureSent, seen; };
 Track g_track[8]; int g_trackN = 0;
 struct IconSeen { void* icon; uint32_t settings, flags, key; uint8_t here; };
 IconSeen g_iconSeen[16]; int g_iconSeenN = 0;
@@ -171,6 +177,12 @@ void CaptureTick(uint64_t nowUs) {
         float at[3] = {};
         void* mgr = engine::fort::ManagerAt(x.pos, 1000.0f, at);
         if (!mgr && nowUs - x.firstUs < kCapForUs) { x.nextUs = nowUs + kCapRetryUs; g_cap[keep++] = x; continue; }
+        if (!mgr) {
+            int k = 0;
+            while (k < g_capKeepN && (fabsf(g_capKeep[k].pos[0] - x.pos[0]) > 50.0f || fabsf(g_capKeep[k].pos[1] - x.pos[1]) > 50.0f)) ++k;
+            if (k == g_capKeepN && g_capKeepN < 8) ++g_capKeepN;
+            if (k < 8) g_capKeep[k] = CapKeep{ { x.pos[0], x.pos[1], x.pos[2] }, x.ptype, x.peer };
+        }
         const int before = engine::fort::Friendly(mgr);
         bool ok = before == 1;
         const char* what = "already friendly here (own chain)";
@@ -180,7 +192,7 @@ void CaptureTick(uint64_t nowUs) {
             what = ok ? "applied" : "apply failed";
             if (ok) ++s_capApplied; else ++s_capFail;
         } else if (before == 1) ++s_capOwn;
-        else { ++s_capFail; what = "no fort here"; }
+        else { ++s_capFail; what = "no fort here (kept: applied when it shows hostile here)"; }
         LOGI("[Fort] capture from peer %u: fort at %.1f %.1f %.1f (here %.1f %.1f) %s friendly %d -> %d after %u ms host %llu us\n", x.peer, x.pos[0],
              x.pos[1], x.pos[2], at[0], at[1], what, before, engine::fort::Friendly(mgr), (unsigned)((nowUs - x.firstUs) / 1000),
              (unsigned long long)net::HostNowUs());
@@ -281,6 +293,7 @@ void Tick(void*, uint64_t nowUs) {
         float mp[3], mq[4]; int nt = 0, nf = 0;
         engine::fort::FortInfo forts[8];
         bool at = mine && engine::ship::Pose(mine, mp, mq);
+        const bool shipPose = at;
         if (!at) {   // ashore (the land capture): around the player
             HookMath::Transform pm;
             void* pl = engine::LocalPlayerEntity();
@@ -290,20 +303,41 @@ void Tick(void*, uint64_t nowUs) {
         if (at) IconTick(mp, true);
         const engine::fort::Stats s = engine::fort::GetStats();
         void* towers[engine::fort::kKnownTowers]; const int n = engine::fort::KnownTowers(towers, engine::fort::kKnownTowers);
-        LOGI("[Stats] forts handled=%u captured=%u dropped=%u tx=%u txFail=%u rx=%u rxDrop=%u pending=%d replayed=%u replayFail=%u noGhost=%u test=%u towers=%d census towers=%d forts=%d actions=%u capTx=%u capRx=%u capOwn=%u capApplied=%u capFail=%u ghostDrop=%u\n",
+        LOGI("[Stats] forts handled=%u captured=%u dropped=%u tx=%u txFail=%u rx=%u rxDrop=%u pending=%d replayed=%u replayFail=%u noGhost=%u test=%u towers=%d census towers=%d forts=%d actions=%u capTx=%u capRx=%u capOwn=%u capApplied=%u capLate=%u capFail=%u ghostDrop=%u\n",
              s.handled, s.captured, s.dropped, s_tx, s_txFail, s_rx, s_rxDrop, g_inN, s_replayed, s_replayFail, s_noGhost, s_test, n, nt, nf,
-             s_actions, s_capTx, s_capRx, s_capOwn, s_capApplied, s_capFail, s.ghostDropped);
+             s_actions, s_capTx, s_capRx, s_capOwn, s_capApplied, s_capLate, s_capFail, s.ghostDropped);
         for (int k = 0; k < nf; ++k) {
             const engine::fort::FortInfo& f = forts[k];
             if (Track* t = TrackAt(f.pos)) {
                 if (t->mgr != f.mgr) { t->mgr = f.mgr; t->gone = 0; t->destroyed = f.destroyed; }
+                const bool first = !t->seen;
+                t->seen = 1;
+                // live 2026-12-06 (the owner's save): a fort whose defences fell before this session has no manager in the
+                // world; its land capture (officer, war room, Commander) brings a new manager in, friendly, destroyed 0, with
+                // the player ashore beside it. So a first sight that is friendly, ashore (no ship pose) within 250 m, is a
+                // capture too. A captured fort revisited on foot is sent again; the partner keeps or ignores it.
+                const float fdx = f.pos[0] - mp[0], fdy = f.pos[1] - mp[1];
+                const bool ashoreNear = !shipPose && fdx * fdx + fdy * fdy <= 62500.0f;
                 if (f.friendly == 0) t->everHostile = 1;
-                if (f.friendly == 1 && t->everHostile && !t->captureSent && Cfg().fortCapture) {   // turned friendly, seen by the census
+                if (f.friendly == 0 && Cfg().fortCapture) {   // a partner's capture kept from earlier: this fort is here now
+                    for (int c = 0; c < g_capKeepN; ++c) {
+                        if (fabsf(g_capKeep[c].pos[0] - f.pos[0]) > 50.0f || fabsf(g_capKeep[c].pos[1] - f.pos[1]) > 50.0f) continue;
+                        const uint32_t type = g_capKeep[c].ptype == 2 ? 1u : g_capKeep[c].ptype;
+                        const bool ok = engine::fort::ApplyTargetType(f.mgr, type) && engine::fort::Friendly(f.mgr) == 1;
+                        if (ok) { ++s_capApplied; ++s_capLate; t->everHostile = 0; } else ++s_capFail;
+                        LOGI("[Fort] capture from peer %u: fort at %.1f %.1f %.1f (here %.1f %.1f) applied late (kept) friendly 0 -> %d ok %d host %llu us\n",
+                             g_capKeep[c].peer, g_capKeep[c].pos[0], g_capKeep[c].pos[1], g_capKeep[c].pos[2], f.pos[0], f.pos[1], engine::fort::Friendly(f.mgr),
+                             ok ? 1 : 0, (unsigned long long)net::HostNowUs());
+                        g_capKeep[c] = g_capKeep[--g_capKeepN];
+                        break;
+                    }
+                }
+                if (f.friendly == 1 && (t->everHostile || (first && ashoreNear)) && !t->captureSent && Cfg().fortCapture) {   // turned friendly, seen by the census
                     t->captureSent = 1;
                     engine::fort::ActionRec a{};
                     a.mgr = f.mgr; memcpy(a.pos, f.pos, sizeof(a.pos)); a.ptype = f.target; a.action = 0xFF;
-                    LOGI("[Fort] fort %p at %.1f %.1f %.1f is friendly now (census; target type %u) host %llu us\n", f.mgr, f.pos[0], f.pos[1], f.pos[2], f.target,
-                         (unsigned long long)net::HostNowUs());
+                    LOGI("[Fort] fort %p at %.1f %.1f %.1f is friendly now (census, %s; target type %u) host %llu us\n", f.mgr, f.pos[0], f.pos[1], f.pos[2],
+                         t->everHostile ? "seen hostile before" : "first seen friendly, ashore beside it", f.target, (unsigned long long)net::HostNowUs());
                     SendCapture(a);
                 }
             }
