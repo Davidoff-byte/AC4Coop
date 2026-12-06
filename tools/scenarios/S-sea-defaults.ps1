@@ -96,6 +96,7 @@
 #   are PeerShipLook, NavalMaxMirror, FortCapture, Forts and DeadListenerGuard (default 1 since 2026-12-06). New check D:
 #   both copies' "[Config]" lines read each of those 14 keys at its default (a key set by -Set would hide a broken one).
 #   PASS iff every check above and D. A FAIL names its check; a non-rig failure goes to the owner with the flag behind it.
+#   Run 10 (31dbea9 build 70FBC429, 2026-12-06 19:14-20:00): PASS, every check (D 14/14 keys at default); 0 crash contexts.
 #   tools\scenarios\S-sea-defaults.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
