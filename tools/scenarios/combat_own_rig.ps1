@@ -14,7 +14,9 @@
 # then leaves to its start. H: the guest provokes its own soldier.
 # -Native (2026-11-29, the native step-back baseline): phase A as usual (the host owns the group), then in S the host
 # provokes its own soldier (no hand-over: the guard runs on its own AI where it always did), passive 25 s, leaves.
-param([Parameter(Mandatory)][string]$Repo, [switch]$Swap, [switch]$Native, [string]$Owner = '')
+# -PadAttack (2026-12-06, S-gear-fight amendment 1, before its run 2): in S's 25 s window the provoker also taps pad X
+# (0.12 s) every 2.5 s, 10 taps, so its player swings (and draws) while the guard attacks it (runs 4-11 did 30 such taps).
+param([Parameter(Mandatory)][string]$Repo, [switch]$Swap, [switch]$Native, [switch]$PadAttack, [string]$Owner = '')
 $pilot = Join-Path $Repo 'tools\pilot.py'
 $gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
@@ -133,7 +135,8 @@ if ($Native -and $gb) {
 # the run), with L's reload exception in place (S-combat-own.ps1 header): passive for the whole 25 s C2 window, no stop
 # rule; a guest killed in it reloads, which L allows.
 $sLine = LogLines $provId
-Start-Sleep 25
+if ($PadAttack) { for ($k = 0; $k -lt 10; ++$k) { P $provId tap X --sec 0.12 | Out-Null; Start-Sleep -Milliseconds 2500 }; "  $provName pad X 10 taps" }
+else { Start-Sleep 25 }
 $hits = @(Get-Content (Join-Path $gd "phase1_log_$provId.txt") | Select-Object -Skip $sLine | Select-String -SimpleMatch '[Own] our player hit (').Count
 "  $provName passive 25 s, hits on its player $hits"
 if ($g0) { Go $provId $g0 "$provName (leaves)" } else { "  $provName (leaves): no start position" }

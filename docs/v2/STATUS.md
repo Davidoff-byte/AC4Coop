@@ -29,6 +29,7 @@ and every feature's own scenario ran again on it (`docs/v2/evidence/integration-
 ## Built, default off (turn on in `[Coop]`)
 | feature | key | state |
 |---|---|---|
+| the partner's worn weapons (sword, pistols on the body) | `PuppetGear=2` (1: the loadout as worn at clone time, S-gear PASS) | S-gear2 run 71 PASS (the stream, by poking the source); S-gear-fight run 2 PASS (2026-12-06: the engine's own hide/unhide of all five worn weapons crossed 10/10 within 1 s; `gear-fight-2026-12-06.md`). A real draw or sheath has not been seen yet (pad X gave none) |
 | 3 or 4 players (the host relays between guests) | `Players=3` / `4` | S-three PASS 3 times (run 1 `npeers-2026-12-01.md`; merged build twice: joiners self 1 and 2, downs 0/0/0). Four copies not run |
 | the partner on its deck, its water, its sails | `PeerShipDeck`, `PeerShipWater`, `PeerShipSails` | S-sea-aboard run 6 PASS (10 min); 30 min soak FAIL: deck slip 1 % within 100 m, 9-78 % beyond 300 m (engine LOD) |
 | stand on the partner's ship while it sails | `WalkPartnerShip=1` (needs `PeerShip`) | S-board-ghost run 1 PASS on the merged build: held 118/118 samples, deviation p95 1.67 m, max 1.72 m (bar 2.0 m) while the ghost sailed 463 m at 8.3 m/s; left 19.3 m off (`design/walk-partner-ship.md`) |

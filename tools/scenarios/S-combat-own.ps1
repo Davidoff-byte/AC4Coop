@@ -63,6 +63,8 @@ param(
   # 0 the control (Log.HitFx=1, Coop.HitFx=0: tools\hitfx_judge.py measures the gap); 1 the relay (Coop.HitFx=1: F1-F3).
   # S-combat-own's own verdict is unchanged; "FX check PASS" needs it and the judge's PASS.
   [ValidateSet(-1, 0, 1)][int]$HitFx = -1,
+  [switch]$PadAttack,  # added 2026-12-06 before S-gear-fight run 2 (amendment 1): the provoker taps pad X in S's window (combat_own_rig.ps1); S-combat-own's verdict is then reported only
+  [string[]]$Extra = @(),   # added 2026-12-06 (infrastructure, oracle unchanged): more ini keys, e.g. Coop.PuppetGear=2 for S-gear-fight
   [int]$Minutes = 9,
   [string]$Out = $(Join-Path $env:TEMP 'scombatown'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
@@ -77,9 +79,10 @@ $rigLog = "$Out`_rig.log"
 $rigArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'combat_own_rig.ps1')`"", '-Repo', "`"$repo`"", '-Owner', "`"$Asi`"")
 if ($Swap) { $rigArgs += '-Swap' }
 if ($Native) { $rigArgs += '-Native' }
+if ($PadAttack) { $rigArgs += '-PadAttack' }
 $rig = Start-Process powershell -ArgumentList $rigArgs -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 # if S-link cannot start (the shared rig taken by another session's run), stop the rig at once (rewrite/v2 ee45acf)
-try { $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set (Add-OldDefaults @('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', "Coop.OwnCombat=$Arm", "Coop.OwnConflict=$([int]$Conflict.IsPresent)", "Coop.ReplicaAliasKeep=$([int]$AliasKeep.IsPresent)", "Coop.ReplicaHold=$([int]$Hold.IsPresent)", "Coop.OwnRebody=$([int]$Rebody.IsPresent)", $(if ($GuardDelayMs -gt 0) { "Coop.GuardDelayMs=$GuardDelayMs" } else { 'Coop.Players=2' }), $(if ($PuppetDelayMs -gt 0) { "Coop.PuppetDelayMs=$PuppetDelayMs" } else { 'Coop.Players=2' }), $(if ($HitFx -ge 0) { "Coop.HitFx=$HitFx" } else { 'Coop.Players=2' }), $(if ($HitFx -ge 0) { 'Log.HitFx=1' } else { 'Coop.Players=2' }),'Pilot.KeepFocus=1')) } catch { if ($rig -and -not $rig.HasExited) { $rig | Stop-Process -Force }; throw }   # KeepFocus: the unfocused copy still takes pad input (run 1: the guest's taps did nothing)
+try { $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set (Add-OldDefaults (@('Coop.Avatar=2', 'Coop.Guards=2', 'Coop.GuardKeyBind=1', 'Coop.ReplicaSpawn=1', "Coop.OwnCombat=$Arm", "Coop.OwnConflict=$([int]$Conflict.IsPresent)", "Coop.ReplicaAliasKeep=$([int]$AliasKeep.IsPresent)", "Coop.ReplicaHold=$([int]$Hold.IsPresent)", "Coop.OwnRebody=$([int]$Rebody.IsPresent)", $(if ($GuardDelayMs -gt 0) { "Coop.GuardDelayMs=$GuardDelayMs" } else { 'Coop.Players=2' }), $(if ($PuppetDelayMs -gt 0) { "Coop.PuppetDelayMs=$PuppetDelayMs" } else { 'Coop.Players=2' }), $(if ($HitFx -ge 0) { "Coop.HitFx=$HitFx" } else { 'Coop.Players=2' }), $(if ($HitFx -ge 0) { 'Log.HitFx=1' } else { 'Coop.Players=2' }),'Pilot.KeepFocus=1') + $Extra)) } catch { if ($rig -and -not $rig.HasExited) { $rig | Stop-Process -Force }; throw }   # KeepFocus: the unfocused copy still takes pad input (run 1: the guest's taps did nothing)
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
