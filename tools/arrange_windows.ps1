@@ -4,8 +4,9 @@
 # (2026-11-15), so the game renders at desktop size and the window scales it down.
 # They stay normal bordered windows: drag them by the title bar.
 # Usage: tools\arrange_windows.ps1 <topRightPid> <bottomLeftPid> [-TopLeft <pid>] [-Resize]
-# Standing rule for same-PC two-copy runs (host top-right, guest bottom-left); a third copy (N players) goes top-left.
-param([Parameter(Mandatory)][int]$TopRight, [Parameter(Mandatory)][int]$BottomLeft, [int]$TopLeft = 0, [switch]$Resize)
+# Standing rule for same-PC two-copy runs (host top-right, guest bottom-left); a third copy (N players) goes top-left,
+# a fourth bottom-right (2026-12-06).
+param([Parameter(Mandatory)][int]$TopRight, [Parameter(Mandatory)][int]$BottomLeft, [int]$TopLeft = 0, [int]$BottomRight = 0, [switch]$Resize)
 Add-Type @'
 using System; using System.Runtime.InteropServices;
 public struct AwRect { public int L, T, R, B; }
@@ -28,6 +29,7 @@ $sw = [AwWin]::GetSystemMetrics(0); $sh = [AwWin]::GetSystemMetrics(1)
 $cw = [int]($sw / 2); $ch = [int]($sh / 2)
 $places = @(@($TopRight, 'topright'), @($BottomLeft, 'bottomleft'))
 if ($TopLeft) { $places += , @($TopLeft, 'topleft') }
+if ($BottomRight) { $places += , @($BottomRight, 'bottomright') }
 foreach ($pair in $places) {
   $id = $pair[0]; $where = $pair[1]; $h = [IntPtr]::Zero
   for ($i = 0; $i -lt 60 -and $h -eq [IntPtr]::Zero; $i++) {
@@ -43,8 +45,8 @@ foreach ($pair in $places) {
     $c = New-Object AwRect; [AwWin]::GetClientRect($h, [ref]$c) | Out-Null
     $ow = $cw + ($ow - $c.R); $oh = $ch + ($oh - $c.B)
   }
-  $x = if ($where -eq 'topright') { $sw - $ow } else { 0 }
-  $y = if ($where -eq 'bottomleft') { $sh - $oh } else { 0 }
+  $x = if ($where -in 'topright', 'bottomright') { $sw - $ow } else { 0 }
+  $y = if ($where -in 'bottomleft', 'bottomright') { $sh - $oh } else { 0 }
   # HWND_TOPMOST (-1), SWP_NOACTIVATE (0x10); SWP_NOSIZE (0x1) unless -Resize
   $flags = if ($Resize) { 0x0010 } else { 0x0011 }
   $ok = [AwWin]::SetWindowPos($h, [IntPtr](-1), $x, $y, $ow, $oh, $flags)

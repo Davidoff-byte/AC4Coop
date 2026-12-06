@@ -15,9 +15,14 @@
 #   T7 clock: each joiner's "[Stats] net peer=0 ... offset=<us> sync=1" lines: n >= 20 and |offset| p95 <= 2000 us
 # Not an oracle, recorded: the copies' private memory and the free physical memory every 30 s.
 #   tools\scenarios\S-three.ps1 -Asi bin\v2\npeers\AC4Coop.asi -Ini v2\AC4Coop.ini [-Minutes 10] [-SaveFrom <dir>]
+# -Players 4 (2026-12-06, before its first run; docs/v2/evidence/npeers-2026-12-01.md "Four copies"): four copies, the
+# same checks generalised to N = 4: T1 "up to 4 players" and three joiners; T2 the host logs peers 1..3 joined, each
+# joiner peer 0 and every other joiner's id; T5 each copy sees all three partners; T6 beatsIn >= the sum of the other
+# three copies' beatsOut - 18 (6 in flight per partner); T3, T4, T7 per joiner as for three.
 param(
   [Parameter(Mandatory)][string]$Asi,
   [Parameter(Mandatory)][string]$Ini,
+  [ValidateRange(3, 4)][int]$Players = 3,
   [int]$Minutes = 10,
   [string]$SaveFrom = '',
   [string[]]$Set = @(),
@@ -33,13 +38,13 @@ $sampler = 'for ($i = 0; $i -lt ' + (($Minutes + 8) * 2) + '; $i++) { $os = Get-
   'Add-Content -Path "' + $memCsv + '" -Value $line; Start-Sleep 30 }'
 # -EncodedCommand: Start-Process joins its arguments unquoted, and the command line parser would strip the quotes inside
 $mem = Start-Process powershell -ArgumentList @('-NoProfile', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($sampler))) -WindowStyle Hidden -PassThru
-$bootArgs = @{ Asi = $Asi; Ini = $Ini; Minutes = $Minutes; GameDir = $GameDir; Copies = 3; Set = @('Coop.Players=3') + $Set }
+$bootArgs = @{ Asi = $Asi; Ini = $Ini; Minutes = $Minutes; GameDir = $GameDir; Copies = $Players; Set = @("Coop.Players=$Players") + $Set }
 if ($SaveFrom) { $bootArgs.SaveFrom = $SaveFrom }
 try { $boot = & (Join-Path $here 'S-boot.ps1') @bootArgs } finally { if ($mem) { $mem | Stop-Process -Force -ErrorAction SilentlyContinue } }
 $boot
-$m = ($boot | Select-String '^copies: (\d+), (\d+), (\d+)' | Select-Object -First 1)
-if (-not $m) { 'S-three FAIL (three copies not started)'; return }
-$ids = @(1..3 | ForEach-Object { $m.Matches[0].Groups[$_].Value })
+$m = ($boot | Select-String ('^copies: ' + ((@('(\d+)') * $Players) -join ', ')) | Select-Object -First 1)
+if (-not $m) { "S-three FAIL ($Players copies not started)"; return }
+$ids = @(1..$Players | ForEach-Object { $m.Matches[0].Groups[$_].Value })
 $bootPass = [bool]($boot | Select-String '^S-boot PASS')
 $log = @{}; foreach ($id in $ids) { $p = Join-Path $GameDir "phase1_log_$id.txt"; $log[$id] = if (Test-Path $p) { @(Get-Content $p) } else { @() } }
 function Has($id, $pat) { [bool]($log[$id] | Select-String -Pattern $pat) }
@@ -53,16 +58,16 @@ function Recovered($lines) {
 }
 function LastRelay($id) { $log[$id] | Select-String '\[Stats\] net relay host=(\d) .*fwdRecords=(\d+) fwdEvents=(\d+) .*badRoute=(\d+) .*rosterRx=(\d+) ' | Select-Object -Last 1 }
 $r = [ordered]@{}
-$hostId = @($ids | Where-Object { Has $_ '\[Net\] host:.*up to 3 players' }); $joinIds = @($ids | Where-Object { Has $_ '\[Net\] join:' })
-$r.T1 = $hostId.Count -eq 1 -and $joinIds.Count -eq 2
+$hostId = @($ids | Where-Object { Has $_ "\[Net\] host:.*up to $Players players" }); $joinIds = @($ids | Where-Object { Has $_ '\[Net\] join:' })
+$r.T1 = $hostId.Count -eq 1 -and $joinIds.Count -eq $Players - 1
 $self = @{}
 if ($r.T1) {
   $h = $hostId[0]; $self[$h] = '0'
   foreach ($j in $joinIds) { $x = $log[$j] | Select-String '\[Net\] peer 0 joined \(session \w+, self (\d+)\)' | Select-Object -First 1; $self[$j] = if ($x) { $x.Matches[0].Groups[1].Value } else { '?' } }
-  $t2 = (Has $h '\[Net\] peer 1 joined') -and (Has $h '\[Net\] peer 2 joined')
+  $t2 = $true; foreach ($k in 1..($Players - 1)) { $t2 = $t2 -and (Has $h "\[Net\] peer $k joined") }
   foreach ($j in $joinIds) {
-    $other = @($joinIds | Where-Object { $_ -ne $j })[0]
-    $t2 = $t2 -and $self[$j] -ne '?' -and (Has $j '\[Net\] peer 0 joined') -and (Has $j "\[Net\] peer $($self[$other]) joined")
+    $t2 = $t2 -and $self[$j] -ne '?' -and (Has $j '\[Net\] peer 0 joined')
+    foreach ($other in @($joinIds | Where-Object { $_ -ne $j })) { $t2 = $t2 -and (Has $j "\[Net\] peer $($self[$other]) joined") }
   }
   $r.T2 = $t2
   $downs = @($ids | ForEach-Object { Recovered $log[$_] })
@@ -95,7 +100,7 @@ if ($r.T1) {
   foreach ($id in $ids) {
     $me = $pres[$id]; if (-not $me) { $t6 = $false; continue }
     $outOthers = 0; foreach ($o in ($ids | Where-Object { $_ -ne $id })) { if ($pres[$o]) { $outOthers += [int]$pres[$o].Matches[0].Groups[1].Value } else { $t6 = $false } }
-    if ([int]$me.Matches[0].Groups[3].Value -ne 0 -or [int]$me.Matches[0].Groups[2].Value -lt $outOthers - 12) { $t6 = $false }
+    if ([int]$me.Matches[0].Groups[3].Value -ne 0 -or [int]$me.Matches[0].Groups[2].Value -lt $outOthers - 6 * ($Players - 1)) { $t6 = $false }
   }
   $r.T6 = $t6
   $t7 = $true; $clockText = @()

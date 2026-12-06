@@ -2,7 +2,8 @@
 #   tools\scenarios\S-boot.ps1 -Asi bin\v2\DevTools\AC4Coop.asi [-Ini v2\AC4Coop.ini] [-Minutes 10] [-SaveFrom <dir with *.save>]
 # -Ini installs that ini for the run (restored after) with [Pilot] Enabled=1, so the pilot can drive the boot;
 # -Set 'Net.Mode=join','Net.PeerPort=47801' overrides keys in it. -Copies 1 starts one copy (solo tests with tools\v2peer.py);
-# -Copies 3 a third (N players, docs/v2/design/n-players.md; tools\scenarios\S-three.ps1), placed top-left.
+# -Copies 3 a third (N players, docs/v2/design/n-players.md; tools\scenarios\S-three.ps1), placed top-left; -Copies 4 a
+# fourth (2026-12-06, S-three -Players 4), bottom-right.
 # PASS iff, on every copy:
 #   B1 the log names the build ("[Build] asi=<sha256 of -Asi>")
 #   B2 "[Init] done: N hook site(s), 0 refused" and the manifest has every expected site (-Sites)
@@ -17,7 +18,7 @@ param(
   [string]$SaveFrom = '',
   [string]$Ini = '',   # PowerShell names ignore case: never name another variable $ini (2026-11-28: it overwrote this one)
   [string[]]$Set = @(),
-  [ValidateRange(1, 3)][int]$Copies = 2,
+  [ValidateRange(1, 4)][int]$Copies = 2,
   [string[]]$Sites = @('tick/HumanUpdate', 'boot/CreateMutexW', 'boot/WindowStyle', 'boot/NoPause', 'boot/BinkOpen', 'boot/TitleStartUpdate', 'boot/TitleSlotHover'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
@@ -64,6 +65,7 @@ try {
   $ids = @($a.Id)
   if ($Copies -ge 2) { Start-Sleep 6; $b = Start-Process -FilePath $exe -WorkingDirectory $GameDir -PassThru; $ids += $b.Id }
   if ($Copies -ge 3) { Start-Sleep 6; $c = Start-Process -FilePath $exe -WorkingDirectory $GameDir -PassThru; $ids += $c.Id }
+  if ($Copies -ge 4) { Start-Sleep 6; $d = Start-Process -FilePath $exe -WorkingDirectory $GameDir -PassThru; $ids += $d.Id }
   "copies: $($ids -join ', ')"
   $t0 = Get-Date
   # First try on every copy at once (they were booted one after the other: the guest waited out the host's boot), then
@@ -88,6 +90,7 @@ try {
   }
   if ($Copies -eq 2) { & (Join-Path $tools 'arrange_windows.ps1') $a.Id $b.Id -Resize | Out-Null }
   if ($Copies -eq 3) { & (Join-Path $tools 'arrange_windows.ps1') $a.Id $b.Id -TopLeft $c.Id -Resize | Out-Null }
+  if ($Copies -eq 4) { & (Join-Path $tools 'arrange_windows.ps1') $a.Id $b.Id -TopLeft $c.Id -BottomRight $d.Id -Resize | Out-Null }
   $deadline = $t0.AddMinutes($Minutes)
   # A scenario rig ends the run early by writing %TEMP%\ac4_rig.stop (done, or a failed precondition): runs no longer
   # idle out the full -Minutes after the rig has finished (2026-11-29: ~5 of every 12 minutes).
