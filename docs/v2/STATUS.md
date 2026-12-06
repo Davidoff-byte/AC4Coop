@@ -72,10 +72,19 @@ and every feature's own scenario ran again on it (`docs/v2/evidence/integration-
   re-staged.
 - The partner's body far from the ghost's deck (engine LOD), the wheel's spin, the ghost's range limit (~975 m), the
   body's range (800 m, 12715fd).
-- No defaults soak has passed as a whole. The sea and world flags became defaults on the owner's call (runs 7-8 passed
-  every check between them).
+- Defaults soak: S-sea-defaults run 10 PASS (2026-12-06, 55 min, 0 crashes, every check; all 14 default-on sea / world
+  keys read at default). Reported: 1 of 2 host cripple / sink events shown on the guest within 2 s.
+- The five built flags (`docs/v2/evidence/flags-2026-12-06.md`), all default 0:
+  - `PuppetOverlay`: the stuck aim is fixed (control 0 of 6 releases, flag 6 of 6). Its pre-registered checks failed:
+    OV1 by a check fault, and OV2 at 6 of 8 releases (bar 80 %).
+  - `PuppetBlendLerp`: UNVERIFIED (no measure: the aim blends did not move).
+  - `ReplicaDie=2`, `FighterType`: INVALID. S-kills-own's GH case cannot happen with OwnNear=1, and their counters are
+    cut by the 480-byte log line. ReplicaDie held the death 4 of 5 (reported).
+  - `PuppetNav`: FAIL on S-combat-own C6R (one 11.6 m sample; it failed the same way once without the flag). The nav
+    service ran (6690 ticks per copy).
 - The land capture of a fort: mapped statically (`docs/v2/design/forts.md` s6): no engine capture call and no commander
   concept in the exe; the capture is the fort's data. `FortCapture` mirrors the engine's own test of a captured fort
   (its towers spare the player). The map icon, guards' faction and save follow only through the partner's own data
   chain (UNVERIFIED that the kill sync carries the commander's death).
-- The two-machine run.
+- The two-machine run: kit d54a375 (ASI f6ff45bd; session 1 the release settings, session 2 every feature on) handed to
+  the owner 2026-12-06, its local dry run stopped by the owner (`docs/v2/evidence/two-machine.md`).
