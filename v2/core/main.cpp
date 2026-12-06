@@ -2,6 +2,7 @@
 // gate, launcher arm check, the two pre-WinMain patches, the crash recorder; everything else runs on the init thread.
 #include "build_gate.h"
 #include "build_info.h"
+#include "clock.h"
 #include "config.h"
 #include "crash_ctx.h"
 #include "hooks.h"
@@ -70,6 +71,9 @@ BOOL APIENTRY DllMain(HMODULE mod, DWORD reason, LPVOID) {
     g_self = mod;
     DisableThreadLibraryCalls(mod);
     v2::LoadConfig(Paths::Ini());
+#ifdef AC4COOP_DEVTOOLS
+    v2::clock::g_skewUs.store((int64_t)v2::Cfg().clockSkewSec * 1000000);   // [Net] ClockSkewSec: before any clock reader
+#endif
     char leaf[64], logPath[MAX_PATH], asiPath[MAX_PATH], asiHash[65];
     _snprintf_s(leaf, sizeof(leaf), _TRUNCATE, "phase1_log_%u.txt", GetCurrentProcessId());
     Paths::LogPath(logPath, sizeof(logPath), leaf);
