@@ -30,16 +30,17 @@ function Write-Ini($dst, [string[]]$set, [string]$head) {
 }
 # Session 1 (the gated network test): the shipped ini plus helpers. ActionNullGuard=1 since 2026-12-06 (S-2pc amendment 2:
 # dry try 3's host crash 0x00681AED, commit 297a9f5).
-$helpers = @('Coop.PartnerMarker=1', 'Coop.RegroupKey=117', 'Coop.ActionNullGuard=1')
+# Net.JoinerClock=1 since 2026-12-06 (two-machine run 1: the guest's host time froze; the owner: "I'll take your word"; untested)
+$helpers = @('Coop.PartnerMarker=1', 'Coop.RegroupKey=117', 'Coop.ActionNullGuard=1', 'Net.JoinerClock=1')
 # Session 2 (the feature test, reported only): every player-facing feature on, as the owner's all-on test ini of 2026-12-06.
-$all = @('Coop.PuppetGear=2', 'Coop.PuppetOverlay=1', 'Coop.FighterType=1', 'Coop.PuppetBlendLerp=1', 'Coop.AssassinPair=1', 'Coop.HitFx=1',
+$all = @('Net.JoinerClock=1', 'Coop.PuppetGear=2', 'Coop.PuppetOverlay=1', 'Coop.FighterType=1', 'Coop.PuppetBlendLerp=1', 'Coop.AssassinPair=1', 'Coop.HitFx=1',
          'Coop.PeerShipDeck=1', 'Coop.PeerShipWater=1', 'Coop.PeerShipSails=1', 'Coop.SharedNotoriety=1', 'Coop.ActionNullGuard=1', 'Coop.SmokeSync=1',
          'Coop.ReplicaDie=2', 'Coop.HiredSync=1', 'Coop.PartnerMarker=1', 'Coop.PeerShipFire=1', 'Coop.RegroupKey=117', 'Coop.TravelFollow=2',
          'Coop.TravelKey=120', 'Coop.WalkPartnerShip=1', 'Coop.SharedRewards=1', 'Coop.PvpShips=1')
-Write-Ini (Join-Path $kit 'AC4Coop-HOST.ini') (@('Net.Mode=host') + $helpers) "; AC4Coop two-machine test ($commit): HOST, test 1. The shipped ini plus [Net] Mode=host, PartnerMarker=1, RegroupKey=117, ActionNullGuard=1."
+Write-Ini (Join-Path $kit 'AC4Coop-HOST.ini') (@('Net.Mode=host') + $helpers) "; AC4Coop two-machine test ($commit): HOST, test 1. The shipped ini plus [Net] Mode=host, PartnerMarker=1, RegroupKey=117, ActionNullGuard=1, [Net] JoinerClock=1."
 # JoinCode=F8: not a code, so the guest stays idle until F8 joins the code on the clipboard (an empty JoinCode would
 # send to PeerIP 127.0.0.1: S-2pc-local try 2, the guest joined the same-PC host by itself and F8 was refused).
-Write-Ini (Join-Path $kit 'AC4Coop-GUEST.ini') (@('Net.Mode=join', 'Net.JoinCode=F8') + $helpers) "; AC4Coop two-machine test ($commit): GUEST, test 1. The shipped ini plus [Net] Mode=join and JoinCode=F8 (not a code: the guest waits for F8, which joins the code on the clipboard; or write the host's code there), PartnerMarker=1, RegroupKey=117, ActionNullGuard=1."
+Write-Ini (Join-Path $kit 'AC4Coop-GUEST.ini') (@('Net.Mode=join', 'Net.JoinCode=F8') + $helpers) "; AC4Coop two-machine test ($commit): GUEST, test 1. The shipped ini plus [Net] Mode=join and JoinCode=F8 (not a code: the guest waits for F8, which joins the code on the clipboard; or write the host's code there), PartnerMarker=1, RegroupKey=117, ActionNullGuard=1, [Net] JoinerClock=1."
 
 Write-Ini (Join-Path $kit 'AC4Coop-HOST-ALL.ini') (@('Net.Mode=host') + $all) "; AC4Coop two-machine test ($commit): HOST, test 2. The shipped ini plus [Net] Mode=host and every player-facing feature on."
 Write-Ini (Join-Path $kit 'AC4Coop-GUEST-ALL.ini') (@('Net.Mode=join', 'Net.JoinCode=F8') + $all) "; AC4Coop two-machine test ($commit): GUEST, test 2. The shipped ini plus [Net] Mode=join, JoinCode=F8 and every player-facing feature on."
