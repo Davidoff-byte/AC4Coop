@@ -70,9 +70,13 @@ step: give the ghost's params a RowSelector carrying the partner's group tags. A
    rs)`. The params own it from then on (`sub_469BE0` frees it); our stack copy is never released.
 3. **Rebuild**: a ghost built with another selection than the partner's latest record is rebuilt
    (`peership::RebuildGhost`, at most once per 20 s): the partner changed its ship, or the look turned on.
-4. **Read back** (`OnBuiltJob`, the manager job thread, while the request still owns the clone spec): the keys of the
-   clone's `params+0x3C` RowSelector, the copy **the engine** made from `params+0x14` in slot 32. Published to the tick
-   with the build; logged `[Look] ghost readback`.
+4. **Read back** (corrected 2026-12-06): at the entry of the params build `sub_46D8E0` (thiscall(params, int), retn 4;
+   detour `spawnlib` DetBuildParams, prologue `55 8B EC 83 EC 08`) for our ghost's params (`*(spec+0x2C)`): the keys of
+   `params+0x3C`, the RowSelector the engine copied from `params+0x14` in slot 32. Slot 33 (`sub_5FD690` ->
+   `sub_79DD50`) may append one key of its own, so a read with every partner key in order plus at most one extra counts
+   as a match. Published to the tick with the build; logged `[Look] ghost readback`.
+   The first design read in `OnBuiltJob`, after the build: `sub_46D8E0` clears the selector (`sub_469D10`) unless
+   `params+0x94 & 1`, so S-appearance run 1 read 0 keys on every ghost (both copies) and was INVALID.
 
 The source array on the stack is safe for that copy: the GroupTag array type (`sub_649E20` returns `*0x02786178` =
 type `0x02788B48`; its copy slot `+0x38` = `0x006602E0`, not a defined function in the IDB) reads only the source's data

@@ -262,14 +262,31 @@ void OnOurRequest(uintptr_t req) {   // spawnkey factory detour, our submitting 
     InfGuard gd;
     for (Inf& f : g_inf) if (!f.req) { f.spec = g_pendShip.spec; f.cls = g_pendShip.cls; f.tUs = g_pendShip.tUs; f.realOwner = g_pendShip.real; f.built = 0; MemoryBarrier(); f.req = req; return; }
 }
+// SpawningParams build sub_46D8E0 (thiscall(params, int), retn 4; IDA 2026-12-06): builds from +0x4C with the RowSelector
+// at +0x3C, then, unless +0x94 & 1, clears it (sub_469D10 at 0x0046D948). Its entry is the last place the selector the
+// ghost is built with can be read. Manager job thread under the engine's lock: memory reads only.
+using BuildParamsFn = int(__thiscall*)(void*, int);
+BuildParamsFn g_origBuildParams = nullptr;
+volatile LONG s_lookEntryReads = 0;
+int __fastcall DetBuildParams(void* params, void*, int a2) {
+    const uintptr_t spec = g_jackSpec;
+    if (spec) {
+        const uintptr_t arr = mem::ReadOr<uintptr_t>(spec + 0x2C, 0);
+        const uintptr_t p = arr ? mem::ReadOr<uintptr_t>(arr, 0) : 0;
+        if (p && p == (uintptr_t)params) {
+            g_jackRbN = shiplook::SelectorKeys(p + 0x3C, g_jackRbKeys, shiplook::kMaxKeys);
+            InterlockedIncrement(&s_lookEntryReads);
+        }
+    }
+    return g_origBuildParams(params, a2);
+}
 void OnBuiltJob(uintptr_t req, uintptr_t) {   // spawnkey DetSet entry, manager job thread, before the owner callbacks
     InfGuard gd;
     for (Inf& f : g_inf) {
         if (f.req != req) continue;
-        if (f.spec && f.spec == g_jackSpec) {   // [Coop] PeerShipLook read-back: memory reads only (spec +0x2C -> params)
-            const uintptr_t arr = mem::ReadOr<uintptr_t>(f.spec + 0x2C, 0);
-            const uintptr_t params = arr ? mem::ReadOr<uintptr_t>(arr, 0) : 0;
-            g_jackRbN = params ? shiplook::SelectorKeys(params + 0x3C, g_jackRbKeys, shiplook::kMaxKeys) : -1;
+        if (f.spec && f.spec == g_jackSpec) {   // [Coop] PeerShipLook read-back: published here, read at the build's entry
+            // (DetBuildParams): by now sub_46D8E0 has emptied the selector (sub_469D10 -> sub_7A4350 -> sub_415E80, IDA
+            // 2026-12-06), which is why every read here gave 0 keys (S-appearance run 1)
             InterlockedExchange(&g_jackRbReady, 1);
         }
         const uintptr_t po = (uintptr_t)(g_foObj + 8);
@@ -650,7 +667,7 @@ void ShipTick(uint64_t nowUs) {
              (uint32_t)mem::ReadOr<uintptr_t>(clone + 0x1C, 0), (uint32_t)mem::ReadOr<uintptr_t>(clone + 0x3C, 0));
         return;
     }
-    if (w.jack) g_jackSpec = clone;   // OnBuiltJob reads this build's selector back
+    if (w.jack) { g_jackRbN = -3; g_jackSpec = clone; }   // DetBuildParams reads this build's selector (-3: it never did)
     if (w.jack && !SetJackTemplate(clone, w.tag)) { ++s_sCloneFail; return; }   // leaked, never submitted
     ((void(__thiscall*)(uintptr_t, uintptr_t))0x006B0570)(container, clone);
     if (!SpecArmed(clone)) { ++s_sCloneFail; NoteShipFail(w.cls, nowUs); LOGW("[Spawn] ship clone %08X not armed after registration\n", (uint32_t)clone); return; }
@@ -798,6 +815,16 @@ bool WantJackdaw(uint32_t tag) {
 
 void SetJackLook(JackLookFn fn) { g_jackLook = fn; }
 const JackReadback& LastJackReadback() { return g_jackRb; }
+
+bool InstallLookReadback() {   // [Coop] PeerShipLook only: a read-only detour
+    static int s_done = -1;
+    if (s_done >= 0) return s_done == 1;
+    static const uint8_t kBuild[6] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 };   // push ebp; mov ebp,esp; sub esp,8 (0x0046D8E0)
+    s_done = hooks::FunctionHook("spawnlib", "SpawningParamsBuild", 0x0046D8E0, kBuild, sizeof(kBuild), (void*)&DetBuildParams,
+                                 (void**)&g_origBuildParams) ? 1 : 0;
+    return s_done == 1;
+}
+unsigned LookEntryReads() { return (unsigned)s_lookEntryReads; }
 static_assert(sizeof(JackReadback::keys) / 4 == shiplook::kMaxKeys, "JackReadback holds a full selection");
 
 void* TakeJackdaw(uint32_t* tag) {

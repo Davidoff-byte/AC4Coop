@@ -13,6 +13,10 @@ Both logs are read up to the rig's phase P line (P is not measured). The guest's
        "[PeerShip] ghost of peer 0 built" line
   A2   the first read-back after the first "[Look] dev rebuild peer 0" (Dev.PeerShipLookRebuildSec): the same
   ALL  every read-back after the look turned on: sel 1 and hash Hs
+  Amendment 3 (2026-12-06, after run 3, before run 4): D uses the last send (test 1 on every send, hash != Go, logged
+       before the look turned on); the one-distinct-hash clause is dropped.
+  Amendment 2 (2026-12-06, before run 2): A1, A2 and ALL also accept a read-back with match 1, partner hash Hs and n =
+       partner n + 1 (the engine's slot 33 may append one key before the read point); which form held is printed.
   R    no "[Look] selector ... refused" on the guest; every "[Look] self" line on both copies has bad 0
 Reported, not judged: the host's ghost of the guest's Jackdaw (the mirror direction), the keys' counts.
 """
@@ -51,7 +55,11 @@ def judge(me, other, peer, label):
     hs = sent[-1][3] if sent else None
     test = bool(sent) and all(s[5] == '1' for s in sent)
     own = me['self'][-1][3] if me['self'] else None
-    r['D'] = bool(hs) and bool(own) and hs != own and test and len({s[3] for s in sent}) == 1
+    # amendment 3 (2026-12-06, after run 3, before run 4): a copy sends several versions while it boots (run 3: n 0, 18,
+    # 17); D judges the last send, which must precede the look turning on. The one-distinct-hash clause is dropped.
+    t_on0 = next((float(x[0]) for x in me['on'] if int(x[1]) == peer and x[2] == '00000000'), None)
+    before_on = bool(sent) and t_on0 is not None and float(sent[-1][0]) < t_on0
+    r['D'] = bool(hs) and bool(own) and hs != own and test and before_on
     rb = [x for x in me['rb'] if int(x[1]) == peer]
     on = [x for x in me['on'] if int(x[1]) == peer and x[2] == '00000000']
     t_on = float(on[0][0]) if on else None
@@ -60,7 +68,12 @@ def judge(me, other, peer, label):
     built = [float(x[0]) for x in me['built'] if int(x[1]) == peer]
 
     def ok(x):
-        return x[5] == '1' and x[4] == hs and x[11] == '0'
+        # amendment 2 (2026-12-06, before run 2): the read-back moved to the entry of the params build (sub_46D8E0, spawnlib
+        # DetBuildParams), after the build's slot 33 (sub_5FD690 -> sub_79DD50) may append one key of the engine's own; a
+        # read-back with every partner key in order plus at most one extra (the mod's "match 1" with n = partner n + 1) also
+        # counts. The exact form (hash Hs) is still reported per read-back.
+        sub = x[10] == '1' and x[7] == hs and int(x[3]) == int(x[8]) + 1
+        return x[5] == '1' and (x[4] == hs or sub) and x[11] == '0'
 
     def near_build(x):
         t = float(x[0])
@@ -70,12 +83,12 @@ def judge(me, other, peer, label):
     dev = [float(x[0]) for x in me['dev'] if int(x[1]) == peer]
     after_dev = [x for x in rb if dev and float(x[0]) > dev[0]]
     r['A2'] = bool(after_dev) and ok(after_dev[0]) and near_build(after_dev[0])
-    r['ALL'] = bool(post) and all(x[5] == '1' and x[4] == hs for x in post)
+    r['ALL'] = bool(post) and all(x[5] == '1' and (x[4] == hs or (x[10] == '1' and x[7] == hs and int(x[3]) == int(x[8]) + 1)) for x in post)
     print(f'{label}: sent hash {hs} (sent lines {len(sent)}, distinct {len({s[3] for s in sent})}, test {test}, n {sent[-1][2] if sent else "?"}) '
           f'own hash {own}; look on at {t_on}; read-backs {len(rb)} (before {len(pre)}, after {len(post)}); dev rebuilds {len(dev)}; '
           f'builds {len(built)}')
     for x in rb:
-        print(f'  read-back t {x[0]} seq {x[2]} n {x[3]} hash {x[4]} sel {x[5]} match {x[10]} ownMatch {x[11]}'
+        print(f'  read-back t {x[0]} seq {x[2]} n {x[3]} hash {x[4]} sel {x[5]} match {x[10]} ownMatch {x[11]} form {"exact" if x[4] == hs else "sub" if x[10] == "1" else "-"}'
               f'{" (before look)" if t_on is None or float(x[0]) < t_on else ""}')
     return r
 

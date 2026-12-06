@@ -154,7 +154,11 @@ void ReadBack() {
     const uint32_t peer = rb.tag & 0xFFu;
     const Peer* p = (rb.tag & 0xFFFFFF00u) == kTagBase && peer < (uint32_t)net::kMaxPeers ? &g_p[peer] : nullptr;
     const uint32_t h = rb.n >= 0 ? look::Hash(rb.keys, rb.n) : 0u;
-    const bool match = p && p->have && rb.n == p->n && h == p->hash;
+    // the build's slot 33 (sub_5FD690 -> sub_79DD50) may append one key of its own: every partner key present, in order,
+    // with at most one extra, also counts (spawnlib DetBuildParams reads after slot 33)
+    bool sub = p && p->have && p->n > 0 && rb.n >= p->n && rb.n <= p->n + 1;
+    for (int i = 0, j = 0; sub && i < p->n; ++i) { while (j < rb.n && rb.keys[j] != p->keys[i]) ++j; sub = j < rb.n; ++j; }
+    const bool match = p && p->have && ((rb.n == p->n && h == p->hash) || sub);
     const bool own = g_own.n >= 0 && rb.n == g_own.n && h == g_ownHash;
     if (match) ++s_rbMatch;
     if (own) ++s_rbOwn;
@@ -204,6 +208,7 @@ void Init() {
     if (!Cfg().peerShip) { LOGW("[Look] PeerShipLook needs PeerShip: off\n"); return; }
     net::OnRecordKind(wire::kPeerShipLook, &OnRec);
     engine::spawnlib::SetJackLook(&Provide);
+    if (!engine::spawnlib::InstallLookReadback()) LOGE("[Look] read-back detour NOT installed (0x0046D8E0 differs): read-backs stay -3\n");
     tick::Register("shiplook", 249, &Tick);   // after peership (245): this tick's ghosts
     LOGI("[Look] on (each copy sends its Jackdaw's RowSelector keys; a partner's ghost is built with them)\n");
 }

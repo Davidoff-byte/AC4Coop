@@ -15,6 +15,22 @@
 #   ALL  every read-back after the look turned on is the host's hash with sel 1
 #   R    no selector refused on the guest; every "[Look] self" line on both copies has bad 0 (the key round trip holds)
 #   C    0 crash contexts written in the run;  L  S-link PASS (with the L6 reload exception);  V  both copies at sea
+#   Run 1 (merged build): INVALID: every read-back after the look turned on showed the ghost's selector with 0 keys (the
+#   build clears it, sub_469D10, before our read point). Amendment 2 (2026-12-06, before run 2): the read-back moved to the
+#   entry of the params build (sub_46D8E0, spawnlib DetBuildParams); A1, A2 and ALL also accept a read-back with every
+#   partner key in order plus one extra (the build's slot 33 may append one), reported as form "sub" (appearance_judge.py).
+#   Run 2 (play74 asi d704ae13): FAIL (crash context): the host faulted at 0x006F5F88 in owned::AttachBuilt -> Attach on a
+#   guard body built for it and freed before the tick took it (on foot at Havana, before sea; not the look code). Fixed
+#   (Alive check before Attach); run 3 on the fix, checks unchanged.
+#   Run 3 (play75 asi f00b221e): INVALID on D only (CTRL, A1, A2, ALL, R, L, V True; 0 crash contexts; every read-back
+#   after the look: n 18, match 1, form sub, on both directions). The host sent 3 versions while booting (ver 1 n 0 at
+#   110 s, ver 2 n 18 at 118 s, ver 3 n 17 at 175 s, all test 1; the guest likewise) and D required one distinct hash.
+#   Amendment 3 (2026-12-06, after run 3, before run 4; written after seeing run 3, so run 4 decides): D = every send has
+#   test 1, the LAST send's hash differs from the guest's own, and that last send is logged before the look turned on
+#   (so A1/A2/ALL are judged against the selection the ghost was built with). The distinct-hash clause is dropped.
+#   Run 4 (play75 asi f00b221e): PASS. D, CTRL, A1, A2, ALL, R, L (L6 reload exception), V True, 0 crash contexts; every
+#   ghost read-back after the look: n 18, the host's 17 keys in order plus slot 33 (form sub); the mirror direction (not
+#   judged) all True.
 # The frames (P) are for the owner's eye: printed as "frame <name>: <path>", judged by nobody here.
 #   tools\scenarios\S-appearance.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(

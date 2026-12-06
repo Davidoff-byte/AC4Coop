@@ -70,6 +70,10 @@ void SetJackLook(JackLookFn fn);
 // the build job (OnBuiltJob, the request still owns its clone). seq counts Jackdaw builds; n -1 = unreadable. Game tick.
 struct JackReadback { uint32_t seq = 0, tag = 0, setHash = 0; void* ent = nullptr; bool selSet = false; int n = -1; uint32_t keys[52] = {}; };
 const JackReadback& LastJackReadback();
+// [Coop] PeerShipLook: read the ghost's selector at the entry of the SpawningParams build sub_46D8E0 (the engine empties it
+// before the built callback). Init only; read-only detour.
+bool     InstallLookReadback();
+unsigned LookEntryReads();
 struct ShipStats { uint32_t lib, libCls, wants, noSpec, throttle, gaveUp, fired, submitFail, built, classMiss, timeouts, badSpec, unarmed, busy,
                    ownerSwap, ownerSwapMiss, lateRestore, bwRestored, bwKept, bwEarly, redir, redirFail, redirOwned, infLive,
                    infDead, reqDtor, adopt4, adopt10, released19,
