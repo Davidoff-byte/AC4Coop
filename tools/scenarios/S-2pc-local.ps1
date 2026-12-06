@@ -10,6 +10,7 @@ param(
   [Parameter(Mandatory)][string]$Kit,
   [Parameter(Mandatory)][ValidateSet('code', 'f8')][string]$Arm,
   [int]$Minutes = 13,
+  [ValidateSet(1, 2)][int]$Session = 1,   # 2026-12-06 (infrastructure): 2 = the kit's session-2 inis (every feature on)
   [string]$SaveFrom = '',
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
@@ -65,7 +66,7 @@ try {
   Copy-Item -Path (Join-Path $Kit '*') -Destination $GameDir -Recurse -Force
   if ($SaveFrom) { Copy-Item (Join-Path $SaveFrom '*.save') $saves -Force }
   # the kit's own setup for the host: the ini and the preflight, as a tester would run it
-  & (Join-Path $GameDir 'AC4Coop-2pc\setup.ps1') -Role host *>&1 | ForEach-Object { "setup: $_" }
+  & (Join-Path $GameDir 'AC4Coop-2pc\setup.ps1') -Role host -Session $Session *>&1 | ForEach-Object { "setup: $_" }
   Copy-Item -LiteralPath (Join-Path $GameDir 'AC4Coop-2pc\preflight.txt') -Destination (Join-Path $run 'preflight-host.txt') -ErrorAction SilentlyContinue
   $h = Start-Process -FilePath $exe -WorkingDirectory $GameDir -PassThru
   "host pid $($h.Id)"
@@ -74,7 +75,7 @@ try {
   $lan = $code.Matches[0].Groups[1].Value
   "host LAN code $lan; $((WaitLine $h.Id '\[Lobby\] host verdict=.*' 60).Line -replace '^\s*[\d.]+\s+\d+\s+\w\s+', '')"
   # the guest's ini: the kit's, written after the host read its own (one game folder for both copies)
-  $g = [IO.File]::ReadAllLines((Join-Path $GameDir 'AC4Coop-2pc\AC4Coop-GUEST.ini'))
+  $g = [IO.File]::ReadAllLines((Join-Path $GameDir "AC4Coop-2pc\AC4Coop-GUEST$(if ($Session -eq 2) { '-ALL' }).ini"))
   if ($Arm -eq 'code') { $g = $g | ForEach-Object { if ($_ -match '^JoinCode=') { "JoinCode=$lan" } else { $_ } } }
   [IO.File]::WriteAllLines($gameIni, [string[]]$g, (New-Object Text.UTF8Encoding $false))
   $gp = Start-Process -FilePath $exe -WorkingDirectory $GameDir -PassThru

@@ -27,18 +27,30 @@ function Write-Ini($dst, [string[]]$set, [string]$head) {
   if ($over.Count) { throw "keys not in the template: $($over.Keys -join ', ')" }
   [IO.File]::WriteAllLines($dst, [string[]](@($head) + $lines), (New-Object Text.UTF8Encoding $false))
 }
-$helpers = @('Coop.PartnerMarker=1', 'Coop.RegroupKey=117')
+# Session 1 (the gated network test): the shipped ini plus helpers. ActionNullGuard=1 since 2026-12-06 (S-2pc amendment 2:
+# dry try 3's host crash 0x00681AED, commit 297a9f5).
+$helpers = @('Coop.PartnerMarker=1', 'Coop.RegroupKey=117', 'Coop.ActionNullGuard=1')
+# Session 2 (the feature test, reported only): every player-facing feature on, as the owner's all-on test ini of 2026-12-06.
+$all = @('Coop.PuppetGear=2', 'Coop.PuppetOverlay=1', 'Coop.FighterType=1', 'Coop.PuppetBlendLerp=1', 'Coop.AssassinPair=1', 'Coop.HitFx=1',
+         'Coop.PeerShipDeck=1', 'Coop.PeerShipWater=1', 'Coop.PeerShipSails=1', 'Coop.SharedNotoriety=1', 'Coop.ActionNullGuard=1', 'Coop.SmokeSync=1',
+         'Coop.ReplicaDie=2', 'Coop.HiredSync=1', 'Coop.PartnerMarker=1', 'Coop.PeerShipFire=1', 'Coop.RegroupKey=117', 'Coop.TravelFollow=2',
+         'Coop.TravelKey=120', 'Coop.WalkPartnerShip=1', 'Coop.SharedRewards=1', 'Coop.PvpShips=1')
 Write-Ini (Join-Path $kit 'AC4Coop-HOST.ini') (@('Net.Mode=host') + $helpers) "; AC4Coop two-machine test ($commit): HOST. The shipped ini plus [Net] Mode=host, PartnerMarker=1, RegroupKey=117."
 # JoinCode=F8: not a code, so the guest stays idle until F8 joins the code on the clipboard (an empty JoinCode would
 # send to PeerIP 127.0.0.1: S-2pc-local try 2, the guest joined the same-PC host by itself and F8 was refused).
 Write-Ini (Join-Path $kit 'AC4Coop-GUEST.ini') (@('Net.Mode=join', 'Net.JoinCode=F8') + $helpers) "; AC4Coop two-machine test ($commit): GUEST. The shipped ini plus [Net] Mode=join and JoinCode=F8 (not a code: the guest waits for F8, which joins the code on the clipboard; or write the host's code there), PartnerMarker=1, RegroupKey=117."
 
+Write-Ini (Join-Path $kit 'AC4Coop-HOST-ALL.ini') (@('Net.Mode=host') + $all) "; AC4Coop two-machine test ($commit): HOST, session 2. The shipped ini plus [Net] Mode=host and every player-facing feature on."
+Write-Ini (Join-Path $kit 'AC4Coop-GUEST-ALL.ini') (@('Net.Mode=join', 'Net.JoinCode=F8') + $all) "; AC4Coop two-machine test ($commit): GUEST, session 2. The shipped ini plus [Net] Mode=join, JoinCode=F8 and every player-facing feature on."
+
 foreach ($f in 'setup.ps1', 'preflight.ps1', 'collect.ps1', 'status.ps1') { Copy-Item -LiteralPath (Join-Path $src $f) -Destination (Join-Path $kit $f) }
 $asiHash = (Get-FileHash -LiteralPath (Join-Path $pkg 'AC4Coop.asi') -Algorithm SHA256).Hash.ToLower()
 [IO.File]::WriteAllLines((Join-Path $kit 'kit.txt'), [string[]]@("commit=$commit", "asi=$asiHash", "asi_commit=$AsiCommit", "built=$(Get-Date -Format s)"))
 $bat = @{
-  '2PC-HOST.bat'    = 'setup.ps1" -Role host'
-  '2PC-GUEST.bat'   = 'setup.ps1" -Role guest'
+  '2PC-1-HOST.bat'  = 'setup.ps1" -Role host -Session 1'
+  '2PC-1-GUEST.bat' = 'setup.ps1" -Role guest -Session 1'
+  '2PC-2-HOST.bat'  = 'setup.ps1" -Role host -Session 2'
+  '2PC-2-GUEST.bat' = 'setup.ps1" -Role guest -Session 2'
   '2PC-STATUS.bat'  = 'status.ps1"'
   '2PC-COLLECT.bat' = 'collect.ps1"'
 }

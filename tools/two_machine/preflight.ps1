@@ -1,5 +1,5 @@
 # AC4Coop two-machine kit: read-only checks of this PC's install. Writes AC4Coop-2pc\preflight.txt.
-# It changes nothing: no files, no firewall, no network. Run by 2PC-HOST.bat / 2PC-GUEST.bat, or alone.
+# It changes nothing: no files, no firewall, no network. Run by the 2PC-1-/2PC-2- HOST / GUEST .bat files, or alone.
 param([string]$Role = '')
 $ErrorActionPreference = 'Continue'
 $kit = $PSScriptRoot
@@ -57,7 +57,7 @@ if ($hooks) { Say 'WARN' "other proxy DLLs in the game folder (ReShade, overlays
 
 # 3 the ini
 $ini = Join-Path $game 'AC4Coop.ini'
-if (-not (Test-Path -LiteralPath $ini)) { Say 'FAIL' 'AC4Coop.ini missing: run 2PC-HOST.bat or 2PC-GUEST.bat' }
+if (-not (Test-Path -LiteralPath $ini)) { Say 'FAIL' 'AC4Coop.ini missing: run 2PC-1-HOST.bat or 2PC-1-GUEST.bat' }
 else {
   $sec = ''; $net = @{}
   foreach ($l in Get-Content -LiteralPath $ini) {
@@ -65,7 +65,7 @@ else {
   }
   $mode = $net.Mode
   if ($Role -and $mode -ne $Role.Replace('guest', 'join')) { Say 'FAIL' "AC4Coop.ini [Net] Mode=$mode, expected $($Role.Replace('guest', 'join'))" }
-  elseif ($mode -notin 'host', 'join') { Say 'FAIL' "AC4Coop.ini [Net] Mode=${mode}: run 2PC-HOST.bat or 2PC-GUEST.bat" }
+  elseif ($mode -notin 'host', 'join') { Say 'FAIL' "AC4Coop.ini [Net] Mode=${mode}: run 2PC-1-HOST.bat or 2PC-1-GUEST.bat" }
   else { Say 'OK' "AC4Coop.ini [Net] Mode=$mode$(if ($mode -eq 'host') { ", LocalPort=$($net.LocalPort), Upnp=$($net.Upnp)" } elseif ($net.JoinCode) { ", JoinCode=$($net.JoinCode)" } else { ' (join with F8)' })" }
 }
 

@@ -64,6 +64,22 @@ LAN. It tests the kit, the join path and the judge, not the internet.
   empty `JoinCode` the guest falls back to `PeerIP=127.0.0.1`: in try 2 arm `f8` it joined the same-PC host by itself and
   F8 was refused 4 of 4 ("already connected to a host"); on two PCs it would have sent its HELLOs to itself.
 
+- **Amendment 2 (2026-12-06, before dry try 4 and before two-machine run 1; checks and bars unchanged).**
+  - Dry try 3 (2026-12-05, arm f8, the owner played the guest) was not recorded here. The host crashed at 0x00681AED
+    (AnimNode_Dispatch with a null +0x114 / +0x118 target; commit 297a9f5 added `ActionNullGuard`). Verdict FAIL (X1),
+    numbers lost.
+  - Session 1's inis add `ActionNullGuard=1` to the helpers. It is the guard against that crash; its null exits are
+    reported.
+  - The kit's session 1 runs the gated test, judged as above from the session-1 zips.
+  - A session 2 follows on the same kit (`2PC-2-*.bat`, inis `*-ALL.ini`), with every player-facing feature on, as
+    the owner's all-on ini of 2026-12-06. It is judged by the same judge, reported only, never the gate. The humans'
+    answers to its items a-p are the owner's look.
+  - The bats are now `2PC-1-HOST.bat` / `2PC-1-GUEST.bat` (session 1) and `2PC-2-*` (session 2).
+  - The current defaults hold since S-sea-defaults run 10 PASS (2026-12-06): `Forts`, `DeadListenerGuard`,
+    `NavalMaxMirror`, `PeerShipLook` and `FortCapture` are 1.
+  - Local dry try 4: `S-2pc-local -Arm f8 -Session 1` and `-Arm code -Session 2` on the new kit. Session 1 PASSes iff
+    the judge passes with `--min-minutes 10` and C3 says LAN; session 2 is reported.
+
 ## Runs
 | run | date | sides | verdict | numbers |
 |---|---|---|---|---|
