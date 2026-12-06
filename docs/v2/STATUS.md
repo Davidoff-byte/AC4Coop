@@ -86,5 +86,10 @@ and every feature's own scenario ran again on it (`docs/v2/evidence/integration-
   concept in the exe; the capture is the fort's data. `FortCapture` mirrors the engine's own test of a captured fort
   (its towers spare the player). The map icon, guards' faction and save follow only through the partner's own data
   chain (UNVERIFIED that the kill sync carries the commander's death).
+- Two-machine run 1 (2026-12-06, Radmin): FAIL (K1 P1 P2 A1). The guest PC's clock read 232833 s ahead of the host's
+  and its host time froze, so it never built the host's body. Fix `[Net] JoinerClock=1` (8cb80b0, clock in
+  `v2/net/hostclock.h` 217fb89): offline tests replay run 1 (2758 checks pass); S-clock on one PC with the guest's clock
+  skewed: control reproduces run 1, the fix passes every pre-registered check (1.8 min, cut by the owner). Code default 0;
+  1 in both kit tests' inis (kit 217fb89). The host now logs a join code per adapter (Radmin etc.).
 - The two-machine run: kit d54a375 (ASI f6ff45bd; session 1 the release settings, session 2 every feature on) handed to
   the owner 2026-12-06, its local dry run stopped by the owner (`docs/v2/evidence/two-machine.md`).
