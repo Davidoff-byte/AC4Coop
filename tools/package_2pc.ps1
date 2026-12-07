@@ -32,9 +32,9 @@ function Write-Ini($dst, [string[]]$set, [string]$head) {
 # dry try 3's host crash 0x00681AED, commit 297a9f5).
 # Net.JoinerClock=1 since 2026-12-06 (two-machine run 1: the guest's host time froze; S-clock PASS 2026-12-07). Net.VpnCode=1
 # since 2026-12-07 (the owner: the game copied the LAN code while only Radmin could connect).
-$helpers = @('Coop.PartnerMarker=1', 'Coop.RegroupKey=117', 'Coop.ActionNullGuard=1', 'Net.JoinerClock=1', 'Net.VpnCode=1', 'Coop.SightOwnerRecheck=1', 'Coop.PlayerStatus=1', 'Coop.MissionObserve=1')
+$helpers = @('Coop.PartnerMarker=1', 'Coop.RegroupKey=117', 'Coop.ActionNullGuard=1', 'Net.JoinerClock=1', 'Net.VpnCode=1', 'Coop.SightOwnerRecheck=1', 'Coop.PlayerStatus=1', 'Coop.MissionObserve=1', 'Coop.SaveFollow=1')
 # Session 2 (the feature test, reported only): every player-facing feature on, as the owner's all-on test ini of 2026-12-06.
-$all = @('Net.JoinerClock=1', 'Net.VpnCode=1', 'Coop.PuppetGear=2', 'Coop.PuppetOverlay=1', 'Coop.FighterType=1', 'Coop.FighterTypeFallback=1', 'Coop.PuppetBlendLerp=1', 'Coop.AssassinPair=1', 'Coop.AssassinPairExact=1', 'Coop.PlayerStatus=1', 'Coop.MissionObserve=1', 'Coop.HitFx=1',
+$all = @('Net.JoinerClock=1', 'Net.VpnCode=1', 'Coop.PuppetGear=2', 'Coop.PuppetOverlay=1', 'Coop.FighterType=1', 'Coop.FighterTypeFallback=1', 'Coop.PuppetBlendLerp=1', 'Coop.AssassinPair=1', 'Coop.AssassinPairExact=1', 'Coop.PlayerStatus=1', 'Coop.MissionObserve=1', 'Coop.SaveFollow=1', 'Coop.HitFx=1',
          'Coop.PeerShipDeck=1', 'Coop.PeerShipWater=1', 'Coop.PeerShipSails=1', 'Coop.SharedNotoriety=1', 'Coop.ActionNullGuard=1', 'Coop.SightOwnerRecheck=1', 'Coop.SmokeSync=1',
          'Coop.ReplicaDie=2', 'Coop.HiredSync=1', 'Coop.PartnerMarker=1', 'Coop.PeerShipFire=1', 'Coop.RegroupKey=117', 'Coop.TravelFollow=2',
          'Coop.TravelKey=120', 'Coop.WalkPartnerShip=1', 'Coop.SharedRewards=1', 'Coop.PvpShips=1')
