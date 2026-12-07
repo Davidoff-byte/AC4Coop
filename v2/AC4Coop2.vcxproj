@@ -117,6 +117,8 @@
     <ClCompile Include="sync\ghostfaction.cpp" />
     <ClCompile Include="sync\rewards.cpp" />
     <ClCompile Include="engine\rewards.cpp" />
+    <ClCompile Include="sync\collect.cpp" />
+    <ClCompile Include="engine\collect.cpp" />
     <ClCompile Include="sync\walkship.cpp" />
     <ClCompile Include="engine\stim.cpp" />
     <ClCompile Include="engine\notoriety.cpp" />

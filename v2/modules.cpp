@@ -27,6 +27,7 @@
 #include "sync/savefollow.h"
 #include "sync/walkship.h"
 #include "sync/smoke.h"
+#include "sync/collect.h"
 #include "engine/actguard.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
@@ -84,6 +85,7 @@ void Init() {
         walkship::Init();   // standing on the partner's ghost ([Coop] WalkPartnerShip)
         smoke::Init();      // smoke bombs on the other copies ([Coop] SmokeSync)
     }
+    collect::Init();        // chests / collectibles ([Log] CollectProbe; [Coop] SharedCollect); the probe runs without a link
 #ifdef AC4COOP_DEVTOOLS
     if (Cfg().pilot) {
         Pilot::Init();
