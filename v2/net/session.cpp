@@ -53,8 +53,9 @@ void Session::SendTo(Peer& p, Type t, const uint8_t* body, size_t n, uint64_t no
     p.lastTxUs = nowUs; p.ackOwed = false; ++p.tx;   // every datagram carries the ack
 }
 
-void Session::Leave(Peer& p) {
+void Session::Leave(Peer& p, const char* why) {
     if (!p.used) return;
+    lastLeave_ = why;
     p.used = false;
     if (p.verified) sink_->OnPeer(p.id, false, session_);   // an unverified joiner was never announced
     if (cfg_.host) rosterDirty_ = true;
@@ -71,7 +72,7 @@ void Session::OnHello(uint64_t nowUs, const Addr& from, Reader& r) {
     // The joiner restarted (another nonce), or it left us and joins again (a verified peer only says HELLO after its own
     // Leave, e.g. a 2-10 s outage: review 2026-12-05, a WELCOME without a reset left the two reliable channels out of
     // step for good): its old session is gone, it gets a fresh slot.
-    if (p && (p->nonce != hl.nonce || p->verified)) { Leave(*p); p = nullptr; }
+    if (p && (p->nonce != hl.nonce || p->verified)) { Leave(*p, p->nonce != hl.nonce ? "HELLO with a new nonce (its game restarted)" : "HELLO again (it lost us for 2 s and rejoins)"); p = nullptr; }
     if (!p) {
         int id = -1;
         for (int i = 1; i < cfg_.players; ++i) if (!peers_[i].used) { id = i; break; }
@@ -95,7 +96,7 @@ void Session::OnWelcome(uint64_t nowUs, const Addr& from, Reader& r) {
     if (!ReadWelcome(r, wl) || wl.nonce != cfg_.nonce || wl.peerId == 0 || wl.peerId >= kMaxPeers || !wl.session) return;
     if (self_ != kNoPeer) {
         if (wl.session == session_ && wl.peerId == self_) return;   // a duplicate WELCOME
-        Leave(peers_[0]);                                          // a new host session replaces the old one
+        Leave(peers_[0], "a new host session");                   // a new host session replaces the old one
     }
     self_ = wl.peerId; session_ = wl.session; hostPlayers_ = wl.players;
     Reset(peers_[0], 0, from, 0, nowUs);
@@ -126,7 +127,12 @@ void Session::OnDatagram(uint64_t nowUs, const Addr& from, const uint8_t* data, 
     else { ++p.late; if (p.lost) --p.lost; }   // reordered: it fills a gap counted as lost
     p.out.OnAck(h.evAck);
     switch (h.type) {
-    case Type::Bye: Leave(p); return;
+    case Type::Bye: {
+        Bye b; ReadBye(r, b);
+        Leave(p, b.reason == kByeQuit ? "BYE quit (its game closed or its link stopped)" : b.reason == kByeFull ? "BYE full"
+               : b.reason == kByeProto ? "BYE protocol" : b.reason == kByeTimeout ? "BYE timeout" : "BYE unknown reason");
+        return;
+    }
     case Type::Clock: {
         Clock c;
         if (!ReadClock(r, c)) return;
@@ -211,7 +217,7 @@ uint64_t Session::Rto(const Peer& p) const {
 
 void Session::PollPeer(Peer& p, uint64_t nowUs) {
     if (!p.verified) {   // host: an unverified joiner gets only the WELCOME each of its HELLOs asks for; freed after 2 s
-        if (nowUs - p.lastRxUs >= kRehelloUs) Leave(p);
+        if (nowUs - p.lastRxUs >= kRehelloUs) Leave(p, "never verified (no HELLO for 2 s)");
         return;
     }
     const bool live = nowUs - p.lastRxUs < kLinkDownUs;
@@ -221,7 +227,7 @@ void Session::PollPeer(Peer& p, uint64_t nowUs) {
         if (cfg_.host) rosterDirty_ = true;
         else if (p.id == 0) RemotesDown();   // the guests behind the host are unreachable while it is
     }
-    if (!p.live && nowUs - p.lastRxUs >= (cfg_.host ? kDropPeerUs : kRehelloUs)) { Leave(p); return; }
+    if (!p.live && nowUs - p.lastRxUs >= (cfg_.host ? kDropPeerUs : kRehelloUs)) { Leave(p, cfg_.host ? "silent 10 s" : "silent 2 s (HELLO again)"); return; }
     if (nowUs - p.lastPingUs >= kPingEveryUs) {
         p.lastPingUs = nowUs;
         Clock c; c.id = ++p.pingId; c.t0 = nowUs;
@@ -285,7 +291,7 @@ void Session::SendState(uint64_t nowUs, const uint8_t* body, size_t n) {
 
 void Session::Stop(uint64_t nowUs) {
     uint8_t b[4]; Writer w(b, sizeof(b)); WriteBye(w, Bye{ kByeQuit });
-    for (Peer& p : peers_) if (p.used) { SendTo(p, Type::Bye, b, w.size(), nowUs); Leave(p); }
+    for (Peer& p : peers_) if (p.used) { SendTo(p, Type::Bye, b, w.size(), nowUs); Leave(p, "we stopped"); }
 }
 
 bool Session::Retarget(const Addr& host) {
@@ -383,6 +389,7 @@ void Session::ApplyRoster(const RosterEntry* e, uint8_t n) {
 void Session::DropRemote(uint8_t id) {
     if (id >= kMaxPeers || !remote_[id].known) return;
     remote_[id] = Remote{};
+    lastLeave_ = "gone from the host's roster";
     sink_->OnPeer(id, false, session_);
 }
 

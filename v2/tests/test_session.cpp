@@ -548,3 +548,35 @@ TEST(session_welcome_only_from_the_host) {
     h.Run(500000);
     CHECK(join->s.Joined() && join->s.SessionId() == host->s.SessionId());
 }
+
+// Two-machine run 2 (host log 5084, 2026-12-07): the host logged "peer 1 left" 3x with no "link down" before it, and
+// answered the guest's HELLOs for 19-68 s. The one-way loss host -> guest reproduces that signature, and the host now
+// names the cause; a BYE and a restarted joiner are named too.
+TEST(session_leave_reason_one_way_loss) {
+    Harness h; h.latUs = 5000;
+    auto host = MakeNode(h, kHost, true, 1, 0);
+    auto join = MakeNode(h, kJoin, false, 2, 0);
+    h.Run(500000);
+    h.deaf = kJoin;                                          // the guest hears nothing; the host hears the guest
+    h.Run(3000000);
+    CHECK(host->leaves == 1 && host->downs == 0);           // the run-2 signature: left, never down
+    CHECK(strstr(host->s.LastLeave(), "HELLO again") != nullptr);
+    CHECK(!join->s.Joined());
+    h.deaf = Addr{};
+    h.Run(2000000);
+    CHECK(join->s.Joined() && host->joins == 2);
+}
+
+TEST(session_leave_reason_bye_and_restart) {
+    Harness h;
+    auto host = MakeNode(h, kHost, true, 1, 0);
+    auto a = MakeNode(h, kJoin, false, 2, 0);
+    h.Run(300000);
+    a->alive = false;
+    auto a2 = MakeNode(h, kJoin, false, 3, 0);              // a new process on the old address
+    h.Run(500000);
+    CHECK(host->leaves == 1 && strstr(host->s.LastLeave(), "new nonce") != nullptr);
+    a2->s.Stop(a2->Local(h.now));
+    h.Run(100000);
+    CHECK(host->leaves == 2 && strstr(host->s.LastLeave(), "BYE quit") != nullptr);
+}

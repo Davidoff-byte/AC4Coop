@@ -87,6 +87,8 @@ public:
     int64_t  HostOffsetUs() const;                              // host time = local + this (0 on the host)
     bool     Stats(uint8_t peer, PeerStats& out) const;
     uint32_t SessionId() const { return session_; }
+    // why the last peer left (read in SessionSink::OnPeer(joined=false); two-machine run 2: the guest left 3x with no reason logged)
+    const char* LastLeave() const { return lastLeave_; }
     uint32_t Refused() const { return refused_; }               // joiner: BYE(full) answers to our HELLO
 
 private:
@@ -116,7 +118,7 @@ private:
     void   SendRaw(const Addr& to, Type t, uint32_t evAck, uint32_t seq, const uint8_t* body, size_t n);
     void   OnHello(uint64_t nowUs, const Addr& from, Reader& r);
     void   OnWelcome(uint64_t nowUs, const Addr& from, Reader& r);
-    void   Leave(Peer& p);
+    void   Leave(Peer& p, const char* why);
     void   PollPeer(Peer& p, uint64_t nowUs);
     uint64_t Rto(const Peer& p) const;
     // N players (Relay()): the host's side
@@ -133,6 +135,7 @@ private:
     SessionSink*  sink_ = nullptr;
     Peer          peers_[kMaxPeers];
     uint8_t       self_ = kNoPeer;
+    const char*   lastLeave_ = "";
     uint32_t      session_ = 0;
     uint64_t      lastHelloUs = 0, helloHoldUntilUs_ = 0;
     uint32_t      refused_ = 0;

@@ -174,9 +174,10 @@ JoinTarget JoinCodeTarget(const Config& c, uint32_t& ip, uint16_t& port) {
 // ---- the session's outputs, on the net thread ----------------------------------------------------------------------
 struct Sink : SessionSink {
     uint64_t sent = 0, sendErr = 0, records = 0, events = 0;
+    uint64_t txBytes = 0, rxBytes = 0, rxDatagrams = 0; uint32_t txMax = 0, rxMax = 0;   // net thread only ([Stats] netbytes)
     void Send(const Addr& to, const uint8_t* p, size_t n) override {
         sockaddr_in sa{}; sa.sin_family = AF_INET; sa.sin_port = htons(to.port); sa.sin_addr.S_un.S_addr = htonl(to.ip);
-        if (sendto(g_sock, (const char*)p, (int)n, 0, (const sockaddr*)&sa, sizeof(sa)) == SOCKET_ERROR) ++sendErr; else ++sent;
+        if (sendto(g_sock, (const char*)p, (int)n, 0, (const sockaddr*)&sa, sizeof(sa)) == SOCKET_ERROR) ++sendErr; else { ++sent; txBytes += n; if (n > txMax) txMax = (uint32_t)n; }
     }
     void OnRecord(uint8_t peer, uint64_t stampUs, const Record& r) override {
         const uint64_t drained = g_lastDrainUs.load(std::memory_order_relaxed);
@@ -200,6 +201,7 @@ struct Sink : SessionSink {
     void OnPeer(uint8_t peer, bool joined, uint32_t session) override {
         if (joined) g_liveMask.fetch_or(1u << peer); else g_liveMask.fetch_and(~(1u << peer));
         LOGI("[Net] peer %u %s (session %08X, self %u)\n", peer, joined ? "joined" : "left", session, g_session->SelfId());
+        if (!joined) LOGI("[Net] peer %u left because: %s\n", peer, g_session->LastLeave());   // own line: the line above is judged
         g_self.store(g_session->SelfId());
     }
 };
@@ -239,6 +241,13 @@ void LogStats(uint64_t now, uint64_t& last) {
              (long long)st.offsetUs, st.clockSynced ? 1 : 0, st.pendingEvents, (unsigned long long)st.resentEvents,
              g_outDropped.load(), g_inDropped.load(), g_idleDropped.load(), (unsigned long long)g_sink.sendErr);
     }
+    {   // two-machine run 2: is a Radmin path overrun? bytes per second both ways, the biggest datagram (own line: the one above is judged)
+        static uint64_t lastTx = 0, lastRx = 0, lastSent = 0, lastRxD = 0;
+        LOGI("[Stats] netbytes tx=%llu B/s rx=%llu B/s txDgram=%llu/s rxDgram=%llu/s txMax=%u rxMax=%u\n",
+             (unsigned long long)((g_sink.txBytes - lastTx) / 5), (unsigned long long)((g_sink.rxBytes - lastRx) / 5),
+             (unsigned long long)((g_sink.sent - lastSent) / 5), (unsigned long long)((g_sink.rxDatagrams - lastRxD) / 5), g_sink.txMax, g_sink.rxMax);
+        lastTx = g_sink.txBytes; lastRx = g_sink.rxBytes; lastSent = g_sink.sent; lastRxD = g_sink.rxDatagrams; g_sink.txMax = g_sink.rxMax = 0;
+    }
     if (g_session->Relay()) {   // N players (docs/v2/design/n-players.md s2): the host relays between guests
         const RelayStats& r = g_session->Relayed();
         LOGI("[Stats] net relay host=%d live=%08X fwdState=%llu fwdRecords=%llu fwdEvents=%llu held=%llu routedIn=%llu badRoute=%llu "
@@ -263,6 +272,7 @@ unsigned __stdcall NetThread(void*) {
             if (stun::LooksLikeStun(buf, (size_t)n)) { StunReceive(from, buf, (size_t)n); continue; }   // lobby host
             if (n < (int)kHeaderBytes) continue;
             Addr a; a.ip = ntohl(from.sin_addr.S_un.S_addr); a.port = ntohs(from.sin_port);
+            g_sink.rxBytes += (uint64_t)n; ++g_sink.rxDatagrams; if ((uint32_t)n > g_sink.rxMax) g_sink.rxMax = (uint32_t)n;
             g_session->OnDatagram(clock::NowUs(), a, buf, (size_t)n);
         }
         StunSendPosted();
