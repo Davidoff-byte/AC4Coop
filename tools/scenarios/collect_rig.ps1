@@ -94,8 +94,61 @@ if (-not $kc.Count) {
   $u2 = @{}; $kc = @($kc | Where-Object { if ($u2[$_.Ptr]) { $false } else { $u2[$_.Ptr] = 1; $true } } | Sort-Object D)
   "scan candidates ${Collectible}: $($kc.Count)$(@($kc | ForEach-Object { " $($_.Ptr)@$($_.Via)" }) -join '')"
 }
+# amended 2026-12-08 (after run 8, before run 9): a Spawned's entity spawns only near a player (its outer must be live:
+# outer chart trigger role 0x04E36330 seen), some seconds after arrival. TrySpawned puts the host on the spec point,
+# waits up to 65 s for the host's own "spec spawned <ptr> ... ent <non-zero> entPos (...)" line, then teleports the host
+# into the entity (feet 1.0 m below it) every 2 s, 8 times; the take is still judged from the log (Fired), as before.
+function OuterOf($conc) {
+  $m = Select-String -Path $lh -Pattern "\[Collect\] census collectable spawned ([0-9A-F]{8}) vt 02716B00 id \S+ concrete $conc" | Select-Object -First 1
+  if ($m) { $m.Matches[0].Groups[1].Value } else { '' }
+}
+function LiveOuter($outer) {   # $null: unknown (no role line yet); else true when the outer got the 0x04E36330 trigger
+  $r = Select-String -Path $lh -Pattern '\[Collect\] idx (\d+) globals \d+: 04E36330' | Select-Object -First 1
+  if (-not $r -or -not $outer) { return $null }
+  $ix = $r.Matches[0].Groups[1].Value
+  [bool](Select-String -Path $lh -Pattern "\[Collect\] fire collectable owner $outer .* idx $ix " -Quiet)
+}
+function TrySpawned($o, $tag) {
+  "  ${tag}: guest -> $(P --pid $guestId teleport ($o.X + $GuestKM) $o.Y ($o.Z + 0.3) | Select-String 'RESULT' )"
+  $from = Lines $lh
+  "  ${tag}: host  -> $(P --pid $hostId teleport $o.X $o.Y ($o.Z + 0.3) --yaw 270 | Select-String 'RESULT' )"
+  $outer = OuterOf $o.Ptr
+  $pat = "ItemCollected|Collected"
+  $isFired = { (Fired $o.Id $from $pat) -or ($outer -and (Fired $outer $from $pat)) }
+  $t0 = Get-Date; $e = $null
+  while (((Get-Date) - $t0).TotalSeconds -lt 65 -and -not $e) {
+    Start-Sleep 3
+    if (& $isFired) { return 'walk' }
+    $e = @(Get-Content $lh | Select-Object -Skip $from | Select-String "\[Collect\] spec spawned $($o.Ptr) .* ent ([0-9A-F]{8}) entPos \(([-\d.]+), ([-\d.]+), ([-\d.]+)\)" |
+      Where-Object { $_.Matches[0].Groups[1].Value -ne '00000000' }) | Select-Object -First 1
+  }
+  if (-not $e) { "  ${tag}: host's entity did not spawn in 65 s (outer $outer)"; return '' }
+  $g = $e.Matches[0].Groups; $ex = [double]$g[2].Value; $ey = [double]$g[3].Value; $ez = [double]$g[4].Value
+  "  ${tag}: host's entity $($g[1].Value) at ($ex, $ey, $ez) after $([int]((Get-Date) - $t0).TotalSeconds) s"
+  Frame $hostId "${tag}_spawned_host"
+  for ($k = 1; $k -le 8; $k++) {
+    P --pid $hostId teleport $ex $ey ($ez - 1.0) --yaw 270 | Out-Null
+    Start-Sleep 2
+    if (& $isFired) { return "touch$k" }
+  }
+  foreach ($press in @(@('B', 0.2), @('X', 0.2))) {
+    P --pid $hostId teleport $ex $ey ($ez - 1.0) --yaw 270 | Out-Null
+    P --pid $hostId tap $press[0] --sec $press[1] | Out-Null
+    Start-Sleep 4
+    if (& $isFired) { return "$($press[0])$($press[1])" }
+  }
+  return ''
+}
 foreach ($o in @($kc | Select-Object -First $Tries)) {
   if (Test-Path $stopFile) { break }
+  if ($Collectible -eq 'spawned' -and $o.Ptr) {
+    $live = LiveOuter (OuterOf $o.Ptr)
+    if ($live -eq $false) { "collectible spawned $($o.Id): outer $(OuterOf $o.Ptr) not live (no 0x04E36330 trigger), skipped"; continue }
+    $res = @(TrySpawned $o "coll_$($o.Id)"); $res | Select-Object -SkipLast 1; $by = "$($res[-1])"
+    "collectible $Collectible $($o.Id) at ($($o.X), $($o.Y), $($o.Z)) d $($o.D): taken $(if ($by) { "yes by $by" } else { 'no' })"
+    if ($by) { Start-Sleep 3; Frame $hostId 'coll_host'; Frame $guestId 'coll_guest'; break }
+    continue
+  }
   $res = @(TryTake $o "coll_$($o.Id)" 'ItemCollected|Collected' $true $GuestKM); $res | Select-Object -SkipLast 1; $by = "$($res[-1])"   # the guest far enough not to disturb its own (a page flies off)
   "collectible $Collectible $($o.Id) at ($($o.X), $($o.Y), $($o.Z)) d $($o.D): taken $(if ($by) { "yes by $by" } else { 'no' })"
   if ($by) { Start-Sleep 3; Frame $hostId 'coll_host'; Frame $guestId 'coll_guest'; break }

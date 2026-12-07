@@ -249,8 +249,14 @@ void Fires(uint64_t nowUs) {
             if (Cfg().sharedCollect && take) Send(x.owner, x.ownerVt, nowUs);
         }
         if (!Cfg().logCollectProbe || s_fireLines >= kFireLineCap) continue;
-        const uint32_t ent = ec::EntityOf(x.owner, x.ownerVt);
-        float p[3] = {}; const bool hp = ec::OwnerPos(x.owner, x.ownerVt, p);
+        // an IGcLCollectable (outer) line carries its concrete's id (ConcreteLogic +0x70, deserialiser 0x1A24150)
+        void* idOwner = x.owner; uint32_t idVt = x.ownerVt;
+        if (k == ec::kCollectable) {
+            const uint32_t c = mem::ReadOr<uint32_t>((uintptr_t)x.owner + 0x70, 0);
+            if (c) { idOwner = (void*)(uintptr_t)c; idVt = mem::ReadOr<uint32_t>(c, 0); }
+        }
+        const uint32_t ent = ec::EntityOf(idOwner, idVt);
+        float p[3] = {}; const bool hp = ec::OwnerPos(idOwner, idVt, p);
         // a flood guard: always the named triggers, the chest event and anything within 20 m of our player; else the first
         // 20 of each (owner vt, idx, flags, event vt)
         const bool named = (x.flags & 1) ? x.evVt == 0x02687938u : (IsCollTrig(x.idx) || (x.idx && x.idx == ec::TrigChestOpen()));
@@ -264,7 +270,7 @@ void Fires(uint64_t nowUs) {
             if (++s_cnt[slot] > 20) continue;
         }
         ++s_fireLines;
-        const float* home = HomeOf(x.owner);   // the key of the place it rests (a page flies off; see Home)
+        const float* home = HomeOf(idOwner);   // the key of the place it rests (a page flies off; see Home)
         const uint64_t id = home ? ec::PosKey(home) : hp ? ec::PosKey(p) : 0;
         char b[40]; static const char* hx = "0123456789ABCDEF";
         for (int j = 0; j < 16; ++j) { b[2 * j] = hx[x.evBytes[j] >> 4]; b[2 * j + 1] = hx[x.evBytes[j] & 15]; }
