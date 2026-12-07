@@ -686,6 +686,7 @@ void NavalTick(uint64_t nowUs) {
                 g_navTarget = t->netId;
                 const float pct = Cfg().devNavalTestHitPct > 0 ? 0.01f * (float)Cfg().devNavalTestHitPct : 0.08f;
                 SendNaval(0, wire::kNavalHit, t->netId, TestHit(p, me, pct * t->hostMax, 0x7E5A0000u + (++n_test)), "test hit sent to the host", nowUs);
+                engine::pvp::NoteTestHit(t->netId);   // 2026-12-07 S-capture run 1: else the plunder rule saw no hit of ours
             }
         }
     }

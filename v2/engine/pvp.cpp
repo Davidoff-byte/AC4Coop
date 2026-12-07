@@ -257,6 +257,17 @@ void SetSelfGcl(void* gcl) { g_selfGcl.store((uint32_t)(uintptr_t)gcl, std::memo
 
 void SetNoteHits(bool on) { g_noteHits.store(on ? 1u : 0u, std::memory_order_release); }
 
+#ifdef AC4COOP_DEVTOOLS
+void NoteTestHit(uint32_t netId) {   // S-capture: the guest's synthetic hit counts as its own, as the detour above records a real one
+    if (!netId || !g_noteHits.load(std::memory_order_acquire)) return;
+    const uint32_t now = (uint32_t)GetTickCount() | 1u;
+    for (int r = 0; r < kSlots; ++r)
+        if (g_repId[r].load(std::memory_order_acquire) == netId) {
+            g_repHitId[r].store(netId, std::memory_order_release); g_repHitMs[r].store(now, std::memory_order_release);
+        }
+}
+#endif
+
 uint32_t LocalHitAgeMs(uint32_t netId) {
     if (!netId) return 0xFFFFFFFFu;
     const uint32_t now = (uint32_t)GetTickCount();

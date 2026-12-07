@@ -734,6 +734,16 @@ void Tick(void*, uint64_t nowUs) {
              s_tx, s_rx, ghost, s_asks, s_askFail, s_builds, s_removes, s_lost, s_writes, s_ext, s_frames, s_over,
              s_frames ? 100.0 * s_over / s_frames : 0.0, s_pops, s_selfFrames, s_selfOver,
              s_selfFrames ? 100.0 * s_selfOver / s_selfFrames : 0.0, s_framesXY, s_overXY, dist, s_range, s_popsGap);
+        {   // ship spec deaths under our live requests ([Coop] OwnedSpecRedirect; S-capture run 2 crash): logged when they change
+            const engine::spawnlib::ShipStats ss = engine::spawnlib::GetShips();
+            static uint32_t s_lastSpec = 0;
+            const uint32_t sum = ss.redir + ss.redirFail + ss.redirOwned;
+            if (sum != s_lastSpec) {
+                s_lastSpec = sum;
+                LOGI("[PeerShip] spec deaths under our ship requests: owned %u redirected %u failed %u (OwnedSpecRedirect %d)\n", ss.redirOwned,
+                     ss.redir, ss.redirFail, Cfg().ownedSpecRedirect);
+            }
+        }
         LOGI("[Stats] peership-aboard deck mode=%d frames=%u over5=%u drawn=%u meanCm=%.2f maxCm=%.1f aboardRx=%u owner=%u fallback=%u | selfDeck frames=%u over5=%u aboard=%d | "
              "sails self=%d ghost=%d target=%d applies=%u held=%u of %u writes=%u | captain self=%d ghost=%d | water apply=%d applied=%u skip=%u ownMean=%.3f ownN=%u qdiff=%.3f | "
              "torn=%u stalls=%u ghostRaw %08X %.3f %.3f selfRaw %08X %.3f %.3f selfGcl %d hook=%u\n",

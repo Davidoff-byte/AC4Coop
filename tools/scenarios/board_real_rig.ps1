@@ -10,7 +10,7 @@
 #   S  "phase S": -ObserveSec s, no inputs; F: end
 # Prints "crippled <id> ...", "phase P|S|F at ... guestLogLine N hostLogLine M", "press <btn>: boarded yes|no".
 param([Parameter(Mandatory)][string]$Repo, [string]$FrameDir = $(Join-Path $env:TEMP 'sboardreal_frames'), [int]$CripWaitSec = 420,
-      [double]$SideM = 12, [int]$ObserveSec = 120)
+      [double]$SideM = 12, [int]$ObserveSec = 120, [int]$CaptureSec = 0)
 $tools = Join-Path $Repo 'tools'
 $gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
@@ -114,6 +114,27 @@ foreach ($a in 1..6) {
   if ($boarded -or ((ShipState $crip) -band 6)) { break }
 }
 "phase S at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
+if ($boarded -and $CaptureSec -gt 0) {
+  # -CaptureSec (S-capture, 2026-12-07): finish the boarding on the host. Every 3 s, every fighter (kind 2/3, not a player)
+  # within 30 m of the host's player gets pilot lifehit 100000 (CSrvNPCHealth::SetLife to 0 from the player's frame); the
+  # host taps A every 9 s (the capture's prompts). Stops when the ship leaves the boarded state or after -CaptureSec.
+  $tc = Get-Date; $killed = @{}; $n = 0
+  while (((Get-Date) - $tc).TotalSeconds -lt $CaptureSec) {
+    if (Test-Path $stopFile) { break }
+    $rows = @(P --pid $hostId scan --r 30 | ForEach-Object {
+      $m = [regex]::Match($_, 'ent=([0-9A-F]{8}) kind=(\d) role=(\d+).*fighter=(\w+)'); if ($m.Success -and $_ -notmatch '<PLAYER>') { $m } })
+    foreach ($m in $rows) {
+      $e = $m.Groups[1].Value
+      if ([int]$m.Groups[2].Value -in 2, 3 -and -not $killed[$e]) { $r = "$(P --pid $hostId lifehit $e 100000 | Select-Object -Last 1)"; "  kill $e role $($m.Groups[3].Value): $r"; if ($r -match 'after (-?\d+)' -and [int]$Matches[1] -le 0) { $killed[$e] = $true } }
+    }
+    if ((++$n % 3) -eq 0) { P --pid $hostId tap A --sec 0.15 | Out-Null }
+    $st = ShipState $crip
+    if (-not ($st -band 16)) { "capture: ship $crip state $st at $(Get-Date -Format HH:mm:ss), $($killed.Count) killed"; break }
+    Start-Sleep 3
+  }
+  "capture end at $(Get-Date -Format HH:mm:ss): state $(ShipState $crip), $($killed.Count) killed"
+  foreach ($k in 1..4) { Frame $hostId "c_menu_$k"; P --pid $hostId tap A --sec 0.15 | Out-Null; Start-Sleep 4 }
+}
 Start-Sleep $ObserveSec
 Frame $hostId 's_end_host'; Frame $guestId 's_end_guest'
 "phase F at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"

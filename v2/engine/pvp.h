@@ -88,6 +88,9 @@ bool SetMaxHullEngine(void* gcl, void* ent, float mx);
 // hit is relayed). Reset when a slot gets another ship. Any thread: atomics only.
 void     SetNoteHits(bool on);                         // init: record them (off: the detour records nothing)
 uint32_t LocalHitAgeMs(uint32_t netId);                // 0xFFFFFFFF: no hit of ours on that ship while it was registered
+#ifdef AC4COOP_DEVTOOLS
+void     NoteTestHit(uint32_t netId);                  // [Dev] NavalTestHitSec: record that synthetic hit as ours (S-capture)
+#endif
 uint32_t NetIdOf(void* gcl, void* ent);                // host: a streamed AI ship by entity; guest: a bound hull by GcLShip
 uint32_t NewestLocalHit(uint32_t* ageMs);              // the ship we hit last (0 none)
 void*    AiEntity(int slot, uint32_t* netId);          // host: the streamed AI ship in a slot (null when free)

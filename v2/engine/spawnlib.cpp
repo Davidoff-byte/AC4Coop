@@ -127,6 +127,7 @@ struct ShipLibE { uintptr_t spec, specVt, owner, ownerVt, ctx; uint32_t cls; uin
 // specs that spawn farther than the avoid radius from the guest go first.
 float g_avoid[3] = {}; float g_avoidR2 = 0; bool g_haveAvoid = false;
 uint32_t s_sNearSpawn = 0, s_sCloneFail = 0;
+bool g_ownedRedirect = false;   // [Coop] OwnedSpecRedirect, set at Install
 ShipLibE g_shipLib[kShipLib]; int g_shipLibN = 0;
 bool ShipSpecValid(const ShipLibE& e) {
     if (!Readable(e.spec, 0x40) || mem::ReadOr<uint32_t>(e.spec, 0) != e.specVt) return false;
@@ -302,7 +303,13 @@ void ShipSpecDying(uintptr_t spec) {   // spec dtor, any thread
         const uintptr_t req = f.req;
         if (!req || f.spec != spec) continue;
         for (Borrow& b : g_bw) if (b.req == req) b.req = 0;   // nothing is ever written into the freed spec
-        if (Readable(req, 0x34) && mem::ReadOr<uint8_t>(req + 0x31, 0)) { InterlockedIncrement(&s_sRedirOwned); continue; }   // owns its spec
+        // Owns its spec (our ship clones, req+0x31 = 1). The request's own dtor frees it after ReqDying took the entry out
+        // (so that path never reaches here); reaching here, the clone died under the live request: S-capture run 2
+        // (2026-12-07, host) crashed on it, the released-list walk sub_F8F260 (sub_4EFD00(spec) = +0x24, cleared by
+        // sub_501DF0) and the request dtor (spec+0x3C == req -> sub_4EDF60 -> vt[16] of the freed spec). [Coop]
+        // OwnedSpecRedirect: re-point it like a borrowed one and clear +0x31, so the dtor never frees the substitute.
+        const bool owned = Readable(req, 0x34) && mem::ReadOr<uint8_t>(req + 0x31, 0);
+        if (owned) { InterlockedIncrement(&s_sRedirOwned); if (!g_ownedRedirect) continue; }
         const ShipSnap& s = g_shipSnap[g_shipSnapIdx.load(std::memory_order_acquire)];
         uintptr_t sub = 0;
         for (int pass = 0; pass < 2 && !sub; ++pass)
@@ -312,7 +319,10 @@ void ShipSpecDying(uintptr_t spec) {   // spec dtor, any thread
                 if (Readable(c, 0x40) && IsShipSpec(c) && SpecArmed(c)) { sub = c; break; }
             }
         if (sub && Readable(req, 0x14) && mem::ReadOr<uint32_t>(req, 0) == kReqVt &&
-            (uintptr_t)InterlockedCompareExchange((volatile LONG*)(req + 0x10), (LONG)sub, (LONG)spec) == spec) { f.spec = sub; InterlockedIncrement(&s_sRedir); }
+            (uintptr_t)InterlockedCompareExchange((volatile LONG*)(req + 0x10), (LONG)sub, (LONG)spec) == spec) {
+            if (owned) *(volatile uint8_t*)(req + 0x31) = 0;   // the substitute is the engine's: never freed by our request
+            f.spec = sub; InterlockedIncrement(&s_sRedir);
+        }
         else InterlockedIncrement(&s_sRedirFail);
     }
 }
@@ -706,6 +716,7 @@ void ShipTick(uint64_t nowUs) {
 bool Install() {
     static int s_done = -1;
     if (s_done >= 0) return s_done == 1;
+    g_ownedRedirect = Cfg().ownedSpecRedirect != 0;   // read here once: the spec dtor detour runs on any thread
     static const uint8_t kSpecDt[6] = { 0x55, 0x8B, 0xEC, 0x51, 0x53, 0x56 };         // push ebp; mov ebp,esp; push ecx; push ebx; push esi
     static const uint8_t kReqDt[7] = { 0x55, 0x8B, 0xEC, 0x51, 0x56, 0x8B, 0xF1 };     // push ebp; mov ebp,esp; push ecx; push esi; mov esi,ecx
     const bool a = spawnkey::Installed() &&
