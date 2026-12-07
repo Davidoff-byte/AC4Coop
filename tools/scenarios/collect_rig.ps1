@@ -70,7 +70,9 @@ Phase 'C'
 $opened = $null
 foreach ($o in @($objs | Where-Object Kind -eq 'chest' | Select-Object -First $Tries)) {
   if (Test-Path $stopFile) { break }
-  $by = TryTake $o "chest_$($o.Id)" 'ItemCollected|Collected' $false
+  # amended 2026-12-07 after run 7: TryTake's teleport report lines are pipeline output too, so $by was never empty and
+  # every first try read "yes"; the result is the last line only
+  $res = @(TryTake $o "chest_$($o.Id)" 'ItemCollected|Collected' $false); $res | Select-Object -SkipLast 1; $by = "$($res[-1])"
   "chest $($o.Id) at ($($o.X), $($o.Y), $($o.Z)) d $($o.D): opened $(if ($by) { "yes by $by" } else { 'no' })"
   if ($by) { $opened = $o; Start-Sleep 3; Frame $hostId 'chest_open_host'; Frame $guestId 'chest_open_guest'; Start-Sleep 9; Frame $hostId 'chest_late_host'; Frame $guestId 'chest_late_guest'; break }
 }
@@ -94,7 +96,7 @@ if (-not $kc.Count) {
 }
 foreach ($o in @($kc | Select-Object -First $Tries)) {
   if (Test-Path $stopFile) { break }
-  $by = TryTake $o "coll_$($o.Id)" 'ItemCollected|Collected' $true $GuestKM   # the guest far enough not to disturb its own (a page flies off)
+  $res = @(TryTake $o "coll_$($o.Id)" 'ItemCollected|Collected' $true $GuestKM); $res | Select-Object -SkipLast 1; $by = "$($res[-1])"   # the guest far enough not to disturb its own (a page flies off)
   "collectible $Collectible $($o.Id) at ($($o.X), $($o.Y), $($o.Z)) d $($o.D): taken $(if ($by) { "yes by $by" } else { 'no' })"
   if ($by) { Start-Sleep 3; Frame $hostId 'coll_host'; Frame $guestId 'coll_guest'; break }
 }
