@@ -57,6 +57,7 @@ constexpr uint16_t kHitFx = 41;         // sync/hitfx ([Coop] HitFx): to every p
 constexpr uint16_t kSmoke = 43;         // sync/smoke ([Coop] SmokeSync): to every peer, our player's smoke bomb: target pos f32x3
 constexpr uint16_t kMissionState = 44;  // sync/mission ([Coop] MissionObserve): to every peer, an objective state change here (0x0072F370):
                                          // objectId u64 | vt u32 | from u8 | to u8 | bound missionId u64
+// 45, 46, 47: net/blob begin / chunk / end (net/blob.h), taken on the net thread; first user sync/savefollow ([Coop] SaveFollow)
 constexpr uint16_t kTravel = 42;        // sync/travel ([Coop] TravelFollow): to every peer, our fast travel: ReferenceEntity id u64 |
                                         // TargetWorld id u64 | seq u32 | flags u8 (1 map, 2 script, 4 other) | name len u8 | name (<= 40 B)
 constexpr uint16_t kReward = 27;        // sync/rewards ([Coop] SharedRewards): to every peer, the plunder our engine gave for ship

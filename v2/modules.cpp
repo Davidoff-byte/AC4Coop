@@ -24,6 +24,7 @@
 #include "sync/notoriety.h"
 #include "sync/status.h"
 #include "sync/mission.h"
+#include "sync/savefollow.h"
 #include "sync/walkship.h"
 #include "sync/smoke.h"
 #include "engine/actguard.h"
@@ -79,6 +80,7 @@ void Init() {
         notoriety::Init();      // one wanted level per kind for the pair ([Coop] SharedNotoriety)
         status::Init();         // our player's life / dead / loading to every peer ([Coop] PlayerStatus)
         mission::Init();        // our story mission + objective to every peer, compared ([Coop] MissionObserve)
+        savefollow::Init();     // the guest loads and writes the host's game save ([Coop] SaveFollow)
         walkship::Init();   // standing on the partner's ghost ([Coop] WalkPartnerShip)
         smoke::Init();      // smoke bombs on the other copies ([Coop] SmokeSync)
     }

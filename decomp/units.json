@@ -402,6 +402,24 @@
    "size": 353,
    "status": "unknown"
   },
+  "005180E0": {
+   "addr": "005180E0",
+   "claimed_at": null,
+   "name": "Storage write save key (thiscall(this, key, Src, Size) -> al, retn 0Ch; key->slot via map this+0x38, XOR this+0x24, UPLAY_SAVE_Open/Write/SetName/Close; v2 engine/savegame hook, [Coop] SaveFollow)",
+   "owner": null,
+   "receipts": [],
+   "size": 734,
+   "status": "unknown"
+  },
+  "005183C0": {
+   "addr": "005183C0",
+   "claimed_at": null,
+   "name": "Storage read save key (thiscall(this, key, vec*) -> al, retn 8; UPLAY_SAVE_Open/Read 16 KB chunks appended to vec {ptr,size,cap&0x1FFFFFFF}, XOR this+0x24; v2 engine/savegame hook, [Coop] SaveFollow)",
+   "owner": null,
+   "receipts": [],
+   "size": 438,
+   "status": "unknown"
+  },
   "0051D580": {
    "addr": "0051D580",
    "claimed_at": null,
@@ -1633,6 +1651,15 @@
    "owner": null,
    "receipts": [],
    "size": 45,
+   "status": "unknown"
+  },
+  "00A09BC0": {
+   "addr": "00A09BC0",
+   "claimed_at": null,
+   "name": "byte vector reserve (thiscall(vec, newCap, elemSize, allocator, 0); copies size*elemSize on grow; called by 0x005183C0 with (n,1,dword_4DD5EE0,0); v2 engine/savegame Replace)",
+   "owner": null,
+   "receipts": [],
+   "size": 101,
    "status": "unknown"
   },
   "00A0BB40": {

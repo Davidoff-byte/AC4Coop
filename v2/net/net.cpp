@@ -19,6 +19,7 @@
 #include "../core/config.h"
 #include "../core/log.h"
 #include "../core/spsc.h"
+#include "blob.h"
 
 #include <atomic>
 #include <cstdio>
@@ -41,6 +42,7 @@ std::atomic<uint64_t> g_lastDrainUs{0};
 constexpr uint64_t    kIdleUs = 1000000;
 
 RecordFn g_recordFn[256] = {};
+uint32_t g_blobBadLogged = 0;   // net thread
 EventFn  g_eventFn[64] = {};
 
 // ---- published by the net thread -----------------------------------------------------------------------------------
@@ -188,6 +190,17 @@ struct Sink : SessionSink {
     }
     bool CanTakeEvent() override { return g_inEvents.Reserve() != nullptr; }   // the producer's own reserve (not committed)
     void OnEvent(uint8_t peer, const Event& e) override {
+        uint8_t chan = 0;   // net/blob takes its own events here, on the net thread (it works at the title menu)
+        switch (blob::OnEvent(peer, e, &chan)) {
+            case blob::In::kNotBlob: break;
+            case blob::In::kTaken: return;
+            case blob::In::kBad: if (g_blobBadLogged++ < 20) LOGW("[Blob] event type %u from peer %u refused (channel %u)\n", e.type, peer, chan); return;
+            case blob::In::kComplete: {
+                blob::Got g; blob::Latest(chan, g);
+                LOGI("[Blob] received channel %u version %u size %u crc %08X tag %d from peer %u\n", chan, g.version, g.size, g.crc, (int)g.tag, peer);
+                return;
+            }
+        }
         // Reliable delivery ends here: a full ring would lose an event the sender considers delivered. 1024 deep, drained
         // every tick; a drop is counted and logged.
         InEvent* s = g_inEvents.Reserve();
@@ -203,11 +216,13 @@ struct Sink : SessionSink {
         LOGI("[Net] peer %u %s (session %08X, self %u)\n", peer, joined ? "joined" : "left", session, g_session->SelfId());
         if (!joined) LOGI("[Net] peer %u left because: %s\n", peer, g_session->LastLeave());   // own line: the line above is judged
         g_self.store(g_session->SelfId());
+        blob::OnPeer(peer, joined);
     }
 };
 Sink g_sink;
 
 uint32_t g_clockStepsLogged = 0;
+bool PostToSession(uint8_t peer, const Event& e) { return g_session->PostEvent(peer, e); }   // net/blob's sender
 bool     g_wasSynced = false;
 
 void Publish() {
@@ -247,6 +262,12 @@ void LogStats(uint64_t now, uint64_t& last) {
              (unsigned long long)((g_sink.txBytes - lastTx) / 5), (unsigned long long)((g_sink.rxBytes - lastRx) / 5),
              (unsigned long long)((g_sink.sent - lastSent) / 5), (unsigned long long)((g_sink.rxDatagrams - lastRxD) / 5), g_sink.txMax, g_sink.rxMax);
         lastTx = g_sink.txBytes; lastRx = g_sink.rxBytes; lastSent = g_sink.sent; lastRxD = g_sink.rxDatagrams; g_sink.txMax = g_sink.rxMax = 0;
+    }
+    {
+        const blob::Stats b = blob::GetStats();
+        if (b.offers || b.recvBegins || b.recvBad)
+            LOGI("[Stats] blob offers=%u sentBegins=%u sentChunks=%u sentEnds=%u recvBegins=%u recvChunks=%u recvComplete=%u recvBad=%u\n",
+                 b.offers, b.sentBegins, b.sentChunks, b.sentEnds, b.recvBegins, b.recvChunks, b.recvComplete, b.recvBad);
     }
     if (g_session->Relay()) {   // N players (docs/v2/design/n-players.md s2): the host relays between guests
         const RelayStats& r = g_session->Relayed();
@@ -288,6 +309,7 @@ unsigned __stdcall NetThread(void*) {
             g_outEvents.Pop();
         }
         while (OutState* s = g_outState.Front()) { g_session->SendState(now, s->body, s->n); g_outState.Pop(); }
+        blob::Pump(&PostToSession, g_liveMask.load(), g_session->SelfId());
         g_session->Poll(now);
         Publish();
         LogStats(now, lastStats);

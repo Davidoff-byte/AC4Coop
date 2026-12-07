@@ -60,6 +60,8 @@
     <ClCompile Include="..\net\codec.cpp" />
     <ClCompile Include="..\net\lobbycode.cpp" />
     <ClCompile Include="..\net\stun.cpp" />
+    <ClCompile Include="..\net\blob.cpp" />
+    <ClCompile Include="test_blob.cpp" />
     <ClCompile Include="..\net\reliable.cpp" />
     <ClCompile Include="..\net\registry.cpp" />
     <ClCompile Include="..\net\peerclock.cpp" />

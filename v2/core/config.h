@@ -51,6 +51,7 @@ struct Config {
     int  assassinPairExact;   // AssassinPairExact: the killer's puppet uses the killer copy's a/b/type, so both copies play one variant
     int  playerStatus;        // PlayerStatus: our player's life / dead / loading to every peer (sync/status)
     int  missionObserve;      // MissionObserve: our story mission + objective to every peer, logged and compared (sync/mission)
+    int  saveFollow;          // SaveFollow: the guest loads and writes the host's game save (sync/savefollow)
     int  hitFx;               // HitFx: native melee hit FX and hit sounds replayed on the other copies' bodies (3E, sync/hitfx)
     int  replicaSpawn;        // ReplicaSpawn: owned guards (Guards=2) build a replica body for a remote guard with none here (engine/spawnlib)
     int  guardKeyBind;        // GuardKeyBind: guards carry their spawn key and the guest binds keyed copies by key (engine/spawnkey)

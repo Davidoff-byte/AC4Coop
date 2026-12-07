@@ -96,6 +96,9 @@
     <ClCompile Include="sync\status.cpp" />
     <ClCompile Include="sync\mission.cpp" />
     <ClCompile Include="engine\mission.cpp" />
+    <ClCompile Include="engine\savegame.cpp" />
+    <ClCompile Include="sync\savefollow.cpp" />
+    <ClCompile Include="net\blob.cpp" />
     <ClCompile Include="engine\weather.cpp" />
     <ClCompile Include="engine\pvp.cpp" />
     <ClCompile Include="engine\naval.cpp" />
