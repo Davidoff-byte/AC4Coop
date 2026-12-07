@@ -5,6 +5,7 @@
 #include "kinds.h"
 #include "../core/clock.h"
 #include "../core/config.h"
+#include "../core/jit.h"
 #include "../core/interp.h"
 #include "../core/log.h"
 #include "../core/tick.h"
@@ -37,29 +38,7 @@ constexpr int64_t  kExtrapUs = 150000;
 
 float Planar2(const float a[3], const float b[3]) { const float dx = a[0] - b[0], dy = a[1] - b[1]; return dx * dx + dy * dy; }
 
-// Host time at this tick's start (nowUs is clock::NowUs() at the tick start). S-sea-ai run 10 (2026-11-30): sampling with
-// HostNowUs() at the call, a few ms later in the frame and by a varying amount, put 21.9 % of 60 fps frames over 15 m/s^2
-// (15 m/s^2 at 60 fps is a 4 mm second difference; 1 ms of skew on an 8 m/s ship is 8 mm). UNVERIFIED as the whole cause.
-uint64_t HostAtTick(uint64_t nowUs) {
-    const uint64_t lag = clock::NowUs() - nowUs;
-    return net::HostNowUs() - lag;
-}
 
-// The A1 metric on a sequence of positions (v1 [ShipSmooth]): frames over 15 m/s^2 of second difference.
-struct Jit { float p0[3] = {}, p1[3] = {}; uint64_t t0 = 0, t1 = 0; int hist = 0; };
-bool JitStep(Jit& j, const float a[3], uint64_t nowUs, bool* over, float* step2) {
-    bool have = false;
-    if (j.hist >= 2 && nowUs > j.t1 && j.t1 > j.t0) {
-        const float dt1 = (float)(nowUs - j.t1) / 1e6f, dt0 = (float)(j.t1 - j.t0) / 1e6f;
-        float acc2 = 0;
-        for (int k = 0; k < 3; ++k) { const float v1 = (a[k] - j.p1[k]) / dt1, v0 = (j.p1[k] - j.p0[k]) / dt0; const float ak = (v1 - v0) / ((dt1 + dt0) * 0.5f); acc2 += ak * ak; }
-        *over = acc2 > 225.0f;
-        *step2 = (a[0] - j.p1[0]) * (a[0] - j.p1[0]) + (a[1] - j.p1[1]) * (a[1] - j.p1[1]) + (a[2] - j.p1[2]) * (a[2] - j.p1[2]);
-        have = true;
-    }
-    memcpy(j.p0, j.p1, sizeof(j.p0)); j.t0 = j.t1; memcpy(j.p1, a, sizeof(j.p1)); j.t1 = nowUs; if (j.hist < 2) ++j.hist;
-    return have;
-}
 
 // ---- host ------------------------------------------------------------------------------------------------------------
 // Streaming has 300 m of hysteresis, and a ship leaving it is gone at once. Run 10: a ship past the radius stayed tracked
@@ -120,7 +99,7 @@ void HostTick(uint64_t nowUs) {
     void* mine = engine::ship::PlayerShip();
     uint8_t body[net::kMaxDatagram - net::kHeaderBytes];
     net::Writer w(body, sizeof(body));
-    const uint64_t stamp = HostAtTick(nowUs);
+    const uint64_t stamp = net::HostAtLocal(nowUs);
     size_t off = net::BeginState(w, stamp);
     uint8_t cnt = 0; h_tracked = 0;
     const float R = (float)Cfg().shipSyncRadiusM;
@@ -346,7 +325,7 @@ void Bind() {
 }
 
 void Drive(uint64_t nowUs) {
-    const int64_t T = (int64_t)HostAtTick(nowUs) - (int64_t)Cfg().aiShipDelayMs * 1000;
+    const int64_t T = (int64_t)net::HostAtLocal(nowUs) - (int64_t)Cfg().aiShipDelayMs * 1000;
     for (Bound& b : g_b) {
         if (!b.used || !b.ent) continue;
         if (!engine::ship::IsShip(b.ent) || b.gen != tick::WorldGen()) {   // freed: no restore
@@ -374,7 +353,7 @@ void Drive(uint64_t nowUs) {
                 static uint32_t s_mx = 0;
                 if (s_mx++ < 500)
                     LOGI("[Naval] max %08X %.1f -> %.1f (host %.1f) ok %d host %llu us\n", b.netId, lm, nm, b.hostMax, ok ? 1 : 0,
-                         (unsigned long long)HostAtTick(nowUs));
+                         (unsigned long long)net::HostAtLocal(nowUs));
             }
             if (b.hostSink && engine::pvp::ShipHull(b.gcl, b.ent, &lh, &lm, &lc)) {
                 // S-naval run 3: a host ship rammed from 900 to -400 sank there, while our setter floored the same value at
@@ -385,13 +364,13 @@ void Drive(uint64_t nowUs) {
                     const uint32_t st = engine::naval::States(b.gcl, b.ent);
                     const bool posted = !(st & (engine::naval::kSinking | engine::naval::kSunk)) && engine::naval::PostSink(b.gcl, b.ent);
                     LOGI("[Naval] bound ship %08X: the host's is sinking, sink event posted %d (state %02X) host %llu us\n", b.netId, posted ? 1 : 0, st,
-                         (unsigned long long)HostAtTick(nowUs));
+                         (unsigned long long)net::HostAtLocal(nowUs));
                 }
                 if (fabsf(lh - b.hostHull) > 0.01f) {
                     engine::pvp::SetHull(b.gcl, b.hostHull);
                     float nh = -1.0f; engine::pvp::ShipHull(b.gcl, b.ent, &nh, nullptr, nullptr);
                     LOGI("[Naval] mirror %08X hull %.1f -> %.1f (host %.1f/%.1f crip %d) local crip %d -> %d ok 1 host %llu us\n", b.netId, lh, nh,
-                         b.hostHull, b.hostMax, b.hostCrip, lc, lc, (unsigned long long)HostAtTick(nowUs));
+                         b.hostHull, b.hostMax, b.hostCrip, lc, lc, (unsigned long long)net::HostAtLocal(nowUs));
                 }
             } else if (engine::pvp::ShipHull(b.gcl, b.ent, &lh, &lm, &lc)) {
                 if (fabsf(lh - b.hostHull) > 0.01f && (!b.tried || b.hostHull != b.lastTried)) {
@@ -403,11 +382,11 @@ void Drive(uint64_t nowUs) {
                     static uint32_t s_ml = 0;
                     if (s_ml++ < 2000)
                         LOGI("[Naval] mirror %08X hull %.1f -> %.1f (host %.1f/%.1f crip %d) local crip %d -> %d ok %d host %llu us\n", b.netId, lh, nh,
-                             b.hostHull, b.hostMax, b.hostCrip, lc, nc, ok ? 1 : 0, (unsigned long long)HostAtTick(nowUs));
+                             b.hostHull, b.hostMax, b.hostCrip, lc, nc, ok ? 1 : 0, (unsigned long long)net::HostAtLocal(nowUs));
                     lc = nc;
                 }
                 if (b.localKnown && lc != b.localCrip)
-                    LOGI("[Naval] bound ship %08X crippled %d -> %d (host %d) host %llu us\n", b.netId, b.localCrip, lc, b.hostCrip, (unsigned long long)HostAtTick(nowUs));
+                    LOGI("[Naval] bound ship %08X crippled %d -> %d (host %d) host %llu us\n", b.netId, b.localCrip, lc, b.hostCrip, (unsigned long long)net::HostAtLocal(nowUs));
                 b.localCrip = lc; b.localKnown = true;
             } else b.gcl = nullptr;
         }
@@ -453,7 +432,7 @@ void Track(uint64_t nowUs) {
     g_lastTrackUs = nowUs;
     float me[3];
     if (!avatar::LocalPos(me)) return;
-    const uint64_t host = HostAtTick(nowUs);   // the time this tick's poses stand for (run 10 fix, above)
+    const uint64_t host = net::HostAtLocal(nowUs);   // the time this tick's poses stand for (run 10 fix, above)
     struct C { uint32_t id; void* ent; float d; void* gcl; };
     C c[kMax]; int nc = 0;
     if (net::IsHost()) { for (const HostShip& h : g_host) if (h.used && h.lastSentUs == g_lastStreamTickUs) /* streamed this cycle only */ { float p[3], q[4]; if (engine::ship::Pose(h.ent, p, q)) c[nc++] = C{ h.netId, h.ent, Planar2(p, me), h.gcl }; } }
@@ -590,7 +569,7 @@ bool SendNaval(uint8_t peer, uint16_t type, uint32_t netId, const engine::pvp::H
     const bool ok = net::PostEvent(peer, e);
     if (ok) ++n_tx; else ++n_txFail;
     LOGI("[Naval] %s: peer %u ship %08X ammo %u flags %u damage %.1f volley %08X ok %d host %llu us\n", what, peer, netId, h.ammo, h.flags, h.damage,
-         h.volley, ok ? 1 : 0, (unsigned long long)HostAtTick(nowUs));
+         h.volley, ok ? 1 : 0, (unsigned long long)net::HostAtLocal(nowUs));
     return ok;
 }
 
@@ -646,7 +625,7 @@ void NavalTick(uint64_t nowUs) {
         if (ok) ++n_applied; else ++n_applyFail;
         LOGI("[Naval] %s %08X from peer %u: volley %08X damage %.1f ok %d (target %p attacker %p) hull %.1f/%.1f crip %d host %llu us\n",
              host ? "hit applied on host ship" : "ai hit applied from", n.netId, n.peer, n.h.volley, n.h.damage, ok ? 1 : 0, target, attacker,
-             before, mx, crip, (unsigned long long)HostAtTick(nowUs));
+             before, mx, crip, (unsigned long long)net::HostAtLocal(nowUs));
     }
     g_ninN = 0;
 #ifdef AC4COOP_DEVTOOLS

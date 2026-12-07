@@ -29,7 +29,6 @@ bool InstallWatch();                 // init thread: observe-only hooks on 0x012
 int  DrainBlood(Blood* out, int cap);   // tick
 void Watch(int slot, void* body);    // tick: StartFX calls with this body as source or target are counted in slot
 FxCount Counts(int slot);            // any thread
-uint32_t LastHitGetter();            // the newest hit getter seen for a watched body (0 = none)
 int GetterStats(char* buf, size_t n);  // " <getter> real/empty" per hit getter seen (2026-12-06 probe); any thread
 uint32_t HitTotal();                 // StartFX calls with a hit getter, any bodies, since start
 

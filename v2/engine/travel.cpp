@@ -2,6 +2,7 @@
 #include "travel.h"
 #include "avatar.h"
 #include "world.h"
+#include "../core/spin.h"
 #include "../core/hooks.h"
 #include "../core/mem.h"
 
@@ -21,12 +22,11 @@ constexpr uint32_t  kEntryVt = 0x02719DA8;
 using TravelFn = int(__thiscall*)(void* entry, void* world);
 TravelFn g_orig = nullptr;
 Observer g_obs = nullptr;
-std::atomic<uint32_t> s_seen{0};
 
 Seen g_ring[8]; int g_head = 0, g_n = 0;
-volatile LONG g_lock = 0;
-void Lock() { while (InterlockedExchange(&g_lock, 1)) YieldProcessor(); }
-void Unlock() { InterlockedExchange(&g_lock, 0); }
+SpinLock g_lock;
+void Lock() { g_lock.Lock(); }
+void Unlock() { g_lock.Unlock(); }
 
 uint32_t Mgr() { return mem::ReadOr<uint32_t>(kManager, 0u); }
 
@@ -53,7 +53,6 @@ int __fastcall MyTravel(void* entry, void*, void* world) {
     Describe(entry, &s.e);
     s.caller = (uint32_t)(uintptr_t)_ReturnAddress();
     s.thread = GetCurrentThreadId();
-    s_seen.fetch_add(1, std::memory_order_relaxed);
     if (g_obs) s.sent = g_obs(s);
     Lock();
     if (g_n < 8) { g_ring[(g_head + g_n) % 8] = s; ++g_n; }
@@ -196,6 +195,5 @@ bool GoAnnounced(void* entry) {
     return true;
 }
 
-uint32_t SeenCount() { return s_seen.load(std::memory_order_relaxed); }
 
 }  // namespace v2::engine::travel

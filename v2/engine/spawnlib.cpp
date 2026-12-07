@@ -267,7 +267,6 @@ void OnOurRequest(uintptr_t req) {   // spawnkey factory detour, our submitting 
 // ghost is built with can be read. Manager job thread under the engine's lock: memory reads only.
 using BuildParamsFn = int(__thiscall*)(void*, int);
 BuildParamsFn g_origBuildParams = nullptr;
-volatile LONG s_lookEntryReads = 0;
 int __fastcall DetBuildParams(void* params, void*, int a2) {
     const uintptr_t spec = g_jackSpec;
     if (spec) {
@@ -275,7 +274,6 @@ int __fastcall DetBuildParams(void* params, void*, int a2) {
         const uintptr_t p = arr ? mem::ReadOr<uintptr_t>(arr, 0) : 0;
         if (p && p == (uintptr_t)params) {
             g_jackRbN = shiplook::SelectorKeys(p + 0x3C, g_jackRbKeys, shiplook::kMaxKeys);
-            InterlockedIncrement(&s_lookEntryReads);
         }
     }
     return g_origBuildParams(params, a2);
@@ -844,7 +842,6 @@ bool InstallLookReadback() {   // [Coop] PeerShipLook only: a read-only detour
                                  (void**)&g_origBuildParams) ? 1 : 0;
     return s_done == 1;
 }
-unsigned LookEntryReads() { return (unsigned)s_lookEntryReads; }
 static_assert(sizeof(JackReadback::keys) / 4 == shiplook::kMaxKeys, "JackReadback holds a full selection");
 
 void* TakeJackdaw(uint32_t* tag) {

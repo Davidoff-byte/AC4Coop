@@ -15,7 +15,6 @@ namespace {
 using PostFn = void(__thiscall*)(void*, uint32_t, int);
 uintptr_t g_origPost = 0;
 std::atomic<uint32_t> g_partner[4];
-std::atomic<uint32_t> s_kept{0}, s_passed{0};
 
 bool NearPartner(void* gcl) {
     const uint32_t ent = mem::ReadOr<uint32_t>((uintptr_t)gcl + 0xA4, 0);
@@ -33,8 +32,7 @@ bool NearPartner(void* gcl) {
 
 // replaces `call sub_A014A0` at 0x01205379: thiscall (ecx = the crippled ship's GcLShip), two stack args, retn 8
 void __fastcall MyAutoSink(void* gcl, void*, uint32_t id, int a3) {
-    if (gcl && NearPartner(gcl)) { s_kept.fetch_add(1, std::memory_order_relaxed); return; }
-    s_passed.fetch_add(1, std::memory_order_relaxed);
+    if (gcl && NearPartner(gcl)) return;
     ((PostFn)g_origPost)(gcl, id, a3);
 }
 
@@ -53,7 +51,6 @@ bool InstallKeepCrippled() {
 
 void SetPartnerShip(int slot, void* ent) { if (slot >= 0 && slot < 4) g_partner[slot].store((uint32_t)(uintptr_t)ent, std::memory_order_release); }
 
-KeepStats GetKeepStats() { return KeepStats{ s_kept.load(), s_passed.load() }; }
 
 namespace {
 struct StateDesc { uint32_t flag, desc; uint16_t idx; };

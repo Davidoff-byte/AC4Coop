@@ -1,6 +1,7 @@
 // engine/pvp (pvp.h).
 #include "pvp.h"
 #include "npc.h"
+#include "../core/spin.h"
 #include "../core/hooks.h"
 #include "../core/mem.h"
 
@@ -21,15 +22,11 @@ std::atomic<uint32_t> s_ghostEvents{0}, s_captured{0}, s_dropped{0};
 struct Slot { int slot; Hit h; };
 Slot g_ring[16];
 int  g_head = 0, g_n = 0;
-volatile LONG g_lock = 0;
-void Lock() { while (InterlockedExchange(&g_lock, 1)) YieldProcessor(); }
-void Unlock() { InterlockedExchange(&g_lock, 0); }
+SpinLock g_lock;
+void Lock() { g_lock.Lock(); }
+void Unlock() { g_lock.Unlock(); }
 
-uint32_t Deref(uintptr_t cellField) {   // a handle cell's object: c[0] & (c[2] >> 31)
-    uint32_t c = 0, o = 0; int32_t f = 0;
-    if (!mem::Read(cellField, &c) || !c || !mem::Read(c, &o) || !mem::Read(c + 8, &f)) return 0;
-    return f < 0 ? o : 0;
-}
+uint32_t Deref(uintptr_t cellField) { return (uint32_t)mem::CellObject(cellField); }   // a handle cell's object (mem.h)
 
 void Vec3(uintptr_t at, float out[3]) { float v[4] = {}; mem::Read((const void*)at, v, sizeof(v)); out[0] = v[0]; out[1] = v[1]; out[2] = v[2]; }
 

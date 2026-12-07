@@ -2,6 +2,7 @@
 #include "shipfire.h"
 #include "ship.h"
 #include "npc.h"
+#include "../core/spin.h"
 #include "../core/hooks.h"
 #include "../core/mem.h"
 
@@ -17,9 +18,9 @@ std::atomic<uint32_t> g_ownSc{0}, g_ghostSc[4], g_ghostFired[4];
 std::atomic<uint32_t> s_calls{0}, s_own{0}, s_ghost{0}, s_dropped{0};
 
 Shot g_ring[16]; int g_head = 0, g_n = 0;
-volatile LONG g_lock = 0;
-void Lock() { while (InterlockedExchange(&g_lock, 1)) YieldProcessor(); }
-void Unlock() { InterlockedExchange(&g_lock, 0); }
+SpinLock g_lock;
+void Lock() { g_lock.Lock(); }
+void Unlock() { g_lock.Unlock(); }
 
 uint32_t StatechartOf(void* ent) {   // sub_6F5F70: *(*(ent+0xE8)+0x1C)
     const uint32_t c = ent ? mem::ReadOr<uint32_t>((uintptr_t)ent + 0xE8, 0) : 0;

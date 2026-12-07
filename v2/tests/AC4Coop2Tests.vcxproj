@@ -51,6 +51,7 @@
     <ClCompile Include="test_peerclock.cpp" />
     <ClCompile Include="test_dbuf.cpp" />
     <ClCompile Include="test_hostclock.cpp" />
+    <ClCompile Include="test_jit.cpp" />
     <ClCompile Include="test_session.cpp" />
     <ClCompile Include="test_hookmath.cpp" />
     <ClCompile Include="test_avatar_wire.cpp" />

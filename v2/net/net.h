@@ -24,6 +24,10 @@ bool     PeerLive(uint8_t peer);
 int      LivePeers();
 bool     HostClockSynced();
 uint64_t HostNowUs();            // host time; on a joiner local + PeerClock offset, never runs backwards
+// Host time at a local clock reading taken earlier this frame (a tick's start): HostNowUs() minus the time since.
+// S-sea-ai run 10 (2026-11-30): sampling HostNowUs() at the call, a few ms into the frame by a varying amount, put 21.9 %
+// of 60 fps frames over 15 m/s^2 (1 ms of skew on an 8 m/s ship is 8 mm; the bar at 60 fps is 4 mm).
+uint64_t HostAtLocal(uint64_t localUs);
 
 // ---- game tick only ------------------------------------------------------------------------------------------------
 bool PostEvent(uint8_t peer, const Event& e);                // peer kAllPeers (0xFE) = every peer; false = ring full
@@ -45,7 +49,6 @@ bool StunAnswer(uint32_t* ip, uint16_t* port);                                  
 void StunCancel();
 
 // ---- lobby UI thread only (net/lobby_ui.cpp) -------------------------------------------------------------------------
-bool JoinMode();                                             // [Net] Mode=join
 // Mode=join, not yet joined: decode `text` (a pasted code) and point the joiner at that host (the net thread applies
 // it). False + err when the code is invalid, the mode is not join, or a host is already joined.
 bool JoinByCode(const char* text, char* err, size_t errN);

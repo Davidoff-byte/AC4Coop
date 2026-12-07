@@ -19,17 +19,11 @@ constexpr uint32_t kGetTarget = 0x017FCBE0u, kGetTargetKill = 0x017FCBC0u;
 constexpr uint32_t kFxPosition = 0x466780C0u;   // SetFXConstantValue id SpawnBlood passes with the hit position
 
 // A handle container -> its object (the engine's own `(h[2] >> 31) & h[0]`).
-uintptr_t HandleEnt(uintptr_t hc) {
-    if (!hc) return 0;
-    int32_t w2 = 0; uintptr_t w0 = 0;
-    if (!mem::Read(hc + 8, &w2) || w2 >= 0 || !mem::Read(hc, &w0)) return 0;
-    return w0;
-}
+uintptr_t HandleEnt(uintptr_t hc) { return hc ? (uintptr_t)mem::HandleObject((const void*)hc) : 0; }   // mem.h
 
 // ---- watch (engine threads, R3) -------------------------------------------------------------------------------------
 std::atomic<uintptr_t> g_body[kWatch];
 std::atomic<uint32_t>  g_cnt[kWatch][4];
-std::atomic<uint32_t>  g_lastGetter{0};
 std::atomic<uint32_t>  g_hitTotal{0};
 
 bool IsHitGetter(uint32_t g) { for (uint32_t h : kHitGetters) if (h == g) return true; return false; }
@@ -54,7 +48,6 @@ void* __cdecl MyStartFx(void* out, void* src, void* tgt, uint32_t getter) {
         if (!b) continue;
         if ((uintptr_t)tgt == b) g_cnt[i][hit ? 0 : 2].fetch_add(1, std::memory_order_relaxed);
         if ((uintptr_t)src == b) g_cnt[i][hit ? 1 : 3].fetch_add(1, std::memory_order_relaxed);
-        if (hit && ((uintptr_t)tgt == b || (uintptr_t)src == b)) g_lastGetter.store(getter, std::memory_order_relaxed);
     }
     return r;
 }
@@ -127,7 +120,6 @@ FxCount Counts(int slot) {
     return FxCount{ g_cnt[slot][0].load(), g_cnt[slot][1].load(), g_cnt[slot][2].load(), g_cnt[slot][3].load() };
 }
 
-uint32_t LastHitGetter() { return g_lastGetter.load(std::memory_order_relaxed); }
 uint32_t HitTotal() { return g_hitTotal.load(std::memory_order_relaxed); }
 
 int GetterStats(char* buf, size_t n) {

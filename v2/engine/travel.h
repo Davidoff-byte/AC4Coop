@@ -60,6 +60,5 @@ const char* ReasonName(int r);
 // GoAnnounced (DevTools): through the hooked entry point, seen and announced as if the map had confirmed it.
 bool Go(void* entry);
 bool GoAnnounced(void* entry);
-uint32_t SeenCount();
 
 }  // namespace v2::engine::travel

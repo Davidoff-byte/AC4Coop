@@ -19,7 +19,6 @@ void* LocalPlayerHuman() {
     return p ? (void*)AIEntityHelper::GetHuman(p) : nullptr;
 }
 
-bool IsLocalPlayerHuman(void* human) { return human && LocalPlayerHuman() == human; }
 bool GroundZ(float x, float y, float z, float halfLen, float* outZ) {
     World* w = World::GetCurrentWorld();
     if (!w || !outZ) return false;

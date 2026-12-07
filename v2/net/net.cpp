@@ -15,6 +15,7 @@
 #include "hostclock.h"
 #include "session.h"
 #include "stun.h"
+#include "../core/spin.h"
 #include "../core/clock.h"
 #include "../core/config.h"
 #include "../core/log.h"
@@ -433,18 +434,15 @@ int      LivePeers() { uint32_t m = g_liveMask.load(); int n = 0; while (m) { n 
 bool     HostClockSynced() { return g_synced.load() != 0; }
 
 uint64_t HostNowUs() { return g_hc.Now(clock::NowUs()); }   // never runs back (hostclock.h)
+uint64_t HostAtLocal(uint64_t localUs) { return HostNowUs() - (clock::NowUs() - localUs); }
 
 // The out rings are single-producer. Audit 2026-12-08: sync/travel posts from its detour on the thread it last saw run the
 // tick, which in tick fallback can run beside the new tick thread; a short spin makes every caller one producer.
-std::atomic_flag g_outLock = ATOMIC_FLAG_INIT;
-struct OutGuard {
-    OutGuard() { while (g_outLock.test_and_set(std::memory_order_acquire)) YieldProcessor(); }
-    ~OutGuard() { g_outLock.clear(std::memory_order_release); }
-};
+SpinLock g_outLock;
 
 bool PostEvent(uint8_t peer, const Event& e) {
     {
-        OutGuard g;
+        SpinGuard g(g_outLock);
         OutEvent* s = g_outEvents.Reserve();
         if (!s) { g_outDropped.fetch_add(1); return false; }
         s->peer = peer; s->ev = e; g_outEvents.Commit();
@@ -455,7 +453,7 @@ bool PostEvent(uint8_t peer, const Event& e) {
 
 bool SendState(const uint8_t* body, size_t n) {
     if (n > sizeof(OutState::body)) return false;
-    OutGuard g;
+    SpinGuard g(g_outLock);
     OutState* s = g_outState.Reserve();
     if (!s) { g_outDropped.fetch_add(1); return false; }
     s->n = (uint16_t)n; memcpy(s->body, body, n); g_outState.Commit();
@@ -503,7 +501,6 @@ bool JoinByCode(const char* text, char* err, size_t errN) {
     return true;
 }
 
-bool JoinMode() { return g_joinMode; }
 
 void JoinTargetText(char* out, size_t n) {
     AcquireSRWLockShared(&g_joinLock);

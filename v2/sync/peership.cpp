@@ -6,6 +6,7 @@
 #include "walkship.h"
 #include "../core/clock.h"
 #include "../core/config.h"
+#include "../core/jit.h"
 #include "../core/interp.h"
 #include "../core/hooks.h"
 #include "../core/log.h"
@@ -44,21 +45,6 @@ constexpr int      kBins = 41;                                   // 0.05 m bins,
 constexpr float    kBinM = 0.05f;
 
 // The same as sync/ships: host time at this tick's start, and the A1 metric (frames over 15 m/s^2 of second difference).
-uint64_t HostAtTick(uint64_t nowUs) { return net::HostNowUs() - (clock::NowUs() - nowUs); }
-struct Jit { float p0[3] = {}, p1[3] = {}; uint64_t t0 = 0, t1 = 0; int hist = 0; };
-bool JitStep(Jit& j, const float a[3], uint64_t tUs, bool* over, float* step2) {
-    bool have = false;
-    if (j.hist >= 2 && tUs > j.t1 && j.t1 > j.t0) {
-        const float dt1 = (float)(tUs - j.t1) / 1e6f, dt0 = (float)(j.t1 - j.t0) / 1e6f;
-        float acc2 = 0;
-        for (int k = 0; k < 3; ++k) { const float v1 = (a[k] - j.p1[k]) / dt1, v0 = (j.p1[k] - j.p0[k]) / dt0; const float ak = (v1 - v0) / ((dt1 + dt0) * 0.5f); acc2 += ak * ak; }
-        *over = acc2 > 225.0f;
-        *step2 = (a[0] - j.p1[0]) * (a[0] - j.p1[0]) + (a[1] - j.p1[1]) * (a[1] - j.p1[1]) + (a[2] - j.p1[2]) * (a[2] - j.p1[2]);
-        have = true;
-    }
-    memcpy(j.p0, j.p1, sizeof(j.p0)); j.t0 = j.t1; memcpy(j.p1, a, sizeof(j.p1)); j.t1 = tUs; if (j.hist < 2) ++j.hist;
-    return have;
-}
 
 // ---- frames (row vectors: world = local x R + t, R = ToMatrix(quat), the conversion the ghost drive uses; v1 GhLocalOf)
 void RotRows(const float q[4], float R[3][3]) {
@@ -183,7 +169,7 @@ void Send(uint64_t nowUs, void* mine) {
         const int ab = (flags & kAboard) ? 1 : 0;
         if (ab != g_selfAboard) {
             LOGI("[PeerShip] aboard self %d (engine %d box %d) local %.2f %.2f %.2f half %.1f %.1f host %llu us\n", ab, eng ? 1 : 0,
-                 box ? 1 : 0, lp[0], lp[1], lp[2], hx, hy, (unsigned long long)HostAtTick(nowUs));
+                 box ? 1 : 0, lp[0], lp[1], lp[2], hx, hy, (unsigned long long)net::HostAtLocal(nowUs));
             g_selfAboard = ab;
         }
     }
@@ -192,7 +178,7 @@ void Send(uint64_t nowUs, void* mine) {
     if (engine::ship::GetRequested(mine, &req)) {
         flags |= kReqKnown;
         if ((int)req.sail != g_selfSail) {
-            LOGI("[PeerShip] sail self %d (was %d) speed %.2f host %llu us\n", (int)req.sail, g_selfSail, req.speed, (unsigned long long)HostAtTick(nowUs));
+            LOGI("[PeerShip] sail self %d (was %d) speed %.2f host %llu us\n", (int)req.sail, g_selfSail, req.speed, (unsigned long long)net::HostAtLocal(nowUs));
             g_selfSail = (int)req.sail;
         }
     }
@@ -200,15 +186,15 @@ void Send(uint64_t nowUs, void* mine) {
         const int c = engine::ship::CaptainAtWheel(gcl);
         g_selfHull = engine::pvp::Hull(gcl, &g_selfMaxHull);
         const int gs = (int)mem::ReadOr<uint32_t>((uintptr_t)gcl + 0xCC, 0xFFFFFFFFu);   // diagnostics: GcLShip SailState
-        if (gs != g_selfGclSail) { LOGI("[PeerShip] gcl sail self %d (was %d) host %llu us\n", gs, g_selfGclSail, (unsigned long long)HostAtTick(nowUs)); g_selfGclSail = gs; }
+        if (gs != g_selfGclSail) { LOGI("[PeerShip] gcl sail self %d (was %d) host %llu us\n", gs, g_selfGclSail, (unsigned long long)net::HostAtLocal(nowUs)); g_selfGclSail = gs; }
         if (c >= 0) flags |= (uint8_t)(kCaptKnown | (c ? kCaptAt : 0));
-        if (c != g_selfCapt) { LOGI("[PeerShip] captain self %d (was %d) host %llu us\n", c, g_selfCapt, (unsigned long long)HostAtTick(nowUs)); g_selfCapt = c; }
+        if (c != g_selfCapt) { LOGI("[PeerShip] captain self %d (was %d) host %llu us\n", c, g_selfCapt, (unsigned long long)net::HostAtLocal(nowUs)); g_selfCapt = c; }
     }
     if (nowUs - g_lastSendUs < kStreamUs) return;
     g_lastSendUs = nowUs;
     uint8_t body[net::kMaxDatagram - net::kHeaderBytes];
     net::Writer w(body, sizeof(body));
-    const size_t off = net::BeginState(w, HostAtTick(nowUs));
+    const size_t off = net::BeginState(w, net::HostAtLocal(nowUs));
     net::Record r; r.netId = net::MakeNetId(net::SelfId(), 0x700001u);
     net::Writer rw(r.data, sizeof(r.data));
     for (float f : p) rw.F32(f);
@@ -480,7 +466,7 @@ void Sails(uint8_t peer, Ghost& g, const FSnap* fs, uint64_t nowUs) {
     if ((int)fs->req.sail != g.target) { g.prevTarget = g.target; g.target = (int)fs->req.sail; g.confirmed = false; }
     if (!g.confirmed && g.ghostSail == g.target) {   // the ghost's own SetRequestedState call has carried it (the detour)
         LOGI("[PeerShip] sail ghost %u %d -> %d (read back %d) host %llu us\n", peer, g.prevTarget, g.target, g.ghostSail,
-             (unsigned long long)HostAtTick(nowUs));
+             (unsigned long long)net::HostAtLocal(nowUs));
         g.confirmed = true; ++s_sailApplies;
     }
 }
@@ -539,7 +525,7 @@ void Drive(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
             ++s_deckFrames; s_deckSum += s; if (s > 0.05f) ++s_deckOver; if (s > s_deckMax) s_deckMax = s;
         }
     }
-    const int64_t T = (int64_t)HostAtTick(nowUs) - (int64_t)Cfg().peerShipDelayMs * 1000;
+    const int64_t T = (int64_t)net::HostAtLocal(nowUs) - (int64_t)Cfg().peerShipDelayMs * 1000;
     interp::Pose p;
     const interp::How how = g.buf.Sample(T, kExtrapUs, p);
     if (how == interp::How::Empty) { g.ownerWrote = false; g.deckReady = false; return; }
@@ -614,7 +600,7 @@ void SendHit(uint8_t peer, const engine::pvp::Hit& h, const char* what, uint64_t
     const bool ok = net::PostEvent(peer, e);
     if (ok) ++s_pvpTx; else ++s_pvpTxFail;
     LOGI("[Pvp] %s to peer %u: ammo %u collided %u flags %u damage %.1f volley %08X pos %.1f %.1f %.1f ok %d host %llu us\n", what, peer,
-         h.ammo, h.collided, h.flags, h.damage, h.volley, h.pos[0], h.pos[1], h.pos[2], ok ? 1 : 0, (unsigned long long)HostAtTick(nowUs));
+         h.ammo, h.collided, h.flags, h.damage, h.volley, h.pos[0], h.pos[1], h.pos[2], ok ? 1 : 0, (unsigned long long)net::HostAtLocal(nowUs));
 }
 
 void OnPvpHit(const net::InEvent& in) {
@@ -661,7 +647,7 @@ void PvpTick(uint64_t nowUs, void* mine) {
         const bool ok = mine && attacker && engine::pvp::Apply(mine, attacker, in.h);
         if (ok) ++s_pvpApplied; else ++s_pvpApplyFail;
         LOGI("[Pvp] hit applied from peer %u: ammo %u volley %08X ok %d (attacker %p) hull %.1f host %llu us\n", in.peer, in.h.ammo,
-             in.h.volley, ok ? 1 : 0, attacker, g_selfHull, (unsigned long long)HostAtTick(nowUs));
+             in.h.volley, ok ? 1 : 0, attacker, g_selfHull, (unsigned long long)net::HostAtLocal(nowUs));
     }
     g_pinN = 0;
 }
@@ -688,7 +674,7 @@ void Tick(void*, uint64_t nowUs) {
     }
     if (nowUs - g_lastTrackUs >= kTrackUs) {   // paired offline: the ghost at host time t vs its sender at t - delay
         g_lastTrackUs = nowUs;
-        const uint64_t host = HostAtTick(nowUs);
+        const uint64_t host = net::HostAtLocal(nowUs);
         float p[3], q[4];
         if (mine && engine::ship::Pose(mine, p, q)) LOGI("[PeerShip] track self pos %.2f %.2f %.2f host %llu us hull %.1f\n", p[0], p[1], p[2], (unsigned long long)host, g_selfHull);
         for (uint8_t peer = 0; peer < net::kMaxPeers; ++peer)

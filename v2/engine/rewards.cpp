@@ -1,5 +1,6 @@
 // engine/rewards (rewards.h).
 #include "rewards.h"
+#include "../core/spin.h"
 #include "../core/hooks.h"
 #include "../core/mem.h"
 
@@ -27,18 +28,14 @@ GiveFn    g_origGive = nullptr;
 GatePolicy g_policy = nullptr;
 std::atomic<uint32_t> g_ghostEnt[kPeers];
 
-volatile LONG g_lock = 0;
-void Lock() { while (InterlockedExchange(&g_lock, 1)) YieldProcessor(); }
-void Unlock() { InterlockedExchange(&g_lock, 0); }
+SpinLock g_lock;
+void Lock() { g_lock.Lock(); }
+void Unlock() { g_lock.Unlock(); }
 
 GateRec g_gates[32]; int g_gHead = 0, g_gN = 0;
 Plunder g_pl[8];     int g_pHead = 0, g_pN = 0;
 
-uint32_t CellObj(uint32_t cell) {   // a handle cell's object: c[0] & (c[2] >> 31) (the engine's own deref)
-    uint32_t o = 0; int32_t f = 0;
-    if (!cell || !mem::Read(cell, &o) || !mem::Read(cell + 8, &f)) return 0;
-    return f < 0 ? o : 0;
-}
+uint32_t CellObj(uint32_t cell) { return cell ? (uint32_t)(uintptr_t)mem::HandleObject((const void*)(uintptr_t)cell) : 0; }   // mem.h
 
 uint32_t RngSeed() {   // the global LCG the drop states roll (*0x04DD992C + 4; 0x1205B63..0x1205B7F)
     const uint32_t p = mem::ReadOr<uint32_t>(0x04DD992Cu, 0);

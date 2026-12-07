@@ -13,8 +13,6 @@ namespace v2::engine::naval {
 
 bool InstallKeepCrippled();
 void SetPartnerShip(int slot, void* ent);   // slot 0..3 (the peer id); null clears
-struct KeepStats { uint32_t kept, passed; };
-KeepStats GetKeepStats();
 
 // ---- [Coop] Boarding (sync/ships; docs/v2/design/phase5-naval.md) ---------------------------------------------------
 // A GcLShip's statechart: GcLShip+0x40 points to its active-state bitmap (u32 words; state idx -> word idx >> 5, bit

@@ -43,4 +43,10 @@ inline void* HandleObject(const void* h) {
     return (void*)(uintptr_t)(w[0] & (w[2] >> 31));
 }
 
+// The object of the handle cell a field points at (the field holds the cell's address; 0 = no cell).
+inline uintptr_t CellObject(uintptr_t field) {
+    const uint32_t cell = ReadOr<uint32_t>(field, 0u);
+    return cell ? (uintptr_t)HandleObject((const void*)(uintptr_t)cell) : 0;
+}
+
 }  // namespace v2::mem
