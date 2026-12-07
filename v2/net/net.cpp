@@ -128,6 +128,7 @@ const char* IpText(uint32_t ip, char* buf, size_t cap) {
 
 // ---- join target (lobby): set by Start and by JoinByCode (lobby UI thread, F8), applied by the net thread --------------
 bool                  g_joinMode = false;     // [Net] Mode=join (set once in Start)
+uint64_t g_delayedJoin = 0, g_delayedJoinAtUs = 0;   // [Dev] JoinDelayMs: set in Start, read by the net thread (started after)
 std::atomic<uint64_t> g_retarget{0};          // 1 << 48 | ip << 16 | port: a new host for the not-yet-joined session
 SRWLOCK               g_joinLock = SRWLOCK_INIT;
 char                  g_joinText[32] = {};    // the code (or ip:port) HELLO goes to; "" = idle
@@ -297,6 +298,7 @@ unsigned __stdcall NetThread(void*) {
             g_session->OnDatagram(clock::NowUs(), a, buf, (size_t)n);
         }
         StunSendPosted();
+        if (g_delayedJoin && clock::NowUs() >= g_delayedJoinAtUs) { g_retarget.store(g_delayedJoin); g_delayedJoin = 0; LOGI("[Net] JoinDelayMs: joining now\n"); }
         if (const uint64_t r = g_retarget.exchange(0)) {   // lobby F8: a new host for the not-yet-joined joiner
             Addr a; a.ip = (uint32_t)(r >> 16); a.port = (uint16_t)r;
             char ipb[20];
@@ -341,6 +343,12 @@ bool Start() {
     if (target == JoinTarget::kPeerIp && !host && !ParseIp(c.peerIp, peerIp)) {
         LOGE("[Net] PeerIP '%s' is not a dotted IPv4 address - co-op off\n", c.peerIp);
         return false;
+    }
+    if (!host && c.devJoinDelayMs > 0 && target != JoinTarget::kIdle) {   // [Dev] JoinDelayMs: a late F8 join, for rigs
+        g_delayedJoin = 1ull << 48 | (uint64_t)peerIp << 16 | peerPort;
+        g_delayedJoinAtUs = clock::NowUs() + (uint64_t)c.devJoinDelayMs * 1000;
+        target = JoinTarget::kIdle;
+        LOGI("[Net] JoinDelayMs %d: idle until then, as a late F8 join\n", c.devJoinDelayMs);
     }
     if (target == JoinTarget::kIdle) { peerIp = 0; peerPort = 0; }
     g_joinMode = !host && _stricmp(c.netMode, "join") == 0;

@@ -52,6 +52,7 @@ struct Config {
     int  playerStatus;        // PlayerStatus: our player's life / dead / loading to every peer (sync/status)
     int  missionObserve;      // MissionObserve: our story mission + objective to every peer, logged and compared (sync/mission)
     int  saveFollow;          // SaveFollow: the guest loads and writes the host's game save (sync/savefollow)
+    int  saveFollowWaitSec;   // SaveFollowWaitSec: a guest's first slot read waits this long for the host's save
     int  hitFx;               // HitFx: native melee hit FX and hit sounds replayed on the other copies' bodies (3E, sync/hitfx)
     int  replicaSpawn;        // ReplicaSpawn: owned guards (Guards=2) build a replica body for a remote guard with none here (engine/spawnlib)
     int  guardKeyBind;        // GuardKeyBind: guards carry their spawn key and the guest binds keyed copies by key (engine/spawnkey)
@@ -108,6 +109,7 @@ struct Config {
     int  devWorldTimeJumpSec; // WorldTimeJumpSec: DevTools, the host's clock jumps 3 h every N s
     int  devNavalTestHitSec;  // NavalTestHitSec: DevTools, the guest hits one bound AI hull through the host every N s
     int  devFactionProbeSec;  // FactionProbeSec: DevTools, faction sources and EnemyOf around our ship every N s
+    int  devJoinDelayMs;      // JoinDelayMs: test rigs, a joiner sends its first HELLO this late (a late F8 join)
     int  devGhostNeutralAfterSec;   // GhostNeutralAfterSec: DevTools, the switch goes on N s after a ghost appears (S-ghostneutral)
     int  devGhostPlayerFlagAfterSec;   // GhostPlayerFlagAfterSec: DevTools, the ghost's player-ship byte set N s after it appears (S-ghostflag)
     int  devTargetProbe;      // TargetProbe: DevTools, scan up to N AI attackers of a ghost (and a control ship) for references to it

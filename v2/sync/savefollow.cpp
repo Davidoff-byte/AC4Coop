@@ -41,6 +41,23 @@ void Backup(int key, const uint8_t* p, uint32_t n, const char* why) {
     LOGI("[Save] backup of our own key %d (%u bytes, crc %08X) %s: %s\n", key, n, net::blob::Crc32(p, n), ok ? "written" : "FAILED", path);
 }
 
+// SV1 (2026-12-07): the game reads every slot (keys 0..9) once, ~3 s after start on its save thread, and loads from
+// that copy later (no read on Continue). So the guest's first read of a game slot waits for the host's save (the player
+// joins at the title, F8) for up to [Coop] SaveFollowWaitSec; later reads do not wait again.
+volatile LONG g_waited = 0;
+void WaitForHost(int key) {
+    const int sec = Cfg().saveFollowWaitSec;
+    if (sec <= 0 || InterlockedExchange(&g_waited, 1) != 0) return;
+    net::blob::Got g;
+    if (net::blob::Latest(kChan, g)) return;
+    LOGI("[Save] guest read key %d: waiting up to %d s for the host's save (join the host now: F8 with its code)\n", key, sec);
+    const DWORD t0 = GetTickCount();
+    while ((int)(GetTickCount() - t0) < sec * 1000 && !net::blob::Latest(kChan, g)) Sleep(100);
+    const bool got = net::blob::Latest(kChan, g);
+    LOGI("[Save] guest read key %d: wait ended after %lu ms: %s (live peers %d)\n", key, GetTickCount() - t0,
+         got ? "the host's save is here" : "no host save, our own kept", net::LivePeers());
+}
+
 // The host's newest bytes; waits for a transfer in progress (the guest's read can come right after the join).
 bool HostBytes(std::vector<uint8_t>& out, net::blob::Got& g, const char* what, int key) {
     if (net::blob::Receiving(kChan)) {
@@ -64,8 +81,11 @@ void AfterRead(int key, bool ok, sg::Vec* v, bool* okOut) {
                      GetCurrentThreadId(), host ? "host" : "guest");
     if (key < 0) return;
     if (host) { if (p && n) Offer(key, p, n, "read"); return; }
+    WaitForHost(key);
     std::vector<uint8_t> hb; net::blob::Got g;
     if (!HostBytes(hb, g, "read", key)) { if (Line()) LOGI("[Save] guest read key %d: no host save yet, our own kept\n", key); return; }
+    // SV1: substituting every slot made the host's save appear in 8 empty slots. Only the host's own slot follows.
+    if ((int)g.tag != key) { if (Line()) LOGI("[Save] guest read key %d: not the host's slot (%d), our own kept\n", key, (int)g.tag); return; }
     if (p && n && n == hb.size() && net::blob::Crc32(p, n) == g.crc) {
         if (Line()) LOGI("[Save] guest read key %d: already the host's save (version %u crc %08X)\n", key, g.version, g.crc);
         return;
@@ -81,6 +101,7 @@ bool BeforeWrite(int key, const uint8_t* src, uint32_t size, std::vector<uint8_t
     if (key < 0 || net::IsHost()) return false;
     net::blob::Got g;
     if (!HostBytes(subst, g, "write", key)) { if (Line()) LOGI("[Save] guest write key %d: no host save yet, our own written\n", key); return false; }
+    if ((int)g.tag != key) { if (Line()) LOGI("[Save] guest write key %d: not the host's slot (%d), our own written\n", key, (int)g.tag); return false; }
     if (size == subst.size() && net::blob::Crc32(src, size) == g.crc) return false;   // the same bytes
     Backup(key, src, size, "write");
     LOGI("[Save] guest write key %d: host's save written instead (host key %d version %u size %u crc %08X; ours size %u crc %08X)\n", key,

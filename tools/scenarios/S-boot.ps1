@@ -16,6 +16,8 @@ param(
   [Parameter(Mandatory)][string]$Asi,
   [int]$Minutes = 10,
   [string]$SaveFrom = '',
+  [string]$GuestSaveFrom = '',   # S-save: these *.save replace the disk save after the host's boot scan, before copy 2 starts
+  [int]$GuestAfterSec = 15,
   [string]$Ini = '',   # PowerShell names ignore case: never name another variable $ini (2026-11-28: it overwrote this one)
   [string[]]$Set = @(),
   [ValidateRange(1, 4)][int]$Copies = 2,
@@ -63,6 +65,9 @@ try {
   $runStart = (Get-Date).AddSeconds(-2)
   $a = Start-Process -FilePath $exe -WorkingDirectory $GameDir -PassThru
   $ids = @($a.Id)
+  if ($Copies -ge 2 -and $GuestSaveFrom) {   # the game reads every slot ~3 s after start (SV1); copy 2 then reads these
+    Start-Sleep $GuestAfterSec; Copy-Item (Join-Path $GuestSaveFrom '*.save') $saves -Force; "guest saves from $GuestSaveFrom after $GuestAfterSec s"
+  }
   if ($Copies -ge 2) { Start-Sleep 6; $b = Start-Process -FilePath $exe -WorkingDirectory $GameDir -PassThru; $ids += $b.Id }
   if ($Copies -ge 3) { Start-Sleep 6; $c = Start-Process -FilePath $exe -WorkingDirectory $GameDir -PassThru; $ids += $c.Id }
   if ($Copies -ge 4) { Start-Sleep 6; $d = Start-Process -FilePath $exe -WorkingDirectory $GameDir -PassThru; $ids += $d.Id }
