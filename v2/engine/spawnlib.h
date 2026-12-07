@@ -31,6 +31,7 @@ struct Stats { uint32_t lib, libArch, wants, refusedNoSpec, refusedThrottle, fir
                unarmed, busy, dying, redirected, redirectFail, reqGone, fallback, blobSkipped,
                placeNull; };   // placeNull: PlaceNullGuard refused to place a null entity (would have crashed)   // fallback: another fighter class
 Stats Get();
+uint32_t TypeFallbacks();   // [Coop] FighterTypeFallback: replica builds from a spec of another fight type
 
 // ---- ship replay (phase 4a; v1 src/ship_spawn_replay.cpp + the ship path of src/spawn_lib.cpp, evidence
 // docs/evidence/spawn-lib-2026-11-28.md: T8 7/7, T15 at sea, late restore A/B old-ship jumps 4/4 -> 0/4) ------------------

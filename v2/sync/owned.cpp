@@ -176,7 +176,7 @@ engine::npc::Guard g_scan[kMax];
 int      g_nScan = 0;
 
 std::atomic<uint32_t> s_dieCopy{0}, s_dieFrozen{0}, s_dieClip{0}, s_dieTimeout{0}, s_dieReplay{0};   // ReplicaDie=2
-uint32_t s_typeMatch = 0, s_typeMismatch = 0, s_typeRej = 0, s_typeLines = 0;   // [Coop] FighterType (bug 4)
+uint32_t s_typeMatch = 0, s_typeMismatch = 0, s_typeRej = 0, s_typeLines = 0, s_typeFbPair = 0;   // [Coop] FighterType (bug 4)
 uint32_t s_edges = 0, s_alloc = 0, s_pairExact = 0, s_pairNear = 0, s_pairPos = 0, s_pairFail = 0, s_tx = 0, s_rx = 0,
          s_rxNotReplica = 0, s_rxWrongSender = 0, s_full = 0, s_dmgReq = 0, s_reported = 0, s_shown = 0, s_unloads = 0,
          s_reloads = 0, s_forgot = 0, s_annRx = 0, s_annTx = 0, s_merged = 0, s_roleSync = 0, s_spawnWants = 0, s_spawnAttached = 0,
@@ -631,9 +631,15 @@ void Pair(uint64_t nowUs) {
                     const engine::coord::Member* sp = Home(g->ent, kAwayM);
                     if (!sp || (e.annSpot && Dist2(sp->spot, e.annPos) > 9.0f)) continue;
                 } else if (g->arch != e.arch || d > kPosPairM * kPosPairM) continue;
+                bool otherType = false;
                 if (Cfg().fighterType && e.ftype >= 2) {   // bug 4: the class tag is shared by soldier types (0x35F7)
                     const int ft = engine::npc::FighterType(g->ent);
-                    if (ft >= 2 && ft != e.ftype) { ++s_typeRej; continue; }
+                    if (ft >= 2 && ft != e.ftype) {
+                        // FighterTypeFallback (two-machine run 2: missing40=6, ftype rej 20): after 4 s near us with no body,
+                        // a body of another type (tier 4: any body of its own type still wins)
+                        if (!(Cfg().fighterTypeFallback && e.noBodyUs && net::HostNowUs() - e.noBodyUs >= 4000000)) { ++s_typeRej; continue; }
+                        otherType = true;
+                    }
                 }
                 if (rec && k) {   // reserved for the NetId whose key it is
                     bool claimed = false;
@@ -641,12 +647,13 @@ void Pair(uint64_t nowUs) {
                         if (&o != &e && o.used && !o.ent && OthersGuard(o) && o.key && (o.key == k || engine::spawnkey::Near(o.key, k))) { claimed = true; break; }
                     if (claimed) continue;
                 }
-                tier = 2;
+                tier = otherType ? 4 : 2;
             }
             if (tier < bestTier || (tier == bestTier && d < bestD)) { bestTier = tier; bestD = d; best = j; }
         }
         if (best < 0) { if (pass == 2) ++s_pairFail; continue; }
         const engine::npc::Guard* g = ScanRow(g_loose[best].ent);
+        if (bestTier == 4) { ++s_typeFbPair; bestTier = 2; }   // FighterTypeFallback: a class + position pair
         Attach(e, *g, (uint8_t)bestTier);
         if (e.hireRole) {
             ++s_hirePaired;
@@ -1075,6 +1082,8 @@ void LogStats(uint64_t nowUs) {
     LOGI("[Stats] ownedtype ftype match/mismatch/rej=%u/%u/%u die copy/held/clip/timeout/replay=%u/%u/%u/%u/%u\n",
          s_typeMatch, s_typeMismatch, s_typeRej, s_dieCopy.load(), s_dieFrozen.load(), s_dieClip.load(), s_dieTimeout.load(),
          s_dieReplay.load());
+    if (Cfg().fighterTypeFallback)   // own line: the ownedtype line above is judged
+        LOGI("[Stats] ownedtypefb fallback pick/pair=%u/%u\n", engine::spawnlib::TypeFallbacks(), s_typeFbPair);
     LOGI("[Stats] ownedtable announces=%llu claims=%llu refused=%llu held=%llu grants=%llu applied=%llu stale=%llu takeovers=%llu "
          "dmgFwd=%llu dmgDropped=%llu outcomes=%llu/%llu deaths=%llu bad=%llu postFails=%llu\n",
          (unsigned long long)t.announces, (unsigned long long)t.claimsSent, (unsigned long long)t.claimsRefused,

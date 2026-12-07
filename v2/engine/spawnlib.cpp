@@ -465,7 +465,9 @@ bool Fits(const LibE& e, int pass, uint16_t arch, uint64_t key, int8_t ftype) {
     if (e.arch != arch) return false;
     return pass == 1 || (key && e.key && (e.key == key || spawnkey::Near(e.key, key)));
 }
-bool Pick(uint16_t arch, uint64_t key, int8_t ftype, LibE* out) {
+uint32_t s_typeFallback = 0;   // [Coop] FighterTypeFallback: picks of another fight type
+bool Pick(uint16_t arch, uint64_t key, int8_t ftype, LibE* out);
+bool PickTyped(uint16_t arch, uint64_t key, int8_t ftype, LibE* out) {
     for (int pass = 0; pass < 3; ++pass) {
         int best = -1;
         for (int j = 0; j < g_libN; ++j) {
@@ -490,6 +492,13 @@ bool Pick(uint16_t arch, uint64_t key, int8_t ftype, LibE* out) {
         }
     }
     return false;
+}
+// Two-machine run 2: with FighterType a guard of a type no spec here had got no body at all (noSpec 11 of 12 wants).
+bool Pick(uint16_t arch, uint64_t key, int8_t ftype, LibE* out) {
+    if (PickTyped(arch, key, ftype, out)) return true;
+    if (ftype < 2 || !Cfg().fighterTypeFallback || !PickTyped(arch, key, (int8_t)-1, out)) return false;
+    ++s_typeFallback;
+    return true;
 }
 
 bool TryAllowed(uint32_t tag, uint64_t nowUs) {   // v1: at most 2 tries per id per 60 s
@@ -777,6 +786,7 @@ bool TakeBuilt(uint32_t* tag, void** ent) {
     return true;
 }
 
+uint32_t TypeFallbacks() { return s_typeFallback; }
 Stats Get() {
     int withArch = 0; for (int j = 0; j < g_libN; ++j) if (!g_lib[j].bad && g_lib[j].arch) ++withArch;
     return Stats{ (uint32_t)g_libN, (uint32_t)withArch, s_wants, s_noSpec, s_throttle, s_fired, s_submitFail, s_built, s_timeouts,
