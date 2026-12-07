@@ -38,12 +38,13 @@ function Rows($id, $r) {
                                          X = [double]$m.Groups[5].Value; Y = [double]$m.Groups[6].Value; Z = [double]$m.Groups[7].Value } }
   })
 }
-function GroundNear($id, $t, $r) {
+function GroundNear($id, $t, $r, $dzMax = 1.5) {   # 2026-12-07: $dzMax 0.8 for the close approaches (M3 run 2: 1.17 m > sub_1507E20 1 m)
   foreach ($rr in @($r, ($r + 1), [math]::Max(1.0, $r - 1), ($r + 3), [math]::Max(1.0, $r - 3))) {
+    if ($dzMax -lt 1.5 -and $rr -gt 2.5) { continue }   # close approaches stay inside the 3 m range (0x0150810D)
     foreach ($d in @(@(1, 0), @(-1, 0), @(0, 1), @(0, -1), @(0.7, 0.7), @(-0.7, -0.7), @(0.7, -0.7), @(-0.7, 0.7))) {
       $x = $t.X + $d[0] * $rr; $y = $t.Y + $d[1] * $rr
       $m = [regex]::Match("$(P $id ground $x $y ($t.Z + 3) | Select-Object -Last 1)", 'ground z=([-\d.]+)')
-      if ($m.Success -and [math]::Abs([double]$m.Groups[1].Value - $t.Z) -lt 1.5) { return @($x, $y, ([double]$m.Groups[1].Value + 0.3)) }
+      if ($m.Success -and [math]::Abs([double]$m.Groups[1].Value - $t.Z) -lt $dzMax) { return @($x, $y, ([double]$m.Groups[1].Value + 0.3)) }
     }
   }
   $null
@@ -68,12 +69,12 @@ if (-not $gt) { $gt = $t }
 # taps fell in a hit reaction): first 8 m (calm, B-2 / B-4; the near rule hands it over meanwhile), 2.5 s, then 1.2 m
 # and the taps at once
 $p8 = GroundNear $guestId $gt 8
-$p1 = GroundNear $guestId $gt 1.2
+$p1 = GroundNear $guestId $gt 1.2 0.8
 "phase S at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId): target $($gt.Ent) at ($($gt.X), $($gt.Y), $($gt.Z)) on the guest"
 if ($p8) { Go $guestId $p8 'guest'; Start-Sleep 2.5 } else { "  guest: no ground 8 m from the target" }
 $now = @(Rows $guestId 60 | Where-Object { $_.Ent -eq $gt.Ent }) | Select-Object -First 1   # 2026-12-07: where it is now
 if (-not $now) { $now = Soldiers $guestId | Sort-Object { ($_.X - $gt.X) * ($_.X - $gt.X) + ($_.Y - $gt.Y) * ($_.Y - $gt.Y) } | Select-Object -First 1; if ($now) { "  target $($gt.Ent) gone: now $($now.Ent)" } }   # M3 try 3: the engine freed it
-if ($now) { $gt = $now; $p1n = GroundNear $guestId $gt 1.2; if ($p1n) { $p1 = $p1n } }
+if ($now) { $gt = $now; $p1n = GroundNear $guestId $gt 1.2 0.8; if ($p1n) { $p1 = $p1n } }
 if ($p1) { Go $guestId $p1 'guest' } else { "  guest: no ground 1.2 m from the target" }
 # Run 1 (2026-11-30): one 0.12 s tap left the guest's own alias at 0x30 (idle) throughout: the input did not act. Runs 2-3:
 # three 0.3 s taps 1 s apart, the pad served, still idle.
@@ -91,7 +92,7 @@ for ($k = 1; $k -le 3; ++$k) {
   $now = @(Rows $guestId 60 | Where-Object { $_.Ent -eq $gt.Ent }) | Select-Object -First 1
   if (-not $now) { $now = Soldiers $guestId | Sort-Object { ($_.X - $gt.X) * ($_.X - $gt.X) + ($_.Y - $gt.Y) * ($_.Y - $gt.Y) } | Select-Object -First 1; if ($now) { "  target $($gt.Ent) gone: now $($now.Ent)" } }
   if ($now) { $gt = $now; "  target now at ($($gt.X), $($gt.Y), $($gt.Z))" }
-  $p09 = GroundNear $guestId $gt 0.9
+  $p09 = GroundNear $guestId $gt 0.9 0.8
   if ($p09) { Go $guestId $p09 'guest' }
 }
 Start-Sleep 10
