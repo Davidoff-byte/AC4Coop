@@ -10,6 +10,7 @@
 // and user32 GetForegroundWindow / GetActiveWindow - read from the PE import table of md5 2058342866688f780c8b34526a65bc35).
 #include "pilot.h"
 // v2: kCmdStim is not served (no puppet stimulus API until phase 3)
+#include "../core/mem.h"
 #include "../core/paths.h"
 #include "../engine/Hook.h"
 #include "../engine/stim.h"
@@ -711,6 +712,27 @@ void RunCommand(Entity* pl)
         const int32_t r[3] = { step, answer, (int32_t)p.type }; memcpy(c->res, r, sizeof(r)); c->rcount = 3;
         Log("[Pilot] assassinate victim %08X: step %d answer %d type %u host %llu us\n", u, step, answer, p.type,
             (unsigned long long)v2::net::HostNowUs());
+        if (step == 3 && pl && u) {
+            // S-assassin 2026-12-07 R2: CanAssassinate (0x01D5E370 -> sub_1D11D70 -> sub_1507E20) refused a SpawnLib-built
+            // body 6/6. The inputs of sub_1507E20's refusals, pure reads (own line: the line above is judged):
+            // handle = [ent+0xC8], valid while (int)[h+8] < 0 and [h] == ent and [ent+0x5C] (sub_4680D0 / sub_4096F0);
+            // parent [ent+8] (world via sub_6BC3A0 when set), else the translation at ent+0x40; |dz| <= 1 m (0x01507EF7);
+            // kind [ent+0x9C] ((k & 7) == 2 && (k & 0x1F8) == 0x98: the other branch); range <= 3 m (0x0150810D).
+            namespace mem = v2::mem;
+            auto row = [](uintptr_t e, char* out, size_t n) {
+                const uintptr_t h = mem::ReadOr<uintptr_t>(e + 0xC8, 0);
+                const int32_t h8 = h ? mem::ReadOr<int32_t>(h + 8, 0) : 0;
+                const uintptr_t h0 = h ? mem::ReadOr<uintptr_t>(h, 0) : 0;
+                float t[3] = {};
+                mem::Read((const void*)(e + 0x40), t, sizeof(t));
+                snprintf(out, n, "handle %08X h8 %08X h0==ent %d +5C %08X parent %08X kind %08X at (%.2f, %.2f, %.2f)", (uint32_t)h,
+                         (uint32_t)h8, h0 == e ? 1 : 0, mem::ReadOr<uint32_t>(e + 0x5C, 0), mem::ReadOr<uint32_t>(e + 8, 0),
+                         mem::ReadOr<uint32_t>(e + 0x9C, 0), t[0], t[1], t[2]);
+            };
+            char kb[200], vb[200];
+            row((uintptr_t)pl, kb, sizeof(kb)); row((uintptr_t)u, vb, sizeof(vb));
+            Log("[Pilot] assassinate refused inputs: killer %08X %s | victim %08X %s\n", (uint32_t)(uintptr_t)pl, kb, u, vb);
+        }
         status = step == 0 ? 0 : -5;
     } else if (c->cmd == kCmdSmoke) {
         // S-smoke: a throw as the throw states make it; f0 metres ahead, or f1..f3 a point when f4 == 1

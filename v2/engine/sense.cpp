@@ -58,7 +58,44 @@ __declspec(naked) void NavDetour() {
     }
 }
 
+// [Coop] SightOwnerRecheck (S-assassin M1, 2026-12-07, host crash ctx 16056_1: read fault eip 0x006F5F7E data 0xE7,
+// sub_6F5F70(-1) <- sub_133BCE0 <- sub_133F010 <- sub_188F030 <- 0x010390D8): sub_1039070 reads the owner [esi+0x78] again
+// at 0x010390CB, after the gate at 0x010390B0 passed it (senseSkipped=0), and it had become 0xFFFFFFFF. UNVERIFIED which
+// thread changed it. A bad owner here takes the gate's own skip path: the 12 bytes of sub_1895290's arguments
+// (0x010390C0-0x010390C5; the caller frees them at 0x010390F4 with sub_188F030's 8) are dropped first, then loc_10392C2.
+uintptr_t g_recheckResume = 0;
+volatile long g_recheckHits = 0;
+
+__declspec(naked) void RecheckDetour() {
+    __asm {
+        mov  eax, [esi + 78h]      // stolen: mov eax,[esi+78h]; push eax; lea ecx,[ebp-30h] (0x010390CB, 7 bytes)
+        cmp  eax, 10000h
+        jb   bad
+        cmp  eax, 7FFF0000h
+        jae  bad
+        push eax
+        lea  ecx, [ebp - 30h]
+        jmp  dword ptr [g_recheckResume]
+    bad:
+        lock inc dword ptr [g_recheckHits]
+        add  esp, 0Ch
+        push 010392C2h             // loc_10392C2: mov edi,[ebx+8] (the skip path of the jz at 0x010390B7)
+        ret
+    }
+}
+
 }  // namespace
+
+bool InstallOwnerRecheck() {
+    static int s_done = -1;
+    if (s_done >= 0) return s_done == 1;
+    static const uint8_t kBytes[7] = { 0x8B, 0x46, 0x78, 0x50, 0x8D, 0x4D, 0xD0 };   // IDA get_bytes 0x010390CB
+    s_done = hooks::JmpDetour("sense", "SightOwnerRecheck", 0x010390CB, kBytes, sizeof(kBytes), (void*)&RecheckDetour,
+                              &g_recheckResume) ? 1 : 0;
+    return s_done == 1;
+}
+
+uint32_t RecheckHits() { return (uint32_t)g_recheckHits; }
 
 bool InstallNavNullGuard() {
     static int s_done = -1;

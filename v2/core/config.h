@@ -66,6 +66,7 @@ struct Config {
     int  propCacheGuard;      // PropCacheGuard: crash 0x00539D6E guard (engine/naval)
     int  navNullGuard;        // NavNullGuard: crash 0x01A64ADA guard (engine/naval)
     int  deadListenerGuard;   // DeadListenerGuard: crash 0x00519E66 guard (engine/fight)
+    int  sightOwnerRecheck;   // SightOwnerRecheck: crash 0x006F5F7E guard (engine/sense, 0x010390CB)
     int  actionNullGuard;     // ActionNullGuard: crash 0x00681AED guard (engine/actguard)
     int  hiredSync;           // HiredSync: dancers / brutes that left their group spot are owned by that copy (pinned)
     int  replicaDie;          // ReplicaDie: a killed replica enters the engine's Dead context (bug 1, engine/npc Die)

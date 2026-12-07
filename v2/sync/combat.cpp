@@ -371,6 +371,8 @@ void Tick(void*, uint64_t) {
          g_fiApplied[kExit].load(), g_fiFailed[kEnter].load(), g_fiFailed[kAttack].load(), g_fiFailed[kExit].load(),
          g_fiUnresolved, g_fiDropped, g_fiStale.load(), g_fiBhvTimeout.load(), g_pupFight.load(), g_pfsPosted.load(), g_pfsTries.load(),
          engine::sense::Skipped(), engine::sense::LastBadOwner(), engine::sense::NavNullHits(), g_loudRx, g_loudRecv);
+    if (Cfg().sightOwnerRecheck)   // own line: the combat line above is judged and near the logger's 480 bytes
+        LOGI("[Stats] sense recheck=%u\n", engine::sense::RecheckHits());
 }
 
 }  // namespace
@@ -408,6 +410,10 @@ void Init() {
         // v1 NavNullGuard (default on in v1's passing combat runs): run 15's host died at 0x01780657 inside a conflict.
         if (engine::sense::InstallNavNullGuard()) LOGI("[Combat] nav null guard installed (0x01780647)\n");
         else LOGE("[Combat] nav null guard NOT installed (0x01780647 differs)\n");
+        if (Cfg().sightOwnerRecheck) {   // S-assassin M1 host crash 0x006F5F7E (engine/sense.cpp)
+            if (engine::sense::InstallOwnerRecheck()) LOGI("[Combat] sight owner re-check installed (0x010390CB)\n");
+            else LOGE("[Combat] sight owner re-check NOT installed (0x010390CB differs)\n");
+        }
     }
     if (!Cfg().guards) return;   // no guards on the guest, no guest hits
     if (!engine::fight::InstallHitWatch()) LOGE("[Combat] hit count not installed (0x0064A080 differs)\n");

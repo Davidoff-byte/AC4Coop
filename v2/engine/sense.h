@@ -13,6 +13,8 @@
 namespace v2::engine::sense {
 
 bool     InstallOwnerGuard();   // init thread
+bool     InstallOwnerRecheck(); // init thread: [Coop] SightOwnerRecheck (0x010390CB)
+uint32_t RecheckHits();         // owners refused at the re-read (any thread)
 uint32_t Skipped();             // sight checks refused so far (any thread)
 uint32_t LastBadOwner();        // the last refused owner value
 
