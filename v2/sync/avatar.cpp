@@ -55,10 +55,21 @@ struct Plan {                                // tick -> the puppet's own update 
     void*                 ghost = nullptr;
     HookMath::Transform   gm;
     uint64_t              planUs = 0;
+    int64_t               sampleT = 0;   // host time the pose was sampled at (T = now - delay)
 };
 
 struct Remote {
     uint32_t              blendLerps = 0;   // [Coop] PuppetBlendLerp: plans whose blends were interpolated
+    // [Coop] PuppetPauseIdle (tick): the last anim the peer showed standing still on foot, and the silence episode state
+    engine::avatar::Anim  idleAnim{};
+    bool                  haveIdle = false, pauseIdle = false;
+    float                 stillPos[3] = {};
+    uint64_t              stillSinceUs = 0, pauseSinceUs = 0;
+    uint32_t              pauseIdles = 0;
+    // S-freerun amendment 1: the pose the own update applied and the sample time it came from (seqlock, own update -> tick)
+    std::atomic<uint32_t> appSeq{0};
+    float                 appPos[3] = {};
+    int64_t               appT = 0;
     // tick thread
     bool                 have = false;
     uint64_t             worldId = 0, firstRxUs = 0, lastRxUs = 0, retryAtUs = 0;
@@ -196,12 +207,12 @@ bool AnimLerp(const Remote& v, int64_t T, engine::avatar::Anim& out) {
 }
 
 void Publish(Remote& v, const HookMath::Transform& m, const engine::avatar::Anim& a, int32_t ctx, void* ghost = nullptr,
-             const HookMath::Transform* gm = nullptr, uint64_t planUs = 0) {
+             const HookMath::Transform* gm = nullptr, uint64_t planUs = 0, int64_t sampleT = 0) {
     const uint32_t s = v.plan.seq.load(std::memory_order_relaxed);
     v.plan.seq.store(s + 1, std::memory_order_release);       // odd: being written
     std::atomic_thread_fence(std::memory_order_release);
     v.plan.m = m; v.plan.anim = a; v.plan.ctx = ctx; v.plan.valid = 1;
-    v.plan.ghost = ghost; if (gm) v.plan.gm = *gm; v.plan.planUs = planUs;
+    v.plan.ghost = ghost; if (gm) v.plan.gm = *gm; v.plan.planUs = planUs; v.plan.sampleT = sampleT;
     v.plan.seq.store(s + 2, std::memory_order_release);
 }
 
@@ -248,7 +259,10 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
         if (gone) { v.have = false; v.poses.Clear(); v.animN = 0; }
         return;
     }
-    if (!live) return;   // waiting for the peer: no new plan, the body holds its last pose
+    // [Coop] PuppetPauseIdle: a live partner silent for 400 ms (its map / menu / pause stops its tick) stands in its idle anim
+    const bool silent = hostNow - v.lastRxUs >= 400000;
+    const bool idleHold = Cfg().puppetPauseIdle && silent && v.haveIdle && v.ctx == 4 && net::PeerLive(id) && v.ent;
+    if (!live && !idleHold) return;   // waiting for the peer: no new plan, the body holds its last pose
     const int64_t T = (int64_t)hostNow - (int64_t)Cfg().puppetDelayMs * 1000;
     interp::Pose p;
     const interp::How how = v.poses.Sample(T, kExtrapUs, p);
@@ -257,6 +271,32 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     const engine::avatar::Anim* a = AnimAt(v, T);
     engine::avatar::Anim lerped;
     if (a && Cfg().puppetBlendLerp && AnimLerp(v, T, lerped)) { a = &lerped; ++v.blendLerps; }
+    if (Cfg().puppetPauseIdle && a) {
+        if (!silent && v.ctx == 4) {   // learn the idle anim from fresh poses only (a held pose is still by construction)
+            const float mv = fabsf(p.pos[0] - v.stillPos[0]) + fabsf(p.pos[1] - v.stillPos[1]) + fabsf(p.pos[2] - v.stillPos[2]);
+            if (mv < 0.002f) {
+                if (!v.stillSinceUs) v.stillSinceUs = hostNow;
+                else if (hostNow - v.stillSinceUs >= 500000) { v.idleAnim = *a; v.haveIdle = true; }
+            } else {
+                v.stillSinceUs = 0;
+            }
+        } else if (!silent) {
+            v.stillSinceUs = 0;
+        }
+        v.stillPos[0] = p.pos[0]; v.stillPos[1] = p.pos[1]; v.stillPos[2] = p.pos[2];
+        if (idleHold) {
+            if (!v.pauseIdle) {
+                v.pauseIdle = true; v.pauseSinceUs = hostNow; ++v.pauseIdles;
+                LOGI("[Avatar] peer %u silent %llu ms: idle pose (alias %08X, was %08X) host %llu us\n", id,
+                     (unsigned long long)((hostNow - v.lastRxUs) / 1000), v.idleAnim.alias, a->alias, (unsigned long long)hostNow);
+            }
+            a = &v.idleAnim;
+        } else if (v.pauseIdle && !silent) {
+            v.pauseIdle = false;
+            LOGI("[Avatar] peer %u back after %llu ms of idle pose host %llu us\n", id,
+                 (unsigned long long)((hostNow - v.pauseSinceUs) / 1000), (unsigned long long)hostNow);
+        }
+    }
     if (v.ent && v.drive.noComponents) {   // the engine took its components: forget it, no engine call (see kFarM)
         LOGW("[Avatar] puppet of peer %u lost its component list (%u skipped drives): forgotten\n", id, v.drive.noComponents);
         v.human.store(nullptr, std::memory_order_release);   // no own update, no reader takes the shell from here on
@@ -299,7 +339,7 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     static const engine::avatar::Anim kNone{};
     v.target[0] = p.pos[0]; v.target[1] = p.pos[1]; v.target[2] = p.pos[2];
     v.facing[0] = m.M21; v.facing[1] = m.M22; v.aboard = ghost != nullptr;
-    Publish(v, m, a ? *a : kNone, v.ctx, ghost, ghost ? &gm : nullptr, planUs);
+    Publish(v, m, a ? *a : kNone, v.ctx, ghost, ghost ? &gm : nullptr, planUs, T);
     // [Coop] PuppetGear (bug 7 remainder): the local player's worn weapons, cloned once, ride the puppet's bones. The bone
     // pose read here is the one the engine finished last frame (one frame behind the body, like every tick read).
     if (Cfg().puppetGear && v.ent) {
@@ -404,6 +444,7 @@ void OwnUpdate(void* human) {
         void* const ghost = v.plan.ghost;
         HookMath::Transform gm = v.plan.gm;
         const uint64_t planUs = v.plan.planUs;
+        const int64_t sampleT = v.plan.sampleT;
         std::atomic_thread_fence(std::memory_order_acquire);
         if (v.plan.seq.load(std::memory_order_relaxed) != s1 || !valid) return;
         const bool deck = ghost && engine::ship::IsShip(ghost);
@@ -414,6 +455,13 @@ void OwnUpdate(void* human) {
         v.drive.fight = v.fightWant.load(std::memory_order_acquire) != 0;
         v.drive.overlay = Cfg().puppetOverlay != 0;
         engine::puppet::Drive(v.ent, human, m, a, ctx, v.drive);
+        {   // what was applied, from which sample (S-freerun)
+            const uint32_t q = v.appSeq.load(std::memory_order_relaxed);
+            v.appSeq.store(q + 1, std::memory_order_release);
+            std::atomic_thread_fence(std::memory_order_release);
+            v.appPos[0] = v.drive.actual[0]; v.appPos[1] = v.drive.actual[1]; v.appPos[2] = v.drive.actual[2]; v.appT = sampleT;
+            v.appSeq.store(q + 2, std::memory_order_release);
+        }
         if (Cfg().logCtl) CtlLog(human, id, "pup", id);
         if (Cfg().logCtl && a.alias && a.blendCount) AimPup(human, id, a);
         if (deck) { v.deckAppliedUs.store(planUs, std::memory_order_release); v.deckSeq.fetch_add(1, std::memory_order_acq_rel); }
@@ -484,8 +532,18 @@ void Tick(void*, uint64_t nowUs) {
         for (uint8_t id = 0; id < net::kMaxPeers; ++id) {
             const Remote& v = g_remote[id];
             if (!v.ent || !v.drive.applies) continue;   // actual is only known after the first apply
-            LOGI("[Pose] pup peer=%u t=%llu target=%.3f,%.3f,%.3f actual=%.3f,%.3f,%.3f ctx=%d rx=%08X\n", id, (unsigned long long)hostNow,
-                 v.target[0], v.target[1], v.target[2], v.drive.actual[0], v.drive.actual[1], v.drive.actual[2], v.ctx, v.lastAlias);   // rx: 3E S-assassin
+            float ap[3] = {}; int64_t at = 0;
+            for (int tries = 0; tries < 4; ++tries) {   // the own update's last apply (seqlock)
+                const uint32_t q = v.appSeq.load(std::memory_order_acquire);
+                if (q & 1) continue;
+                ap[0] = v.appPos[0]; ap[1] = v.appPos[1]; ap[2] = v.appPos[2]; at = v.appT;
+                std::atomic_thread_fence(std::memory_order_acquire);
+                if (v.appSeq.load(std::memory_order_relaxed) == q) break;
+                at = 0;
+            }
+            LOGI("[Pose] pup peer=%u t=%llu target=%.3f,%.3f,%.3f actual=%.3f,%.3f,%.3f ctx=%d rx=%08X applied=%.3f,%.3f,%.3f at=%lld\n", id,
+                 (unsigned long long)hostNow, v.target[0], v.target[1], v.target[2], v.drive.actual[0], v.drive.actual[1], v.drive.actual[2],
+                 v.ctx, v.lastAlias, ap[0], ap[1], ap[2], (long long)at);   // rx: 3E S-assassin; applied / at: S-freerun
         }
     }
     // The puppet's own update can go silent while its plan is still published (S-combat run 3, 2026-11-29: applies
