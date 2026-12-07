@@ -65,13 +65,13 @@ struct Config {
     int  peerShipWater;       // PeerShipWater: with PeerShip, the ghost's height and tilt come from the local water (+ its draft)
     int  worldWeather;        // WorldWeather: the guest's weather follows the host's (sync/weather)
     int  sharedNotoriety;     // SharedNotoriety: one land and one naval wanted level for the pair (sync/notoriety)
-    int  peerShipSails;
-    int  peerShipRangeM;
-    int  peerShipKeepFar;
+    int  peerShipSails;       // PeerShipSails: with PeerShip, the partner's SailState goes to its ghost through the engine setter
+    int  peerShipRangeM;      // PeerShipRangeM: the ghost is kept within this distance of our ship, built within 150 m less
+    int  peerShipKeepFar;     // PeerShipKeepFar: the engine's request unspawn (sub_79B920 mode 4) is refused for the ghost
     int  navalMaxMirror;      // NavalMaxMirror: the guest's bound AI hulls take the host's max hull (engine/pvp SetMaxHullEngine)
     int  propCacheGuard;      // PropCacheGuard: crash 0x00539D6E guard (engine/naval)
-    int  ownedSpecRedirect;
-    int  clientLookupGuard;   // ClientLookupGuard: crash 0x005BC9F8 guard (engine/spawnkey)   // OwnedSpecRedirect: crash 0x00F8F34A guard (engine/spawnlib)
+    int  ownedSpecRedirect;   // OwnedSpecRedirect: crash 0x00F8F34A guard (engine/spawnlib)
+    int  clientLookupGuard;   // ClientLookupGuard: crash 0x005BC9F8 guard (engine/spawnkey)
     int  navNullGuard;        // NavNullGuard: crash 0x01A64ADA guard (engine/naval)
     int  deadListenerGuard;   // DeadListenerGuard: crash 0x00519E66 guard (engine/fight)
     int  sightOwnerRecheck;   // SightOwnerRecheck: crash 0x006F5F7E guard (engine/sense, 0x010390CB)
@@ -89,13 +89,12 @@ struct Config {
     int  walkPartnerShip;     // WalkPartnerShip: standing on the partner's ghost while it sails (sync/walkship)
     int  shipRemoveByRequest; // ShipRemoveByRequest: remove the ships we built through their spawning request (crash 0x00539D6E)
     int  peerShipLook;        // PeerShipLook: the partner's ghost Jackdaw wears the partner's customization (sync/shiplook)
-    int  pvpShips;            // PvpShips: the players' Jackdaws can damage each other (engine/pvp; the owner applies)     // PeerShipKeepFar: the engine's request unspawn (sub_79B920 mode 4) is refused for the ghost      // PeerShipRangeM: the ghost is kept within this distance of our ship, built within 150 m less       // PeerShipSails: with PeerShip, the partner's SailState goes to its ghost through the engine setter
+    int  pvpShips;            // PvpShips: the players' Jackdaws can damage each other (engine/pvp; the owner applies)
     int  sharedRewards;       // SharedRewards: the engine's own sink drops / capture plunder for both players who hit the ship (sync/rewards)
     int  sharedRewardsWindowSec;   // SharedRewardsWindowSec: "hit the ship" = our own hit within this many s
     int  sharedCollect;       // SharedCollect: a chest / collectible taken on one copy is taken on the partner's too, reward on both (sync/collect)
     int  puppetDelayMs, guardDelayMs, aiShipDelayMs, peerShipDelayMs;
     int  syncRadiusM, shipSyncRadiusM;
-    char alertIds[32];        // AlertIds
     // [Log]
     int  logLevel;            // Level: 0 debug, 1 info, 2 warn, 3 error
     int  logDetect;           // Detect: log every guard detection start (observe-only hook at 0x0131EFD5)
@@ -109,8 +108,8 @@ struct Config {
     int  pilotKeepFocus;      // KeepFocus
     int  pilotPadIndex;       // PadIndex
     // [Dev] (DevTools build only)
-    int  devWeatherCycleSec;
-    int  devPvpTestHitSec;    // PvpTestHitSec: DevTools, the host sends a synthetic hit on the partner's ghost every N s  // WeatherCycleSec: DevTools, the host requests its next weather preset every N s (S-sea-soak W)
+    int  devWeatherCycleSec;  // WeatherCycleSec: DevTools, the host requests its next weather preset every N s (S-sea-soak W)
+    int  devPvpTestHitSec;    // PvpTestHitSec: DevTools, the host sends a synthetic hit on the partner's ghost every N s
     int  devWorldTimeJumpSec; // WorldTimeJumpSec: DevTools, the host's clock jumps 3 h every N s
     int  devNavalTestHitSec;  // NavalTestHitSec: DevTools, the guest hits one bound AI hull through the host every N s
     int  devFactionProbeSec;  // FactionProbeSec: DevTools, faction sources and EnemyOf around our ship every N s

@@ -49,6 +49,7 @@
     <ClCompile Include="test_spsc.cpp" />
     <ClCompile Include="test_interp.cpp" />
     <ClCompile Include="test_peerclock.cpp" />
+    <ClCompile Include="test_dbuf.cpp" />
     <ClCompile Include="test_hostclock.cpp" />
     <ClCompile Include="test_session.cpp" />
     <ClCompile Include="test_hookmath.cpp" />

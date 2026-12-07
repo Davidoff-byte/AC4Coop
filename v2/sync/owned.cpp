@@ -20,6 +20,7 @@
 #include "kinds.h"
 #include "owners.h"
 #include "../core/config.h"
+#include "../core/dbuf.h"
 #include "../core/interp.h"
 #include "../core/log.h"
 #include "../core/mem.h"
@@ -464,8 +465,7 @@ void OnRemoved(const net::InEvent& in) {
 
 // ---- the life hook (any thread): a SetLife on a live replica body becomes a request to the owner ----------------------
 struct SvcMap { uint32_t svc[kMax]; uint32_t id[kMax]; uint8_t pass[kMax]; int n; };   // pass: AssassinPair 3, the write goes through
-SvcMap g_svcMap[2];
-std::atomic<int> g_svcIdx{0};
+DoubleBuf<SvcMap> g_svcMap;
 struct DamageCmd { uint32_t id; int32_t amount; };
 void Engaged(Entry& e, uint8_t by);   // below
 void ApplyDamageCmd(const void* args) {
@@ -485,9 +485,8 @@ void ApplyDamageCmd(const void* args) {
     g_table.LocalHit(d.id, d.amount, 0);
 }
 bool LifeFilter(uint32_t svc, int newLife) {
-    const SvcMap& m = g_svcMap[g_svcIdx.load(std::memory_order_acquire)];
     uint32_t id = 0; bool pass = false;
-    for (int i = 0; i < m.n; ++i) if (m.svc[i] == svc) { id = m.id[i]; pass = m.pass[i] != 0; break; }
+    { DoubleBuf<SvcMap>::Reader m(g_svcMap); for (int i = 0; i < m->n; ++i) if (m->svc[i] == svc) { id = m->id[i]; pass = m->pass[i] != 0; break; } }
     if (!id) return false;
     const int cur = engine::npc::Life(svc);
     if (cur < 0 || newLife >= cur) return false;
@@ -498,8 +497,7 @@ bool LifeFilter(uint32_t svc, int newLife) {
     return true;
 }
 void PublishSvcMap() {
-    const int next = 1 - g_svcIdx.load(std::memory_order_relaxed);
-    SvcMap& m = g_svcMap[next];
+    SvcMap& m = g_svcMap.BeginWrite();
     m.n = 0;
     for (const Entry& e : g_e)
         if (e.used && e.ent && e.svc && e.role == own::Role::Replica && e.life.load() == 0 && m.n < kMax) {
@@ -507,7 +505,7 @@ void PublishSvcMap() {
             // stage 9 for good; both a local and a replayed pair end in the engine's own death on this body
             m.svc[m.n] = e.svc; m.id[m.n] = e.id; m.pass[m.n] = e.pair.load() == 3 ? 1 : 0; ++m.n;
         }
-    g_svcIdx.store(next, std::memory_order_release);
+    g_svcMap.Publish();
 }
 
 // ---- session, world, scan, pairing ---------------------------------------------------------------------------------
@@ -1381,18 +1379,17 @@ void SightTick(void* myEnt) {
 // The tick publishes the bodies this machine drives for another machine's guards (double buffer); the sight chooser
 // (engine threads, stim.h) answers null for those observers, which the three sites turn into the engine's empty handle.
 struct BlindSnap { uintptr_t ent[kMax]; int n; };
-BlindSnap g_blind[2];
-std::atomic<int> g_blindIdx{0};
+DoubleBuf<BlindSnap> g_blind;
 void PublishBlind() {
-    const int next = 1 - g_blindIdx.load(std::memory_order_relaxed);
-    BlindSnap& b = g_blind[next];
+    BlindSnap& b = g_blind.BeginWrite();
     b.n = 0;
     for (const Entry& e : g_e) if (e.used && e.ent && e.role == own::Role::Replica && b.n < kMax) b.ent[b.n++] = (uintptr_t)e.ent;
-    g_blindIdx.store(next, std::memory_order_release);
+    g_blind.Publish();
 }
 void* __cdecl BlindChoose(void* obs, void* player, int, void*) {   // engine threads
-    const BlindSnap& b = g_blind[g_blindIdx.load(std::memory_order_acquire)];
-    for (int i = 0; i < b.n; ++i) if (b.ent[i] == (uintptr_t)obs) { s_blinded.fetch_add(1, std::memory_order_relaxed); return nullptr; }
+    bool hit = false;
+    { DoubleBuf<BlindSnap>::Reader b(g_blind); for (int i = 0; i < b->n; ++i) if (b->ent[i] == (uintptr_t)obs) { hit = true; break; } }
+    if (hit) { s_blinded.fetch_add(1, std::memory_order_relaxed); return nullptr; }
     return player;
 }
 

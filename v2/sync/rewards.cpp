@@ -91,7 +91,7 @@ void SendPlunder(uint32_t netId, const uint32_t* type, const uint32_t* count, in
         char items[160]; int o = 0; items[0] = 0;
         for (int i = 0; i < m; ++i) {
             w.U16((uint16_t)type[base + i]); w.U32(count[base + i]);
-            o += sprintf_s(items + o, sizeof(items) - o, " %u:%u", type[base + i], count[base + i]);
+            if (o < (int)sizeof(items) - 24) o += sprintf_s(items + o, sizeof(items) - o, " %u:%u", type[base + i], count[base + i]);   // 9 x 22 > 160
         }
         e.len = (uint8_t)w.size();
         int ok = 0;

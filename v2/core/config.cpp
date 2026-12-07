@@ -128,7 +128,6 @@ Key g_keys[] = {
     I("Coop",     "PeerShipDelayMs",  peerShipDelayMs,  250,  "v1 s15: 0.0 %"),
     I("Coop",     "SyncRadiusM",      syncRadiusM,      60,   "v1 install"),
     I("Coop",     "ShipSyncRadiusM",  shipSyncRadiusM,  1000, "v1 ShipRelevanceRadiusM"),
-    S("Coop",     "AlertIds",         alertIds,         "8,257", "v1 conflict-gate-2026-11-17 s6 run 8"),
     I("Log",      "Level",            logLevel,         1,    "info"),
     I("Log",      "Detect",           logDetect,        0,    "S-stealth: '[Own] detect' lines for every guard detection start (installs the observe-only sight hooks with Guards=2)"),
     I("Log",      "Crowd",            logCrowd,         0,    "2026-12-05 (the owner: sync the hireable dancers and brutes): [Crowd] lines, once a second every NPC human within 25 m of our player (fighters or not) with kind / role / class / fight type / health / action / NetId, on change; read-only"),

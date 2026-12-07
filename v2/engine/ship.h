@@ -39,15 +39,11 @@ void  Drive(void* ent, HookMath::Transform& m, bool physics);
 // 0x0070E880 queues it). Only for ships the engine itself built and added (AddEntity set +0x5C and +0xC4); never for a
 // clone (docs/v2/evidence/ghost-lifecycle-2026-11-30.md section A).
 void  Remove(void* ent);
-// Probe (crash 0x0134E162, docs/v2/evidence/sea-ai-2026-11-30.md): the component vtables of a hull (pure reads of e+0x60 /
-// u16 e+0x66, up to cap), and whether GetComponentByType (0x005200C0, thiscall ecx = entity) finds an ActionComponent
-// (classinfo *0x0278480C = 0x02786A08, as sub_134E130 asks via sub_648BA0).
-int   ComponentVtables(void* ent, uint32_t* out, int cap);
+// The component pointers of a hull (pure reads of e+0x60 / u16 e+0x66, up to cap).
 int   ComponentPtrs(void* ent, uint32_t* out, int cap);   // the component pointers themselves (pure reads)
 // The GuidanceSystem component's (vt 0x01E4B160) +0x30 object, the one a clone shares with its source through the
 // refcounted registry *(0x02AC08A8) (docs/v2/evidence/ghost-lifecycle-2026-11-30.md section C). 0: no such component.
 uint32_t GuidanceObject(void* ent);
-bool  HasActionComponent(void* ent);
 // DevTools probe (crash 0x0134E162: the puppet entity is built at the address of a replay ship built 0.3-0.9 s before,
 // 5 of 5 records): the ship vtable 0x01E4A128 slot 0 (scalar deleting dtor sub_503480, thiscall, retn 4) is swapped at
 // init; a watched ship's dtor leaves a CrashCtx crumb with its caller frames. Release builds: no-ops.

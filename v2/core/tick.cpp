@@ -31,6 +31,9 @@ std::atomic<uint32_t> g_cmdDropped{0};
 
 std::atomic<void*>    g_player{nullptr};      // the player's Human (cached; validated in the tick)
 std::atomic<int>      g_inTick{0};
+// Audit 2026-12-08: the HumanUpdate hook goes in before modules::Init fills g_mods / g_own (Register shifts entries while
+// bumping the count), so a Human updating at the title could read a half-moved table. Nothing runs until Ready().
+std::atomic<int>      g_ready{0};
 std::atomic<uint64_t> g_lastTickUs{0};
 std::atomic<uint64_t> g_ticks{0};
 std::atomic<int>      g_inWorld{0};
@@ -121,6 +124,7 @@ void RunTick(void* human, bool fallback) {
 }
 
 void __cdecl OnHumanUpdate(void* human) {
+    if (!g_ready.load(std::memory_order_acquire)) return;
     void* player = g_player.load(std::memory_order_relaxed);
     if (human && human == player) { g_witnessFrames.store(0); RunTick(human, false); return; }
     const uint64_t now = clock::NowUs();
@@ -171,8 +175,10 @@ bool Install() {
                             (void*)&HumanUpdateDetour, &g_resume);
 }
 
+void Ready() { g_ready.store(1, std::memory_order_release); }
+
 void Register(const char* name, int order, TickFn fn) {
-    if (g_modN >= 32) return;
+    if (g_modN >= 32) { LOGE("[Tick] module %s dropped: the table holds 32\n", name); return; }
     int i = g_modN++;
     while (i > 0 && g_mods[i - 1].order > order) { g_mods[i] = g_mods[i - 1]; --i; }
     g_mods[i] = { name, order, fn };

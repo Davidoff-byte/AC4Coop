@@ -434,16 +434,28 @@ bool     HostClockSynced() { return g_synced.load() != 0; }
 
 uint64_t HostNowUs() { return g_hc.Now(clock::NowUs()); }   // never runs back (hostclock.h)
 
+// The out rings are single-producer. Audit 2026-12-08: sync/travel posts from its detour on the thread it last saw run the
+// tick, which in tick fallback can run beside the new tick thread; a short spin makes every caller one producer.
+std::atomic_flag g_outLock = ATOMIC_FLAG_INIT;
+struct OutGuard {
+    OutGuard() { while (g_outLock.test_and_set(std::memory_order_acquire)) YieldProcessor(); }
+    ~OutGuard() { g_outLock.clear(std::memory_order_release); }
+};
+
 bool PostEvent(uint8_t peer, const Event& e) {
-    OutEvent* s = g_outEvents.Reserve();
-    if (!s) { g_outDropped.fetch_add(1); return false; }
-    s->peer = peer; s->ev = e; g_outEvents.Commit();
+    {
+        OutGuard g;
+        OutEvent* s = g_outEvents.Reserve();
+        if (!s) { g_outDropped.fetch_add(1); return false; }
+        s->peer = peer; s->ev = e; g_outEvents.Commit();
+    }
     SetEvent(g_wake);
     return true;
 }
 
 bool SendState(const uint8_t* body, size_t n) {
     if (n > sizeof(OutState::body)) return false;
+    OutGuard g;
     OutState* s = g_outState.Reserve();
     if (!s) { g_outDropped.fetch_add(1); return false; }
     s->n = (uint16_t)n; memcpy(s->body, body, n); g_outState.Commit();

@@ -9,10 +9,8 @@
 // Imports patched (IAT only; AC4BFSP.exe imports xinput1_3 by ordinal: #2 GetState, #3 SetState, #4 GetCapabilities,
 // and user32 GetForegroundWindow / GetActiveWindow - read from the PE import table of md5 2058342866688f780c8b34526a65bc35).
 #include "pilot.h"
-// v2: kCmdStim is not served (no puppet stimulus API until phase 3)
 #include "../core/mem.h"
 #include "../core/paths.h"
-#include "../engine/Hook.h"
 #include "../engine/stim.h"
 #include "../engine/assassin.h"
 #include "../engine/notoriety.h"

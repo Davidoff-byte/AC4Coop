@@ -1,5 +1,6 @@
 #pragma once
-// The only SEH in v2 (ARCHITECTURE.md R2): pure reads of memory we do not own. Never wrap an engine call in these.
+// SEH-guarded pure reads of memory we do not own (ARCHITECTURE.md R2; boot.cpp and the DevTools pilot keep their own
+// read-only __try). Never wrap an engine call in these.
 #include <windows.h>
 #include <cstdint>
 #include <cstring>

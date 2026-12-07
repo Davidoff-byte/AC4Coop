@@ -141,7 +141,6 @@
     <ClCompile Include="engine\puppet_drive.cpp" />
     <ClCompile Include="engine\world.cpp" />
     <ClCompile Include="engine\title.cpp" />
-    <ClCompile Include="engine\Hook.cpp" />
     <ClCompile Include="engine\HookMath.cpp" />
     <ClCompile Include="engine\scimitar\**\*.cpp" />
     <ClCompile Include="dev\pilot.cpp" Condition="'$(Configuration)'=='DevTools'" />

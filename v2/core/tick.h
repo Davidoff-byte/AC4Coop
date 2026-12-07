@@ -13,6 +13,7 @@ using CmdFn       = void (*)(const void* args);
 bool Install();                                              // init: the Human update detour (HookManager)
 void Register(const char* name, int order, TickFn fn);       // init only; lower order runs first
 void RegisterOwnUpdate(const char* name, OwnUpdateFn fn);    // init only
+void Ready();                                                // init: after the last Register*; the hook runs nothing before
 // Any thread: run fn(args) at the start of the next tick, in post order. args (<= 56 bytes) are copied.
 bool Post(CmdFn fn, const void* args, uint32_t size);
 

@@ -58,6 +58,7 @@ unsigned __stdcall InitThread(void*) {
     v2::boot::InstallLate();
     v2::tick::Install();
     v2::modules::Init();            // feature modules register their ticks / own-updates / hooks here
+    v2::tick::Ready();              // the HumanUpdate hook runs nothing before this (the tables are complete)
     v2::hooks::LogManifest();
     LOGI("[Init] done: %u hook site(s), %u refused\n", (unsigned)v2::hooks::Count(), (unsigned)v2::hooks::Refused());
     v2::log::Flush();

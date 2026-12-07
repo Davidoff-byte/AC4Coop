@@ -8,6 +8,7 @@
 #include "spawnkey.h"
 #include "scimitar/DuplicationManager.h"
 #include "../core/config.h"
+#include "../core/dbuf.h"
 #include "../core/crash_ctx.h"
 #include "../core/hooks.h"
 #include "../core/log.h"
@@ -43,8 +44,7 @@ Done g_done[16]; int g_doneN = 0;
 
 // Live armed NPC specs for the spec-dtor redirect, published by the tick (double buffer).
 struct Snap { uintptr_t spec[kSnap]; int n; };
-Snap g_snap[2];
-std::atomic<int> g_snapIdx{0};
+DoubleBuf<Snap> g_snap;
 // Specs the engine is destroying (spec dtor, any thread) -> the tick marks their library entries bad.
 volatile uintptr_t g_dying[256]; volatile LONG g_dyingPos = 0; LONG g_dyingRead = 0;
 
@@ -138,8 +138,7 @@ bool ShipSpecValid(const ShipLibE& e) {
 
 // Live armed ship specs for the spec-dtor redirect, published by the tick (double buffer).
 struct ShipSnap { uintptr_t spec[kShipSnap]; uint32_t cls[kShipSnap]; int n; };
-ShipSnap g_shipSnap[2];
-std::atomic<int> g_shipSnapIdx{0};
+DoubleBuf<ShipSnap> g_shipSnap;
 
 volatile LONG s_ownerSwap = 0, s_ownerSwapMiss = 0, s_lateRestore = 0, s_bwRestored = 0, s_bwKept = 0, s_sRedir = 0, s_sRedirFail = 0,
               s_sRedirOwned = 0, s_sReqDtor = 0, s_fo[24] = {};
@@ -310,14 +309,16 @@ void ShipSpecDying(uintptr_t spec) {   // spec dtor, any thread
         // OwnedSpecRedirect: re-point it like a borrowed one and clear +0x31, so the dtor never frees the substitute.
         const bool owned = Readable(req, 0x34) && mem::ReadOr<uint8_t>(req + 0x31, 0);
         if (owned) { InterlockedIncrement(&s_sRedirOwned); if (!g_ownedRedirect) continue; }
-        const ShipSnap& s = g_shipSnap[g_shipSnapIdx.load(std::memory_order_acquire)];
         uintptr_t sub = 0;
-        for (int pass = 0; pass < 2 && !sub; ++pass)
-            for (int i = 0; i < s.n; ++i) {
-                const uintptr_t c = s.spec[i];
-                if (c == spec || (pass == 0 && (!f.cls || s.cls[i] != f.cls))) continue;
-                if (Readable(c, 0x40) && IsShipSpec(c) && SpecArmed(c)) { sub = c; break; }
-            }
+        {
+            DoubleBuf<ShipSnap>::Reader s(g_shipSnap);
+            for (int pass = 0; pass < 2 && !sub; ++pass)
+                for (int i = 0; i < s->n; ++i) {
+                    const uintptr_t c = s->spec[i];
+                    if (c == spec || (pass == 0 && (!f.cls || s->cls[i] != f.cls))) continue;
+                    if (Readable(c, 0x40) && IsShipSpec(c) && SpecArmed(c)) { sub = c; break; }
+                }
+        }
         if (sub && Readable(req, 0x14) && mem::ReadOr<uint32_t>(req, 0) == kReqVt &&
             (uintptr_t)InterlockedCompareExchange((volatile LONG*)(req + 0x10), (LONG)sub, (LONG)spec) == spec) {
             if (owned) *(volatile uint8_t*)(req + 0x31) = 0;   // the substitute is the engine's: never freed by our request
@@ -337,9 +338,9 @@ extern "C" void __cdecl SpecDying(uintptr_t spec) {   // sub_501DF0 entry, ecx =
     InterlockedIncrement(&s_dying);
     // +0x31: the request owns its spec (request dtor sub_79C640 frees it via sub_A1E800): such a request keeps it.
     if (Readable(req, 0x34) && mem::ReadOr<uint8_t>(req + 0x31, 0)) return;
-    const Snap& s = g_snap[g_snapIdx.load(std::memory_order_acquire)];
-    for (int i = 0; i < s.n; ++i) {
-        const uintptr_t c = s.spec[i];
+    DoubleBuf<Snap>::Reader s(g_snap);
+    for (int i = 0; i < s->n; ++i) {
+        const uintptr_t c = s->spec[i];
         if (c == spec || !Readable(c, 0x40) || !IsNpcSpec(c) || !SpecArmed(c)) continue;
         if (Readable(req, 0x14) && mem::ReadOr<uint32_t>(req, 0) == kReqVt &&
             (uintptr_t)InterlockedCompareExchange((volatile LONG*)(req + 0x10), (LONG)c, (LONG)spec) == spec) {
@@ -449,18 +450,16 @@ void Learn(uint64_t nowUs) {
         for (int j = 0; j < g_shipLibN; ++j) if (g_shipLib[j].spec == sp) g_shipLib[j].bad = true;
     }
     {   // the ship redirect snapshot: library ship specs not known dead, newest first is not needed (any armed one will do)
-        const int nx = 1 - g_shipSnapIdx.load(std::memory_order_relaxed);
-        ShipSnap& ss = g_shipSnap[nx];
+        ShipSnap& ss = g_shipSnap.BeginWrite();
         ss.n = 0;
         for (int j = 0; j < g_shipLibN && ss.n < kShipSnap; ++j) if (!g_shipLib[j].bad) { ss.spec[ss.n] = g_shipLib[j].spec; ss.cls[ss.n] = g_shipLib[j].cls; ++ss.n; }
-        g_shipSnapIdx.store(nx, std::memory_order_release);
+        g_shipSnap.Publish();
     }
     // the redirect snapshot: valid armed specs, newest first
-    const int next = 1 - g_snapIdx.load(std::memory_order_relaxed);
-    Snap& s = g_snap[next];
+    Snap& s = g_snap.BeginWrite();
     s.n = 0;
     for (int j = 0; j < g_libN && s.n < kSnap; ++j) if (!g_lib[j].bad && g_lib[j].arch) s.spec[s.n++] = g_lib[j].spec;
-    g_snapIdx.store(next, std::memory_order_release);
+    g_snap.Publish();
 }
 
 // pass 0: the class and the spawn-key hint; 1: the class; 2 (S-handover run 5: Havana's blob spawners pick different

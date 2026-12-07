@@ -14,6 +14,7 @@
 #include "../core/clock.h"
 #include "../core/mem.h"
 #include "../core/config.h"
+#include "../core/dbuf.h"
 #include "../core/interp.h"
 #include "../core/log.h"
 #include "../core/tick.h"
@@ -58,6 +59,7 @@ uint64_t  g_lastScanUs = 0;
 uint32_t  h_scanned = 0, h_sent = 0, h_spawned = 0, h_removed = 0, h_full = 0, h_killed = 0, h_dmgApplied = 0, h_dmgKills = 0,
           h_dmgUnresolved = 0, h_dmgDead = 0, h_keyLate = 0;
 engine::npc::Guard g_scan[kMax];
+int g_scanN = 0;   // rows of g_scan filled by the last scan (audit 2026-12-08: PoseLog read stale rows past it)
 
 HostGuard* HostFind(uint64_t objId) { for (HostGuard& h : g_host) if (h.used && h.objId == objId) return &h; return nullptr; }
 
@@ -86,6 +88,7 @@ void HostTick(uint64_t nowUs) {
     for (uint8_t p = 1; p < net::kMaxPeers; ++p) if (net::PeerLive(p) && avatar::PeerPos(p, centers[nc])) ++nc;
     if (!nc) return;
     const int n = engine::npc::Scan(centers, nc, (float)Cfg().syncRadiusM, true, g_scan, kMax);
+    g_scanN = n;
     h_scanned += n;
     for (uint8_t p = 1; p < net::kMaxPeers; ++p) {   // a new peer: announce every guard already in sync
         if (!net::PeerLive(p)) { g_announced[p] = false; continue; }
@@ -154,7 +157,7 @@ void OnDamage(const net::InEvent& e) {
     const uint32_t svc = engine::npc::HealthService(h->ent);
     const int cur = engine::npc::Life(svc), maxL = engine::npc::MaxLife(svc);
     if (!svc || cur < 0 || maxL < 1) { ++h_dmgDead; return; }          // already dead here
-    const int target = (int)((total * (uint32_t)maxL + 500) / 1000);
+    const int target = (int)(((uint64_t)total * (uint32_t)maxL + 500) / 1000);   // 64-bit: total is off the wire
     const int dmg = target - h->dmgApplied;
     if (dmg <= 0) return;
     h->dmgApplied = target;
@@ -215,8 +218,7 @@ std::atomic<uint32_t> c_blocked{0}, c_postDropped{0};
 
 // The life hook's table: bound live copies' health services -> NetId, double-buffered (the hook runs on any thread).
 struct SvcMap { uint32_t svc[kMax]; uint32_t netId[kMax]; int n; };
-SvcMap g_svcMap[2];
-std::atomic<int> g_svcIdx{0};
+DoubleBuf<SvcMap> g_svcMap;
 void PublishSvcMap();
 struct DamageCmd { uint32_t netId; uint32_t permille; };
 void ApplyDamageCmd(const void* args);
@@ -254,9 +256,8 @@ void OnKilled(const net::InEvent& e) {
 
 // Any thread (the SetLife hook): damage to a bound live copy is not applied here; it becomes a request to the host.
 bool LifeFilter(uint32_t svc, int newLife) {
-    const SvcMap& m = g_svcMap[g_svcIdx.load(std::memory_order_acquire)];
     uint32_t netId = 0;
-    for (int i = 0; i < m.n; ++i) if (m.svc[i] == svc) { netId = m.netId[i]; break; }
+    { DoubleBuf<SvcMap>::Reader m(g_svcMap); for (int i = 0; i < m->n; ++i) if (m->svc[i] == svc) { netId = m->netId[i]; break; } }
     if (!netId) return false;
     const int cur = engine::npc::Life(svc), maxL = engine::npc::MaxLife(svc);
     if (cur < 0 || maxL < 1 || newLife >= cur) return false;           // a corpse, not a health service, or a heal
@@ -280,12 +281,11 @@ void ApplyDamageCmd(const void* args) {   // the tick: accumulate and ask the ho
 }
 
 void PublishSvcMap() {
-    const int next = 1 - g_svcIdx.load(std::memory_order_relaxed);
-    SvcMap& m = g_svcMap[next];
+    SvcMap& m = g_svcMap.BeginWrite();
     m.n = 0;
     for (const Copy& c : g_copy)
         if (c.used && c.ent && c.svc && c.life.load() == 0 && !c.release.load() && m.n < kMax) { m.svc[m.n] = c.svc; m.netId[m.n] = c.netId; ++m.n; }
-    g_svcIdx.store(next, std::memory_order_release);
+    g_svcMap.Publish();
 }
 
 void OnRemoved(const net::InEvent& e) {
@@ -448,8 +448,7 @@ void CheckGen() {
             const int life = c.life.load();
             if (life == 1 || life == 2) c.life.store(3);           // its body died here and is gone: a corpse id
         }
-        SvcMap& m = g_svcMap[1 - g_svcIdx.load(std::memory_order_relaxed)];   // no stale services for the life hook
-        m.n = 0; g_svcIdx.store(1 - g_svcIdx.load(std::memory_order_relaxed), std::memory_order_release);
+        g_svcMap.BeginWrite().n = 0; g_svcMap.Publish();   // no stale services for the life hook
     }
     ++g_reloads;
     LOGW("[Guards] the world was reloaded (gen %u): %d %s bodies dropped; %s\n", gen, n, net::IsHost() ? "host" : "copy",
@@ -617,7 +616,7 @@ void PoseLog(uint64_t nowUs) {   // S-guards inputs (tools/guard_metrics.py): 5 
         for (int i = 0; i < kMax && shown < 16; ++i) {
             const HostGuard& h = g_host[i];
             if (!h.used) continue;
-            for (int k = 0; k < kMax; ++k) if (g_scan[k].ent && g_scan[k].objId == h.objId) {
+            for (int k = 0; k < g_scanN; ++k) if (g_scan[k].ent && g_scan[k].objId == h.objId) {
                 LOGI("[GPose] host id=%08X t=%llu pos=%.3f,%.3f,%.3f alias=%08X\n", h.netId, t, g_scan[k].pos[0], g_scan[k].pos[1],
                      g_scan[k].pos[2], g_scan[k].alias);
                 ++shown; break;

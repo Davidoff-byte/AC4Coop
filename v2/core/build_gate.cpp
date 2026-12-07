@@ -417,30 +417,13 @@ bool BuildGate::Verify(HMODULE self)
     WriteRecord(record);
 
     // ---- 5. verdict -------------------------------------------------------------------------
-    const int force = 0;   // v2: an unknown build is never forced (no override key)
-
     if (g_known) {
         g_trusted = true;
         Log("[BG] build trusted: %s\n", g_label);
-    } else if (force) {
-        // Loud on purpose: this is the one path where unverified code gets patched.
-        for (int i = 0; i < 3; ++i) {
-            Log("[BG] ***************************************************************\n");
-            Log("[BG] WARNING: [Coop] ForceUnknownBuild=1\n");
-            Log("[BG] WARNING: UNKNOWN BUILD TRUSTED FOR THIS SESSION ONLY\n");
-            Log("[BG] WARNING: patches are being installed against unverified code\n");
-        }
-        Log("[BG] ***************************************************************\n");
-        g_trusted = true;
     } else {
         g_trusted = false;
         Log("[BG] build NOT trusted -- module stays resident, no patches installed\n");
     }
 
-    return g_trusted;
-}
-
-bool BuildGate::Trusted()
-{
     return g_trusted;
 }

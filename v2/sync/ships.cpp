@@ -79,20 +79,6 @@ struct HostShip {
 uint32_t h_natFrames = 0, h_natOver = 0, h_natPFrames = 0, h_natPOver = 0;   // P: the read paired with the previous tick's time
 HostShip g_host[kMax];
 
-// Probe for crash 0x0134E162 (a data apply writes an ActionComponent field on our replay hull, which has none): the
-// component set of every newly tracked host ship (natural) and every newly bound guest hull (ours or natural), first 60.
-void LogComps(const char* who, void* ent, uint8_t cls, bool ours) {
-    static uint32_t s_n = 0;
-    if (s_n >= 60) return;
-    uint32_t vts[24];
-    const int n = engine::ship::ComponentVtables(ent, vts, 24);
-    if (n <= 0) return;
-    ++s_n;
-    char buf[24 * 9 + 8]; int o = 0;
-    for (int k = 0; k < n && k < 24; ++k) o += sprintf_s(buf + o, sizeof(buf) - o, " %08X", vts[k]);
-    LOGI("[Ship] comps %s hull %p class %u ours %d act %d n %d:%s\n", who, ent, (unsigned)cls, ours ? 1 : 0,
-         engine::ship::HasActionComponent(ent) ? 1 : 0, n, buf);
-}
 uint32_t g_counter = 0, h_sent = 0, h_removed = 0, h_full = 0;
 int      h_tracked = 0;
 
@@ -150,7 +136,6 @@ void HostTick(uint64_t nowUs) {
             for (HostShip& x : g_host) if (!x.used) { h = &x; break; }
             if (!h) { ++h_full; continue; }
             *h = HostShip{ true, s.ent, net::MakeNetId(0, 0x800000u | (++g_counter & 0x7FFFFFu)), s.cls, nowUs, 0, true, false, Jit{}, Jit{} };
-            LogComps("host", s.ent, s.cls, false);
             if (Cfg().naval) engine::pvp::SetAi((int)(h - g_host), h->ent, h->netId);
         }
         h->cycleNear = true; h->lastSentUs = nowUs; h->cls = s.cls; ++h_tracked;
@@ -352,7 +337,6 @@ void Bind() {
         static uint32_t s_lines = 0;
         if (s_lines++ < 200) LOGI("[Ship] bind %08X class %u -> hull %p at %.0f m from its host ship, drive off %d host %llu us\n", b.netId,
                                   (unsigned)b.cls, b.ent, sqrtf(bestD), b.driveOff ? 1 : 0, (unsigned long long)net::HostNowUs());
-        LogComps("guest", b.ent, b.cls, b.ours);
         CrashCtx::Crumb("ship bind", (uint32_t)(uintptr_t)b.ent, b.netId);
         if (Cfg().naval) {   // the bound hull is the host's ship: its damage goes there (engine/pvp detour)
             b.gcl = engine::ship::Logic(b.ent);
@@ -461,7 +445,7 @@ void Expire() {
 }
 
 // ---- measures --------------------------------------------------------------------------------------------------------
-uint64_t g_lastStatsUs = 0, g_lastTrackUs = 0, g_firstGuestUs = 0, g_lastStreamTickUs = 0;
+uint64_t g_lastStatsUs = 0, g_lastTrackUs = 0, g_lastStreamTickUs = 0;
 uint32_t s_trackLines = 0;
 
 void Track(uint64_t nowUs) {

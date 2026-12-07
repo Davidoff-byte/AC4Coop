@@ -1,7 +1,6 @@
 // sync/weather (weather.h).
 #include "weather.h"
 #include "kinds.h"
-#include "../core/clock.h"
 #include "../core/config.h"
 #include "../core/log.h"
 #include "../core/tick.h"

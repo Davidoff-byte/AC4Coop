@@ -4,7 +4,6 @@
 #include "ship.h"
 #include "../core/crash_ctx.h"
 #include "../core/hooks.h"
-#include "../core/log.h"
 #include "../core/mem.h"
 #include "scimitar/World.h"
 #include "scimitar/Entity.h"
