@@ -77,6 +77,14 @@ foreach ($o in @($objs | Where-Object Kind -eq 'chest' | Select-Object -First $T
 # K: a collectible; with no entity of its own, the entities the census scan found for it (nearest first, owner as id)
 Phase 'K'
 $kc = @($objs | Where-Object Kind -eq $Collectible)
+if (-not $kc.Count -and $Collectible -eq 'spawned') {
+  # amended 2026-12-07 (fragments): a Spawned's spec point (frame 1 anchored or 3 world), at any distance, nearest first
+  $kc = @(Select-String -Path $lh -Pattern '\[Collect\] spec spawned ([0-9A-F]{8}) frame [13] anchor vt [0-9A-F]{8} id ([0-9A-F]{16}) pos \(([-\d.]+), ([-\d.]+), ([-\d.]+)\) d ([-\d.]+)' |
+    ForEach-Object { $g = $_.Matches[0].Groups; [pscustomobject]@{ Kind = 'spawned'; Ptr = $g[1].Value; Id = $g[2].Value; X = [double]$g[3].Value; Y = [double]$g[4].Value; Z = [double]$g[5].Value; D = [double]$g[6].Value } } |
+    Where-Object { $_.D -ge 0 })
+  $u3 = @{}; $kc = @($kc | Where-Object { if ($u3[$_.Id]) { $false } else { $u3[$_.Id] = 1; $true } } | Sort-Object D)
+  "spec candidates spawned: $($kc.Count)$(@($kc | ForEach-Object { " $($_.Id)@($($_.X), $($_.Y), $($_.Z)) d $($_.D)" }) -join '')"
+}
 if (-not $kc.Count) {
   $kc = @(Select-String -Path $lh -Pattern "\[Collect\] scan $Collectible ([0-9A-F]{8}) (\S+) .*ent ([0-9A-F]{8}) pos \(([-\d.]+), ([-\d.]+), ([-\d.]+)\) d ([-\d.]+)" |
     ForEach-Object { $g = $_.Matches[0].Groups; [pscustomobject]@{ Kind = $Collectible; Ptr = $g[1].Value; Id = $g[1].Value; Via = $g[2].Value; X = [double]$g[4].Value; Y = [double]$g[5].Value; Z = [double]$g[6].Value; D = [double]$g[7].Value } } |

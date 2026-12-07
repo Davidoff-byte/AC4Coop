@@ -220,8 +220,28 @@ uint32_t SizeOf(uint32_t vt) {   // ops/tools/known.py class sizes
     }
 }
 
+int SpecPos(void* concrete, uint32_t vt, float out[3], uint32_t* anchorVt) {
+    constexpr uint32_t kVtSpawnPosStatic = 0x01E5F428u;   // SpawnPositionStaticParams (class map)
+    if (anchorVt) *anchorVt = 0;
+    if (vt != kVtSpawned || !concrete || mem::ReadOr<uint32_t>((uintptr_t)concrete, 0) != vt) return 0;
+    const uint32_t pp = mem::ReadOr<uint32_t>((uintptr_t)concrete + 0x88 + 0x28, 0);   // spec (+0x88) -> position params (+0x28)
+    if (!pp || mem::ReadOr<uint32_t>(pp, 0) != kVtSpawnPosStatic) return 0;
+    float l[3];
+    if (!mem::Read((const void*)(uintptr_t)(pp + 0x10), l, 12) || !std::isfinite(l[0] + l[1] + l[2])) return 0;
+    const uint32_t h = mem::ReadOr<uint32_t>(pp + 0x30, 0);   // sub_69D090: mov ecx,[this+30h]
+    const uint32_t a = h ? (uint32_t)(uintptr_t)mem::HandleObject((const void*)(uintptr_t)h) : 0;
+    if (!a) { memcpy(out, l, 12); return 3; }
+    if (anchorVt) *anchorVt = mem::ReadOr<uint32_t>(a, 0);
+    if (mem::ReadOr<uint32_t>(a + 8, 1)) return 2;           // a parent: sub_6BC3A0 builds the frame (not called here)
+    float m[16];
+    if (!mem::Read((const void*)(uintptr_t)(a + 0x10), m, sizeof(m))) return 0;
+    for (int j = 0; j < 3; ++j) out[j] = l[0] * m[0 + j] + l[1] * m[4 + j] + l[2] * m[8 + j] + m[12 + j];
+    return std::isfinite(out[0] + out[1] + out[2]) ? 1 : 0;
+}
+
 bool OwnerPos(void* concrete, uint32_t vt, float out[3]) {
     if (!concrete || mem::ReadOr<uint32_t>((uintptr_t)concrete, 0) != vt) return false;
+    if (vt == kVtSpawned) { const int f = SpecPos(concrete, vt, out, nullptr); if (f == 1 || f == 3) return true; }
     return EntPos(EntityOf(concrete, vt), out);
 }
 

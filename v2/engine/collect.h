@@ -62,7 +62,15 @@ const Obj* CensusObjs();          // valid after CensusDone until the next Start
 // Identity across copies is the logic object's entity position, not GetObjectID: S-collect arm 0 run 2 (2026-12-07, ASI
 // 4666fbba) read the same chest at (77.93, -19.81, 0.44) as 510101F445C766EC on the host, 014000000F240000 on the guest and 0
 // on the host after its open (these objects are not registered; the call read garbage, and faulted in try 1).
-bool     OwnerPos(void* concrete, uint32_t vt, float out[3]);   // EntPos(EntityOf(concrete, vt))
+bool     OwnerPos(void* concrete, uint32_t vt, float out[3]);   // spawned: SpecPos (frame 1 or 3); else EntPos(EntityOf(concrete, vt))
+// A Spawned collectible's authored spawn point (IDA 9.3 AC4BFSP.exe, 2026-12-07): its ctor (0x017EA880) builds
+// CollectableSpecification at +0x88 with sub_501D70 = SpawningSpecification (vt 0x01E4A278), whose +0x28 is the position
+// params (zeroed at 0x00501DDC). For SpawnPositionStaticParams (vt 0x01E5F428) sub_69D090 computes the world point: local
+// xyz at params+0x10, anchor handle at params+0x30; when the anchor's +8 is 0 the frame is the anchor's matrix at +0x10
+// (rows +0x10/+0x20/+0x30, translation +0x40), else sub_6BC3A0(parent) (not called here). No anchor: local is world.
+// Returns the frame: 0 no static position params (or not a Spawned), 1 anchored world point, 2 parent frame (not read),
+// 3 no anchor. *anchorVt = the anchor's vtable (0 when none). The point exists before the entity spawns near a player.
+int      SpecPos(void* concrete, uint32_t vt, float out[3], uint32_t* anchorVt);
 uint64_t PosKey(const float p[3]);                // 0.25 m grid (int16 x, y, z) for log keys only; match by distance
 uint32_t EntityOf(void* concrete, uint32_t vt);   // chest +0xC0 / spawned +0xE8 handle -> entity (0 when none)
 // Probe aid: the dwords of obj[0, len) that are an Entity (vtable 0x01E4CE90) directly or through an engine handle;

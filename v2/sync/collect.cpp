@@ -250,7 +250,7 @@ void Fires(uint64_t nowUs) {
         }
         if (!Cfg().logCollectProbe || s_fireLines >= kFireLineCap) continue;
         const uint32_t ent = ec::EntityOf(x.owner, x.ownerVt);
-        float p[3] = {}; const bool hp = ec::EntPos(ent, p);
+        float p[3] = {}; const bool hp = ec::OwnerPos(x.owner, x.ownerVt, p);
         // a flood guard: always the named triggers, the chest event and anything within 20 m of our player; else the first
         // 20 of each (owner vt, idx, flags, event vt)
         const bool named = (x.flags & 1) ? x.evVt == 0x02687938u : (IsCollTrig(x.idx) || (x.idx && x.idx == ec::TrigChestOpen()));
@@ -318,7 +318,7 @@ void CensusReport() {
         void* c = (void*)(uintptr_t)(o[i].concrete ? o[i].concrete : o[i].ptr);
         const uint32_t cv = o[i].concrete ? mem::Vtable(c) : o[i].vt;
         float p[3] = {};
-        if (haveMe && ec::EntPos(ec::EntityOf(c, cv), p) && Dist(p, me) > kNearM) continue;
+        if (haveMe && ec::OwnerPos(c, cv, p) && Dist(p, me) > kNearM) continue;
         sum += (uint64_t)o[i].ptr * 2654435761u + o[i].vt;
     }
     static uint64_t s_lastSum = 0;
@@ -331,9 +331,24 @@ void CensusReport() {
         const ec::Kind k = ec::KindOf(cvt);
         if (!isColl) ++per[k]; else ++per[ec::kCollectable];
         const uint32_t ent = ec::EntityOf(conc, cvt);
-        float p[3] = {}; const bool hp = ec::EntPos(ent, p);
+        float p[3] = {}; const bool hp = ec::OwnerPos(conc, cvt, p);   // a Spawned: its spec point (engine/collect.h SpecPos)
         const float d = (hp && haveMe) ? Dist(p, me) : -1.0f;
         if (hp && !isColl) NoteHome(o[i].ptr, p);
+        if (k == ec::kSpawned && !isColl) {   // probe aid, every distance: the spec point's frame and the spawned entity's offset
+            static uint32_t s_sp[64][2]; static int s_nsp = 0;   // (object, entity) last printed: a line when either is new
+            int j = 0; while (j < s_nsp && s_sp[j][0] != o[i].ptr) ++j;
+            if (j == s_nsp && s_nsp < 64) { s_sp[s_nsp][0] = o[i].ptr; s_sp[s_nsp][1] = 0xFFFFFFFFu; ++s_nsp; }
+            if (j < s_nsp && s_sp[j][1] != ent) {
+                s_sp[j][1] = ent;
+                float sp[3] = {}, ep[3] = {}; uint32_t avt = 0;
+                const int fr = ec::SpecPos(conc, cvt, sp, &avt);
+                const bool he = ec::EntPos(ent, ep);
+                LOGI("[Collect] spec spawned %08X frame %d anchor vt %08X id %016llX pos (%.2f, %.2f, %.2f) d %.1f ent %08X entPos (%.2f, %.2f, %.2f) entToSpec %.2f\n",
+                     o[i].ptr, fr, avt, (unsigned long long)((fr == 1 || fr == 3) ? ec::PosKey(sp) : 0), sp[0], sp[1], sp[2],
+                     (haveMe && (fr == 1 || fr == 3)) ? Dist(sp, me) : -1.0f, ent, ep[0], ep[1], ep[2],
+                     (he && (fr == 1 || fr == 3)) ? Dist(sp, ep) : -1.0f);
+            }
+        }
         if (lines >= kCensusLines || (hp && haveMe && d > kNearM)) continue;
         ++lines;
         LOGI("[Collect] census %s %s %08X vt %08X id %016llX concrete %08X (%s) ent %08X pos (%.2f, %.2f, %.2f) d %.1f\n",
