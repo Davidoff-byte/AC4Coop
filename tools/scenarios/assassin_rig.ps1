@@ -72,6 +72,7 @@ $p1 = GroundNear $guestId $gt 1.2
 "phase S at $(Get-Date -Format HH:mm:ss) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId): target $($gt.Ent) at ($($gt.X), $($gt.Y), $($gt.Z)) on the guest"
 if ($p8) { Go $guestId $p8 'guest'; Start-Sleep 2.5 } else { "  guest: no ground 8 m from the target" }
 $now = @(Rows $guestId 60 | Where-Object { $_.Ent -eq $gt.Ent }) | Select-Object -First 1   # 2026-12-07: where it is now
+if (-not $now) { $now = Soldiers $guestId | Sort-Object { ($_.X - $gt.X) * ($_.X - $gt.X) + ($_.Y - $gt.Y) * ($_.Y - $gt.Y) } | Select-Object -First 1; if ($now) { "  target $($gt.Ent) gone: now $($now.Ent)" } }   # M3 try 3: the engine freed it
 if ($now) { $gt = $now; $p1n = GroundNear $guestId $gt 1.2; if ($p1n) { $p1 = $p1n } }
 if ($p1) { Go $guestId $p1 'guest' } else { "  guest: no ground 1.2 m from the target" }
 # Run 1 (2026-11-30): one 0.12 s tap left the guest's own alias at 0x30 (idle) throughout: the input did not act. Runs 2-3:
@@ -88,6 +89,7 @@ for ($k = 1; $k -le 3; ++$k) {
   # 2026-12-07 (M3 tries 1-2 INVALID, infrastructure, oracle unchanged): the guard walks on (43 -> 49.7 m in 6 s), so
   # re-read where the guest's body of it stands now before stepping 0.9 m from it; before this the rig used phase S's spot
   $now = @(Rows $guestId 60 | Where-Object { $_.Ent -eq $gt.Ent }) | Select-Object -First 1
+  if (-not $now) { $now = Soldiers $guestId | Sort-Object { ($_.X - $gt.X) * ($_.X - $gt.X) + ($_.Y - $gt.Y) * ($_.Y - $gt.Y) } | Select-Object -First 1; if ($now) { "  target $($gt.Ent) gone: now $($now.Ent)" } }
   if ($now) { $gt = $now; "  target now at ($($gt.X), $($gt.Y), $($gt.Z))" }
   $p09 = GroundNear $guestId $gt 0.9
   if ($p09) { Go $guestId $p09 'guest' }
