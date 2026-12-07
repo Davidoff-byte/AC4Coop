@@ -212,6 +212,28 @@ int ReadWorn(Worn out[kMax]) {
     return n;
 }
 
+void* WornWeaponOf(void* body, int* typeOut) {
+    World* world = World::GetCurrentWorld();
+    const uint32_t b = (uint32_t)(uintptr_t)body, skel = b ? SkeletonOf(b) : 0;
+    if (!world || !skel) return nullptr;
+    uint32_t src[kMax] = {};
+    const int n = ScanWorn(world, b, skel, 0, src);
+    for (int k = 0; k < n; ++k) {
+        const int t = WeaponTypeOf(src[k]);
+        if (t >= 0) { if (typeOut) *typeOut = t; return (void*)(uintptr_t)src[k]; }
+    }
+    return nullptr;
+}
+
+void* LocalWeaponOfType(int type) {
+    if (type < 0) return nullptr;
+    Worn tmp[kMax];
+    ReadWorn(tmp);
+    for (int k = 0; k < g_srcN; ++k)
+        if (WeaponTypeOf(g_src[k]) == type) return (void*)(uintptr_t)g_src[k];
+    return nullptr;
+}
+
 int Apply(Set& s, const Worn* w, int n) {
     int matched = 0;
     for (int i = 0; i < n; ++i)

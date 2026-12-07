@@ -5,6 +5,7 @@
 #include "../core/config.h"
 #include "../core/log.h"
 #include "../core/tick.h"
+#include "../engine/gear.h"
 #include "../engine/hitfx.h"
 #include "../engine/npc.h"
 #include "../engine/world.h"
@@ -76,6 +77,16 @@ void OnHitFx(const net::InEvent& in) {
         return;
     }
     void* weapon = engine::hitfx::WeaponOf(engine::npc::HumanOf(att));
+    // 2026-12-07 (polish: no hit sound, S 0/3): the replica attacker holds no weapon here, and the engine's sound set for a
+    // weapon type other than 0 / 11 comes from a weapon entity's component (sub_F9DDA0 -> sub_F968F0, IDA): one of our own
+    // worn weapons of the same type stands in as the set's source (the sound still plays on the target)
+    // Run 1 of that check: no worn weapon of ours had type 1 (FightScope's type numbering is not the WeaponComponent's), so
+    // first the attacker body's own worn weapon (its sword on its bone), then ours of the same type.
+    int subst = 0, wornType = -1;
+    if (!weapon && wt != 0 && wt != 11) {
+        weapon = engine::gear::WornWeaponOf(att, &wornType); subst = weapon ? 2 : 0;
+        if (!weapon) { weapon = engine::gear::LocalWeaponOfType((int)wt); subst = weapon ? 1 : -1; }
+    }
     const int done = engine::hitfx::Replay(att, tgt, weapon, wt, a3, a4, a5);
     ++s_replayed; if (done & 1) ++s_fx; if (done & 2) ++s_sound; if (done & 4) ++s_soundSet;
     if (s_lines < kLineCap) {   // the first line's shape is tools/hitfx_judge.py's REPLAY (unchanged since 2026-12-01)
@@ -83,8 +94,9 @@ void OnHitFx(const net::InEvent& in) {
         LOGI("[FX] replay from peer %u: attacker %s target %s wt %u a3 %u a5 %u weapon %p: fx %d sound %d set %d host %llu us\n",
              in.peer, RefName(aRef, b1), RefName(tRef, b2), wt, a3, a5, weapon, done & 1, (done >> 1) & 1, (done >> 2) & 1,
              (unsigned long long)net::HostNowUs());
-        LOGI("[FX] replay detail: a4 %u attacker fx %d player-target fx %d real handle %d\n", a4, (done >> 3) & 1, (done >> 5) & 1,
-             (done >> 4) & 1);
+        LOGI("[FX] replay detail: a4 %u attacker fx %d player-target fx %d real handle %d sound source %s (worn type %d)\n", a4,
+             (done >> 3) & 1, (done >> 5) & 1, (done >> 4) & 1,
+             subst == 2 ? "the attacker's worn weapon" : subst == 1 ? "our worn weapon" : subst < 0 ? "none" : "its own", wornType);
     }
 }
 

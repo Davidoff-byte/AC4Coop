@@ -49,6 +49,13 @@ int  Attach(void* puppet, Set& s);
 int  Drive(void* puppet, const Set& s);
 // Tick: the local player's bone-attached weapons (cached; rescanned when one fails validation or every 5 s).
 int  ReadWorn(Worn out[kMax]);
+// Tick: one of the local player's worn weapon entities with this WeaponType (refreshes the ReadWorn cache), or nullptr.
+// HitFx (2026-12-07): the sound set source for a replayed hit whose attacker body holds no weapon here.
+void* LocalWeaponOfType(int type);
+// Tick: the first bone-attached weapon entity (a WeaponComponent) worn by `body` (any character), its WeaponType in
+// *typeOut; nullptr when none. HitFx: the replica attacker's own sword as the hit sound's source (S-combat-own 2026-12-07:
+// FightScope type 1 vs the player's worn types 7 / 8 / 14 / 26 / 30, so a same-type match found none).
+void* WornWeaponOf(void* body, int* typeOut);
 // Tick: mirror the partner's worn state on the clones, matched by WeaponType. kind 2 sets bone + local; other kinds keep
 // the last pose. A hidden change goes through Entity::SetIsHidden (0x0050EA80). Returns the entries that matched a clone.
 int  Apply(Set& s, const Worn* w, int n);

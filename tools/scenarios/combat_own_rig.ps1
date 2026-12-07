@@ -1,4 +1,4 @@
-# S-combat-own choreography (beside S-link with Coop.Avatar=2, Coop.Guards=2, Coop.GuardKeyBind=1, Coop.ReplicaSpawn=1,
+﻿# S-combat-own choreography (beside S-link with Coop.Avatar=2, Coop.Guards=2, Coop.GuardKeyBind=1, Coop.ReplicaSpawn=1,
 # Coop.OwnCombat=<arm>), Havana boot save:
 #   A  both players at the soldier group nearest (33, -75) (host 4 m, guest 6 m from it); 30 s: the host owns the group
 #   S  the guest goes 2 m from the host's soldier and provokes it: the engine's damage call on its replica (pilot lifehit,
@@ -63,9 +63,14 @@ function GroundNear($id, $t, $r) {
 }
 $fighterRoles = @(1, 3, 5, 6, 15, 16, 17, 25, 28)
 function Soldiers($id) { @(Rows $id 400 | Where-Object { $_.Kind -in 2, 3 -and $_.Role -in $fighterRoles } | Sort-Object { ($_.X - 33) * ($_.X - 33) + ($_.Y + 75) * ($_.Y + 75) }) }
-$t = Soldiers $ownId | Select-Object -First 1
-if (-not $t) { "combat_own_rig: ABORT (no fighter near Havana's soldier spot)"; Set-Content $stopFile "combat_own_rig abort: no fighter"; return }
-$hp = GroundNear $ownId $t 4; $gp = GroundNear $provId $t 6   # the first owner 4 m, the provoker 6 m
+$cands = @(Soldiers $ownId | Select-Object -First 5)
+if (-not $cands.Count) { "combat_own_rig: ABORT (no fighter near Havana's soldier spot)"; Set-Content $stopFile "combat_own_rig abort: no fighter"; return }
+# 2026-12-07 (P4 runs 3-4): the nearest soldier stood where no ground probe landed; try the next ones (up to 5)
+foreach ($t in $cands) {
+  $hp = GroundNear $ownId $t 4; $gp = GroundNear $provId $t 6   # the first owner 4 m, the provoker 6 m
+  if ($hp -and $gp) { break }
+  "combat_own_rig: no ground near $($t.Ent), next soldier"
+}
 if (-not $hp -or -not $gp) { "combat_own_rig: ABORT (no ground near $($t.Ent))"; Set-Content $stopFile "combat_own_rig abort: no ground"; return }
 "group: $($t.Ent) at ($($t.X), $($t.Y), $($t.Z))"
 function Go($id, $p, $who) { "  $who -> ($($p -join ', ')): $(P $id teleport $p[0] $p[1] $p[2] | Select-Object -Last 1)" }
