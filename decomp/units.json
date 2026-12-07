@@ -2889,6 +2889,15 @@
    "size": 57,
    "status": "unknown"
   },
+  "019DB9F0": {
+   "addr": "019DB9F0",
+   "claimed_at": null,
+   "name": "inventory get max (thiscall this=&h, type, &out; retn 8; 3 = no inventory) via the implementor of dword_4E270C4 vt+0x14; ActionSavePirates sub_1B49500 grants crew 56 only while count < max; engine/rewards Max",
+   "owner": null,
+   "receipts": [],
+   "size": 57,
+   "status": "unknown"
+  },
   "019FB4C0": {
    "addr": "019FB4C0",
    "claimed_at": "2026-11-08T12:06:28Z",

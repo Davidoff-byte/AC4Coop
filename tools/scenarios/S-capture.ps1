@@ -8,6 +8,9 @@
 #   K2 for every item of K1's sends, the guest logs "plunder from peer 0 seq <seq> ship <id> test 0: eligible 1 ... granted 1"
 #   K3 each K2 grant is followed by "seq <seq> landed 1" on the guest
 #   C 0 crash contexts; L S-link PASS (or only L6, excused by link_l6_reload.py, as S-board-real)
+#   Amendment 3 (2026-12-08, before run 8): K3 also counts a grant the engine's crew max refused (its own line, now = max);
+#   the guest held 20 of 20 crew in runs 3 and 5 (type 56 = crew; sub_1B49500 / sub_19DB9F0, read with idalib). Runs 3 and
+#   5 stay FAIL as recorded.
 #   tools\scenarios\S-capture.ps1 -Asi ... -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -59,7 +62,12 @@ foreach ($s in $sends) {
   $z = @(Select-String -Path $lj -Pattern "plunder from peer 0 seq $seq ship $crip test 0: eligible 1 .* count 0 granted 0")
   if ($g.Count -ne $pos -or $z.Count -ne ($items.Count - $pos)) { $k2 = $false }
   $l = @(Select-String -Path $lj -Pattern "plunder from peer 0 seq $seq landed 1")
-  if ($l.Count -ne $g.Count) { $k3 = $false }
+  # amendment 3 (2026-12-08, before run 8): crew (56) is capped by the engine (sub_1B49500 grants it only while count <
+  # max, sub_19DB9F0); a grant the guest's max refused lands as "seq <seq> type T not landed: now N max N (at the engine's
+  # max)" (builds from 2026-12-08). Only that exact line, with now = max, counts beside "landed 1".
+  $cap = @(Select-String -Path $lj -Pattern "plunder seq $seq type \d+ not landed: now (\d+) max (\d+) \(at the engine's max\)" | Where-Object { $_.Matches[0].Groups[1].Value -eq $_.Matches[0].Groups[2].Value })
+  if ($cap.Count) { "  K3 capped (engine max): $($cap.Count) item(s) of seq $seq" }
+  if ($l.Count + $cap.Count -ne $g.Count) { $k3 = $false }
 }
 $r.K2 = $r.K1 -and $k2; $r.K3 = $r.K1 -and $k3
 "S-capture L: VALID=$valid " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ') + " (crash contexts $crash)"

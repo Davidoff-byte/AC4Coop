@@ -186,7 +186,10 @@ bool Grant(uint32_t type, uint32_t count) {
     return true;
 }
 
-bool Count(uint32_t type, uint32_t* out) {
+namespace {
+// The inventory pair sub_19DB9B0 (count, implementor vt+0x10) / sub_19DB9F0 (max, vt+0x14): same shape, thiscall
+// (&h, type, &out), retn 8, 3 = no inventory. ActionSavePirates sub_1B49500 grants crew (56) only while count < max.
+bool Query(uint32_t fn, uint32_t type, uint32_t* out) {
     *out = 0;
     uint32_t cell = 0;
     if (!OurCell(&cell)) return false;
@@ -197,9 +200,13 @@ bool Count(uint32_t type, uint32_t* out) {
     uint32_t h = comp ? mem::ReadOr<uint32_t>(comp + 0x1C, 0) : 0;
     if (!h) return false;
     uint32_t v = 0;
-    const int st = ((GetFn)0x019DB9B0u)(&h, type, &v);   // 3 = no inventory (0x19DBA20)
+    const int st = ((GetFn)fn)(&h, type, &v);   // 3 = no inventory (0x19DBA20)
     *out = v;
     return st != 3;
 }
+}  // namespace
+
+bool Count(uint32_t type, uint32_t* out) { return Query(0x019DB9B0u, type, out); }
+bool Max(uint32_t type, uint32_t* out) { return Query(0x019DB9F0u, type, out); }
 
 }  // namespace v2::engine::rewards

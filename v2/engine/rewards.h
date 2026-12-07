@@ -54,5 +54,6 @@ bool TakePlunder(Plunder* out);            // game tick: one record per sub_17F5
 // ---- game tick only --------------------------------------------------------------------------------------------------
 bool Grant(uint32_t type, uint32_t count); // sub_17F1310(type, &ourCell, count, 0, 0, 1)
 bool Count(uint32_t type, uint32_t* out);  // our inventory count of type (sub_19DB9B0)
+bool Max(uint32_t type, uint32_t* out);    // our inventory max of type (sub_19DB9F0; crew 56 is capped by it)
 
 }  // namespace v2::engine::rewards

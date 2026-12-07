@@ -170,6 +170,11 @@ void CheckLandings(uint64_t nowUs) {
         LOGI("[Rewards] plunder from peer %u seq %u landed %d: type %u count %u before %u now %u read %d after %llu ms host %llu us\n", l.peer, l.seq,
              good ? 1 : 0, l.type, l.count, l.before, now, rd ? 1 : 0, (unsigned long long)((nowUs - l.startUs) / 1000),
              (unsigned long long)net::HostNowUs());
+        // 2026-12-08: S-capture runs 3, 5: crew (56) "before 20 now 20" - the engine caps crew at its max (sub_1B49500
+        // grants only while count < max, sub_19DB9F0). A separate line, so the landed line keeps its shape.
+        uint32_t mx = 0;
+        if (!good && er::Max(l.type, &mx)) LOGI("[Rewards] plunder seq %u type %u not landed: now %u max %u%s\n", l.seq, l.type, now, mx,
+                                                rd && now >= mx ? " (at the engine's max)" : "");
         l.used = false;
     }
 }
