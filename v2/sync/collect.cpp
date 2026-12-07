@@ -149,7 +149,8 @@ void Send(void* owner, uint32_t vt, uint64_t nowUs) {
 }
 
 // ---- SharedCollect: the receiver -------------------------------------------------------------------------------------
-struct Pending { bool used; uint8_t peer; uint32_t seq; float pos[3]; uint64_t id; uint8_t kind; uint8_t n; uint32_t roles[kMaxRoles]; uint64_t t0; };
+constexpr uint64_t kSpawnWaitUs = 900000000;   // 15 min: a held Spawned apply (no entity on this copy yet)
+struct Pending { bool used, waitLogged; uint8_t peer; uint32_t seq; float pos[3]; uint64_t id; uint8_t kind; uint8_t n; uint32_t roles[kMaxRoles]; uint64_t t0; };
 constexpr int kPending = 16;
 Pending  g_pend[kPending];
 struct Seen { uint8_t peer; uint32_t seq; };
@@ -208,6 +209,23 @@ void Apply(uint64_t nowUs) {
             ++s_notFound; p.used = false;
             LOGI("[Collect] apply from peer %u seq %u %s id %016llX: found 0 ok 0 (not in the census for %llu s) host %llu us\n", p.peer, p.seq,
                  ec::KindName((ec::Kind)p.kind), (unsigned long long)p.id, (unsigned long long)(kFindUs / 1000000), HostUs());
+            continue;
+        }
+        // A Spawned reacts to its "player in range" trigger (0x04E1B2E8, posted by 0x017E0020 from the entity +0xE8 and
+        // radius +0xEC) only once its entity exists, i.e. near a player of this copy (S-collect run 10: posted with entity 0,
+        // nothing followed). Hold the apply until this copy's entity spawned, up to kSpawnWaitUs.
+        if (p.kind == ec::kSpawned && !ec::EntityOf(owner, vt)) {
+            if (nowUs - p.t0 < kSpawnWaitUs) {
+                if (!p.waitLogged) {
+                    p.waitLogged = true;
+                    LOGI("[Collect] apply from peer %u seq %u spawned id %016llX: found 1 owner %p, no entity here yet: held until it spawns host %llu us\n",
+                         p.peer, p.seq, (unsigned long long)p.id, owner, HostUs());
+                }
+                continue;
+            }
+            ++s_notFound; p.used = false;
+            LOGI("[Collect] apply from peer %u seq %u spawned id %016llX: found 1 ok 0 (no entity here for %llu s) host %llu us\n", p.peer, p.seq,
+                 (unsigned long long)p.id, (unsigned long long)(kSpawnWaitUs / 1000000), HostUs());
             continue;
         }
         MarkRecent(p.pos, nowUs);   // before the fires: the take they cause here is not sent back

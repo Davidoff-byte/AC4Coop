@@ -109,7 +109,13 @@ function LiveOuter($outer) {   # $null: unknown (no role line yet); else true wh
   [bool](Select-String -Path $lh -Pattern "\[Collect\] fire collectable owner $outer .* idx $ix " -Quiet)
 }
 function TrySpawned($o, $tag) {
-  "  ${tag}: guest -> $(P --pid $guestId teleport ($o.X + $GuestKM) $o.Y ($o.Z + 0.3) | Select-String 'RESULT' )"
+  # amended 2026-12-08 after run 10: the guest's own entity must spawn (it spawns near a player), so the guest stands
+  # 20 m off (outside any collection radius seen), the first of four directions whose teleport holds
+  foreach ($dv in @(@(20, 0), @(0, 20), @(-20, 0), @(0, -20))) {
+    $gr = "$(P --pid $guestId teleport ($o.X + $dv[0]) ($o.Y + $dv[1]) ($o.Z + 0.3) | Select-String 'RESULT')"
+    "  ${tag}: guest ($($dv[0]), $($dv[1])) -> $gr"
+    if ($gr -match 'held at the target') { break }
+  }
   $from = Lines $lh
   "  ${tag}: host  -> $(P --pid $hostId teleport $o.X $o.Y ($o.Z + 0.3) --yaw 270 | Select-String 'RESULT' )"
   $outer = OuterOf $o.Ptr
