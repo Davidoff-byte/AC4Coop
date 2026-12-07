@@ -26,6 +26,17 @@ Rec      g_self, g_peer[net::kMaxPeers];
 uint64_t g_lastSendUs = 0, g_lastStatsUs = 0;
 uint32_t s_tx = 0, s_rx = 0, s_bad = 0, s_selfChanges = 0, s_peerChanges = 0;
 uint32_t s_sameMission = 0, s_diffMission = 0, s_sameObj = 0, s_diffObj = 0;   // per stats window with both bound
+// objective state changes (the 0x0072F370 watch): ours by object id, so a peer's change reads as known here or not
+struct Known { uint64_t id; uint8_t state; };
+constexpr int kKnown = 256;
+Known    g_known[kKnown]; int g_nKnown = 0;
+bool     g_watch = false;
+uint32_t s_chSelf = 0, s_chNoId = 0, s_chTx = 0, s_chRx = 0, s_chRxKnown = 0, s_chRxSame = 0, s_chLines = 0;
+Known* Find(uint64_t id) { for (int i = 0; i < g_nKnown; ++i) if (g_known[i].id == id) return &g_known[i]; return nullptr; }
+void Remember(uint64_t id, uint8_t st) {
+    if (Known* k = Find(id)) { k->state = st; return; }
+    if (g_nKnown < kKnown) g_known[g_nKnown++] = Known{ id, st };
+}
 
 unsigned long long HostUs() { return (unsigned long long)net::HostNowUs(); }
 bool Differs(const Rec& a, const Rec& b) {
@@ -49,6 +60,44 @@ void OnRec(const net::InRecord& r) {
     g_peer[r.peer] = x; ++s_rx;
 }
 
+void OnChange(const net::InEvent& in) {
+    net::Reader rd(in.ev.data, in.ev.len);
+    const uint64_t id = rd.U64(); const uint32_t vt = rd.U32(); const uint8_t from = rd.U8(), to = rd.U8(); const uint64_t mid = rd.U64();
+    if (!rd.ok()) { ++s_bad; return; }
+    ++s_chRx;
+    const Known* k = Find(id);
+    if (k) { ++s_chRxKnown; if (k->state == to) ++s_chRxSame; }
+    if (s_chLines < 2000) {
+        ++s_chLines;
+        LOGI("[Mission] peer %u change objective %016llX vt %08X state %u -> %u in mission %016llX | here: %s %d host %llu us\n", in.peer,
+             (unsigned long long)id, vt, from, to, (unsigned long long)mid, k ? "known, state" : "unknown", k ? (int)k->state : -1, HostUs());
+    }
+}
+
+void Changes() {
+    em::Change c[32];
+    const int nc = em::Drain(c, 32);
+    for (int i = 0; i < nc; ++i) {
+        ++s_chSelf;
+        const uint64_t id = em::ObjectIdOf(c[i].obj, c[i].vt);
+        if (!id) ++s_chNoId; else Remember(id, c[i].to);
+        bool sent = false;
+        if (id && net::LivePeers() > 0) {
+            net::Event ev; ev.type = wire::kMissionState; ev.netId = 0;
+            net::Writer w(ev.data, sizeof(ev.data));
+            w.U64(id); w.U32(c[i].vt); w.U8(c[i].from); w.U8(c[i].to); w.U64(g_self.id);
+            ev.len = (uint8_t)w.size();
+            sent = net::PostEvent(net::kAllPeers, ev);
+            if (sent) ++s_chTx;
+        }
+        if (s_chLines < 2000) {
+            ++s_chLines;
+            LOGI("[Mission] self change objective %016llX (%p) vt %08X state %u -> %u in mission %016llX sent %d host %llu us\n",
+                 (unsigned long long)id, c[i].obj, c[i].vt, c[i].from, c[i].to, (unsigned long long)g_self.id, sent ? 1 : 0, HostUs());
+        }
+    }
+}
+
 void Send() {
     uint8_t body[net::kMaxDatagram - net::kHeaderBytes];
     net::Writer w(body, sizeof(body));
@@ -63,6 +112,7 @@ void Send() {
 }
 
 void Tick(void*, uint64_t nowUs) {
+    if (g_watch) Changes();
     em::Now n;
     Rec x; x.have = true;
     if (em::Read(n)) {
@@ -85,6 +135,8 @@ void Tick(void*, uint64_t nowUs) {
         LOGI("[Stats] mission self=%016llX obj=%d/%u bound=%u tx=%u rx=%u bad=%u windows sameMission=%u diffMission=%u sameObj=%u diffObj=%u host %llu us\n",
              (unsigned long long)g_self.id, g_self.index, g_self.count, (g_self.flags & kFBound) ? 1u : 0u, s_tx, s_rx, s_bad,
              s_sameMission, s_diffMission, s_sameObj, s_diffObj, HostUs());
+        LOGI("[Stats] missionchange watch=%u self=%u noId=%u tx=%u rx=%u rxKnown=%u rxSameState=%u known=%d\n", g_watch ? 1u : 0u,
+             s_chSelf, s_chNoId, s_chTx, s_chRx, s_chRxKnown, s_chRxSame, g_nKnown);
     }
 }
 
@@ -93,6 +145,9 @@ void Tick(void*, uint64_t nowUs) {
 void Init() {
     if (!Cfg().missionObserve) return;
     net::OnRecordKind(wire::kMission, &OnRec);
+    net::OnEventType(wire::kMissionState, &OnChange);
+    g_watch = em::InstallWatch();
+    LOGI("[Mission] objective watch (0x0072F370) %s\n", g_watch ? "installed" : "NOT installed");
     tick::Register("mission", 267, &Tick);
     LOGI("[Mission] observe on (our story mission and objective to every peer, 1 Hz + on change; nothing applied)\n");
 }

@@ -14,6 +14,7 @@
 param(
   [Parameter(Mandatory)][string]$Asi,
   [Parameter(Mandatory)][string]$Ini,
+  [string[]]$Extra = @(),   # added 2026-12-07 (infrastructure, oracle unchanged): more ini keys, e.g. Coop.MissionObserve=1
   [int]$Minutes = 9,
   [string]$Out = $(Join-Path $env:TEMP 'sreload'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
@@ -23,7 +24,7 @@ $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $rep
 . (Join-Path $here 'old_defaults.ps1')   # keys a run does not set keep their pre-2026-11-29 default
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'reload_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -Set (Add-OldDefaults @('Coop.Avatar=2', 'Coop.Guards=1'))
+$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -Set ((Add-OldDefaults @('Coop.Avatar=2', 'Coop.Guards=1')) + $Extra)
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 @(Get-Content $rigLog -ErrorAction SilentlyContinue)

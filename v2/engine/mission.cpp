@@ -1,6 +1,11 @@
-// engine/mission (mission.h): pure reads only.
+// engine/mission (mission.h): pure reads, one observe-only hook (0x0072F370), one engine call on the tick (GetObjectID).
 #include "mission.h"
+#include "../core/clock.h"
+#include "../core/hooks.h"
 #include "../core/mem.h"
+#include "scimitar/ManagedObject.h"
+
+#include <atomic>
 
 namespace v2::engine::mission {
 namespace mem = v2::mem;
@@ -37,6 +42,55 @@ bool Read(Now& o) {
         break;
     }
     return true;
+}
+
+// ---- the setter watch (R3 in the detour: pure reads and atomics) --------------------------------------------------------
+namespace {
+typedef int(__thiscall* Set_t)(void*, char);
+Set_t g_origSet = nullptr;
+constexpr uint32_t kRing = 64;
+struct Slot { std::atomic<uint32_t> seq{0}; Change c; };
+Slot g_ring[kRing];
+std::atomic<uint32_t> g_head{0};
+uint32_t g_tail = 0;   // tick only
+
+int __fastcall MySet(void* obj, void*, char state) {
+    const uint8_t from = (uint8_t)((mem::ReadOr<uint32_t>((uintptr_t)obj + 0x20, 0) >> 10) & 0xF);
+    const int r = g_origSet(obj, state);
+    const uint32_t i = g_head.fetch_add(1, std::memory_order_relaxed);
+    Slot& sl = g_ring[i % kRing];
+    sl.c.obj = obj; sl.c.vt = mem::ReadOr<uint32_t>((uintptr_t)obj, 0); sl.c.from = from; sl.c.to = (uint8_t)(state & 0xF);
+    sl.c.us = clock::NowUs();
+    sl.seq.store(i + 1, std::memory_order_release);
+    return r;
+}
+}  // namespace
+
+bool InstallWatch() {
+    static int s_done = -1;
+    if (s_done >= 0) return s_done == 1;
+    static const uint8_t kPrologue[6] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 };   // push ebp; mov ebp,esp; push ebx; push esi; push edi
+    s_done = hooks::FunctionHook("mission", "ObjectiveSetState", 0x0072F370, kPrologue, sizeof(kPrologue), (void*)&MySet,
+                                 (void**)&g_origSet) ? 1 : 0;
+    return s_done == 1;
+}
+
+int Drain(Change* out, int cap) {
+    int n = 0;
+    while (n < cap) {
+        Slot& sl = g_ring[g_tail % kRing];
+        if (sl.seq.load(std::memory_order_acquire) != g_tail + 1) break;
+        out[n++] = sl.c;
+        ++g_tail;
+    }
+    const uint32_t head = g_head.load(std::memory_order_relaxed);
+    if (head - g_tail > kRing) g_tail = head - kRing;   // a writer far ahead: the overwritten ones are lost
+    return n;
+}
+
+uint64_t ObjectIdOf(void* obj, uint32_t vt) {
+    if (!obj || !mem::Readable(obj, 0x28) || mem::ReadOr<uint32_t>((uintptr_t)obj, 0) != vt) return 0;
+    return ((ManagedObject*)obj)->GetObjectID();   // engine 0x009F0B50 -> 0x00A200D0(obj, 0, 1): no id is minted
 }
 
 }  // namespace v2::engine::mission

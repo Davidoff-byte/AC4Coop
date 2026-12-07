@@ -1,5 +1,6 @@
 #pragma once
-// Engine layer: the story mission the local copy is in (read-only). Pure reads (mem::Read), game tick, no engine calls.
+// Engine layer: the story mission the local copy is in (read-only). Read(): pure reads, game tick. The watch below adds an
+// observe-only hook and GetObjectID on the tick.
 // IDA 2026-12-07 (AC4BFSP.exe; ops/evidence/mission-manager-map.md):
 //   MissionManager* MM = *(u32*)0x02AC1E8C           getter 0x0061EDC0 (mov eax,[2AC1E8C]; retn); set by the Init 0x00632BF0
 //   MM+0x0C  handle block of the bound mission:      block+0 instance, block+8 bit 31 = valid, block+0x0C u64 ObjectID
@@ -29,4 +30,15 @@ struct Now {
 };
 
 bool Read(Now& out);   // false when no manager; game tick
+
+// The objective state setter 0x0072F370 (thiscall obj, char state; retn 4; prologue 55 8B EC 53 56 57, IDA 2026-12-07; 7
+// callers: 0x0072F930 2, 0x0072FA70 3, 0x0072FB40 5, Complete 0x0072FD70 6, 0x00730B90 / 0x00730DA0 0, 0x00731770 1).
+// In Complete, `this` is the current objective (its entry+0x14, bytes 0x0072FD87..0x0072FD93), so these are objective
+// states. Observe-only hook: the detour reads the old state (pure read), calls the original, and rings {obj, vt, from, to}
+// (R3: any thread, atomics only). The tick drains and names each object.
+struct Change { void* obj; uint32_t vt; uint8_t from, to; uint64_t us; };
+bool     InstallWatch();                        // init thread
+int      Drain(Change* out, int cap);           // game tick
+uint64_t ObjectIdOf(void* obj, uint32_t vt);    // game tick: ManagedObject::GetObjectID 0x009F0B50 (no registration: arg 0)
+                                                // when obj is readable and still has vtable vt, else 0
 }  // namespace v2::engine::mission
