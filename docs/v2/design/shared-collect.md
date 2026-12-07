@@ -52,6 +52,8 @@ another branch of the chart (UNVERIFIED: an already-opened chest at load). So th
   **home**: the first census position since the world loaded, kept per owner; the sender sends the home, the receiver
   matches homes. Its take: ItemCollected then Collected (3 s); for every kind but the chest either signal sends (the recent
   ring drops the second). The relayed chain (15801, 15802 by role) makes the guest's page take its own collect path.
-- Spawned (animus fragments): CollectableEntity +0xE8 is 0 until the entity spawns near a player; none had one in the
-  Havana census, so not covered. A future slice needs a save near a fragment, and a home from its spawn specification
-  (+0x88) or from the spawned entity.
+- Spawned (animus fragments): CollectableEntity +0xE8 is 0 until the entity spawns near a player. **Home = the spec
+  point** (2026-12-07, `SpecPos`): CollectableSpecification +0x88 (SpawningSpecification, ctor 0x017EA880 -> sub_501D70)
+  -> position params +0x28 -> SpawnPositionStaticParams world point as sub_69D090 computes it. Equal on both copies with no
+  entity; the entity spawns 1.30 m above it (run 8). The take of a Spawned is **not yet seen** (runs 7-8: one candidate
+  not live, the other's roof teleport did not hold), so C5 for a fragment is open.
