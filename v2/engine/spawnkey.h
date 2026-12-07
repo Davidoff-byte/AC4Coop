@@ -30,6 +30,12 @@ enum Kind : uint8_t {
 };
 
 bool Install();        // init only: the three hooks (false = not installed, logged by HookManager)
+// [Coop] ClientLookupGuard (crash 0x005BC9F8): the spawn client's request-by-entity lookup sub_5BC9D0, re-implemented
+// with a skip for a request whose entity handle (req+0x34) is null or unreadable. Init only; the lookup runs on any thread.
+struct LookupSkip { uintptr_t client, req, h; uint32_t clientVt, vt, owner, ownerVt, spec, state, type; uint8_t owns; };
+bool InstallLookupGuard();
+uint32_t LookupSkipped();
+bool NextLookupSkip(LookupSkip* out);   // game tick: the skipped requests' fields, oldest first (a ring of 16)
 bool Installed();
 void Drain();          // game tick, every tick before lookups: rings -> table; a new world generation clears the table
 // Game tick: the key of a body built through a spawn request in this world generation. false = no record (built before

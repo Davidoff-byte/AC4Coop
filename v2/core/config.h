@@ -70,7 +70,8 @@ struct Config {
     int  peerShipKeepFar;
     int  navalMaxMirror;      // NavalMaxMirror: the guest's bound AI hulls take the host's max hull (engine/pvp SetMaxHullEngine)
     int  propCacheGuard;      // PropCacheGuard: crash 0x00539D6E guard (engine/naval)
-    int  ownedSpecRedirect;   // OwnedSpecRedirect: crash 0x00F8F34A guard (engine/spawnlib)
+    int  ownedSpecRedirect;
+    int  clientLookupGuard;   // ClientLookupGuard: crash 0x005BC9F8 guard (engine/spawnkey)   // OwnedSpecRedirect: crash 0x00F8F34A guard (engine/spawnlib)
     int  navNullGuard;        // NavNullGuard: crash 0x01A64ADA guard (engine/naval)
     int  deadListenerGuard;   // DeadListenerGuard: crash 0x00519E66 guard (engine/fight)
     int  sightOwnerRecheck;   // SightOwnerRecheck: crash 0x006F5F7E guard (engine/sense, 0x010390CB)
@@ -91,6 +92,7 @@ struct Config {
     int  pvpShips;            // PvpShips: the players' Jackdaws can damage each other (engine/pvp; the owner applies)     // PeerShipKeepFar: the engine's request unspawn (sub_79B920 mode 4) is refused for the ghost      // PeerShipRangeM: the ghost is kept within this distance of our ship, built within 150 m less       // PeerShipSails: with PeerShip, the partner's SailState goes to its ghost through the engine setter
     int  sharedRewards;       // SharedRewards: the engine's own sink drops / capture plunder for both players who hit the ship (sync/rewards)
     int  sharedRewardsWindowSec;   // SharedRewardsWindowSec: "hit the ship" = our own hit within this many s
+    int  sharedCollect;       // SharedCollect: a chest / collectible taken on one copy is taken on the partner's too, reward on both (sync/collect)
     int  puppetDelayMs, guardDelayMs, aiShipDelayMs, peerShipDelayMs;
     int  syncRadiusM, shipSyncRadiusM;
     char alertIds[32];        // AlertIds
@@ -100,6 +102,7 @@ struct Config {
     int  logCrowd;            // Crowd: every NPC human near our player (hired dancers / brutes census)
     int  logHire;             // Hire: the hired-group logic (GcLGroupManipulation) and dancer / brute body diffs
     int  logCtl;              // Ctl: every action controller of our player and the puppets on change (bugs 2 and 7)
+    int  logCollectProbe;     // CollectProbe: '[Collect]' lines (observe-only hooks 0x00A00FD0 / 0x019DB360, heap census)
     int  logHitFx;            // HitFx: the FX check's '[FX]' lines (observe-only hooks at 0x01260540 and 0x0182C0F0)
     // [Pilot] (DevTools build only)
     int  pilot;               // Enabled

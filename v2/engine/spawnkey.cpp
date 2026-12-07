@@ -279,6 +279,58 @@ bool Of(void* ent, uint64_t* key, uint8_t* kind, uint32_t* seq) {
     return false;
 }
 
+// ---- [Coop] ClientLookupGuard (crash 0x005BC9F8, S-capture run 3, host, 2026-12-07) --------------------------------
+// sub_5BC9D0 (thiscall(client, handleId, list), retn 8; IDA 2026-12-07, 8 callers: sub_431010 / 4310A0 / 4310F0 /
+// 431140 / 431190 / 441EC0 / 5BEEA0 / 5C58E0): under the client's CS (client+4 holds the CRITICAL_SECTION pointer:
+// sub_D587F0 / sub_AC6580 are EnterCriticalSection / LeaveCriticalSection on it), walks the request list (begin [list],
+// u16 count at list+6; the built list client+0x24, appended by sub_5BC470) and returns the request whose entity handle
+// (req+0x34: [h+8] >> 31 & [h]) is handleId, else 0. Run 3 read a request there with req+0x34 = 0. Same walk here, but a
+// request whose handle is null or unreadable is skipped (it cannot be the one for a live entity) and noted for the tick.
+namespace {
+std::atomic<uint32_t> s_lookupSkipped{0};
+constexpr int kSkipRing = 16;
+LookupSkip g_skip[kSkipRing]; volatile LONG g_skipPos = 0; LONG g_skipRead = 0;
+uintptr_t __fastcall MyLookup(uintptr_t client, void*, uint32_t id, const uintptr_t* list) {
+    CRITICAL_SECTION* cs = *(CRITICAL_SECTION**)(client + 4);
+    if (cs) EnterCriticalSection(cs);
+    const uintptr_t* p = (const uintptr_t*)list[0];
+    const uintptr_t* end = p + *(const uint16_t*)((const uint8_t*)list + 6);
+    uintptr_t found = 0;
+    for (; p != end; ++p) {
+        const uintptr_t req = *p;
+        const uintptr_t h = req ? mem::ReadOr<uintptr_t>(req + 0x34, 0) : 0;
+        if (!h || !mem::Readable((const void*)h, 12)) {
+            s_lookupSkipped.fetch_add(1, std::memory_order_relaxed);
+            LookupSkip& s = g_skip[(InterlockedIncrement(&g_skipPos) - 1) & (kSkipRing - 1)];
+            s.client = client; s.clientVt = mem::ReadOr<uint32_t>(client, 0); s.req = req; s.h = h;
+            s.vt = mem::ReadOr<uint32_t>(req, 0); s.owner = mem::ReadOr<uint32_t>(req + 0x0C, 0);
+            s.ownerVt = s.owner ? mem::ReadOr<uint32_t>(s.owner, 0) : 0; s.spec = mem::ReadOr<uint32_t>(req + 0x10, 0);
+            s.state = mem::ReadOr<uint32_t>(req + 0x20, 0xFFFFFFFFu); s.type = mem::ReadOr<uint32_t>(req + 0x24, 0xFFFFFFFFu);
+            s.owns = mem::ReadOr<uint8_t>(req + 0x31, 0xFF);
+            continue;
+        }
+        const int32_t hi = *(const int32_t*)(h + 8);
+        if (((uint32_t)(hi >> 31) & *(const uint32_t*)h) == id) { found = req; break; }
+    }
+    if (cs) LeaveCriticalSection(cs);
+    return found;
+}
+void* g_origLookup = nullptr;   // never called: MyLookup is the whole function
+}  // namespace
+
+bool InstallLookupGuard() {
+    static const uint8_t kPro[9] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57, 0x8D, 0x79, 0x04 };   // push ebp; mov ebp,esp; push ebx/esi/edi; lea edi,[ecx+4]
+    return hooks::FunctionHook("spawnkey", "client request lookup 5BC9D0 (null handle guard)", 0x005BC9D0, kPro, sizeof(kPro), (void*)&MyLookup, &g_origLookup);
+}
+uint32_t LookupSkipped() { return s_lookupSkipped.load(std::memory_order_relaxed); }
+bool NextLookupSkip(LookupSkip* out) {   // game tick
+    const LONG pos = g_skipPos;
+    if (g_skipRead >= pos) return false;
+    if (pos - g_skipRead > kSkipRing) g_skipRead = pos - kSkipRing;
+    *out = g_skip[g_skipRead++ & (kSkipRing - 1)];
+    return true;
+}
+
 Stats Get() {
     Stats s{ (uint32_t)s_fac, (uint32_t)s_req, (uint32_t)s_reqKeyed, (uint32_t)s_reqOther, (uint32_t)s_built,
              (uint32_t)s_builtNoReq, (uint32_t)g_nRows, s_overwrites, s_clears, {}, {} };

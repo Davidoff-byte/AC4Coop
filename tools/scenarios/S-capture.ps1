@@ -22,7 +22,7 @@ $runStart = Get-Date
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'board_real_rig.ps1')`"", '-Repo', "`"$repo`"", '-CaptureSec', '240', '-ObserveSec', '60') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.Naval=1', 'Coop.Boarding=1', 'Dev.NavalTestHitSec=10', 'Dev.NavalTestHitPct=100', 'Dev.BoardTestSec=9999', 'Pilot.KeepFocus=1', 'Coop.SharedRewards=1', 'Coop.OwnedSpecRedirect=1')
+$set = @('Coop.PeerShip=1', 'Coop.ShipReplaySettleMs=15000', 'Coop.Naval=1', 'Coop.Boarding=1', 'Dev.NavalTestHitSec=10', 'Dev.NavalTestHitPct=100', 'Dev.BoardTestSec=9999', 'Pilot.KeepFocus=1', 'Coop.SharedRewards=1', 'Coop.OwnedSpecRedirect=1', 'Coop.ClientLookupGuard=1')
 try { $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set }
 catch { if (-not $rig.HasExited) { $rig | Stop-Process -Force }; "$('S-capture') INVALID (S-link threw: $_)"; return }   # never leave the rig waiting
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }

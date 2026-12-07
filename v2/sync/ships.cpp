@@ -494,6 +494,13 @@ void Stats(uint64_t nowUs) {
         const uint32_t t = engine::naval::NavNullTaken();
         if (t != s_lastTaken) { LOGW("[Ship] nav null guard took the null exit %u time(s) (crash 0x01A64ADA avoided)\n", t); s_lastTaken = t; }
     }
+    if (Cfg().clientLookupGuard) {
+        engine::spawnkey::LookupSkip k;
+        while (engine::spawnkey::NextLookupSkip(&k))
+            LOGW("[Ship] client lookup guard skipped request %08X (handle %08X vt %08X owner %08X vt %08X spec %08X state %d type %d owns %d) in client %08X vt %08X (crash 0x005BC9F8 avoided; %u in all)\n",
+                 (uint32_t)k.req, (uint32_t)k.h, k.vt, k.owner, k.ownerVt, k.spec, (int)k.state, (int)k.type, (int)k.owns, (uint32_t)k.client, k.clientVt,
+                 engine::spawnkey::LookupSkipped());
+    }
     if (Cfg().propCacheGuard) {
         static uint32_t s_lastCleared = 0;
         const uint32_t c = engine::naval::PropCacheCleared();
@@ -949,6 +956,10 @@ void Init() {
     if (Cfg().navNullGuard) {
         if (engine::naval::InstallNavNullGuard()) LOGI("[Ship] nav null guard on (0x01A64AD0: returns 0 while SSrvNavigation +0xEC is null)\n");
         else LOGE("[Ship] nav null guard refused\n");
+    }
+    if (Cfg().clientLookupGuard) {
+        if (engine::spawnkey::InstallLookupGuard()) LOGI("[Ship] client lookup guard on (0x005BC9D0: a request with no entity handle is skipped)\n");
+        else LOGE("[Ship] client lookup guard refused\n");
     }
     if (Cfg().naval) {
         if (!Cfg().peerShip) LOGW("[Naval] needs PeerShip=1 (the partner's ghost is the attacker on the host's copy): hits on AI ships will not apply\n");
