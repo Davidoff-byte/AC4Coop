@@ -48,7 +48,7 @@ try {
   Copy-Item $Asi $gameAsi -Force
   if ($Ini) {
     # [Pilot] Enabled=1 in the installed copy; no BOM (GetPrivateProfileStringA would not see the first section).
-    $over = @{}; foreach ($kv in (@('Pilot.Enabled=1') + $Set)) { $k, $v = $kv -split '=', 2; $over[$k.ToLower()] = $v }
+    $over = @{}; foreach ($kv in (@('Pilot.Enabled=1', 'Boot.AutoContinue=1') + $Set)) { $k, $v = $kv -split '=', 2; $over[$k.ToLower()] = $v }
     $sec = ''; $lines = foreach ($l in (Get-Content $Ini)) {
       if ($l -match '^\s*\[(.+)\]') { $sec = $Matches[1] }
       $name = if ($l -match '^\s*([^;=\s]+)\s*=') { $Matches[1] } else { '' }

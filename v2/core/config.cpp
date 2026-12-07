@@ -36,7 +36,7 @@ Key g_keys[] = {
     I("Launcher", "ArmWindowSec",     armWindowSec,     300,  "v1 default"),
     I("Boot",     "MultiInstance",    multiInstance,    1,    "v1 single-instance-guard-2026-11-15: two copies"),
     I("Boot",     "SkipIntroVideos",  skipIntro,        1,    "v1 install value"),
-    I("Boot",     "AutoContinue",     autoContinue,     1,    "v1 install value (boot straight into the save)"),
+    I("Boot",     "AutoContinue",     autoContinue,     0,    "default 0 from 2026-12-07 (the owner: choose the save at the menu; was 1, the v1 install value): 1 = boot straight into the save (the test rigs set 1)"),
     I("Boot",     "AutoContinueSlot", autoContinueSlot, -1,   "v1 default"),
     I("Boot",     "NoPause",          noPause,          1,    "v1 InstallNoPauseHook (always installed)"),
     S("Net",      "Mode",             netMode,          "manual", "host | join | manual (same PC: copy 1 hosts, later copies join)"),

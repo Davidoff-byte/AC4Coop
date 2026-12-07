@@ -22,6 +22,8 @@
 #   and chose the save at 64.9 / 61.3 s, unattended.
 #   Run 8 (c5bda23 build 81D743E9, the new sea / world defaults, 2026-12-05 05:47-05:53): PASS (B1-B5 and L1-L6 on both,
 #   32 hook sites, 0 crash contexts). Watch: the host's median tick 27.4 Hz (guest 56.1; run 7: 60.1 both).
+#   From 2026-12-07 the shipped ini has [Boot] AutoContinue=0 (the owner chooses the save); S-boot sets Boot.AutoContinue=1 in
+#   every test ini, so this scenario still boots unattended (the shipped ini plus that one override).
 #   tools\scenarios\S-release.ps1 -Asi bin\v2\Release\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save>
 param(
   [Parameter(Mandatory)][string]$Asi,

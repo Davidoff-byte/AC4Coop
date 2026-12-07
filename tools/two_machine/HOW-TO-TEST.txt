@@ -34,11 +34,11 @@ Who hosts: the owner hosts first. If the guest cannot connect, swap (see IF THE 
 
 
 CONNECT (2 minutes; the same in both tests)
-4. HOST: start AC4BFSP.exe directly (not through Steam or Ubisoft Connect if they give trouble). The game loads your
-   last save by itself. In the world, the window title shows "host code XXXX-XXXX-XXXX". The code is also on your
+4. HOST: start AC4BFSP.exe directly (not through Steam or Ubisoft Connect if they give trouble). At the menu, choose the
+   save to play (Continue, Load, or a new game); the game no longer loads one by itself. In the world, the window title shows "host code XXXX-XXXX-XXXX". The code is also on your
    clipboard (F7 copies it again). Paste it to the guest in the chat.
    Optional: double-click Check-Connection.bat (alt-tab out) to see whether friends can reach you ("host verdict").
-5. GUEST: start AC4BFSP.exe and wait until you are in the world. Copy the host's code from the chat (select it,
+5. GUEST: start AC4BFSP.exe, choose a save at the menu and wait until you are in the world. Copy the host's code from the chat (select it,
    Ctrl+C), click into the game window and press F8. The title shows "joining..." and then that you are connected.
    Within a few seconds each of you sees the other's body (if you are near each other).
 
