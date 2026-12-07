@@ -55,5 +55,9 @@ another branch of the chart (UNVERIFIED: an already-opened chest at load). So th
 - Spawned (animus fragments): CollectableEntity +0xE8 is 0 until the entity spawns near a player. **Home = the spec
   point** (2026-12-07, `SpecPos`): CollectableSpecification +0x88 (SpawningSpecification, ctor 0x017EA880 -> sub_501D70)
   -> position params +0x28 -> SpawnPositionStaticParams world point as sub_69D090 computes it. Equal on both copies with no
-  entity; the entity spawns 1.30 m above it (run 8). The take of a Spawned is **not yet seen** (runs 7-8: one candidate
-  not live, the other's roof teleport did not hold), so C5 for a fragment is open.
+  entity; the entity spawns 1.30 m above it (run 8). Its take: 0x017E0020 posts "player in range" (role 0x04E1B2E8) when
+  sub_65A661(entity +0xE8, radius +0xEC) holds; that state's enter sub_17E00D0 fires ItemCollected; Collected follows 7 s
+  later. The relayed chain is that one trigger, and it only acts once the receiver's own entity exists (run 10), so the
+  receiver holds a Spawned apply until then (15 min cap). Run 11 PASS with C5 (applied 7.8 ms after the take; the
+  receiver's entity already existed, so the hold itself is not yet exercised live). A Spawned whose outer never got the
+  0x04E36330 trigger is not live in that save (UNVERIFIED why).
