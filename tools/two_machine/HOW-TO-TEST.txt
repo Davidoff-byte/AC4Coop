@@ -17,7 +17,9 @@ KEYS (both tests, inside the game window)
 
 BEFORE (each PC, 5 minutes)
 1. You need Assassin's Creed IV Black Flag, the same game build the mod knows (the check below tells you), and a save
-   after the first visit to Havana with the Jackdaw.
+   after the first visit to Havana with the Jackdaw. Use saves at about the same point of the story on both PCs if you
+   can: each game builds its world from its own save, so the further apart the saves, the fewer guards both of you see
+   (in the first test some of the guest's guards were missing on the host's screen; the cause is not yet known).
 2. Unzip this whole package INTO THE GAME FOLDER, the folder with AC4BFSP.exe. Allow it to replace files.
 3. Double-click Test1-Host.bat on the host's PC, or Test1-Guest.bat on the guest's PC.
    (If Windows asks whether to run it, choose Run / More info -> Run anyway.)
