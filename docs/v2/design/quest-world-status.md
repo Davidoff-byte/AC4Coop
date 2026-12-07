@@ -19,7 +19,7 @@ Each copy runs its own save's mission chain (coop-model.md R-own-9: missions sta
     ObjectID), and the first live objective at instance+0x20 (sub_67E760).
   - Each copy sends it to its peer and logs both sides.
   - Question it answers: do two copies on the same save report the same mission id and objective index?
-- **Step 2:** the transitions, observed. An entry detour on the state setter 0x0072F370 `(obj, old, new)`, or on
+- **Step 2, built (S2 PASS 2026-12-07):** the transitions, observed. An entry detour on the state setter 0x0072F370 `(obj, old, new)`, or on
   Complete 0x0072FD70, Fail 0x0725B70 and Restart 0x0725560. Each carries the u64 id. Every transition goes to the peer as
   a reliable event.
 - **Step 3:** follow. The guest's copy enters the host's mission, objective and outcome. This needs:
