@@ -17,6 +17,7 @@ namespace {
 constexpr uint32_t kVtSkeleton = 0x01E41E58;     // v1 7957
 constexpr uint32_t kVtBhvGenericNpc = 0x026E34D8;  // v1 7958: excludes BhvAssassin (player, puppet)
 constexpr uint32_t kVtNpcHealth = 0x02712F60;    // CSrvNPCHealth, v1 15202
+constexpr uint32_t kVtPlayerHealth = 0x0269BBF8; // CSrvPlayerHealth (v1 src/phase1.cpp PdrPlayerLife; slot 16 0x0115ACC0, IDA)
 constexpr int      kLayerPrimary = 0;
 constexpr uint32_t kVtFightDataItem = 0x02695368;   // FightDataItem (class id 0x9BEDC4DB, getter sub_10A7CD0 at vt+0x14)
 
@@ -46,6 +47,14 @@ uint32_t HealthOf(uint32_t ai) {   // v1 FindHealthInAI
 }
 
 uint32_t AliasOf(uint32_t act) { return act ? mem::ReadOr<uint32_t>(act + 8, 0) : 0; }
+uint32_t PlayerHealthOf(uint32_t ai) {   // HealthOf with the player's class
+    uint32_t arr = 0; uint16_t n = 0;
+    if (!ai || !mem::Read(ai + 0x70, &arr) || !mem::Read(ai + 0x76, &n) || !arr || !n || n > 64) return 0;
+    uint32_t svcs[64];
+    if (!mem::Read((const void*)(uintptr_t)arr, svcs, n * 4u)) return 0;
+    for (int k = 0; k < n; ++k) if (svcs[k] && mem::ReadOr<uint32_t>(svcs[k], 0) == kVtPlayerHealth && mem::Readable((void*)(uintptr_t)svcs[k], 0x70)) return svcs[k];
+    return 0;
+}
 
 }  // namespace
 
@@ -292,6 +301,10 @@ int SetLifeRelay(uint32_t svc, int value) {
 uint32_t HealthService(void* ent) {
     if (!ent) return 0;
     return HealthOf((uint32_t)(uintptr_t)AIEntityHelper::GetEntityAI((Entity*)ent));
+}
+uint32_t PlayerHealthService(void* ent) {
+    if (!ent) return 0;
+    return PlayerHealthOf((uint32_t)(uintptr_t)AIEntityHelper::GetEntityAI((Entity*)ent));
 }
 int Life(uint32_t svc) { int16_t v = -1; return svc && mem::Read(svc + 0x5C, &v) ? (int)v : -1; }
 int MaxLife(uint32_t svc) { int16_t v = 0; return svc && mem::Read(svc + 0x5E, &v) ? (int)v : 0; }

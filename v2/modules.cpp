@@ -22,6 +22,8 @@
 #include "sync/rewards.h"
 #include "sync/shiplook.h"
 #include "sync/notoriety.h"
+#include "sync/status.h"
+#include "sync/mission.h"
 #include "sync/walkship.h"
 #include "sync/smoke.h"
 #include "engine/actguard.h"
@@ -75,6 +77,8 @@ void Init() {
         rewards::Init();    // the engine's own naval rewards for both players who hit a ship ([Coop] SharedRewards)
         shiplook::Init();   // the partner's ghost wears the partner's customization ([Coop] PeerShipLook)
         notoriety::Init();      // one wanted level per kind for the pair ([Coop] SharedNotoriety)
+        status::Init();         // our player's life / dead / loading to every peer ([Coop] PlayerStatus)
+        mission::Init();        // our story mission + objective to every peer, compared ([Coop] MissionObserve)
         walkship::Init();   // standing on the partner's ghost ([Coop] WalkPartnerShip)
         smoke::Init();      // smoke bombs on the other copies ([Coop] SmokeSync)
     }

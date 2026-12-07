@@ -93,6 +93,9 @@
     <ClCompile Include="sync\weather.cpp" />
     <ClCompile Include="sync\notoriety.cpp" />
     <ClCompile Include="sync\worldtime.cpp" />
+    <ClCompile Include="sync\status.cpp" />
+    <ClCompile Include="sync\mission.cpp" />
+    <ClCompile Include="engine\mission.cpp" />
     <ClCompile Include="engine\weather.cpp" />
     <ClCompile Include="engine\pvp.cpp" />
     <ClCompile Include="engine\naval.cpp" />

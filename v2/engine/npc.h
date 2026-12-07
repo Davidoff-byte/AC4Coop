@@ -78,6 +78,9 @@ void     Freeze(void* human);          // layer-0 time scale 0, persistence ALWA
 using LifeFilter = bool (*)(uint32_t svc, int newLife);   // true = block (the change is not applied); any thread
 bool     InstallLifeHook(LifeFilter filter);
 uint32_t HealthService(void* ent);
+// The local player's CSrvPlayerHealth (vtable 0x0269BBF8; IDA 2026-12-07: its SetLife, slot 16 = 0x0115ACC0, reads life
+// int16 +0x5C through 0x01BFF520 and max int16 +0x5E through 0x01BFF530, as CSrvNPCHealth: Life()/MaxLife() apply). 0 = none.
+uint32_t PlayerHealthService(void* ent);
 int      Life(uint32_t svc);                               // signed: 0xFFFF reads -1 (dead)
 int      MaxLife(uint32_t svc);
 bool     SetLifeOwned(uint32_t svc, int value);            // our own change: passes the hook

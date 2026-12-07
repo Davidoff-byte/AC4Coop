@@ -20,6 +20,10 @@ constexpr uint8_t kAvatarGear = 25;  // sync/avatar ([Coop] PuppetGear=2): every
                                      // n u8 (<= 7) | n x (WeaponType u8 | hier kind u8 | bone u8 | hidden u8 | local quat f32x4 | pos f32x3)
 constexpr uint8_t kNotoriety = 12;  // sync/notoriety ([Coop] SharedNotoriety): every copy -> every peer, on change + 2 Hz: format u8 (1) |
                                      // land, naval: ver u32 | level i32 | points i32 | flags u8 (1 have, 2 free)
+constexpr uint8_t kPlayerStatus = 26;  // sync/status ([Coop] PlayerStatus): every copy -> every peer, 2 Hz + on change: format u8 (1) |
+                                       // life i16 | maxLife i16 | flags u8 (1 dead, 2 no player) | reloads u16
+constexpr uint8_t kMission = 27;       // sync/mission ([Coop] MissionObserve): every copy -> every peer, 1 Hz + on change: format u8 (1) |
+                                       // flags u8 (1 manager, 2 bound, 4 rebuilding) | missionId u64 | objCount u8 | objIndex i16 | objVt u32 | objState u8
 
 // EVENTS types (< 64)
 constexpr uint16_t kBeat = 1;        // sync/presence: a counter every second (reliable-channel oracle)
