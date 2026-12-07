@@ -1480,7 +1480,7 @@ void PairPuppetHook(unsigned char peer, void* ent, void*) {
         if (!body || !engine::npc::StillIs(e.handle, body)) { e.pairAnswer.store(-2); PairDone(e, 4); continue; }
         engine::assassin::Params p{};
         int32_t ans = 0;
-        const int step = engine::assassin::Assassinate(ent, body, p, ans);
+        const int step = engine::assassin::Assassinate(ent, body, p, ans, Cfg().assassinPairExact ? &e.pairP : nullptr);
         e.pairKillerStep.store(step); e.pairKillerType.store(p.type);
         if (step == 0) { e.pairAnswer.store(1); PairDone(e, 3); continue; }
         if (step == 4) { e.pairAnswer.store(ans ? ans : -4); PairDone(e, 4); continue; }   // the victim said no
@@ -1544,6 +1544,11 @@ void AssassinTick() {
             if (s_asnLines < 200) { ++s_asnLines; LOGI("[Asn] replay %08X: %s (answer %d; the puppet's Assassinate step %d type %u, the killer's type %u) by peer %u's puppet, %.3f s after the event host %llu us\n",
                                                         e.id, pr == 3 ? "the pair runs" : "refused", a, e.pairKillerStep.load(), e.pairKillerType.load(),
                                                         e.pairP.type, e.pairPeer, (hostNow - e.pairUs) / 1e6, (unsigned long long)hostNow); }
+            if (Cfg().assassinPairExact && e.pairKillerStep.load() == 0 && s_asnLines < 200) {   // own line (lesson 113)
+                ++s_asnLines;
+                LOGI("[Asn] replay %08X exact: the killer copy's params a=(%.2f %.2f %.2f) b=(%.2f %.2f %.2f) type %u side %u\n",
+                     e.id, e.pairP.a[0], e.pairP.a[1], e.pairP.a[2], e.pairP.b[0], e.pairP.b[1], e.pairP.b[2], e.pairP.type, e.pairP.side);
+            }
         }
         if (pr == 4) { int x = 4; e.pair.compare_exchange_strong(x, 0, std::memory_order_acq_rel); continue; }   // normal path: drive, generic kill on death
         if (pr != 5 && hostNow - e.pairUs > kPairUs && !(e.haveSnap && e.snap.dead)) {

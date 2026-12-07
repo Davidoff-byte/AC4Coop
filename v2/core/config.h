@@ -48,6 +48,7 @@ struct Config {
     int  replicaBlind;        // ReplicaBlind: a replica guard's sight answers "no player" (R-own-2: one simulator)
     int  ownNear;             // OwnNear: a guard goes to the nearer player's machine (R-own-3b), so detection runs natively there
     int  assassinPair;        // AssassinPair: our player's assassination of a synced guard plays the victim's paired half on every copy (3E)
+    int  assassinPairExact;   // AssassinPairExact: the killer's puppet uses the killer copy's a/b/type, so both copies play one variant
     int  hitFx;               // HitFx: native melee hit FX and hit sounds replayed on the other copies' bodies (3E, sync/hitfx)
     int  replicaSpawn;        // ReplicaSpawn: owned guards (Guards=2) build a replica body for a remote guard with none here (engine/spawnlib)
     int  guardKeyBind;        // GuardKeyBind: guards carry their spawn key and the guest binds keyed copies by key (engine/spawnkey)

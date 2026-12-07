@@ -37,7 +37,7 @@ struct Seen { void* killer; void* victim; Params p; int32_t answer; uint64_t us;
 
 // The killer's own update (our player: the player frame). The AI's sequence above with the killer as given. 0 done;
 // 1 no actor; 2 no interface 94; 3 CanAssassinate said no; 4 the victim's AI did not answer 1; 5 an exception.
-int Assassinate(void* killer, void* victim, Params& out, int32_t& answer);
+int Assassinate(void* killer, void* victim, Params& out, int32_t& answer, const Params* forced = nullptr);
 // The victim's half only (sub_1411E80 with a new situation), for a body whose killer is on another copy: p from that
 // copy with b10 = 1 and b11 = 0. 0 = it answered 1; 4 it answered `answer`; 5 an exception.
 int Replay(void* killer, void* victim, const Params& p, int32_t& answer);

@@ -74,7 +74,7 @@ int32_t __cdecl MyReq(void* sit, void* killer, void* victim, float* a, float* b,
 
 }  // namespace
 
-int Assassinate(void* killer, void* victim, Params& out, int32_t& answer) {
+int Assassinate(void* killer, void* victim, Params& out, int32_t& answer, const Params* forced) {
     answer = 0;
     memset(&out, 0, sizeof(out));
     // S-assassin integration run 1 (2026-12-05, 7dd3205): the rig's target was a body the ownership scan had just found
@@ -93,6 +93,12 @@ int Assassinate(void* killer, void* victim, Params& out, int32_t& answer) {
     if (can) {
         memcpy(out.a, a, sizeof(a)); memcpy(out.b, b, sizeof(b));
         out.type = type; out.side = 0; out.b8 = 0; out.f9 = 0.0f; out.b10 = 1; out.b11 = 0;
+        // AssassinPairExact: the killer's copy's own inputs (its a/b/type pick the victim's variant there), so both copies
+        // play the same paired death; CanAssassinate still has to say yes here (the geometry gate).
+        if (forced) {
+            memcpy(out.a, forced->a, sizeof(out.a)); memcpy(out.b, forced->b, sizeof(out.b));
+            out.type = forced->type; out.side = forced->side; out.b8 = forced->b8; out.f9 = forced->f9;
+        }
         answer = RequestVictim(s, killer, victim, out);
         if (answer == 1) {
             ((uint32_t(__thiscall*)(void*, void*, uint32_t, uint32_t, uint32_t))kDoAssassinate)(it, &s, out.type, 0, 0);
