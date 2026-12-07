@@ -120,6 +120,15 @@ int Replay(void* killer, void* victim, const Params& p, int32_t& answer) {
     return answer == 1 ? 0 : 4;
 }
 
+bool KillerPath(void* killer, uint16_t out[6]) {
+    for (int i = 0; i < 6; ++i) out[i] = 0xFFFF;
+    if (!killer || !npc::Alive(killer)) return false;
+    void* it = Iface94(killer);
+    const uint32_t fsm = it ? mem::ReadOr<uint32_t>((uintptr_t)it + 0x2C, 0) : 0;
+    const uint32_t path = fsm ? mem::ReadOr<uint32_t>(fsm + 0x118, 0) : 0;
+    return path && mem::Read((const void*)(uintptr_t)path, out, 12);
+}
+
 bool InstallWatch() {
     static int s_done = -1;
     if (s_done >= 0) return s_done == 1;

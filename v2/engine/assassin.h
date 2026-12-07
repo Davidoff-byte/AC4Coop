@@ -42,6 +42,11 @@ int Assassinate(void* killer, void* victim, Params& out, int32_t& answer, const 
 // copy with b10 = 1 and b11 = 0. 0 = it answered 1; 4 it answered `answer`; 5 an exception.
 int Replay(void* killer, void* victim, const Params& p, int32_t& answer);
 
+// DevTools diagnostic: the killer's assassination state path, the u16 words CanAssassinate's dispatch sub_1D5DAD0 reads
+// at [[iface94+0x2C]+0x118] +0..+0xA (IDA 2026-12-07: CanAssassinate 0x01D5E370 makes the FSM at iface+0x2C, then
+// sub_1D5DAD0 (ecx = the FSM) tests +2 == 2, +4 == 3, +6 in {4, 109, 134}; +4 == 163 with +8 == 167; +4 == 441 with
+// +6 == 448; +2 == 617 with +4 == 621; any other path returns 1, a refusal). false when no interface or no FSM yet.
+bool KillerPath(void* killer, uint16_t out[6]);
 bool InstallWatch();               // init thread: the observe-only hook on 0x01411E80
 int  Drain(Seen* out, int cap);    // tick: the calls seen since the last drain (oldest first)
 

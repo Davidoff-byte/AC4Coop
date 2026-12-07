@@ -732,6 +732,10 @@ void RunCommand(Entity* pl)
             char kb[200], vb[200];
             row((uintptr_t)pl, kb, sizeof(kb)); row((uintptr_t)u, vb, sizeof(vb));
             Log("[Pilot] assassinate refused inputs: killer %08X %s | victim %08X %s\n", (uint32_t)(uintptr_t)pl, kb, u, vb);
+            uint16_t path[6];   // own line (lesson 113): which branch of sub_1D5DAD0 the killer's state took
+            const bool havePath = v2::engine::assassin::KillerPath(pl, path);
+            Log("[Pilot] assassinate refused path: have %d words %u %u %u %u %u %u\n", havePath ? 1 : 0, path[0], path[1], path[2],
+                path[3], path[4], path[5]);
         }
         status = step == 0 ? 0 : -5;
     } else if (c->cmd == kCmdSmoke) {
