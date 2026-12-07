@@ -101,6 +101,7 @@ struct Config {
     int  logCrowd;            // Crowd: every NPC human near our player (hired dancers / brutes census)
     int  logHire;             // Hire: the hired-group logic (GcLGroupManipulation) and dancer / brute body diffs
     int  logCtl;              // Ctl: every action controller of our player and the puppets on change (bugs 2 and 7)
+    int  logPauseProbe;       // PauseProbe: '[Pause]' lines, the World pause counter (+0x8BC) on change, net thread
     int  logCollectProbe;     // CollectProbe: '[Collect]' lines (observe-only hooks 0x00A00FD0 / 0x019DB360, heap census)
     int  logHitFx;            // HitFx: the FX check's '[FX]' lines (observe-only hooks at 0x01260540 and 0x0182C0F0)
     // [Pilot] (DevTools build only)

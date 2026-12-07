@@ -12,6 +12,7 @@ param(
   [Parameter(Mandatory)][string]$Ini,
   [int]$Arm = 1,
   [int]$Minutes = 6,
+  [string[]]$Extra = @(),   # 2026-12-08: extra -Set keys for a probe run (setup only; the checks are unchanged)
   [string]$Out = $(Join-Path $env:TEMP 'spause'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
@@ -20,7 +21,7 @@ $runStart = Get-Date
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'pause_rig.ps1')`"", '-Repo', "`"$repo`"", '-Out', "`"$Out`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -Set @("Coop.PuppetPauseIdle=$Arm", 'Pilot.KeepFocus=1')
+$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -Set (@("Coop.PuppetPauseIdle=$Arm", 'Pilot.KeepFocus=1') + $Extra)
 if (-not $rig.WaitForExit(90000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 Get-Content $rigLog -ErrorAction SilentlyContinue

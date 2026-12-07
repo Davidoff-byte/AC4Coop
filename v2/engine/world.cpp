@@ -1,5 +1,6 @@
 #include "world.h"
 #include "Hook.h"
+#include "../core/mem.h"
 
 #include "scimitar/World.h"
 #include "scimitar/Entity.h"
@@ -8,6 +9,14 @@
 namespace v2::engine {
 
 void* CurrentWorld() { return World::GetCurrentWorld(); }
+
+int WorldPauseCount() {
+    const uint32_t mgr = mem::ReadOr<uint32_t>(0x02AC1630u, 0u);
+    const uint32_t w = mgr ? mem::ReadOr<uint32_t>(mgr + 0x50, 0u) : 0u;
+    int32_t c = -1;
+    if (!w || !mem::Read(w + 0x8BC, &c)) return -1;
+    return c;
+}
 
 void* LocalPlayerEntity() {
     World* w = World::GetCurrentWorld();

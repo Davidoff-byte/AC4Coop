@@ -20,6 +20,8 @@
 #include "../core/config.h"
 #include "../core/log.h"
 #include "../core/spsc.h"
+#include "../core/tick.h"
+#include "../engine/world.h"
 #include "blob.h"
 
 #include <atomic>
@@ -281,6 +283,22 @@ void LogStats(uint64_t now, uint64_t& last) {
     }
 }
 
+// [Log] PauseProbe (2026-12-08): the World pause counter seen from this thread (the tick stops while the world is paused),
+// every 100 ms, logged on change with the time since the tick last ran. Pure reads (engine/world WorldPauseCount).
+void PauseProbe(uint64_t now) {
+    static uint64_t s_nextUs = 0, s_tickSeenUs = 0, s_ticks = 0;
+    static int s_last = -2;
+    if (now < s_nextUs) return;
+    s_nextUs = now + 100000;
+    const uint64_t t = tick::TickCount();
+    if (t != s_ticks) { s_ticks = t; s_tickSeenUs = now; }
+    const int c = engine::WorldPauseCount();
+    if (c == s_last) return;
+    LOGI("[Pause] world pause count %d -> %d, tick %llu ms ago (tick %llu)\n", s_last, c,
+         (unsigned long long)(s_tickSeenUs ? (now - s_tickSeenUs) / 1000 : 0), (unsigned long long)t);
+    s_last = c;
+}
+
 unsigned __stdcall NetThread(void*) {
     HANDLE waits[2] = { g_sockEvent, g_wake };
     uint8_t buf[2048];
@@ -316,6 +334,7 @@ unsigned __stdcall NetThread(void*) {
         g_session->Poll(now);
         Publish();
         LogStats(now, lastStats);
+        if (Cfg().logPauseProbe) PauseProbe(now);
     }
     g_session->Stop(clock::NowUs());
     return 0;
