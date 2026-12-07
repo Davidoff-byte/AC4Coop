@@ -45,3 +45,13 @@ another branch of the chart (UNVERIFIED: an already-opened chest at load). So th
 
 ## 3. Oracle
 `docs/v2/evidence/collect-2026-12-07.md` (pre-registered), `tools/scenarios/S-collect.ps1` + `collect_rig.ps1`.
+
+## 3. Collectibles (2026-12-07, run 6)
+- Page (sea shanty, GcLCollectablePage 0x026FA2B8): its entity is the handle at +0x144 (found by the census entity scan;
+  the chest's +0xC0 found the same way is the positive control). It flies off when a player comes near, so identity is its
+  **home**: the first census position since the world loaded, kept per owner; the sender sends the home, the receiver
+  matches homes. Its take: ItemCollected then Collected (3 s); for every kind but the chest either signal sends (the recent
+  ring drops the second). The relayed chain (15801, 15802 by role) makes the guest's page take its own collect path.
+- Spawned (animus fragments): CollectableEntity +0xE8 is 0 until the entity spawns near a player; none had one in the
+  Havana census, so not covered. A future slice needs a save near a fragment, and a home from its spawn specification
+  (+0x88) or from the spawned entity.

@@ -188,6 +188,7 @@ uint32_t EntityOf(void* concrete, uint32_t vt) {
     uint32_t off = 0;
     if (vt == kVtChest) off = 0xC0;                                   // ChestEntity (reflection; sub_1C64790 reads +0xC0)
     else if (vt == kVtSpawned || vt == kVtSpawnedInteract) off = 0xE8; // CollectableEntity (reflection; UNVERIFIED for SpawnedInteractable)
+    else if (vt == kVtPage) off = 0x144;   // the one Entity handle in GcLCollectablePage (S-collect run 5 census scan; UNVERIFIED name)
     else return 0;
     const uint32_t h = mem::ReadOr<uint32_t>((uintptr_t)concrete + off, 0);
     return h ? (uint32_t)(uintptr_t)mem::HandleObject((const void*)(uintptr_t)h) : 0;

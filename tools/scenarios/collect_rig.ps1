@@ -11,7 +11,7 @@
 # Prints "chest <id> at (x, y, z) d <m>: opened yes|no by <press>", "collectible <kind> <id> ...: taken yes|no by <press>",
 # "phase X at ... hostLogLine N guestLogLine M".
 param([Parameter(Mandatory)][string]$Repo, [string]$FrameDir = $(Join-Path $env:TEMP 'scollect_frames'), [double]$NearM = 400,
-      [int]$Tries = 5, [double]$GuestM = 4, [string]$Collectible = 'spawned', [int]$ObserveSec = 40)
+      [int]$Tries = 5, [double]$GuestM = 4, [double]$GuestKM = 30, [string]$Collectible = 'spawned', [int]$ObserveSec = 40)
 $tools = Join-Path $Repo 'tools'
 $gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
@@ -50,9 +50,9 @@ Phase 'W'
 $uniq = @{}; $objs = @($objs | Where-Object { if ($uniq[$_.Id]) { $false } else { $uniq[$_.Id] = 1; $true } } | Sort-Object D)
 # a census object is matched by its position key (id); a scan candidate (no entity of its own) by its owner pointer
 function Fired($id, $from, $pat) { [bool](@(Get-Content $lh | Select-Object -Skip $from) | Where-Object { $_ -match "\[Collect\] fire \w+ (owner $id .*|.* id $id .*)\($pat\)" }) }
-function TryTake($o, $tag, $pat, $onIt) {
+function TryTake($o, $tag, $pat, $onIt, $gm = $GuestM) {
   $hx = if ($onIt) { $o.X } else { $o.X - 1.0 }
-  "  ${tag}: guest -> $(P --pid $guestId teleport ($o.X + $GuestM) $o.Y ($o.Z + 0.3) | Select-String 'RESULT' )"
+  "  ${tag}: guest -> $(P --pid $guestId teleport ($o.X + $gm) $o.Y ($o.Z + 0.3) | Select-String 'RESULT' )"
   "  ${tag}: host  -> $(P --pid $hostId teleport $hx $o.Y ($o.Z + 0.3) --yaw 270 | Select-String 'RESULT' )"
   Start-Sleep 3
   Frame $hostId "${tag}_before_host"
@@ -86,7 +86,7 @@ if (-not $kc.Count) {
 }
 foreach ($o in @($kc | Select-Object -First $Tries)) {
   if (Test-Path $stopFile) { break }
-  $by = TryTake $o "coll_$($o.Id)" 'ItemCollected|Collected' $true
+  $by = TryTake $o "coll_$($o.Id)" 'ItemCollected|Collected' $true $GuestKM   # the guest far enough not to disturb its own (a page flies off)
   "collectible $Collectible $($o.Id) at ($($o.X), $($o.Y), $($o.Z)) d $($o.D): taken $(if ($by) { "yes by $by" } else { 'no' })"
   if ($by) { Start-Sleep 3; Frame $hostId 'coll_host'; Frame $guestId 'coll_guest'; break }
 }

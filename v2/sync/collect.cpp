@@ -44,6 +44,20 @@ const char* TrigName(uint16_t idx, uint16_t flags) {
 }
 
 bool PlayerPos(float p[3]) { return ec::EntPos(ec::PlayerEntity(), p); }
+
+// Home: the first position the census saw for each logic object since the world loaded. A shanty page flies off when a
+// player comes near, so its position at the take is not where the partner's page rests; both copies saw it at home.
+struct Home { uint32_t owner; float p[3]; };
+constexpr int kHomes = 128;
+Home g_home[kHomes]; int g_nHome = 0;
+const float* HomeOf(const void* owner) {
+    for (int i = 0; i < g_nHome; ++i) if (g_home[i].owner == (uint32_t)(uintptr_t)owner) return g_home[i].p;
+    return nullptr;
+}
+void NoteHome(uint32_t owner, const float p[3]) {
+    if (HomeOf((const void*)(uintptr_t)owner) || g_nHome >= kHomes) return;
+    g_home[g_nHome].owner = owner; memcpy(g_home[g_nHome].p, p, 12); ++g_nHome;
+}
 float Dist(const float a[3], const float b[3]) {
     const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
     return std::sqrt(dx * dx + dy * dy + dz * dz);
@@ -104,7 +118,8 @@ uint32_t RoleOf(uint16_t idx) {
 
 void Send(void* owner, uint32_t vt, uint64_t nowUs) {
     float pos[3];
-    if (!ec::OwnerPos(owner, vt, pos)) { ++s_sendNoId; LOGI("[Collect] take with no entity position: owner %p vt %08X (not sent)\n", owner, vt); return; }
+    if (const float* h = HomeOf(owner)) memcpy(pos, h, 12);
+    else if (!ec::OwnerPos(owner, vt, pos)) { ++s_sendNoId; LOGI("[Collect] take with no entity position: owner %p vt %08X (not sent)\n", owner, vt); return; }
     const uint64_t id = ec::PosKey(pos);
     if (IsRecent(pos, nowUs)) {
         LOGI("[Collect] take at (%.2f, %.2f, %.2f): applied or sent here lately, not sent\n", pos[0], pos[1], pos[2]);
@@ -167,7 +182,8 @@ void* Find(const float pos[3], uint8_t kind, uint32_t* vtOut, float* dOut) {
         if (o[i].concrete) continue;   // the concrete itself is listed too when its own vtable matched the scan
         if ((uint8_t)ec::KindOf(o[i].vt) != kind) continue;
         float p[3];
-        if (!ec::OwnerPos((void*)(uintptr_t)o[i].ptr, o[i].vt, p)) continue;
+        if (const float* h = HomeOf((const void*)(uintptr_t)o[i].ptr)) memcpy(p, h, 12);
+        else if (!ec::OwnerPos((void*)(uintptr_t)o[i].ptr, o[i].vt, p)) continue;
         const float d = Dist(p, pos);
         if (d <= bestD) { bestD = d; best = (void*)(uintptr_t)o[i].ptr; *vtOut = o[i].vt; }
     }
@@ -227,7 +243,10 @@ void Fires(uint64_t nowUs) {
         const bool concrete = k != ec::kNone && k != ec::kCollectable && k != ec::kConcrete;
         if (concrete && !(x.flags & 1)) {
             g_hist[g_histHead] = Hist{ x.owner, x.ownerVt, x.idx, nowUs }; g_histHead = (g_histHead + 1) % kHist;
-            if (Cfg().sharedCollect && x.idx && x.idx == ec::TrigItemCollected()) Send(x.owner, x.ownerVt, nowUs);
+            // the take: a chest's ItemCollected (its Collected also comes from the v28 branch); another kind's ItemCollected
+            // or Collected, whichever its chart fires (the recent ring drops the second)
+            const bool take = x.idx && (x.idx == ec::TrigItemCollected() || (k != ec::kChest && x.idx == ec::TrigCollected()));
+            if (Cfg().sharedCollect && take) Send(x.owner, x.ownerVt, nowUs);
         }
         if (!Cfg().logCollectProbe || s_fireLines >= kFireLineCap) continue;
         const uint32_t ent = ec::EntityOf(x.owner, x.ownerVt);
@@ -245,7 +264,8 @@ void Fires(uint64_t nowUs) {
             if (++s_cnt[slot] > 20) continue;
         }
         ++s_fireLines;
-        const uint64_t id = hp ? ec::PosKey(p) : 0;
+        const float* home = HomeOf(x.owner);   // the key of the place it rests (a page flies off; see Home)
+        const uint64_t id = home ? ec::PosKey(home) : hp ? ec::PosKey(p) : 0;
         char b[40]; static const char* hx = "0123456789ABCDEF";
         for (int j = 0; j < 16; ++j) { b[2 * j] = hx[x.evBytes[j] >> 4]; b[2 * j + 1] = hx[x.evBytes[j] & 15]; }
         b[32] = 0;
@@ -313,6 +333,7 @@ void CensusReport() {
         const uint32_t ent = ec::EntityOf(conc, cvt);
         float p[3] = {}; const bool hp = ec::EntPos(ent, p);
         const float d = (hp && haveMe) ? Dist(p, me) : -1.0f;
+        if (hp && !isColl) NoteHome(o[i].ptr, p);
         if (lines >= kCensusLines || (hp && haveMe && d > kNearM)) continue;
         ++lines;
         LOGI("[Collect] census %s %s %08X vt %08X id %016llX concrete %08X (%s) ent %08X pos (%.2f, %.2f, %.2f) d %.1f\n",
@@ -337,7 +358,7 @@ void CensusReport() {
 }
 
 void Tick(void*, uint64_t nowUs) {
-    if (tick::WorldGen() != g_gen) { g_gen = tick::WorldGen(); g_inWorldUs = nowUs; g_lastCensusUs = 0; }
+    if (tick::WorldGen() != g_gen) { g_gen = tick::WorldGen(); g_inWorldUs = nowUs; g_lastCensusUs = 0; g_nHome = 0; }
     Fires(nowUs);
     if (Cfg().logCollectProbe) Adds(); else { ec::Add a[64]; while (ec::DrainAdds(a, 64) == 64) {} }
     if (Cfg().sharedCollect) Apply(nowUs);
