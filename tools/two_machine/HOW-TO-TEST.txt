@@ -165,10 +165,10 @@ then start the game again and click "Allow access" when Windows asks. Run Test1-
 WHAT IS IN THIS PACKAGE
 AC4Coop.asi, dinput8.dll (the ASI loader), known_builds.txt: the mod, the same files as the release.
 AC4Coop-2pc\AC4Coop-HOST.ini / AC4Coop-GUEST.ini (test 1): the release settings, plus [Net] Mode=host or join (the
-  guest's JoinCode=F8 is not a code: the game waits for F8; you may instead write the host's code there), plus four
-  helpers for this test: PartnerMarker=1 (the partner on the HUD and maps), RegroupKey=117 (F6), ActionNullGuard=1
-  (a guard against a crash seen in a local test) and [Net] JoinerClock=1 (the fix for the first two-PC test, where the
-  guest never saw the host's body).
+  guest's JoinCode=F8 is not a code: the game waits for F8; you may instead write the host's code there), plus six
+  helpers for this test: PartnerMarker=1 (the partner on the HUD and maps), RegroupKey=117 (F6), ActionNullGuard=1 and
+  SightOwnerRecheck=1 (guards against two crashes seen in local tests), [Net] JoinerClock=1 (the fix for the first
+  two-PC test, where the guest never saw the host's body) and [Net] VpnCode=1 (the Radmin code in the title).
 AC4Coop-2pc\AC4Coop-HOST-ALL.ini / AC4Coop-GUEST-ALL.ini (test 2): the same, with every co-op feature on.
 Test1-Host.bat / Test1-Guest.bat / Test2-Host.bat / Test2-Guest.bat: set the ini of that test and check the install.
 Check-Connection.bat: the connection lines of the game log. Collect-Logs.bat: zip the logs.
