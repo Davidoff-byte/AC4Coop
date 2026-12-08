@@ -84,6 +84,11 @@ and every feature's own scenario ran again on it (`docs/v2/evidence/integration-
   body's range (800 m, 12715fd).
 - Defaults soak: S-sea-defaults run 10 PASS (2026-12-06, 55 min, 0 crashes, every check; all 14 default-on sea / world
   keys read at default). Reported: 1 of 2 host cripple / sink events shown on the guest within 2 s.
+  Regression runs on 8ad1b2c (2026-12-08, `polish-2026-12-07.md`): run 11 FAIL F/R (the rig's map route: OCR 7/1 misread,
+  the host's map not opening; fixed in tools/sea_route.ps1, UNVERIFIED live), run 12 FAIL R only (the host's Jackdaw sunk
+  by three AI ships while the rig held the wheel; after the respawn and a travel no live AI ship spec existed for 5.5 min, so
+  no ghost on the host). Every mod check passed in both, 0 crash contexts. Open: the ghost build needs a live AI ship spec
+  of the current world (the reserve spec dies with a reload).
 - The five built flags (`docs/v2/evidence/flags-2026-12-06.md`), all default 0:
   - `PuppetOverlay`: the stuck aim is fixed (control 0 of 6 releases, flag 6 of 6). Its pre-registered checks failed:
     OV1 by a check fault, and OV2 at 6 of 8 releases (bar 80 %).

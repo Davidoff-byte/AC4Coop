@@ -26,10 +26,24 @@ function Open-Map([int]$p) {
     }
 }
 function Steer-Cursor([int]$p) {   # sets $script:onTarget when the label reads the target; its log lines go to output
-    $script:onTarget = $false; $script:assumed = $false; $k = 60.0; $prev = $null; $dur = 0; $floor = 0.03; $est = $null
+    $script:onTarget = $false; $script:assumed = $false; $k = 60.0; $prev = $null; $dur = 0; $floor = 0.03; $est = $null; $rej = 0
     for ($i = 0; $i -lt 14; ++$i) {
         $xy = Get-MapCursor $p
         $read = [bool]$xy
+        if ($xy -and $est) {
+            # S-sea-defaults run 11 ft1: the OCR read y 716 as 108 (a 7 taken for a 1) and the route steered away for 12 steps.
+            # A read farther than 60 map units from where the last pulse should have put it is taken as a misread.
+            $jd = [math]::Sqrt([math]::Pow($xy[0] - $est[0], 2) + [math]::Pow($xy[1] - $est[1], 2))
+            if ($jd -gt 60) {   # the OCR's known confusion: a 7 read as 1 (or back); try each digit swapped
+                foreach ($ax in 0, 1) { $sv = [string]$xy[$ax]; for ($c = 0; $c -lt $sv.Length; ++$c) {
+                    $ch = $sv[$c]; if ($ch -ne '1' -and $ch -ne '7') { continue }
+                    $alt = @($xy[0], $xy[1]); $alt[$ax] = [int]($sv.Substring(0, $c) + $(if ($ch -eq '1') { '7' } else { '1' }) + $sv.Substring($c + 1))
+                    $ad = [math]::Sqrt([math]::Pow($alt[0] - $est[0], 2) + [math]::Pow($alt[1] - $est[1], 2))
+                    if ($ad -le 60 -and $ad -lt $jd) { "cursor $p step $i read ($($xy -join ',')) taken as ($($alt -join ',')) (1/7 swap, $([math]::Round($ad)) from the estimate)"; $xy = $alt; $jd = $ad }
+                } }
+            }
+            if ($jd -gt 60 -and $rej -lt 2) { ++$rej; "cursor $p step $i read ($($xy -join ',')) is $([math]::Round($jd)) from the estimate: taken as a misread"; $xy = $null; $read = $false } else { $rej = 0 }   # a third far read in a row is believed
+        }
         if (-not $xy) {
             # S-sea-defaults run 3 (amendment 6): a map icon drawn over the label's last digits (frame sea_route_7404.png)
             # leaves the OCR empty while the cursor still moves; steer on, from where the last pulse should have put it
