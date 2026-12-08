@@ -22,6 +22,7 @@
 #include "sync/rewards.h"
 #include "sync/shiplook.h"
 #include "sync/notoriety.h"
+#include "sync/pausebeat.h"
 #include "sync/status.h"
 #include "sync/mission.h"
 #include "sync/savefollow.h"
@@ -79,6 +80,7 @@ void Init() {
         rewards::Init();    // the engine's own naval rewards for both players who hit a ship ([Coop] SharedRewards)
         shiplook::Init();   // the partner's ghost wears the partner's customization ([Coop] PeerShipLook)
         notoriety::Init();      // one wanted level per kind for the pair ([Coop] SharedNotoriety)
+        pausebeat::Init();      // a paused copy tells its peers from the net thread ([Coop] PauseBeat)
         status::Init();         // our player's life / dead / loading to every peer ([Coop] PlayerStatus)
         mission::Init();        // our story mission + objective to every peer, compared ([Coop] MissionObserve)
         savefollow::Init();     // the guest loads and writes the host's game save ([Coop] SaveFollow)

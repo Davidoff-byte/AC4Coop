@@ -37,7 +37,10 @@ struct InRecord { uint8_t peer; uint64_t stampUs; Record rec; };
 struct InEvent  { uint8_t peer; Event ev; };
 using RecordFn = void (*)(const InRecord&);
 using EventFn  = void (*)(const InEvent&);
-void OnRecordKind(uint8_t kind, RecordFn fn);                // init only: who handles each record kind / event type
+void OnRecordKind(uint8_t kind, RecordFn fn);
+// Init only: fn runs on the net thread every loop (<= 5 ms apart) while the game tick may be stopped (a paused world).
+// Pure reads and SendState only (sync/pausebeat).
+void SetNetThreadHook(void (*fn)(uint64_t nowUs));                // init only: who handles each record kind / event type
 void OnEventType(uint16_t type, EventFn fn);
 void TickDrain();                                            // the net tick module: dispatch everything received
 

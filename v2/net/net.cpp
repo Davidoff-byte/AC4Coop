@@ -19,6 +19,7 @@
 #include "../core/clock.h"
 #include "../core/config.h"
 #include "../core/log.h"
+#include "../core/mem.h"
 #include "../core/spsc.h"
 #include "../core/tick.h"
 #include "../engine/world.h"
@@ -283,6 +284,8 @@ void LogStats(uint64_t now, uint64_t& last) {
     }
 }
 
+std::atomic<void (*)(uint64_t)> g_netHook{nullptr};
+
 // [Log] PauseProbe (2026-12-08): the World pause counter seen from this thread (the tick stops while the world is paused),
 // every 100 ms, logged on change with the time since the tick last ran. Pure reads (engine/world WorldPauseCount).
 void PauseProbe(uint64_t now) {
@@ -292,10 +295,30 @@ void PauseProbe(uint64_t now) {
     s_nextUs = now + 100000;
     const uint64_t t = tick::TickCount();
     if (t != s_ticks) { s_ticks = t; s_tickSeenUs = now; }
+    const unsigned long long ageMs = (unsigned long long)(s_tickSeenUs ? (now - s_tickSeenUs) / 1000 : 0);
+    // Run 2 of the probe: the EngineLoop's flag bytes +0x30..+0x47 (instance *0x02ABEC00, sub_47B900; +0x32 is the
+    // "engine running" byte sub_45F280 tests before UpdateWhileEngineIsPaused, +0x43 skips the loop, +0x44 gates Step)
+    static uint8_t s_el[0x18]; static bool s_haveEl = false;
+    uint8_t el[0x18];
+    const uint32_t loop = mem::ReadOr<uint32_t>(0x02ABEC00u, 0u);
+    if (loop && mem::Read((const void*)(uintptr_t)(loop + 0x30), el, sizeof(el))) {
+        if (s_haveEl)
+            for (int i = 0; i < (int)sizeof(el); ++i)
+                if (el[i] != s_el[i]) LOGI("[Pause] engine loop +0x%02X %u -> %u, tick %llu ms ago (tick %llu)\n", 0x30 + i, s_el[i], el[i], ageMs, (unsigned long long)t);
+        memcpy(s_el, el, sizeof(el)); s_haveEl = true;
+    }
+    // Run 3: the engine loop's pass counter (dword_4DD9688, sub_45C280) against our tick, once a second
+    static uint64_t s_secUs = 0, s_secTicks = 0; static uint32_t s_secFrames = 0;
+    const uint32_t fr = engine::EngineFrames();
+    if (!s_secUs) { s_secUs = now; s_secTicks = t; s_secFrames = fr; }
+    else if (now - s_secUs >= 1000000) {
+        LOGI("[Pause] engine frames +%u ticks +%llu in %llu ms, tick %llu ms ago\n", fr - s_secFrames, (unsigned long long)(t - s_secTicks),
+             (unsigned long long)((now - s_secUs) / 1000), ageMs);
+        s_secUs = now; s_secTicks = t; s_secFrames = fr;
+    }
     const int c = engine::WorldPauseCount();
     if (c == s_last) return;
-    LOGI("[Pause] world pause count %d -> %d, tick %llu ms ago (tick %llu)\n", s_last, c,
-         (unsigned long long)(s_tickSeenUs ? (now - s_tickSeenUs) / 1000 : 0), (unsigned long long)t);
+    LOGI("[Pause] world pause count %d -> %d, tick %llu ms ago (tick %llu)\n", s_last, c, ageMs, (unsigned long long)t);
     s_last = c;
 }
 
@@ -335,6 +358,7 @@ unsigned __stdcall NetThread(void*) {
         Publish();
         LogStats(now, lastStats);
         if (Cfg().logPauseProbe) PauseProbe(now);
+        if (auto hook = g_netHook.load(std::memory_order_acquire)) hook(now);
     }
     g_session->Stop(clock::NowUs());
     return 0;
@@ -527,6 +551,7 @@ void JoinTargetText(char* out, size_t n) {
     ReleaseSRWLockShared(&g_joinLock);
 }
 
+void SetNetThreadHook(void (*fn)(uint64_t)) { g_netHook.store(fn, std::memory_order_release); }
 void OnRecordKind(uint8_t kind, RecordFn fn) { g_recordFn[kind] = fn; }
 void OnEventType(uint16_t type, EventFn fn) { if (type < 64) g_eventFn[type] = fn; }
 

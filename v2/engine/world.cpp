@@ -10,6 +10,8 @@ namespace v2::engine {
 
 void* CurrentWorld() { return World::GetCurrentWorld(); }
 
+uint32_t EngineFrames() { return mem::ReadOr<uint32_t>(0x04DD9688u, 0u); }
+
 int WorldPauseCount() {
     const uint32_t mgr = mem::ReadOr<uint32_t>(0x02AC1630u, 0u);
     const uint32_t w = mgr ? mem::ReadOr<uint32_t>(mgr + 0x50, 0u) : 0u;

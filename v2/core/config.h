@@ -50,6 +50,7 @@ struct Config {
     int  ownNear;             // OwnNear: a guard goes to the nearer player's machine (R-own-3b), so detection runs natively there
     int  assassinPair;        // AssassinPair: our player's assassination of a synced guard plays the victim's paired half on every copy (3E)
     int  assassinPairExact;   // AssassinPairExact: the killer's puppet uses the killer copy's a/b/type, so both copies play one variant
+    int  pauseBeat;           // PauseBeat: a copy whose world is paused tells its peers from the net thread (sync/pausebeat)
     int  playerStatus;        // PlayerStatus: our player's life / dead / loading to every peer (sync/status)
     int  missionObserve;      // MissionObserve: our story mission + objective to every peer, logged and compared (sync/mission)
     int  saveFollow;          // SaveFollow: the guest loads and writes the host's game save (sync/savefollow)

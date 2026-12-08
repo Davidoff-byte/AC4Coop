@@ -24,6 +24,8 @@ constexpr uint8_t kPlayerStatus = 26;  // sync/status ([Coop] PlayerStatus): eve
                                        // life i16 | maxLife i16 | flags u8 (1 dead, 2 no player) | reloads u16
 constexpr uint8_t kMission = 27;       // sync/mission ([Coop] MissionObserve): every copy -> every peer, 1 Hz + on change: format u8 (1) |
                                        // flags u8 (1 manager, 2 bound, 4 rebuilding) | missionId u64 | objCount u8 | objIndex i16 | objVt u32 | objState u8
+constexpr uint8_t kPeerPaused = 28;    // sync/pausebeat ([Coop] PauseBeat): a copy whose world is paused -> every peer, from its
+                                       // net thread every 500 ms (+ 3 end records): format u8 (1) | paused u8 | world count i16 | tick age ms u32
 
 // EVENTS types (< 64)
 constexpr uint16_t kBeat = 1;        // sync/presence: a counter every second (reliable-channel oracle)
