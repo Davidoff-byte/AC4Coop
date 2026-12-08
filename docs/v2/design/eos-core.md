@@ -219,6 +219,26 @@ fixed path asymmetry (NTP's known limit); every estimator reads half of it as cl
 error is half the asymmetry of the route Epic assigns that session (here 0.1 and 1.4 ms), and E2 with relays forced can
 pass or fail L4 by the route alone. The direct path is fixed.
 
+| run | relay | verdict | numbers |
+|---|---|---|---|
+| E2 run 5 | allow | **PASS** | ASI db2cb2eb, bridge 3cf29e9c. S-boot PASS; both `connected` DIRECT (19.8 / 14.3 s), 10 min; L1-L6 PASS: downs 0/0, **clock \|offset\| p95 63 us** (max 105; mean +38 sd 17; run 2: 1113), guest rtt 1.8 ms (run 2: 5.0), lost 0, beatGaps 0/0, presence ageUs avg 11.4 / 21.2 ms; bridge sendFail 0 / tooBig 0, udpIn = p2pOut both ways; 0 crash contexts; no `[Eos]` error lines |
+| E2 run 4 | force | **FAIL** (L3, L4) | ASI db2cb2eb (235d962 DevTools, clean), bridge 3cf29e9c. S-boot PASS; both `connected` RELAYED (19.9 / 13.4 s), 10 min. **L3: 3 recovered drops each side**, at the same moments on both copies (silent 501-503 ms, up after 0.6-1.2 s), no bridge error, sendFail 0, no connection-closed line. **L4: p95 2059 us**, offsets mean +1660 sd 231 (run 3: -897 sd 695): the noise fell 3x, the bias is the route's. L1 L2 L5 L6 PASS, beatGaps 0/0, 0 crash contexts |
+
+Both copies going silent at once fits a relay outage, but a stall of either bridge would silence both directions too, and
+E2 run 3 (bridge 93a37edd, the old loop) had 0 drops. Pre-registered before run 6: the bridge prints, per 5 s stats line,
+`loopMaxMs` (the longest pump-loop period) and `rxGapMaxMs` (the longest gap between P2P data packets received).
+**E2 run 6 (force)**: E2's oracle unchanged, ASI db2cb2eb, the instrumented bridge. Attribution of any link drop: a
+bridge stall iff that bridge's `loopMaxMs` >= 400 in the stats line covering the drop; the path iff both bridges'
+`loopMaxMs` < 50 there and `rxGapMaxMs` >= 400 on both.
+
+| run | relay | verdict | numbers |
+|---|---|---|---|
+| E2 run 6 | force | **PASS** | ASI db2cb2eb, bridge f941b8fe (instrumented). Both `connected` RELAYED, 10 min; L1-L6 PASS: **downs 0/0**, **clock \|offset\| p95 1650 us** (max 1865), beatGaps 0/0, presence ageUs avg 137 / 137 ms; 0 crash contexts. Bridges while connected: loopMaxMs max 11.1 / 11.1, rxGapMaxMs max 208 / 208. (Each bridge's first stats line holds one 1.3 s period: the blocking lobby create / join, before the game link.) No drop, so nothing to attribute: E2 run 4's drops stay unattributed |
+
+Relayed path so far: E2 runs 3 and 4 FAIL, run 6 PASS. The loop never stalled in run 6. The clock error on a relayed
+link is half the route's asymmetry and varies by session (E2 runs 3 / 4 / 6: offset means -897 / +1660 / -1395 us; sd 695 / 231 / 178), so L4 at
+2000 us holds or not by the route; the drops of run 4 have one sample. Direct (the default): E2 run 5 PASS at 63 us.
+
 ## E4 runbook (two machines, the owner and a friend on different networks)
 1. Both: unzip the same `AC4Coop-Launcher-<commit>.zip` (`tools/package_launcher.ps1`) anywhere and run
    `AC4CoopLauncher.exe`; it must show "Supported game build".

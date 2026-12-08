@@ -24,6 +24,15 @@ static const uint8_t kDataChannel = 1, kCtlChannel = 2;
 static const int     kMaxSlots = 7;
 
 struct Stats { uint64_t udpIn, udpOut, p2pIn, p2pOut, tooBig, sendFail, refused, foreign; } g_st = {};
+// Per 5 s stats line: the longest pump-loop period and the longest gap between P2P data packets received. A link drop
+// with loopMaxMs small and rxGapMaxMs >= 500 on both bridges is the path (the relay), not a bridge stall (E2 run 4).
+static double g_loopMaxMs = 0, g_rxGapMaxMs = 0, g_lastP2pInMs = 0;
+static void NoteP2pIn()
+{
+    const double now = NowMs();
+    if (g_lastP2pInMs > 0 && now - g_lastP2pInMs > g_rxGapMaxMs) g_rxGapMaxMs = now - g_lastP2pInMs;
+    g_lastP2pInMs = now;
+}
 static bool g_echo = false;
 static volatile bool g_quit = false;
 static BOOL WINAPI OnCtrl(DWORD) { g_quit = true; return TRUE; }
@@ -169,7 +178,7 @@ static void PumpHostIn()
         if (!s) { ++g_st.refused; continue; }
         s->lastRxMs = NowMs();
         if (ch != kDataChannel) continue;          // control (the guest's hello) opens the slot, never game data
-        ++g_st.p2pIn;
+        ++g_st.p2pIn; NoteP2pIn();
         if (g_echo) { if (Send(from, ch, buf, (uint32_t)n, EOS_EPacketReliability::EOS_PR_UnreliableUnordered)) ++g_st.p2pOut; else ++g_st.sendFail; continue; }
         if (sendto(s->s, (const char*)buf, n, 0, (const sockaddr*)&g_gameAddr, sizeof(g_gameAddr)) == n) ++g_st.udpOut;
     }
@@ -200,7 +209,7 @@ static void PumpGuestIn()
         if (n < 0) break;
         if (!g_owner || Puid(from) != Puid(g_owner)) { ++g_st.foreign; continue; }
         if (ch != kDataChannel) continue;
-        ++g_st.p2pIn;
+        ++g_st.p2pIn; NoteP2pIn();
         if (g_haveGame && sendto(g_guestSock, (const char*)buf, n, 0, (const sockaddr*)&g_gameAddr, sizeof(g_gameAddr)) == n) ++g_st.udpOut;
     }
 }
@@ -308,6 +317,12 @@ int main(int argc, char** argv)
             // (which sends what was queued and receives). Only the receiving bridge's poll (0-1 ms) is left, the same
             // for both directions. Until K1 the loop was Tick; Pump; Sleep(1).
             WaitLocal(host);
+            {
+                static double lastLoop = 0;
+                const double t = NowMs();
+                if (lastLoop > 0 && t - lastLoop > g_loopMaxMs) g_loopMaxMs = t - lastLoop;
+                lastLoop = t;
+            }
             if (host) PumpHostOut(); else if (ready) PumpGuestOut();
             EOS_Platform_Tick(g_plat);
             if (parent && WaitForSingleObject(parent, 0) == WAIT_OBJECT_0) { printf("the game exited\n"); break; }
@@ -365,8 +380,10 @@ int main(int argc, char** argv)
             if (ready && g_link == "none" && g_state == "connected") SetState(host ? "hosting" : "joined");
             if (now >= nextStat) {
                 nextStat = now + 5000.0;
-                printf("[stats] state=%s link=%s peers=%d udpIn=%llu udpOut=%llu p2pIn=%llu p2pOut=%llu tooBig=%llu sendFail=%llu refused=%llu foreign=%llu\n",
-                       g_state.c_str(), g_link.c_str(), g_peers, g_st.udpIn, g_st.udpOut, g_st.p2pIn, g_st.p2pOut, g_st.tooBig, g_st.sendFail, g_st.refused, g_st.foreign);
+                printf("[stats] state=%s link=%s peers=%d udpIn=%llu udpOut=%llu p2pIn=%llu p2pOut=%llu tooBig=%llu sendFail=%llu refused=%llu foreign=%llu loopMaxMs=%.1f rxGapMaxMs=%.1f\n",
+                       g_state.c_str(), g_link.c_str(), g_peers, g_st.udpIn, g_st.udpOut, g_st.p2pIn, g_st.p2pOut, g_st.tooBig, g_st.sendFail, g_st.refused, g_st.foreign,
+                       g_loopMaxMs, g_rxGapMaxMs);
+                g_loopMaxMs = g_rxGapMaxMs = 0;
             }
         }
         LeaveLobby(host);
