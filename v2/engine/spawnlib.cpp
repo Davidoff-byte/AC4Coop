@@ -50,7 +50,7 @@ DoubleBuf<Snap> g_snap;
 volatile uintptr_t g_dying[256]; volatile LONG g_dyingPos = 0; LONG g_dyingRead = 0;
 
 volatile LONG s_dying = 0, s_redir = 0, s_redirFail = 0, s_reqGone = 0;
-uint32_t s_blobSkipped = 0, s_fallback = 0, s_wants = 0, s_noSpec = 0, s_throttle = 0, s_fired = 0, s_submitFail = 0, s_built = 0, s_timeouts = 0, s_badSpec = 0,
+uint32_t s_blobSkipped = 0, s_fallback = 0, s_wants = 0, s_noSpec = 0, s_throttle = 0, s_tryCap = 0, s_fired = 0, s_submitFail = 0, s_built = 0, s_timeouts = 0, s_badSpec = 0,
          s_unarmed = 0, s_busy = 0;
 bool g_installed = false;
 void* g_origSpecDt = nullptr;
@@ -829,7 +829,9 @@ bool Want(uint16_t arch, uint64_t key, uint32_t tag, int8_t ftype) {
     bool known = false;
     for (int j = 0; j < g_libN; ++j) if (!g_lib[j].bad && (g_lib[j].arch == arch || g_lib[j].fighter)) { known = true; break; }
     if (!known) { ++s_noSpec; return false; }
-    if (g_qN >= kQ || !TryAllowed(tag, g_nowUs)) { ++s_throttle; return false; }
+    // throttle = refused calls (the caller asks again each tick); tryCap = those refused by the 2-tries-per-60-s cap (the rest: a full queue)
+    if (g_qN >= kQ) { ++s_throttle; return false; }
+    if (!TryAllowed(tag, g_nowUs)) { ++s_throttle; ++s_tryCap; return false; }
     g_q[g_qN++] = WantE{ arch, key, tag, g_nowUs, ftype };
     ++s_wants;
     return true;
@@ -853,7 +855,7 @@ Stats Get() {
     int withArch = 0; for (int j = 0; j < g_libN; ++j) if (!g_lib[j].bad && g_lib[j].arch) ++withArch;
     return Stats{ (uint32_t)g_libN, (uint32_t)withArch, s_wants, s_noSpec, s_throttle, s_fired, s_submitFail, s_built, s_timeouts,
                   s_badSpec, s_unarmed, s_busy, (uint32_t)s_dying, (uint32_t)s_redir, (uint32_t)s_redirFail, (uint32_t)s_reqGone, s_fallback, s_blobSkipped,
-                  (uint32_t)s_placeNull };
+                  (uint32_t)s_placeNull, s_tryCap };
 }
 
 bool WantShip(uint32_t cls, uint32_t tag) {

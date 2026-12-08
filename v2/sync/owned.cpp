@@ -1160,7 +1160,7 @@ void LogStats(uint64_t nowUs) {
         LOGI("[Stats] replicas wants=%u attached=%u reused=%u orphans=%u reattached=%u graceUnloads=%u rebodyPaired=%u | spawnlib lib=%u libArch=%u wants=%u noSpec=%u throttle=%u fired=%u "
              "submitFail=%u built=%u timeouts=%u badSpec=%u unarmed=%u busy=%u dying=%u redirected=%u redirectFail=%u reqGone=%u fallback=%u blobSkipped=%u placeNull=%u\n",
              s_spawnWants, s_spawnAttached, s_spawnReused, s_spawnOrphans, s_reattached, s_graceUnloads, s_rebodyPaired, k.lib, k.libArch, k.wants, k.refusedNoSpec, k.refusedThrottle, k.fired,
-             k.submitFail, k.built, k.timeouts, k.badSpec, k.unarmed, k.busy, k.dying, k.redirected, k.redirectFail, k.reqGone, k.fallback, k.blobSkipped, k.placeNull);
+             k.submitFail, k.built, k.timeouts, k.badSpec, k.unarmed, k.busy, k.dying, k.redirected, k.redirectFail, k.reqGone, k.fallback, k.blobSkipped, k.placeNull, k.tryCap);
     }
 }
 

@@ -29,7 +29,7 @@ bool TakeBuilt(uint32_t* tag, void** ent);
 
 struct Stats { uint32_t lib, libArch, wants, refusedNoSpec, refusedThrottle, fired, submitFail, built, timeouts, badSpec,
                unarmed, busy, dying, redirected, redirectFail, reqGone, fallback, blobSkipped,
-               placeNull; };   // placeNull: PlaceNullGuard refused to place a null entity (would have crashed)   // fallback: another fighter class
+               placeNull, tryCap; };   // tryCap: Want refused by the 2-tries-per-tag-per-60-s cap (of refusedThrottle)   // placeNull: PlaceNullGuard refused to place a null entity (would have crashed)   // fallback: another fighter class
 Stats Get();
 uint32_t TypeFallbacks();   // [Coop] FighterTypeFallback: replica builds from a spec of another fight type
 
