@@ -1,11 +1,14 @@
-# AC4Coop v2: status (2026-12-08)
+# AC4Coop v2: status (2026-12-09)
 
 Branch `rewrite/v2` (fork). The v2 ASI is `bin\v2\Release\AC4Coop.asi` (from `v2\AC4Coop2.vcxproj`); DevTools builds
 add the test pilot and the `[Dev]` keys. Settings: `v2\AC4Coop.ini` (every key documented in `v2\core\config.cpp`; a
 missing key takes the code default). Design: `docs/v2/ARCHITECTURE.md`, `docs/v2/design/`. Evidence: `docs/v2/evidence/`.
 
-"Verified" means a pre-registered scenario passed (two copies on one PC, the Havana boot save) unless stated. Nothing
-here has run on two machines yet.
+"Verified" means a pre-registered scenario passed (two copies on one PC, the Havana boot save) unless stated.
+Two machines: E4 run 1 (2026-12-08, over EOS, the owner and a friend on different networks) FAIL: the link held (rtt
+~129 ms, host relayed), ship sync was good, enemies and combat were rough, and the guest crashed when both boarded one
+ship (`eos-core.md` "E4 run 1"; the testers' old inis had 7 unverified features on). E4 run 2 (kit b9fa0ea-e4, with
+`CoordGate=1` and `SpawnGapMs=200`) has not run.
 
 All eight feature branches are merged (d515881). The merged build was reviewed (`docs/v2/evidence/review-2026-12-05.md`)
 and every feature's own scenario ran again on it (`docs/v2/evidence/integration-2026-12-05.md`). Unit tests 2726/2726.
@@ -74,9 +77,17 @@ to 1.4 ms per session), which no two-way timing can remove. Not run: two machine
 | crash guard: a ghost or replay ship's spec freed under its live request | `OwnedSpecRedirect=1` (0x00F8F34A) | built 19e146d; not exercised live (S-capture run 3 had no spec deaths) |
 | 3 or 4 players (the host relays between guests) | `Players=3` / `4` | S-three PASS 3 times (run 1 `npeers-2026-12-01.md`; merged build twice: joiners self 1 and 2, downs 0/0/0). Four copies (2026-12-06, `S-three -Players 4`): run 2 every N = 4 check true (roster, relay, 0 drops, each copy sees its three partners, clock p95 <= 21 us) but FAIL on S-boot B4: the fourth copy ran ~10 Hz on this one PC (run 1 on the sea save: one 0.86 s host frame stall dropped every link once) |
 | the partner's body on its deck | `PeerShipDeck` | S-sea-aboard run 6 PASS (10 min); 30 min soak FAIL: deck slip 1 % within 100 m, 9-78 % beyond 300 m (engine LOD); S-reserve run 2 D 0.82 |
+| crash fix: our guard deaths / takes wait for the engine's AI fight coordinator updates (E4 run 1's boarding crash 0x009FF6B0) | `CoordGate=1` | CG run 4 PASS 2026-12-09 (S-kills-own, all four kill cases, 0 crash contexts, gate on in both copies, 0 waits): no harm to kills on one PC. The race never overlapped on one PC, so the fix itself is for E4 run 2 (its kit sets 1). `eos-core.md` |
+| faster bodies for the partner's guards (one build at a time, 200 ms apart instead of 1.5 s) | `SpawnGapMs=200` (code default 1500 = v1) | E4 run 1: 20 replicas took 30 s to get bodies (builds take ~50 ms). SG runs 1-2: FAIL (S-link L4) / INVALID (rig), 11 builds at 0.23-0.27 s gaps, 0 failures. UNVERIFIED; the E4 kit sets 200 |
 | the direct udp link (`Transport=udp`): join by IP code, UPnP / STUN host, F7 copy / F8 join | `[Net] Transport=udp`, `Mode=host|join`, `JoinCode`, `Upnp`, `StunServer` | unit tests and a loopback harness; not run on a real router or two machines |
 
 ## Open
+- E4 run 2 (two machines): the field check of CoordGate and SpawnGapMs; relay loss under game load and sub-second relay
+  silences are still unmeasured on two machines.
+- S-link L4 on one PC: 2 of 6 runs on 2026-12-09 failed at a steady ~3.7 ms joiner offset for ~2 min (the samples'
+  median sat there), then fell to ~0.05 ms. PeerClock's level is the median of every sample.
+- The puppet's [ActMatch] counted frames after the partner went silent (E4 run 1 host: 58.7 % read for a live 89.4 %);
+  stale frames are skipped since 956bedd.
 - Crash 0x00519E66 (S-forts on the merged build, the host): a felled tower's state change told its owner's listeners,
   and one was a guard replica body the engine had freed 9 s before; our hit-watch detour's original read its component
   list. The replica churn behind it is not new (S-forts run 6: 84 replica builds, 269 freed by the engine).

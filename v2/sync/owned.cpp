@@ -93,6 +93,7 @@ struct Entry {
     std::atomic<int> want{0};                 // 1 drive (replica), 2 release (owner, or nobody)
     std::atomic<int> life{0};                 // 0 alive, 1 kill requested, 2 dying, 3 corpse, 6 dying as its owner (ReplicaDie=2)
     uint64_t    dieUs = 0, dieStableUs = 0; uint32_t dieAlias = 0, deathFrom = 0, dieSeen = 0; int dieMiss = 0; bool dieClip = false;   // ReplicaDie=2
+    uint32_t    dieOwn = 0; uint64_t dieOwnUs = 0; int dieReplays = 0;   // ReplicaDie=2: the body's own ended action (RD run 1)
     std::atomic<int> lost{0};
     Plan        plan;
     // the body's own update
@@ -884,7 +885,7 @@ void OwnUpdate(void* human) {
             engine::npc::Kill(e.ent, false);   // health -1 and the dead flags, collision off, no clip
             if (!e.taken && engine::npc::Take(e.ent)) e.taken = true;
             e.deathFrom = e.lastAlias; e.dieAlias = 0; e.dieClip = false; e.dyingUpdates = 0; e.dieUs = net::HostNowUs();
-            e.dieSeen = e.lastAlias; e.dieStableUs = e.dieUs; e.dieMiss = 0;
+            e.dieSeen = e.lastAlias; e.dieStableUs = e.dieUs; e.dieMiss = 0; e.dieOwn = 0; e.dieOwnUs = 0; e.dieReplays = 0;
             e.life.store(6, std::memory_order_release);
             s_dieCopy.fetch_add(1, std::memory_order_relaxed);
             LOGI("[Own] replica dies as its owner %08X body %p (playing %08X) host %llu us\n", e.id, e.ent, e.deathFrom, (unsigned long long)net::HostNowUs());
@@ -907,17 +908,26 @@ void OwnUpdate(void* human) {
             const uint32_t want = e.dieClip ? 1818493434u : e.lastAlias;
             const bool stable = e.dieClip || now - e.dieStableUs >= 600000;
             const bool end = want && stable && cur == want && r >= 0.75f;
-            if (end || el > 10000000) {
-                e.dieAlias = want;
+            // RD run 1 (2026-12-09, host log 21416, 00000017): the owner's death action 2E694023 never became current; the body sat
+            // at the end of its own action 6C6401FA (ratio 1.00, the death action two other replicas held on) and took 104 replays
+            // until the 10 s timeout. A body at the end of one other action (ratio >= 0.99, same alias for 1 s; samples showing
+            // the wanted alias do not reset it) after >= 10 replays is frozen there as "own", which the judge does not count as
+            // held. UNVERIFIED: that a looping idle never reads ratio >= 0.99 for 1 s (play55's idle took over before 92 %).
+            if (!e.dieClip && cur && cur != want && cur != e.deathFrom && r >= 0.99f) {
+                if (cur != e.dieOwn) { e.dieOwn = cur; e.dieOwnUs = now; }
+            } else if (cur != want) e.dieOwn = 0;
+            const bool own = !end && e.dieOwn && e.dieReplays >= 10 && now - e.dieOwnUs >= 1000000;
+            if (end || own || el > 10000000) {
+                e.dieAlias = own ? e.dieOwn : want;
                 engine::npc::Freeze(human);
-                if (end) s_dieFrozen.fetch_add(1, std::memory_order_relaxed); else s_dieTimeout.fetch_add(1, std::memory_order_relaxed);
-                LOGI("[Own] replica corpse %08X: %s, death action %08X%s, current %08X ratio %.2f after %.2f s host %llu us\n", e.id, end ? "held" : "timeout",
-                     want, e.dieClip ? " (recorded clip)" : "", cur, r, el / 1e6, (unsigned long long)now);
+                if (end) s_dieFrozen.fetch_add(1, std::memory_order_relaxed); else s_dieTimeout.fetch_add(1, std::memory_order_relaxed);   // own counts as a timeout
+                LOGI("[Own] replica corpse %08X: %s, death action %08X%s, current %08X ratio %.2f after %.2f s, %d replays host %llu us\n", e.id,
+                     end ? "held" : own ? "own" : "timeout", want, e.dieClip ? " (recorded clip)" : "", cur, r, el / 1e6, e.dieReplays, (unsigned long long)now);
                 e.life.store(3, std::memory_order_release);   // stays taken: no Release, its AI never resumes
                 return;
             }
             if (want && stable && cur != want) {   // its own state took over: target the death action again after 2 updates
-                if (++e.dieMiss >= 2) { e.dieMiss = 0; if (engine::npc::PlayAlias(human, want, e.dieClip ? 0xFFFF : e.plan.channel, e.dieClip ? 0 : e.plan.layer, 0.0f)) s_dieReplay.fetch_add(1, std::memory_order_relaxed); }
+                if (++e.dieMiss >= 2) { e.dieMiss = 0; ++e.dieReplays; if (engine::npc::PlayAlias(human, want, e.dieClip ? 0xFFFF : e.plan.channel, e.dieClip ? 0 : e.plan.layer, 0.0f)) s_dieReplay.fetch_add(1, std::memory_order_relaxed); }
             } else e.dieMiss = 0;
             if (e.dieClip) return;   // the clip is ours; the stream would replace it
             // else: the normal drive below (pose and the owner's actions)

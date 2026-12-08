@@ -19,3 +19,7 @@ docs/ops/bus/
 local/
 /proxy/version/out/
 /v2/core/build_info.h
+
+# launcher build output (MSBuild launcher\AC4CoopLauncher.vcxproj)
+/launcher/bin/
+/launcher/obj/

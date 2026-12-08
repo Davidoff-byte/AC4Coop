@@ -15,7 +15,7 @@ import re
 import sys
 
 DIES = re.compile(r'\[Own\] replica dies as its owner ([0-9A-F]{8}) body \S+ \(playing [0-9A-F]{8}\) host (\d+) us')
-CORPSE = re.compile(r'\[Own\] replica corpse ([0-9A-F]{8}): (held|timeout), .*? host (\d+) us')
+CORPSE = re.compile(r'\[Own\] replica corpse ([0-9A-F]{8}): (held|own|timeout), .*? host (\d+) us')
 OWNED = re.compile(r'\[Stats\] owned(?:type)? .*?ftype match/mismatch/rej=(\d+)/(\d+)/(\d+) die copy/held/clip/timeout/replay=(\d+)/(\d+)/(\d+)/(\d+)/(\d+)')
 AVATAR = re.compile(r'\[Stats\] avatar peer=(\d+) .*?nav start/tick/skip=(\d+)/(\d+)/(\d+)')
 
