@@ -63,6 +63,8 @@ struct PeerStats {
     uint32_t rttUs;
     int64_t  offsetUs;            // that peer's clock - ours (valid when clockSynced)
     bool     clockSynced;
+    int64_t  levelAllUs, levelLowUs;   // PeerClock's raw levels, both modes (the [Stats] clock line)
+    double   slopePpm;
 };
 
 class Session {

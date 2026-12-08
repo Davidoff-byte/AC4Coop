@@ -139,6 +139,28 @@ TEST(peerclock_lowrtt_no_regression) {
     PeerClock::SetLowRtt(false);
 }
 
+TEST(peerclock_shadow_levels) {
+    // The [Stats] clock line's shadow: a clock in one mode reports the other mode's level exactly as a clock in that mode
+    // computes it (same samples, no step: the histories stay equal), and its published offset follows its own mode.
+    PeerClock a, l;
+    Rng rng(9);
+    int same = 0, total = 0, differ = 0;
+    for (uint64_t t0 = 1000000; t0 < 121000000; t0 += 100000) {
+        const uint64_t d1 = 300 + rng.Below(301), d2 = 300 + rng.Below(301), w = rng.Below(16601);
+        const uint64_t t1 = t0 + d1 + w + 7000000, t2 = t1 + 20, t3 = t0 + d1 + w + 20 + d2;
+        PeerClock::SetLowRtt(false); a.OnSample(t0, t1, t2, t3);
+        PeerClock::SetLowRtt(true);  l.OnSample(t0, t1, t2, t3);
+        ++total;
+        same += a.LevelAllUs() == l.LevelAllUs() && a.LevelLowUs() == l.LevelLowUs();
+        differ += a.LevelAllUs() != a.LevelLowUs();
+    }
+    PeerClock::SetLowRtt(false);
+    CHECK(same == total);
+    CHECK(differ > total / 2);   // the two levels are not the same number (else the shadow shows nothing)
+    CHECK(a.Steps() == 0 && l.Steps() == 0);
+    std::printf("  shadow: %d/%d samples agree, levels differ on %d\n", same, total, differ);
+}
+
 TEST(peerclock_drift) {
     PeerClock::SetLowRtt(false);
     // 50 ppm: the true offset moves 50 us/s; the 2 s windows follow it.

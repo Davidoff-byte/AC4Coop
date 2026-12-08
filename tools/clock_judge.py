@@ -1,48 +1,76 @@
-"""S-clock judge (docs/v2/evidence/two-machine.md, amendment 3; pre-registered 2026-12-06 before the runs).
-   py -3.14 tools/clock_judge.py <host log> <guest log> control|fix
-Sums the how hold/lin/spl/step/ext samples of each side's "[Stats] avatar peer=<partner>" lines (guest: peer 0, host:
-peer 1), and reads the guest's first pose / puppet spawned / host clock synced lines.
-  control: VALID iff the guest has a first pose, no "puppet of peer 0 spawned" and ext == all of its samples (> 0)
-  fix:     S1 the guest logs "[Net] host clock synced"; H1 / G1 lin + spl >= 50 % of the host's / guest's samples"""
+"""Judge [Net] ClockLowRtt from the joiner's [Stats] clock lines (docs/v2/evidence/clock-2026-12-09.md).
+
+On one PC both copies read the same QPC clock, so the true offset is 0 and each logged level is its own error.
+Every line carries both PeerClock levels (all samples, lowest-rtt quarter), whichever mode is on.
+
+  py -3.14 tools/clock_judge.py <joiner log> [<joiner log> ...]
+  py -3.14 tools/clock_judge.py test
+"""
 import re
 import sys
 
-HOW = re.compile(r'\[Stats\] avatar peer=(\d+) .*?how hold/lin/spl/step/ext=(\d+)/(\d+)/(\d+)/(\d+)/(\d+)')
+CLOCK = re.compile(r'\[Stats\] clock peer=0 all=(-?\d+) low=(-?\d+) ')
+MIN_LINES, MIN_RUNS, BAR, SLACK = 20, 3, 2000, 200
+
+
+def p95(xs):
+    xs = sorted(abs(x) for x in xs)
+    return xs[int(len(xs) * 0.95)] if xs else None
+
+
+def judge_runs(runs):
+    """runs: [(name, [(all, low), ...])] -> dict of verdicts."""
+    ok = [(n, v) for n, v in runs if len(v) >= MIN_LINES]
+    worse, biased = 0, 0
+    for n, v in runs:
+        if len(v) < MIN_LINES:
+            print(f'  {n}: {len(v)} lines (< {MIN_LINES}), not counted')
+            continue
+        pa, pl = p95([a for a, _ in v]), p95([l for _, l in v])
+        w = pl > pa + SLACK
+        worse += w; biased += pa > BAR
+        print(f'  {n}: {len(v)} lines, p95 |all| {pa} us, |low| {pl} us{"  <- low worse" if w else ""}')
+    pool_a = p95([a for _, v in ok for a, _ in v])
+    pool_l = p95([l for _, v in ok for _, l in v])
+    print(f'runs {len(ok)}, pooled p95 |all| {pool_a} us, |low| {pool_l} us; runs with |all| p95 > {BAR}: {biased}')
+    v = len(ok) >= MIN_RUNS
+    r = {'V': v, 'CL1': v and pool_l <= BAR, 'CL2': v and worse == 0, 'biased': biased}
+    r['verdict'] = ('INCONCLUSIVE' if not v else 'PASS' if r['CL1'] and r['CL2'] else 'FAIL') + \
+        ('' if not v or biased else ' (no harm only: no run had the bias)')
+    return r
 
 
 def read(p):
-    return open(p, encoding='utf-8', errors='replace').read().splitlines()
+    out = []
+    for l in open(p, encoding='utf-8', errors='replace'):
+        m = CLOCK.search(l)
+        if m:
+            out.append((int(m.group(1)), int(m.group(2))))
+    return out
 
 
-def how(ls, peer):
-    s = [0] * 5
-    for l in ls:
-        m = HOW.search(l)
-        if m and int(m.group(1)) == peer:
-            for i in range(5):
-                s[i] += int(m.group(i + 2))
-    return s
+def test():
+    good = [(f'r{i}', [(3600 if i == 0 else 300, 400)] * 30) for i in range(3)]
+    r = judge_runs(good); assert r['verdict'] == 'PASS', r
+    r = judge_runs(good[:2]); assert r['verdict'] == 'INCONCLUSIVE', r                    # too few runs
+    bad = good[:2] + [('r2', [(300, 900)] * 30)]
+    r = judge_runs(bad); assert not r['CL2'] and r['verdict'] == 'FAIL', r               # low worse than all in a run
+    high = [(f'r{i}', [(3600, 2500)] * 30) for i in range(3)]
+    r = judge_runs(high); assert not r['CL1'] and r['verdict'] == 'FAIL', r              # low over the bar
+    calm = [(f'r{i}', [(300, 300)] * 30) for i in range(3)]
+    r = judge_runs(calm); assert r['verdict'].startswith('PASS (no harm only'), r
+    short = good[:2] + [('r2', [(0, 0)] * 5)]
+    r = judge_runs(short); assert r['verdict'] == 'INCONCLUSIVE', r                      # a short run does not count
+    assert CLOCK.search('  1.0 1 I [Stats] clock peer=0 all=-3612 low=-410 slope=0.1 ppm mode=all').groups() == ('-3612', '-410')
+    print('clock_judge self-test PASS')
 
 
 def main():
-    hl, gl, mode = read(sys.argv[1]), read(sys.argv[2]), sys.argv[3]
-    g, h = how(gl, 0), how(hl, 1)
-    first = any('[Avatar] first pose from peer 0' in l for l in gl)
-    spawned = sum('[Avatar] puppet of peer 0 spawned' in l for l in gl)
-    synced = [l.strip() for l in gl if '[Net] host clock synced' in l]
-    steps = [l.strip() for l in gl if '[Net] host time stepped back' in l]
-    print(f'guest how hold/lin/spl/step/ext {"/".join(map(str, g))}; host how {"/".join(map(str, h))}')
-    print(f'guest: first pose {first}, puppet spawned {spawned}, host clock synced {len(synced)}, stepped back {len(steps)}')
-    for l in (synced + steps)[:4]:
-        print('  ' + l)
-    if mode == 'control':
-        valid = first and spawned == 0 and sum(g) > 0 and g[4] == sum(g)
-        print(f'control VALID={valid}')
-        return
-    frac = lambda s: (s[1] + s[2]) / sum(s) if sum(s) else 0.0
-    r = {'S1': bool(synced), 'H1': frac(h) >= 0.5, 'G1': frac(g) >= 0.5}
-    print(f'lin+spl host {frac(h):.3f} guest {frac(g):.3f}')
-    print(' '.join(f'{k}={v}' for k, v in r.items()))
+    if sys.argv[1:] == ['test']:
+        return test()
+    r = judge_runs([(p, read(p)) for p in sys.argv[1:]])
+    print(' '.join(f'{k}={v}' for k, v in r.items() if k != 'verdict'))
+    print(f'ClockLowRtt {r["verdict"]}')
 
 
 if __name__ == '__main__':

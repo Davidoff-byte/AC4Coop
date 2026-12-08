@@ -261,6 +261,9 @@ void LogStats(uint64_t now, uint64_t& last) {
              (unsigned long long)st.lost, (unsigned long long)st.late, (unsigned long long)st.stale, (unsigned long long)st.linkDowns, st.rttUs,
              (long long)st.offsetUs, st.clockSynced ? 1 : 0, st.pendingEvents, (unsigned long long)st.resentEvents,
              g_outDropped.load(), g_inDropped.load(), g_idleDropped.load(), (unsigned long long)g_sink.sendErr);
+        if (st.clockSynced)   // own line (the one above is judged): both PeerClock levels, the inactive one a shadow (tools/clock_judge.py)
+            LOGI("[Stats] clock peer=%u all=%lld low=%lld slope=%.1f ppm mode=%s\n", id, (long long)st.levelAllUs, (long long)st.levelLowUs,
+                 st.slopePpm, Cfg().clockLowRtt ? "low" : "all");
     }
     {   // two-machine run 2: is a Radmin path overrun? bytes per second both ways, the biggest datagram (own line: the one above is judged)
         static uint64_t lastTx = 0, lastRx = 0, lastSent = 0, lastRxD = 0;

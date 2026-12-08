@@ -24,7 +24,6 @@ int64_t PeerClock::Estimate(uint64_t now) {
     slope_ = b;
     // The level: the median of the last 10 s, each offset moved to now along the slope, over the samples whose rtt is in the
     // window's lowest 1 / kLowRttDiv (when that share holds kLowRttMin or more; else every sample of the window).
-    static thread_local int64_t v[kHist];
     static thread_local uint32_t r[kHist];
     int nr = 0;
     for (int i = 0; i < count_; ++i) {
@@ -32,10 +31,18 @@ int64_t PeerClock::Estimate(uint64_t now) {
         if (now - s.t < kLevelUs) r[nr++] = s.rtt;
     }
     uint32_t cut = UINT32_MAX;
-    if (s_lowRtt && nr / kLowRttDiv >= kLowRttMin) {
+    if (nr / kLowRttDiv >= kLowRttMin) {
         std::nth_element(r, r + nr / kLowRttDiv, r + nr);
         cut = r[nr / kLowRttDiv];
     }
+    // Both levels every time (the inactive one is the shadow the [Stats] clock line logs).
+    levelAll_ = Level(now, b, UINT32_MAX);
+    levelLow_ = cut == UINT32_MAX ? levelAll_ : Level(now, b, cut);
+    return s_lowRtt ? levelLow_ : levelAll_;
+}
+
+int64_t PeerClock::Level(uint64_t now, double b, uint32_t cut) const {
+    static thread_local int64_t v[kHist];
     int n = 0;
     for (int i = 0; i < count_; ++i) {
         const Smp& s = hist_[(head_ + i) % kHist];

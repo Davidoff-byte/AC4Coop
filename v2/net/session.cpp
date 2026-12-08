@@ -407,6 +407,7 @@ bool Session::Stats(uint8_t peer, PeerStats& o) const {
     o.rxDatagrams = p.rx; o.txDatagrams = p.tx; o.lost = p.lost; o.late = p.late; o.stale = p.stale; o.linkDowns = p.downs;
     o.pendingEvents = p.out.Pending(); o.resentEvents = p.out.Resent();
     o.rttUs = p.clock.RttUs(); o.offsetUs = p.clock.OffsetUs(); o.clockSynced = p.clock.Synced();
+    o.levelAllUs = p.clock.LevelAllUs(); o.levelLowUs = p.clock.LevelLowUs(); o.slopePpm = p.clock.SlopePpm();
     return true;
 }
 

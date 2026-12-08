@@ -41,18 +41,23 @@ public:
     uint64_t Samples() const { return samples_; }
     uint64_t Steps() const { return steps_; }
     double   SlopePpm() const { return slope_ * 1e6; }
+    // Both modes' raw levels (before the slew) at the last sample, whichever mode is on: the other one is a shadow, so one run
+    // compares them on the same samples (on one PC the true offset is 0). Low = all when the quarter holds < kLowRttMin.
+    int64_t  LevelAllUs() const { return levelAll_; }
+    int64_t  LevelLowUs() const { return levelLow_; }
 
 private:
     struct Best { bool have; uint32_t rtt; int64_t off; };
     struct Smp  { uint64_t t; int64_t off; uint32_t rtt; };
     int64_t  Estimate(uint64_t now);
+    int64_t  Level(uint64_t now, double b, uint32_t cut) const;   // the detrended upper median of the 10 s with rtt <= cut
 
     Best     cur_ = {}, prev_ = {};
     Smp      hist_[kHist] = {};
     int      head_ = 0, count_ = 0;                   // the ring: oldest at head_
     double   slope_ = 0;
     uint64_t winStart_ = 0, lastUs_ = 0, samples_ = 0, steps_ = 0;
-    int64_t  offset_ = 0;
+    int64_t  offset_ = 0, levelAll_ = 0, levelLow_ = 0;
     uint32_t rtt_ = 0;
     bool     synced_ = false;
     inline static bool s_lowRtt = false;
