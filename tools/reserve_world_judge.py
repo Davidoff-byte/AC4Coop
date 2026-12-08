@@ -6,6 +6,10 @@ RW2 (the World outlives a player swap): at least one such line, on either copy, 
      above the gen of that reserve's '[Spawn] jackdaw reserve spec R cloned ... world gen G' line.
 RW3 (the reserve builds a ghost): every '[Spawn] jackdaw from the reserve spec' line is followed on the same copy by
      '[PeerShip] ghost of peer N built' within 30 s, and there is at least one, on a copy, after a line counted in RW2.
+Amendment 1 (after run 1, before run 2; run 1 stays FAIL): the line now ends 'listed L usable U' (run 1: 'kept K', still
+read). RW1: usable == 1 exactly when O == M + 8, and listed == 1 whenever usable == 1. RW2: a reserve with a line where it
+is listed and not usable (another World current: the travel's loading World) and a later line where the same reserve is
+usable (it outlived the travel). RW3's "after" is after that later line.
 Last line: 'RESERVE RW1= RW2= RW3= lines=N kept=K builds=B VERDICT=<PASS|FAIL>'  (C, F, R come from S-sea-aboard's output)
 usage: py -3.14 tools/reserve_world_judge.py <host phase1_log> <guest phase1_log>
 """
@@ -13,7 +17,7 @@ import re
 import sys
 
 GEN = re.compile(r'^\s*([\d.]+)\s+\d+\s+\w\s+\[Spawn\] world gen (\d+): world ([0-9A-F]{8}) naval manager ([0-9A-F]{8}) \(of (\d+)\), '
-                 r'reserve ([0-9A-F]{8}) owner ([0-9A-F]{8}) kept (\d)')
+                 r'reserve ([0-9A-F]{8}) owner ([0-9A-F]{8}) (?:kept (\d)|listed (\d) usable (\d))')
 CLONE = re.compile(r'^\s*([\d.]+)\s+\d+\s+\w\s+\[Spawn\] jackdaw reserve spec ([0-9A-F]{8}) cloned from [0-9A-F]{8} \(class \d+, world gen (\d+)\)')
 FROM = re.compile(r'^\s*([\d.]+)\s+\d+\s+\w\s+\[Spawn\] jackdaw from the reserve spec ([0-9A-F]{8})')
 BUILT = re.compile(r'^\s*([\d.]+)\s+\d+\s+\w\s+\[PeerShip\] ghost of peer \d+ built')
@@ -25,8 +29,9 @@ def judge(name, path):
         for line in f:
             m = GEN.match(line)
             if m:
+                old = m.group(8) is not None
                 gens.append((float(m.group(1)), int(m.group(2)), int(m.group(3), 16), int(m.group(4), 16), int(m.group(6), 16),
-                             int(m.group(7), 16), int(m.group(8))))
+                             int(m.group(7), 16), int(m.group(8) if old else m.group(10)), None if old else int(m.group(9))))
                 continue
             m = CLONE.match(line)
             if m:
@@ -39,19 +44,24 @@ def judge(name, path):
             m = BUILT.match(line)
             if m:
                 builts.append(float(m.group(1)))
-    rw1, kept_after = True, []
-    for t, gen, w, mgr, res, own, kept in gens:
+    rw1, kept_after, away = True, [], set()
+    for t, gen, w, mgr, res, own, kept, listed in gens:
         if not res:
             print(f'{name} {t:.3f} gen {gen}: world {w:08X} manager {mgr:08X}, no reserve')
             continue
         want = 1 if (mgr and own == mgr + 8) else 0
-        ok = kept == want
+        ok = kept == want and (listed is None or not kept or listed == 1)
         rw1 = rw1 and ok
-        later = res in clones and gen > clones[res]
-        if kept and later:
-            kept_after.append(t)
+        if listed is None:   # run 1's rule: kept above the clone's gen
+            if kept and res in clones and gen > clones[res]:
+                kept_after.append(t)
+        else:
+            if listed and not kept:
+                away.add(res)
+            elif kept and res in away:
+                kept_after.append(t)
         print(f'{name} {t:.3f} gen {gen}: world {w:08X} manager {mgr:08X} reserve {res:08X} (cloned gen {clones.get(res, "?")}) '
-              f'owner {own:08X} kept {kept} (rule {want}) -> {ok}')
+              f'owner {own:08X} {"kept" if listed is None else "listed %d usable" % listed} {kept} (rule {want}) -> {ok}')
     rw3_all = True
     for t in froms:
         ok = any(t <= b <= t + 30.0 for b in builts)
