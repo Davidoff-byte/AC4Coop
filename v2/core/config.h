@@ -34,6 +34,8 @@ struct Config {
     int  netPublic;           // Public: 1 = listed in the browser, 0 = join by code only
     char eosLobby[72];        // EosLobby: Mode=join, the lobby id picked in the browser
     char eosRelay[8];         // EosRelay: allow | force (test) | none
+    int  eosRedundant;        // EosRedundant: 0 off, 1 relayed links, 2 every link (eos-core.md K3/K4)
+    int  eosJamGuard;         // EosJamGuard: 1 = the bridge's relay-jam guards (eos-core.md K5)
     int  eosBridgePort;       // EosBridgePort: a joiner's loopback port to its bridge (+ the copy's slot - 1)
     int  clockSkewSec;        // ClockSkewSec (DevTools): seconds added to this copy's clock
     // [Coop]

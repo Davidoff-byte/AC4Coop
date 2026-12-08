@@ -55,6 +55,8 @@ bool Spawn(const std::string& code, const std::string& lobby) {
     _snprintf_s(num, sizeof(num), _TRUNCATE, "%lu", GetCurrentProcessId());
     cmd += " --ver " AC4COOP_EOS_VER " --relay " + g_relay + " --status " + Quote(g_statusPath) + " --parent " + num +
            " --cache " + (g_p.host ? std::string("host") : std::string("join-") + num);
+    if (g_p.redundant >= 1 && g_p.redundant <= 2) cmd += g_p.redundant == 1 ? " --redundant 1" : " --redundant 2";
+    if (g_p.jamGuard) cmd += " --jam-guard";
     DeleteFileA(g_statusPath.c_str());
 
     char logPath[MAX_PATH];
@@ -215,9 +217,9 @@ bool Start(const Params& p) {
     g_stopEv = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_thread = (HANDLE)_beginthreadex(nullptr, 0, Watch, nullptr, 0, nullptr);
     g_active = g_thread != nullptr;
-    LOGI("[Eos] transport eos (%s): %s, relay %s, ver %s%s\n", p.host ? "host" : "join",
+    LOGI("[Eos] transport eos (%s): %s, relay %s, redundant %d, jam guard %d, ver %s%s\n", p.host ? "host" : "join",
          p.host ? (p.priv ? "private lobby" : "listed lobby") : (!g_joinCode.empty() ? "by code" : !g_lobby.empty() ? "by lobby id" : "no target yet"),
-         g_relay.c_str(), AC4COOP_EOS_VER, p.manual ? ", same PC (manual)" : "");
+         g_relay.c_str(), p.redundant, p.jamGuard ? 1 : 0, AC4COOP_EOS_VER, p.manual ? ", same PC (manual)" : "");
     return g_active;
 }
 

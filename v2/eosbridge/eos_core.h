@@ -118,12 +118,15 @@ static void WatchAuthExpiration()
 
 // ---- P2P ------------------------------------------------------------------------------------------------------
 static EOS_P2P_SocketId Sock() { EOS_P2P_SocketId s = {}; s.ApiVersion = EOS_P2P_SOCKETID_API_LATEST; strncpy_s(s.SocketName, kSocket, _TRUNCATE); return s; }
+static uint64_t g_sendAdded = 0, g_sendRefused = 0;   // every SendPacket: accepted into EOS's queue / refused (jam watchdog)
 static bool Send(EOS_ProductUserId to, uint8_t ch, const void* d, uint32_t n, EOS_EPacketReliability rel)
 {
     EOS_P2P_SocketId s = Sock();
     EOS_P2P_SendPacketOptions o = {}; o.ApiVersion = EOS_P2P_SENDPACKET_API_LATEST; o.LocalUserId = g_me; o.RemoteUserId = to; o.SocketId = &s;
     o.Channel = ch; o.DataLengthBytes = n; o.Data = d; o.bAllowDelayedDelivery = EOS_TRUE; o.Reliability = rel; o.bDisableAutoAcceptConnection = EOS_FALSE;
-    return EOS_P2P_SendPacket(EOS_Platform_GetP2PInterface(g_plat), &o) == EOS_EResult::EOS_Success;
+    const bool ok = EOS_P2P_SendPacket(EOS_Platform_GetP2PInterface(g_plat), &o) == EOS_EResult::EOS_Success;
+    ++(ok ? g_sendAdded : g_sendRefused);
+    return ok;
 }
 static int Recv(EOS_ProductUserId* from, uint8_t* ch, uint8_t* buf, uint32_t cap)
 {

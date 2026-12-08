@@ -19,6 +19,8 @@ struct Params {
     const char* lobby = "";           // joiner: EosLobby
     const char* code = "";            // joiner: the 6-character code
     const char* relay = "allow";
+    int         redundant = 0;        // EosRedundant: the bridge's --redundant (0 off, 1 relayed links, 2 every link)
+    bool        jamGuard = false;     // EosJamGuard: the bridge's --jam-guard (eos-core.md K5)
     bool        manual = false;       // Mode=manual (same PC): the host shares its code in eos\manual_code.txt and the
                                       // joiner waits for it, with a fresh EOS identity (one Windows user = one EOS user)
 };

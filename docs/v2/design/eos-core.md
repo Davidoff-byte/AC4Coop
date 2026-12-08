@@ -239,6 +239,174 @@ Relayed path so far: E2 runs 3 and 4 FAIL, run 6 PASS. The loop never stalled in
 link is half the route's asymmetry and varies by session (E2 runs 3 / 4 / 6: offset means -897 / +1660 / -1395 us; sd 695 / 231 / 178), so L4 at
 2000 us holds or not by the route; the drops of run 4 have one sample. Direct (the default): E2 run 5 PASS at 63 us.
 
+## Relay loss (K2, pre-registered 2026-12-08, before any run)
+The owner: fix EOS's weak spots. On record: E1 force lost 2.0 / 6.5 % at 1170 B x 60 Hz (~70 KB/s); E2 run 3 (game,
+force) lost 0.6 % at ~20 KB/s and 84 datagrams/s; E2 run 4 had 3 drops of ~0.5-1.2 s. The fix depends on the cause, so
+measure first.
+
+**Bridge instrumentation** (bridge fb81e675): `interrupts` (EOS_P2P_AddNotifyPeerConnectionInterrupted, cumulative, and a
+line with the time), `queueFull` (EOS_P2P_AddNotifyIncomingPacketQueueFull, cumulative), `inQMax` / `outQMax` (the peak
+packet count of EOS's incoming / outgoing queue per 5 s, read after each Tick, before we drain).
+
+**K2 run** (`tools/eos_bridge/e_loss.ps1 -Relay force`): host bridge `--echo`, fresh-identity guest by code,
+`udp_probe.py --sweep`: five mixes, ~30 s each, two interleaved rounds (so drift over time is not read as a load
+effect): A 240 B @84 Hz (the game's average), B 1045 B @20 Hz, C 1170 B @60 Hz (E1), D 240 B @250 Hz, E 600 B @84 Hz.
+Loss is round trip (both legs); the bridges' counters give each direction.
+
+**Decision rule** (each read on the two-round totals):
+- `queueFull` > 0 on either bridge: our receive side drops - raise the queue with EOS_P2P_SetPacketQueueSize first.
+- **Load-driven** iff loss(C) >= 2 x loss(A) and loss(E) > loss(A) and the longest run in C is < 10 packets: the fix is
+  fewer bytes per second (the game's state stream).
+- **Packet-rate-driven** iff loss(D) >= 2 x loss(A): the fix is fewer, larger datagrams (coalescing).
+- **Outage-driven** iff at least half of all lost packets fall in runs >= 10 packets (>= ~120 ms at 84 Hz) and the
+  loss rates of A, C, D, E are within 2x of each other: bandwidth will not help; the fix is tolerating the gaps (link
+  hysteresis on a relayed link, the event channel's resend timing).
+- Else: no single cause; report the numbers, no fix from K2.
+
+**K2 run 1** (2026-12-08 18:31, bridge fb81e675, force, one PC, NAT Strict, both links RELAYED, rtt median 241 ms):
+
+| mix | round-trip loss r1 / r2 | both rounds | loss runs | longest run |
+|---|---|---|---|---|
+| A 240 B @84 Hz (20 KB/s) | 4.05 / 11.75 % | 7.90 % | 182 | 11 |
+| B 1045 B @20 Hz (20 KB/s) | 7.17 / 11.33 % | 9.25 % | 84 | 5 |
+| C 1170 B @60 Hz (69 KB/s) | 7.94 / 10.56 % | 9.25 % | 173 | 15 |
+| D 240 B @250 Hz (59 KB/s) | 10.32 / 14.07 % | 12.19 % | 505 | 64 |
+| E 600 B @84 Hz (49 KB/s) | 10.75 / 10.48 % | 10.62 % | 250 | 21 |
+
+Bridges: guest -> host lost 1711 of 29880 (5.73 %), host -> guest 1495 of 28169 (5.31 %); interrupts 0 / 0, queueFull
+0 / 0, sendFail 0 / 0, loopMaxMs <= 23.5. **Rule outcome: the else branch** - not load-driven (C 9.25 < 2 x A), not
+packet-rate-driven (D 12.19 < 2 x A), not outage-driven (A: 398 lost in 182 runs, ~2.2 per run). No fix follows from K2's
+rule. Observed, not pre-registered: the loss is random and short (runs of 1-3 packets, ~25 ms), about the same at
+every load, the same both ways, and much higher than E2 run 3's 0.6 % (the relay's quality varies by session). Not
+ours to remove: it is lost after our send (sendFail 0) and before EOS hands it to us (queueFull 0).
+
+## Relay redundancy (K3, pre-registered 2026-12-08, before any build is run)
+Random, short, load-independent loss is what redundancy fixes: on a RELAYED link each game datagram is sent twice, the
+copy ~40 ms later (past a typical 25 ms loss run), and the receiving bridge drops whichever copy comes second. The game
+sees one datagram, at most 40 ms late when the first was lost. Doubling the bytes is safe by K2 (loss did not rise with
+load, 20 -> 69 KB/s). Bridge-only, both bridges must agree: each sends `AC4B-RED1` on the control channel once it hears
+from a peer, and sends redundantly only to a peer that sent it (an older bridge never does, so it gets plain packets).
+Off by default: `[Net] EosRedundant` 0 = off, 1 = relayed links only, 2 = every link (test); passed to the bridge.
+Datagrams over 1166 B (no room for the 4 B sequence) go once, as today.
+
+**K3 run** (`e_loss.ps1 -Relay force -Redundant 1`), same sweep as K2. The receiving bridges count `dup` (both copies
+arrived), `rec` (only the copy arrived: recovered) and the first-copy loss `p1` = (rec + lost) / sent, so the run carries
+its own no-redundancy baseline. PASS iff, on the two-round totals:
+- the probe's round-trip loss for A (the game's mix) <= 1 %, and <= 1/4 of 2 x p1 (two legs);
+- the bridges' `RED1` handshake is logged on both, and `rec` > 0 on both;
+- sendFail 0, queueFull 0.
+Then **E2 run 7** (game, force, `EosRedundant=1`): E2's oracle unchanged.
+
+Unit tests (`test_redundancy.cpp`, 6 tests, all pass): a two-state bursty relay at 8.3 % first-copy loss: 8.47 % without,
+0.686 % with, no sequence number passed twice, the receiver's counters match the truth. Negative control, long outages
+(~0.5 s runs): 6.62 % without, 4.70 % with (a 40 ms copy cannot bridge them, and the test requires that it does not).
+
+**K3 run 1** (18:43, bridge d88d6a3c, force, `--redundant 1`): **FAIL**.
+- Round 1 before the jam: A 0.28 % (K2: 4.05 / 11.75), B 0.17 % (K2: 7.17 / 11.33), C 3.17 % (K2: 7.94 / 10.56).
+  The handshake ran (1 line each side); host `rec` 382, guest `rec` 95.
+- From ~140 s (phase D: 240 B at 250 Hz, 500 packets/s with the copies) **host -> guest stopped entirely**. The guest
+  received 8223 packets in all and none after. The host's EOS outgoing queue grew to 13007 packets and stayed there
+  for 4 min while the load fell back to 20 KB/s, then `sendFail` (28203). No `interrupted` notice, no closed connection,
+  guest -> host unaffected (0.49 % lost).
+- Totals: A 50.14 %, the rest 50-100 %: the oracle fails on A and on sendFail.
+
+**Finding (more important than the loss):** a relayed EOS connection has a rate above which its outgoing queue stops
+draining, in one direction, without any notice, and does not recover when the load drops. K2 ran 250 packets/s
+(59 KB/s) and 60 x 1170 B (69 KB/s) without it; K3 jammed at 500 packets/s (118 KB/s with the copies). The game sends
+~84 packets/s, so it has not hit this yet, but one burst could, and the link would never recover by itself.
+
+## The relay jam (K4, pre-registered 2026-12-08, before any run)
+Find the rate. Each step is a fresh bridge pair (so a jam does not carry over), relays forced, no redundancy, one mix
+for 60 s; the host's `outQMax` per 5 s line is the signal. **Jammed** iff the host's outgoing queue is >= 1000 packets
+in two consecutive stats lines. Steps: 240 B at 300, 400, 500 packets/s; 1170 B at 100, 150 packets/s (117 / 175 KB/s).
+Reading: the lowest jammed step in packets/s and in KB/s. The fix is built from that, not before:
+- a per-peer send budget in the bridge, below the jam with a margin, spent on first copies before second copies;
+- a watchdog: an outgoing queue that does not shrink for 3 s closes and reopens the P2P connection
+  (`EOS_P2P_CloseConnection`; EOS reconnects on the next send), so a jam heals in seconds;
+- a small outgoing queue (`EOS_P2P_SetPacketQueueSize`): queued game state goes stale in ~100 ms anyway.
+
+**K4 run 1** (18:53, bridge d88d6a3c, force, no redundancy, a fresh pair per step, 60 s each): **no step jammed**.
+
+| step | packets/s | KB/s | round-trip loss | longest loss run | host outQMax |
+|---|---|---|---|---|---|
+| 240 B x 300 | 300 | 70 | 5.73 % | 253 ms | 0 |
+| 240 B x 400 | 400 | 94 | 4.80 % | 60 ms | 1 |
+| 240 B x 500 | 500 | 117 | 4.45 % | 62 ms | 3 |
+| 1170 B x 100 | 100 | 114 | 3.82 % | 220 ms | 1 |
+| 1170 B x 150 | 150 | 171 | 2.41 % | 60 ms | 0 |
+
+Reading: the jam is **not** a rate threshold on a fresh connection: K3 run 1 jammed at 500 packets/s after ~140 s of
+mixed load, K4 ran the same rate (and 171 KB/s) clean. What triggers it is unknown (a long-lived relayed connection, a
+relay-side event, the K3 sequence); it cannot be made on demand. So the watchdog, which does not need the cause, is the
+fix; the budget only caps bursts (300 packets/s per peer, below K3's 500 with a margin; the game's ~84/s doubled is 168,
+so it does not bite in play). Loss again 2.4-5.7 %, random, not rising with rate (K2's finding holds).
+
+## The relay-jam guards (K5, pre-registered 2026-12-08, before any run of the new bridge)
+Built (all three only with `--redundant 1|2`, i.e. `[Net] EosRedundant` 1|2):
+- **Budget** (`red::Budget`, `--budget`, default 300 packets/s per peer): first copies always go and use up the budget;
+  a second copy goes only while tokens are left (100 ms burst). Counted as `overBudget` on the `[red]` line.
+- **Watchdog** (`red::JamWatch`): one sample a second of (outgoing queue, packets EOS accepted, sends refused). Jammed
+  iff over the last 3 s the queue never emptied, >= 30 sends were tried, and fewer than 1 in 20 queued packets left.
+  Then `EOS_P2P_CloseConnection` to every peer, `[jam]` logged, 10 s quiet. Only while linked (while EOS connects,
+  packets wait by design). `GetPacketQueueInfo` has no per-peer form, so with 3+ players every peer is reset.
+- **Slot grace**: with the guards on, a closed connection keeps the host's slot (and the game's view of that guest: its
+  loopback port) for 15 s (5 s in run 1); a packet or a re-established connection clears it. Without them, unchanged (freed at once).
+- **Queue**: `EOS_P2P_SetPacketQueueSize` outgoing 64 KB (`--out-queue-kb`), incoming unlimited.
+- `--test-reset-at <s>`: one watchdog reset at that time (tests only), so the heal path is proven without waiting for a
+  real jam (K4 could not make one on demand).
+
+Unit tests (`test_redundancy.cpp`, 8 tests): the budget passes ~50 of 250 copies/s at 300 packets/s, and every copy with
+no budget; the watchdog fires on the 4th sample of a growing queue and of a full queue that refuses sends, and never on
+a loaded healthy queue, an idle one, or a span with an empty sample.
+
+**K5a / K5b, the heal path** (`e_loss.ps1 -Relay force -Redundant 1 -Mix 240x84 -Seconds 60`, the game's mix):
+K5a `-HostArgs --test-reset-at,50`, K5b `-GuestArgs --test-reset-at,40` (lands inside the mix). PASS iff, each:
+- exactly one `[jam] TEST reset` line, on the side asked;
+- the connection is established again on both bridges after it (`RELAYED (reconnection|new)`), and the host logs no
+  `left (`;
+- the probe's longest loss run <= 5000 ms, and its total loss <= 10 % (5 s of 60 s is 8.3 %).
+
+**K5c = the K3 rerun** (`-Redundant 1`, the sweep): K3's oracle unchanged (A <= 1 % and <= 1/4 of 2 x p1; the handshake
+and `rec` > 0 on both; sendFail 0, queueFull 0). Every `[jam]` line is reported; K3 run 1's FAIL stands.
+Then **E2 run 7** (game, force, `EosRedundant=1`): E2's oracle unchanged.
+
+**K5a run 1** (bridge 41df9db1): **FAIL**. The test reset fired once, but the link was out 32.4 s (probe: longest run
+32369 ms, loss 54.6 %) and the host logged `left (closed)` (the 5 s grace ran out). Sequence: host `CloseConnection`
+-> host `closed (reason 1)`, guest `closed (reason 2)` -> the guest kept sending, EOS queued it (64 KB full, 2403 sends
+refused) -> the host got **no connection request** for ~30 s (no `asks` line; the guest's old packets were dropped as
+"unknown remote socket mapping") -> `RELAYED (new)` on both ~30 s later, with the slot already gone.
+Amendment (before run 2; the oracle is unchanged): after any close with the guards on, each side re-requests the
+connection at once (`EOS_P2P_AcceptConnection` is "accept or request"); the guest now also binds the connection-request
+notice and accepts its host (without it EOS ignores the host's request); the slot grace is 15 s, not 5.
+
+**K5b run 1** (bridge 41df9db1, the guest resets): **PASS**. One `[jam] TEST reset` (guest); the guest's next send reached
+the host as a request (`asks -> accept`), `RELAYED (new)` on both, no `left (`; longest loss run 810 ms, loss 2.04 %.
+So a reset heals when the guest asks, and did not when only the host could: the amendment's diagnosis.
+
+**Run 2** (bridge 888efe6c, with the amendment):
+
+| run | verdict | numbers |
+|---|---|---|
+| K5a run 2 (host resets) | **PASS** | one `[jam] TEST reset`; both sides `reopen` at once; the first try closed again (reason 7, ConnectionFailed, 1.3 s), the second gave `RELAYED (new)` on both; no `left (`; longest loss run **1810 ms**, loss 5.06 % |
+| K5b run 2 (guest resets) | **PASS** | one reset; `RELAYED (new)` on both; no `left (`; longest run **1095 ms**, loss 3.21 %. 31 s later EOS itself closed the link once more (guest reason 9, NegotiationFailed; host reason 2); the reopen healed that too. rtt p95 2369 ms (packets held during the outages) |
+| K5c run 1 (K3 rerun, sweep) | **FAIL** | A **1.53 %** (r1 0.63, r2 2.42 with one 119 ms run) > 1 % and > 1/4 of 2 x p1 (p1 2.54 / 2.43 %, limit 1.24 %). Passing: handshake 1/1, `rec` 347 / 374, sendFail 0, queueFull 0, **no jam in 10 min** (K3 run 1 jammed at 140 s; not proof of the fix: K4 could not make a jam either). B 1.92, C 3.94 (1170 B: over kMaxPayload, sent once by design), D 4.12 (250/s: the budget held back 7418 / 8351 copies), E 0.75 % |
+
+Reading K5c: in this relay session both copies of a datagram were lost 1.56 % of the time against a first-copy loss of
+2.9 %; independent losses would give ~0.1 %. The losses came in bursts longer than the 40 ms spacing, unlike K2 and K3
+run 1 (A 0.28 %). Redundancy halves the loss here but does not meet K3's target; `EosRedundant` stays 0 as
+pre-registered. The heal path (K5a/b) is what holds.
+
+**Amendment (before K5d):** the guards get their own switch, `--jam-guard` / `[Net] EosJamGuard` (0 default; any
+`--redundant` still turns them on), so the heal path ships without the copies. **K5d** (bridge be07e38b): K5a's run and
+oracle with `-Redundant 0 -HostArgs --jam-guard,--test-reset-at,50 -GuestArgs --jam-guard`. **E2 run 7** is then E2
+(oracle unchanged) with `EosRelay=force` and `EosJamGuard=1` (not `EosRedundant=1`, which failed K5c), plus: the host's
+`[Eos]` line says `jam guard 1` and both bridges log `outgoing packet queue 64 KB: EOS_Success`.
+
+**K5d run 1** (bridge be07e38b, guards only): **PASS**. One `[jam] TEST reset`; `RELAYED (new)` on both; no `left (`;
+longest loss run **1095 ms**, loss 7.46 % (guest->host 4.42 %, host->guest 2.04 % by the bridges; no copies). As in K5b,
+EOS closed the fresh link again once (host reason 9, then 7; guest reason 2) and the reopen healed it each time: a reset
+costs ~1-2 s, sometimes twice.
+
 ## E4 runbook (two machines, the owner and a friend on different networks)
 1. Both: unzip the same `AC4Coop-<commit>.zip` (`tools/package.ps1`) anywhere and run
    `AC4CoopLauncher.exe`; it must show "Supported game build".

@@ -468,7 +468,7 @@ bool Start() {
     if (eos) {
         eosctl::Params ep;
         ep.host = host; ep.players = sc.players; ep.gamePort = ntohs(got.sin_port); ep.bridgePort = peerPort;
-        ep.name = c.serverName; ep.priv = c.netPublic == 0; ep.lobby = c.eosLobby; ep.code = c.joinCode; ep.relay = c.eosRelay;
+        ep.name = c.serverName; ep.priv = c.netPublic == 0; ep.lobby = c.eosLobby; ep.code = c.joinCode; ep.relay = c.eosRelay; ep.redundant = c.eosRedundant; ep.jamGuard = c.eosJamGuard != 0;
         ep.manual = _stricmp(c.netMode, "manual") == 0;
         if (!eosctl::Start(ep)) LOGE("[Net] Transport=eos: the bridge is not running - no partner can reach this copy\n");
         lobbyui::Start(host);
