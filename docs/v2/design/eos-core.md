@@ -134,3 +134,4 @@ E3 (launcher, offline) run 1, launcher at the commit that adds this line: **PASS
 `--join-code hjklm4` wrote `JoinCode=HJKLM4` and cleared `EosLobby`; `--host-name "Test Ship"` wrote `Mode=host
 ServerName=Test Ship Public=1 Players=2`; the eos\ folder (bridge, SDK DLL, eos.ini) was installed into the game folder.
 | E1 run 4 | allow | **PASS** | bridge 93a37edd (1 ms timer): every check; links DIRECT; probe rtt median 4.3 ms p95 6.6 ms (run 3: ~35 ms), loss 0 % |
+| E2 run 2 | allow | **PASS** | ASI b7241e3e (unchanged), bridge 93a37edd. S-boot PASS; both bridges `connected` DIRECT (22.7 / 28.7 s), 10 min; L1-L6 PASS: downs 0/0, **clock \|offset\| p95 1113 us** (max 1290; run 1: 14649), beatGaps 0/0, presence ageUs avg 13.4 / 20.8 ms (run 1: 40.8 / 42.4); guest rtt 5.0 ms; bridge sendFail 0 / tooBig 0, udpIn = p2pOut both ways; 0 crash contexts; no `[Eos]` error lines |
