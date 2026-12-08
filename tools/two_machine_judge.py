@@ -4,7 +4,7 @@ Usage: py -3.14 tools/two_machine_judge.py <host zip|dir|log> <guest zip|dir|log
 A zip is the bundle 2PC-COLLECT.bat makes; it is extracted into a new temp folder and only read as text. A folder is
 searched for phase1_log_*.txt, AC4Coop_crashctx_*.txt and *.dmp. The session log is the newest phase1 log that has
 "[Net] host:" (host side) or "[Net] join:" (guest side).
-Prints one line per check and a last line "S-2pc PASS (internet|LAN)", "S-2pc INCOMPLETE ..." or "S-2pc FAIL ...".
+Prints one line per check and a last line "S-2pc PASS (internet|LAN|EOS DIRECT|EOS RELAYED)", "S-2pc INCOMPLETE ..." or "S-2pc FAIL ...".
 Exit 0 = PASS, 1 = FAIL or INCOMPLETE, 2 = usage / input error. Standard library only.
 """
 import ipaddress
@@ -141,6 +141,11 @@ def main(argv):
     tgt = find(G, r"(?:JoinCode|join by code) (\S+) -> host ([\d.]+):(\d+)")
     verdict = find(H, r"\[Lobby\] host verdict=(\w+)")
     kind = classify(tgt[-1][1].group(2)) if tgt else "unknown"
+    # EOS transport (docs/v2/design/eos-core.md): the game talks to its bridge on 127.0.0.1, so the address says nothing;
+    # the kind is the bridge's link type. EOS does not expose the peer's address: internet vs LAN is the testers' word.
+    eos = find(G, r"\[Eos\] state=connected link=(\w+)")
+    if eos:
+        kind = "EOS " + "/".join(dict.fromkeys(m.group(1) for _, m in eos))
     print(f"C3 joined {tgt[-1][1].group(2) + ':' + tgt[-1][1].group(3) if tgt else '-'} ({kind}); host verdict "
           f"{verdict[-1][1].group(1) if verdict else '-'}")
 

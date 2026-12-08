@@ -118,3 +118,18 @@ Amendment 2 (before E2 run 1; checks unchanged): on one PC, S-link runs both cop
 reads the host's code from `eos\manual_code.txt` (written by the host copy once its lobby exists) and joins by code with a
 fresh EOS identity. Join by lobby id is covered by E1. The game folder gets an `eos\` folder (bridge, EOS SDK DLL, eos.ini)
 for the run. Builds: DevTools from this commit.
+
+| run | relay | verdict | numbers |
+|---|---|---|---|
+| E2 run 1 | allow | **FAIL** (L4 only) | ASI b7241e3e (c8cedd0 DevTools), bridge dbd7bf86. S-boot PASS both; both bridges `connected` DIRECT (guest 14.6 s, host 20.6 s after boot), 10 min, link downs 0/0, beatGaps 0/0, bridge sendFail 0 / tooBig 0, 0 crash contexts, no `[Eos]` error lines. L1 L2 L3 L5 L6 PASS. **L4: joiner \|offset\| p95 14649 us** (bar 2000), max 15245; offsets swing -13.7 .. +7.1 ms, rtt 33-48 ms on one PC |
+
+Cause of the L4 FAIL (static, `v2/eosbridge/main.cpp` pump loop): the loop ends in `Sleep(1)` without `timeBeginPeriod`, so
+at Windows' default timer (~15.6 ms) each bridge holds a packet 0-15.6 ms, twice per direction (sender bridge's UDP poll,
+receiver bridge's P2P poll). The NTP-style offset is off by half the direction asymmetry: random per sample, up to ~15 ms.
+E1's rtt ~35 ms on one PC has the same cause. Fix: `timeBeginPeriod(1)` around the pump loop (bridge 93a37edd). The ASI and
+the oracle are unchanged; E2 run 1 stays FAIL.
+
+E3 (launcher, offline) run 1, launcher at the commit that adds this line: **PASS**. Fixture of 2 rows: both shown
+(`--report` `lobbies=2`). Browse-join row 0 wrote `Transport=eos Mode=join EosLobby=lobbyAAA JoinCode=` (+ `RequireArm=1`);
+`--join-code hjklm4` wrote `JoinCode=HJKLM4` and cleared `EosLobby`; `--host-name "Test Ship"` wrote `Mode=host
+ServerName=Test Ship Public=1 Players=2`; the eos\ folder (bridge, SDK DLL, eos.ini) was installed into the game folder.

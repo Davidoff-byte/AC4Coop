@@ -1,9 +1,9 @@
 # AC4Coop two-machine kit: zip this session's game logs, crash files and dumps (last -Hours) to the Desktop.
 # Read only, apart from writing the zip. The logs hold this PC's IP address: send the zip only to the owner.
-param([int]$Hours = 12, [string]$OutDir = '', [switch]$NoShow)   # -OutDir / -NoShow: for the local dry run
-$ErrorActionPreference = 'Stop'
+param([int]$Hours = 12, [string]$OutDir = '', [switch]$NoShow, [string]$Game = '')   # -OutDir / -NoShow: for the local dry run
+$ErrorActionPreference = 'Stop'                                                                      # -Game: the launcher's Save logs button
 $kit = $PSScriptRoot
-$game = Split-Path $kit -Parent
+$game = if ($Game) { $Game } else { Split-Path $kit -Parent }
 $since = (Get-Date).AddHours(-$Hours)
 $mode = 'unknown'
 $ini = Join-Path $game 'AC4Coop.ini'
@@ -13,6 +13,9 @@ $files = @()
 $files += Get-ChildItem -LiteralPath $game -File -ErrorAction SilentlyContinue | Where-Object {
   $_.LastWriteTime -ge $since -and ($_.Name -match '^phase1_log_\d+\.txt$|^AC4Coop_crashctx_\d+_\d+\.txt$|\.dmp$')
 }
+# EOS transport (docs/v2/design/eos-core.md): each game process's bridge log and last status line
+$eosDir = Join-Path $game 'eos'
+if (Test-Path -LiteralPath $eosDir) { $files += Get-ChildItem -LiteralPath $eosDir -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $since -and $_.Name -match '^(bridge|status)_\d+\.(log|txt)$' } }
 $wer = Join-Path $env:LOCALAPPDATA 'CrashDumps'
 if (Test-Path -LiteralPath $wer) { $files += Get-ChildItem -LiteralPath $wer -Filter 'AC4BFSP*.dmp' -File -ErrorAction SilentlyContinue | Where-Object LastWriteTime -ge $since }
 $big = @($files | Where-Object { $_.Name -like '*.dmp' -and $_.Length -gt 300MB })

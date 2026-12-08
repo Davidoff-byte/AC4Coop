@@ -1,6 +1,8 @@
-// AC4Coop Launcher: the ONLY way the co-op mod runs. It finds the game, checks its build, installs/updates the mod
-// files, arms this one start and launches the game. Host / Join happen in the game, in the co-op panel (F10).
-// docs/design/launcher.md. Dear ImGui (third_party/imgui) on Win32 + D3D11 in its own window - no game hooking.
+// AC4Coop Launcher (v2): the server browser and the way the co-op mod runs. It finds the game, checks its build,
+// installs/updates the mod files, and lets the player Host, Browse the hosted games, or Join by a 6-character code
+// (EOS lobbies, docs/v2/design/eos-core.md); it writes the [Net] keys for that choice, arms this one start and launches
+// the game. docs/design/launcher.md. Dear ImGui (third_party/imgui) on Win32 + D3D11 in its own window - no game hooking.
+// The browser runs files\eos\eos_bridge.exe list (64-bit, EOS SDK) and reads its rows; the launcher stays 32-bit.
 //
 // Separation from the plain game: on install the launcher writes [Launcher] RequireArm=1, and before each start it
 // writes <game>\AC4Coop.armed. The ASI installs nothing on a start without a fresh marker, so Play in Steam / Ubisoft
@@ -16,6 +18,8 @@
 //   --report FILE (state as key=value)  --shot FILE.bmp (window image after 3 s)
 //   --ini FILE (use this AC4Coop.ini instead of <game>\AC4Coop.ini)  --set-role host|guest (one [Coop] EntityHost write)
 //   --install-dry FILE (run only Install()'s ini-key step on FILE, then exit)
+//   --list-file FILE (browser rows from FILE instead of the bridge)  --browse-join N (join row N of the list)
+//   --host-name NAME (host with this name)  --join-code CODE (join by code); with --no-launch these only write the ini
 #define _CRT_SECURE_NO_WARNINGS
 #include <winsock2.h>   // before windows.h (winsock.h clash); bind test, local IPv4s, UPnP probe
 #include <ws2tcpip.h>
@@ -34,7 +38,7 @@
 #include "imgui.h"
 #include "backends/imgui_impl_win32.h"
 #include "backends/imgui_impl_dx11.h"
-#include "netstate.h"   // NET_PROTO_VER only (header-only constants)
+#include "../v2/net/eosver.h"   // AC4COOP_EOS_VER: the browser lists only lobbies of this version
 #include "upnp.h"       // src/upnp.cpp (Winsock + WinHTTP only, no engine calls): the self-check's UPnP probe
 #include "stun.h"       // src/stun.cpp (Winsock only, no engine calls): the self-check's STUN probe
 
@@ -53,7 +57,7 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM,
 namespace {
 
 // ---------------------------------------------------------------- settings + args
-struct Args { std::string gameDir, report, shot, payload, ini, setRole, installDry; int exitAfter = 0; bool noLaunch = false, autoPlay = false; } A;
+struct Args { std::string gameDir, report, shot, payload, ini, setRole, installDry, listFile, hostName, joinCode; int exitAfter = 0, browseJoin = -1; bool noLaunch = false, autoPlay = false; } A;
 char g_exeDir[MAX_PATH], g_settings[MAX_PATH], g_gameDir[MAX_PATH] = {0};
 
 void LoadSettings() {
@@ -204,7 +208,7 @@ void CheckGame() {
     if (G.found && Sha256File(exe, hex)) { G.exeSha = hex; G.known = KnownBuild(hex, &G.label); }
     G.payloadOk = FileExists(Join(PayloadDir(), "AC4Coop.asi")) && FileExists(Join(PayloadDir(), "dinput8.dll")) &&
                   FileExists(Join(PayloadDir(), "eos\\eos_bridge.exe")) && FileExists(Join(PayloadDir(), "eos\\eos.ini")) &&
-                  FileExists(Join(PayloadDir(), "coop_ui\\overlay.rml"));
+                  FileExists(Join(PayloadDir(), "eos\\EOSSDK-Win64-Shipping.dll"));
     if (!G.found) return;
     G.loaderName = PickLoaderName(&G.loaderNote);
     G.upToDate = !G.loaderName.empty();
@@ -253,18 +257,11 @@ bool IniKeyPresent(const std::wstring& ini, const wchar_t* sec, const wchar_t* k
 bool ApplyInstallKeys(const std::string& iniA) {
     const std::wstring ini = Widen(iniA);
     struct KV { const char* sec; const char* key; const char* val; bool onlyIfAbsent; };
+    // v2 (2026-12-08): the v2 ini template carries every feature default; the launcher writes only the start gate and
+    // the EOS transport (the browser's Host / Join write Mode and the lobby keys right before each start).
     const KV kv[] = {
-        { "Launcher", "RequireArm", "1" },        // plain Steam / Ubisoft starts stay unmodded
-        { "Net", "Enabled", "1" }, { "Net", "Mode", "manual", true }, { "Net", "Transport", "eos", true }, { "Net", "EosAutoStart", "0" },
-        { "Overlay", "Enable", "1" }, { "Overlay", "RoleFromPanel", "1" },
-        // Co-op sync profile (role-independent; the role comes from the panel). Same set the party launcher wrote.
-        { "Coop", "EntitySync", "1" }, { "Coop", "EntityFrameCadence", "1" }, { "Coop", "OwnUpdateGuards", "1" },
-        { "Coop", "OwnUpdatePuppet", "1" }, { "Coop", "OwnPhysicsMs", "1" }, { "Coop", "MirrorActions", "1" },
-        { "Coop", "MirrorActionsDeferred", "1" }, { "Coop", "GuardStaleReturn", "1" }, { "Coop", "GuardAnimFull", "1" },
-        { "Coop", "GuardBlendFix", "1" }, { "Coop", "BlendTypeSafe", "1" }, { "Coop", "GuardPhaseLock", "1" },
-        { "Coop", "GuardInterpBuffer", "1" }, { "Coop", "GuardInterpDelayMs", "120" }, { "Coop", "PuppetHostTime", "1" },
-        { "Coop", "PuppetActionReassert", "1" }, { "Coop", "BindRadiusM", "60" }, { "Coop", "CrashContext", "1" },
-        { "Coop", "GuardActionGate", "1" }, { "Coop", "FootOffsetFix", "1" },
+        { "Launcher", "RequireArm", "1" },        // plain Steam / Ubisoft starts stay unmodded (v2/core/main.cpp)
+        { "Net", "Transport", "eos", true },      // the server browser's transport (docs/v2/design/eos-core.md)
     };
     bool ok = true;
     for (auto& p : kv) {
@@ -295,7 +292,7 @@ bool Play() {
     }
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     g_launched = true;
-    Msg(true, "Starting the game with co-op... press F10 in the game to host or join.");
+    Msg(true, "Starting the game with co-op... the window title shows the link (host: the code to share, F7 copies it).");
     return true;
 }
 
@@ -325,6 +322,7 @@ bool IniSet(const wchar_t* sec, const wchar_t* key, const std::wstring& val) {
 struct NetCfg {
     bool present = false; int entityHost = 0, strictPeer = 1, hostileOnly = 0, localPort = 47801, peerPort = 47801;
     char mode[16] = "manual", transport[16] = "udp", peerIp[64] = "127.0.0.1", relay[128] = "", room[32] = "";
+    char serverName[40] = "AC4 co-op", eosLobby[72] = "", joinCode[32] = ""; int pub = 1, players = 2;   // v2 [Net] / [Coop]
 } N;
 int g_netGen = 0;   // bumps on every reload so the edit boxes resync
 void LoadNet() {
@@ -341,6 +339,11 @@ void LoadNet() {
     GetPrivateProfileStringA("Net", "PeerIP", "127.0.0.1", N.peerIp, sizeof(N.peerIp), p);
     GetPrivateProfileStringA("Net", "RelayServer", "", N.relay, sizeof(N.relay), p);
     GetPrivateProfileStringA("Net", "RelayRoom", "", N.room, sizeof(N.room), p);
+    GetPrivateProfileStringA("Net", "ServerName", "AC4 co-op", N.serverName, sizeof(N.serverName), p);
+    GetPrivateProfileStringA("Net", "EosLobby", "", N.eosLobby, sizeof(N.eosLobby), p);
+    GetPrivateProfileStringA("Net", "JoinCode", "", N.joinCode, sizeof(N.joinCode), p);
+    N.pub = GetPrivateProfileIntA("Net", "Public", 1, p);
+    N.players = GetPrivateProfileIntA("Coop", "Players", 2, p);
 }
 // net.cpp accepts exactly these Mode values (anything else logs "unknown [Net] Mode" and runs manual).
 const char* kModes[] = { "manual", "host", "join", "lobby" };
@@ -399,6 +402,11 @@ void Preflight() {
             add(2, "ASI2 FAIL " + std::to_string(asis.size()) + " co-op ASIs in the game folder (" + l + ") - keep only AC4Coop.asi"); }
     }
     if (ModeIndex() < 0) add(1, Fmt("MODE [Net] Mode=%s is not manual/host/join/lobby - the mod falls back to manual", N.mode));
+    if (!_stricmp(N.transport, "eos")) {   // v2 EOS: the bridge carries the link; the UDP checks below do not apply
+        bool bad = false; for (auto& p : g_pre) bad |= p.sev == 2;
+        if (!bad) add(0, "Preflight: no known blocker (EOS transport: no port forwarding or VPN needed)");
+        return;
+    }
     const bool manual = ManualUdp(), loop = IsLoopback(N.peerIp);
     if (manual && loop && N.strictPeer)
         add(2, "B2 FAIL PeerIP=127.0.0.1 with NetStrictPeer=1: packets from another PC are dropped - set PeerIP to the other PC (OK only for a same-PC two-instance test)");
@@ -431,6 +439,16 @@ DWORD RunNetsh(const std::string& args) {   // not elevated, hidden; exit code (
     if (!CreateProcessW(exe.c_str(), &cl[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return (DWORD)-1;
     WaitForSingleObject(pi.hProcess, 15000); DWORD code = (DWORD)-1; GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess); return code;
+}
+// Save logs: files\collect.ps1 (tools\two_machine\collect.ps1) zips this session's game logs, the EOS bridge logs and any
+// crash files from the game folder to the Desktop, in its own console window.
+void SaveLogs() {
+    if (!G.found) { Msg(false, "Find the game folder first"); return; }
+    const std::string ps1 = Join(PayloadDir(), "collect.ps1");
+    if (!FileExists(ps1)) { Msg(false, "files\\collect.ps1 is missing - unzip the whole package again"); return; }
+    const std::wstring params = L"-NoProfile -ExecutionPolicy Bypass -File \"" + Widen(ps1) + L"\" -Game \"" + Widen(g_gameDir) + L"\"";
+    HINSTANCE r = ShellExecuteW(nullptr, L"open", L"powershell.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
+    Msg((INT_PTR)r > 32, (INT_PTR)r > 32 ? "Collecting logs - the zip goes to your Desktop" : "Could not start PowerShell");
 }
 bool FwRuleExists() { return RunNetsh("advfirewall firewall show rule name=\"" + FwName() + "\"") == 0; }
 void AddFirewallRule() {
@@ -563,35 +581,159 @@ void Style() {
 ImFont* g_big = nullptr; ImFont* g_mid = nullptr;
 const ImVec4 kOk(0.56f, 0.82f, 0.54f, 1), kWarn(0.91f, 0.76f, 0.48f, 1), kBad(0.88f, 0.48f, 0.39f, 1), kDim(0.55f, 0.52f, 0.45f, 1), kGold(0.85f, 0.71f, 0.42f, 1);
 
+// ---------------------------------------------------------------- server browser (EOS lobbies, docs/v2/design/eos-core.md)
+struct Lobby { std::string id, name, code, ver; int members = 0, max = 0; };
+std::vector<Lobby> g_lobbies;           // guarded by g_browseLock
+std::string g_browseMsg;                // guarded by g_browseLock
+SRWLOCK g_browseLock = SRWLOCK_INIT;
+volatile LONG g_browsing = 0;           // 1 while the bridge's list runs
+ULONGLONG g_browsedAt = 0;
+
+// The bridge's list file: L<TAB>id<TAB>name<TAB>members<TAB>max<TAB>code<TAB>ver, then N<TAB>count (or E<TAB>reason)
+bool ParseList(const std::string& path, std::vector<Lobby>& out, std::string& msg) {
+    out.clear(); FILE* f = fopen(path.c_str(), "rb");
+    if (!f) { msg = "no answer from the lobby service"; return false; }
+    char line[512]; bool done = false;
+    while (fgets(line, sizeof(line), f)) {
+        for (char* e = line + strlen(line); e > line && (e[-1] == '\n' || e[-1] == '\r'); --e) e[-1] = 0;
+        std::vector<std::string> c; std::string cur;
+        for (const char* p = line; ; ++p) { if (*p == '\t' || !*p) { c.push_back(cur); cur.clear(); if (!*p) break; } else cur += *p; }
+        if (c[0] == "L" && c.size() >= 7) { Lobby l; l.id = c[1]; l.name = c[2]; l.members = atoi(c[3].c_str()); l.max = atoi(c[4].c_str()); l.code = c[5]; l.ver = c[6]; out.push_back(l); }
+        else if (c[0] == "N") { done = true; msg = out.empty() ? "No games hosted right now - host one, or Refresh" : Fmt("%u game%s", (unsigned)out.size(), out.size() == 1 ? "" : "s"); }
+        else if (c[0] == "E") { msg = "Lobby search failed: " + (c.size() > 1 ? c[1] : std::string("?")); }
+    }
+    fclose(f);
+    return done;
+}
+
+DWORD WINAPI BrowseThread(void*) {
+    const std::string dir = Join(PayloadDir(), "eos"), exe = Join(dir, "eos_bridge.exe"), out = Join(g_exeDir, "browse_list.txt");
+    DeleteFileA(out.c_str());
+    std::string cmd = "\"" + exe + "\" list --out \"" + out + "\" --ver " AC4COOP_EOS_VER " --cache browse";
+    STARTUPINFOA si{ sizeof(si) }; PROCESS_INFORMATION pi{};
+    std::vector<Lobby> rows; std::string msg;
+    if (!CreateProcessA(exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi)) msg = Fmt("Could not run eos_bridge.exe (error %lu)", GetLastError());
+    else {
+        if (WaitForSingleObject(pi.hProcess, 45000) == WAIT_TIMEOUT) { TerminateProcess(pi.hProcess, 1); msg = "The lobby service did not answer in 45 s - check the internet connection"; }
+        else ParseList(out, rows, msg);
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    }
+    AcquireSRWLockExclusive(&g_browseLock); g_lobbies = rows; g_browseMsg = msg; ReleaseSRWLockExclusive(&g_browseLock);
+    LogLine("browse: %u lobbies (%s)", (unsigned)rows.size(), msg.c_str());
+    g_browsedAt = GetTickCount64();
+    InterlockedExchange(&g_browsing, 0);
+    return 0;
+}
+
+void Refresh() {
+    if (!A.listFile.empty()) {   // test fixture
+        std::vector<Lobby> rows; std::string msg; ParseList(A.listFile, rows, msg);
+        AcquireSRWLockExclusive(&g_browseLock); g_lobbies = rows; g_browseMsg = msg; ReleaseSRWLockExclusive(&g_browseLock);
+        return;
+    }
+    if (InterlockedCompareExchange(&g_browsing, 1, 0) != 0) return;
+    if (HANDLE t = CreateThread(nullptr, 0, BrowseThread, nullptr, 0, nullptr)) CloseHandle(t); else InterlockedExchange(&g_browsing, 0);
+}
+
+bool ValidCode(const char* text, char out[8]) {   // = v2/net/eosctl.cpp ValidCode (the bridge's code alphabet)
+    static const char kAlphabet[] = "ACDEFGHJKLMNPQRTUVWXY34679"; int n = 0;
+    for (const char* p = text; *p; ++p) {
+        if (*p == ' ' || *p == '-' || *p == '\t') continue;
+        const char c = (char)toupper((unsigned char)*p);
+        if (!strchr(kAlphabet, c) || n >= 6) return false;
+        out[n++] = c;
+    }
+    out[n] = 0; return n == 6;
+}
+
+// Write the start's [Net] keys (each one key, as IniSet always does), then Play. Install first: the ini must exist.
+bool StartCoop(const char* mode, const std::string& lobby, const std::string& code, const char* what) {
+    if (!G.found) { Msg(false, "Find the game folder first"); return false; }
+    if (GameRunning()) { Msg(false, "Assassin's Creed IV is already running - close it first"); return false; }
+    if (!G.upToDate && !Install()) return false;
+    bool ok = IniSet(L"Net", L"Transport", L"eos") && IniSet(L"Net", L"Mode", Widen(mode)) &&
+              IniSet(L"Net", L"EosLobby", Widen(lobby)) && IniSet(L"Net", L"JoinCode", Widen(code));
+    if (ok && !strcmp(mode, "host")) {
+        ok = IniSet(L"Net", L"ServerName", Widen(N.serverName)) && IniSet(L"Net", L"Public", N.pub ? L"1" : L"0") &&
+             IniSet(L"Coop", L"Players", Widen(std::to_string(N.players)));
+    }
+    if (!ok) return false;
+    LogLine("start: %s", what);
+    RefreshNet();
+    return Play();
+}
+
+void CoopUi() {
+    if (!N.present) { ImGui::TextColored(kDim, "Press Host, Join or Play once to install the co-op mod (AC4Coop.ini appears in the game folder)."); }
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.16f, 0.14f, 0.10f, 1));
+    const bool canStart = G.found && G.known && G.payloadOk && (G.upToDate || !G.loaderName.empty());
+    if (ImGui::BeginTabBar("##coop")) {
+        if (ImGui::BeginTabItem("Browse")) {
+            const bool busy = InterlockedCompareExchange(&g_browsing, 0, 0) != 0;
+            ImGui::BeginDisabled(busy || !G.payloadOk);
+            if (ImGui::Button(busy ? "Searching..." : "Refresh")) Refresh();
+            ImGui::EndDisabled();
+            std::vector<Lobby> rows; std::string msg;
+            AcquireSRWLockShared(&g_browseLock); rows = g_lobbies; msg = g_browseMsg; ReleaseSRWLockShared(&g_browseLock);
+            ImGui::SameLine(); ImGui::TextColored(kDim, "%s", msg.empty() ? "Hosted games of this mod version appear here" : msg.c_str());
+            if (ImGui::BeginTable("##lobbies", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY, ImVec2(0, 220))) {
+                ImGui::TableSetupColumn("Game", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn("Players", ImGuiTableColumnFlags_WidthFixed, 80);
+                ImGui::TableSetupColumn("Code", ImGuiTableColumnFlags_WidthFixed, 90);
+                ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 80);
+                ImGui::TableHeadersRow();
+                for (size_t i = 0; i < rows.size(); ++i) {
+                    const Lobby& l = rows[i]; const bool full = l.max > 0 && l.members >= l.max;
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(l.name.empty() ? "(unnamed)" : l.name.c_str());
+                    ImGui::TableSetColumnIndex(1); ImGui::TextColored(full ? kBad : kOk, "%d / %d", l.members, l.max);
+                    ImGui::TableSetColumnIndex(2); ImGui::TextColored(kDim, "%s", l.code.c_str());
+                    ImGui::TableSetColumnIndex(3);
+                    ImGui::PushID((int)i); ImGui::BeginDisabled(full || !canStart);
+                    if (ImGui::SmallButton("Join")) StartCoop("join", l.id, "", ("join " + l.name).c_str());
+                    ImGui::EndDisabled(); ImGui::PopID();
+                }
+                ImGui::EndTable();
+            }
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Host")) {
+            static char name[40]; static int gen = -1;
+            if (gen != g_netGen) { gen = g_netGen; lstrcpynA(name, N.serverName, sizeof(name)); }
+            ImGui::SetNextItemWidth(320); if (ImGui::InputText("Game name", name, 33)) lstrcpynA(N.serverName, name, sizeof(N.serverName));
+            bool pub = N.pub != 0; if (ImGui::Checkbox("Listed in the browser (off: friends join with the code only)", &pub)) N.pub = pub ? 1 : 0;
+            int pl = N.players < 2 ? 0 : N.players > 4 ? 2 : N.players - 2; const char* kPl[] = { "2 players", "3 players", "4 players" };
+            ImGui::SetNextItemWidth(160); if (ImGui::Combo("Players", &pl, kPl, 3)) N.players = pl + 2;
+            ImGui::BeginDisabled(!canStart);
+            if (ImGui::Button("HOST AND PLAY", ImVec2(260, 44))) StartCoop("host", "", "", "host");
+            ImGui::EndDisabled();
+            ImGui::TextColored(kDim, "The game's window title shows the 6-character code to share; F7 copies it again.");
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Join by code")) {
+            static char code[16] = "";
+            ImGui::SetNextItemWidth(160); ImGui::InputText("Host's code", code, sizeof(code), ImGuiInputTextFlags_CharsUppercase);
+            char c[8]; const bool valid = ValidCode(code, c);
+            ImGui::BeginDisabled(!valid || !canStart);
+            if (ImGui::Button("JOIN AND PLAY", ImVec2(260, 44))) StartCoop("join", "", c, (std::string("join code ") + c).c_str());
+            ImGui::EndDisabled();
+            if (code[0] && !valid) ImGui::TextColored(kWarn, "A code is 6 letters / digits, as the host's window title shows it");
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+    ImGui::PopStyleColor();
+}
+
 ImVec4 SevColor(int s);
-void NetUi() {
+void AdvancedUi() {
     if (!N.present) { ImGui::TextColored(kDim, "Co-op settings appear after the first install (AC4Coop.ini in the game folder)."); return; }
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.23f, 0.20f, 0.15f, 1)); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.31f, 0.27f, 0.20f, 1));
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.16f, 0.14f, 0.10f, 1));
-    ImGui::TextColored(kDim, "This PC's role ([Coop] EntityHost) - the other PC must pick the other one");
-    if (ImGui::RadioButton("Host (EntityHost=1)", N.entityHost != 0) && !N.entityHost) { if (IniSet(L"Coop", L"EntityHost", L"1")) Msg(true, "Role: host ([Coop] EntityHost=1)"); RefreshNet(); }
-    ImGui::SameLine();
-    if (ImGui::RadioButton("Guest (EntityHost=0)", N.entityHost == 0) && N.entityHost) { if (IniSet(L"Coop", L"EntityHost", L"0")) Msg(true, "Role: guest ([Coop] EntityHost=0)"); RefreshNet(); }
-
-    int mi = ModeIndex();
-    ImGui::SetNextItemWidth(140);
-    if (ImGui::Combo("[Net] Mode", &mi, kModes, 4) && mi >= 0) { if (IniSet(L"Net", L"Mode", Widen(kModes[mi]))) Msg(true, std::string("[Net] Mode=") + kModes[mi]); RefreshNet(); }
-    ImGui::SameLine(); ImGui::TextColored(kDim, "Transport=%s", N.transport);
-    static char relay[128], room[32]; static int gen = -1;
-    if (gen != g_netGen) { gen = g_netGen; lstrcpynA(relay, N.relay, sizeof(relay)); lstrcpynA(room, N.room, sizeof(room)); }
-    ImGui::SetNextItemWidth(260); ImGui::InputText("[Net] RelayServer (host[:port])", relay, sizeof(relay));
-    ImGui::SetNextItemWidth(260); ImGui::InputText("[Net] RelayRoom (hex, empty = new)", room, sizeof(room));
-    if (ImGui::Button("Save relay")) {
-        // net.cpp: RelayRoom = _strtoui64(.., 16) & 0xFFFFFFFFFF (40 bits) - accept 0-10 hex digits only.
-        bool hex = strlen(room) <= 10; for (const char* c = room; *c; ++c) hex &= isxdigit((unsigned char)*c) != 0;
-        bool sp = false; for (const char* c = relay; *c; ++c) sp |= *c == ' ';
-        if (!hex) Msg(false, "RelayRoom must be 0-10 hex digits");
-        else if (sp) Msg(false, "RelayServer must be host or host:port, no spaces");
-        else if (IniSet(L"Net", L"RelayServer", Widen(relay)) && IniSet(L"Net", L"RelayRoom", Widen(room))) Msg(true, "Relay saved");
-        RefreshNet();
+    ImGui::TextColored(kDim, "[Net] Transport=%s  Mode=%s  (Host / Join above set both; udp = direct LAN / port-forwarded link)", N.transport, N.mode);
+    if (ImGui::Button(!_stricmp(N.transport, "eos") ? "Use the direct UDP link instead" : "Use EOS (browser, no port forwarding)")) {
+        IniSet(L"Net", L"Transport", !_stricmp(N.transport, "eos") ? L"udp" : L"eos"); RefreshNet();
     }
-    if (N.relay[0] && (ModeIndex() <= 0 || !_stricmp(N.transport, "eos")))
-        ImGui::TextColored(kWarn, "RelayServer is used only with Mode=host/join/lobby and Transport=udp (net.cpp)");
 
     ImGui::TextColored(kDim, "Firewall (runs elevated only after you confirm):");
     ImGui::TextWrapped("netsh %s", FwAddArgs().c_str());
@@ -612,7 +754,7 @@ ImVec4 SevColor(int s) { return s == 2 ? kBad : s == 1 ? kWarn : kOk; }
 
 void Ui() {
     ImGui::PushFont(g_big); ImGui::TextColored(kGold, "AC4 CO-OP"); ImGui::PopFont();
-    ImGui::TextColored(kDim, "Starts Assassin's Creed IV with the co-op mod. Host or join in the game: press F10.");
+    ImGui::TextColored(kDim, "Host a game, pick one from the browser, or join a friend's code. No port forwarding or VPN.");
     ImGui::Separator();
 
     ImGui::TextColored(kDim, "Game folder");
@@ -637,18 +779,20 @@ void Ui() {
         if (!G.loaderNote.empty()) ImGui::TextColored(G.loaderName.empty() ? kBad : kWarn, "%s", G.loaderNote.c_str());
     }
     ImGui::Spacing();
-    ImGui::BeginDisabled(!canPlay);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.08f, 0.07f, 0.05f, 1));
-    ImGui::PushFont(g_mid);
-    if (ImGui::Button("PLAY CO-OP", ImVec2(260, 52))) { Play(); RefreshNet(); }
-    ImGui::PopFont(); ImGui::PopStyleColor();
-    ImGui::EndDisabled();
+    CoopUi();
     if (!g_msg.empty()) ImGui::TextColored(g_msgOk ? kOk : kBad, "%s", g_msg.c_str());
     ImGui::Spacing(); ImGui::Separator();
-    NetUi();
+    if (ImGui::CollapsingHeader("Advanced")) {
+        ImGui::BeginDisabled(!canPlay);
+        if (ImGui::Button("Play with the current AC4Coop.ini")) { Play(); RefreshNet(); }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Save logs (zip to the Desktop)")) SaveLogs();
+        AdvancedUi();
+    }
     ImGui::Separator();
     ImGui::TextColored(kDim, "Starting the game from Steam or Ubisoft Connect runs the normal game, without co-op.");
-    ImGui::TextColored(kDim, "Steam and Ubisoft Connect must be running. Mod protocol %u.", (unsigned)NET_PROTO_VER);
+    ImGui::TextColored(kDim, "Steam and Ubisoft Connect must be running. Mod version %s.", AC4COOP_EOS_VER);
 }
 
 void ParseArgs() {
@@ -660,6 +804,8 @@ void ParseArgs() {
         else if (a == "--payload") A.payload = next(); else if (a == "--exit-after") A.exitAfter = atoi(next().c_str());
         else if (a == "--ini") A.ini = next(); else if (a == "--set-role") A.setRole = next();
         else if (a == "--install-dry") A.installDry = next();
+        else if (a == "--list-file") A.listFile = next(); else if (a == "--browse-join") A.browseJoin = atoi(next().c_str());
+        else if (a == "--host-name") A.hostName = next(); else if (a == "--join-code") A.joinCode = next();
         else if (a == "--no-launch") A.noLaunch = true; else if (a == "--auto-play") A.autoPlay = true;
     }
     LocalFree(w);
@@ -670,6 +816,11 @@ void Report() {
     fprintf(f, "gameDir=%s\nfound=%d\nknown=%d\npayloadOk=%d\nupToDate=%d\nloader=%s\nloaderNote=%s\nmsg=%s\nmsgOk=%d\nlaunched=%d\n",
             g_gameDir, G.found, G.known, G.payloadOk, G.upToDate, G.loaderName.c_str(), G.loaderNote.c_str(), g_msg.c_str(), g_msgOk, g_launched);
     fprintf(f, "ini=%s\nentityHost=%d\nmode=%s\n", IniPathA().c_str(), N.entityHost, N.mode);
+    fprintf(f, "transport=%s\neosLobby=%s\njoinCode=%s\nserverName=%s\npublic=%d\nplayers=%d\n", N.transport, N.eosLobby, N.joinCode, N.serverName, N.pub, N.players);
+    AcquireSRWLockShared(&g_browseLock);
+    fprintf(f, "lobbies=%u\nbrowseMsg=%s\n", (unsigned)g_lobbies.size(), g_browseMsg.c_str());
+    for (auto& l : g_lobbies) fprintf(f, "lobby=%s\t%s\t%d/%d\t%s\n", l.id.c_str(), l.name.c_str(), l.members, l.max, l.code.c_str());
+    ReleaseSRWLockShared(&g_browseLock);
     for (auto& p : g_pre) fprintf(f, "preflight=%d %s\n", p.sev, p.text.c_str());
     fclose(f);
 }
@@ -696,6 +847,14 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
         RefreshNet();
     }
     if (A.autoPlay) Play();
+    if (G.payloadOk) Refresh();   // the browser fills itself once at start (a fixture with --list-file)
+    if (A.browseJoin >= 0) {      // test flags: the same paths as the Join / Host buttons
+        if (!A.listFile.empty()) Refresh();
+        AcquireSRWLockShared(&g_browseLock); Lobby l; const bool have = A.browseJoin < (int)g_lobbies.size(); if (have) l = g_lobbies[A.browseJoin]; ReleaseSRWLockShared(&g_browseLock);
+        if (have) StartCoop("join", l.id, "", ("join " + l.name).c_str()); else Msg(false, "--browse-join: no such row");
+    }
+    if (!A.hostName.empty()) { lstrcpynA(N.serverName, A.hostName.c_str(), 33); StartCoop("host", "", "", "host"); }
+    if (!A.joinCode.empty()) { char c[8]; if (ValidCode(A.joinCode.c_str(), c)) StartCoop("join", "", c, "join code"); else Msg(false, "--join-code: not a 6-character code"); }
 
     WNDCLASSEXW wc{ sizeof(wc), CS_CLASSDC, WndProc, 0, 0, inst, LoadIcon(nullptr, IDI_APPLICATION), LoadCursor(nullptr, IDC_ARROW), nullptr, nullptr, L"AC4CoopLauncher", nullptr };
     RegisterClassExW(&wc);
