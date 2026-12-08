@@ -1,0 +1,103 @@
+# EOS core: server browser and connection without VPNs, port forwarding or IP codes
+
+Status: **design, 2026-12-08, before building.** Owner (2026-12-08): "make a server browser ... I want this to be our
+core. Free of Radmin, free of all that."
+
+## Why
+Every two-machine attempt so far needed something outside the mod: a LAN, Radmin VPN, a copied IP code, UPnP on the
+router, STUN, or a forwarded port. The owner's own line is double NAT. Two-machine run 1 failed on the clock, but its retry
+copied the wrong code and the Radmin guest hung while joining (`docs/v2/evidence/two-machine.md`).
+
+## What other projects do (prior art)
+| project | finding | connection |
+|---|---|---|
+| Elden Ring Seamless Co-op | Steam lobby keyed by a password | Steam P2P plus Valve's relay |
+| sm64coopdx | a public lobby list plus private lobbies with a password (CoopNet) | its own server for discovery; P2P with a relay fallback |
+| Skyrim Together, FiveM | a master server list | direct connection, with servers that forward their ports |
+
+Common pattern: **a lobby service lists sessions and a relay guarantees the connection.** Nobody types an IP.
+We run no servers (team rule: no infrastructure unless a sync step needs it). Players own AC4 on Steam *and* on Ubisoft, so
+a store's lobby service would exclude one group. So: **Epic Online Services (EOS)**:
+- free and store-neutral;
+- lobby search is the browser;
+- P2P has NAT punch-through first and Epic's relay as the fallback.
+
+Already proven here (`docs/design/eos-transport.md`):
+- device-ID login, a public lobby, and search by attribute against Epic's live backend;
+- P2P between two PCs in different hemispheres, 1201/1201 packets echoed (2026-11-15).
+
+## Architecture
+```
+ game (x86 ASI, v2/net)  --UDP 127.0.0.1-->  eos_bridge.exe (x64, EOS SDK)  --EOS P2P / relay-->  partner's bridge
+```
+- **Why a bridge process:** the EOS SDK ships no Win32 DLL, so EOS runs in a 64-bit `eos_bridge.exe`. The ASI starts it,
+  in a job object that kills it with the game, and passes `--parent <pid>` so the bridge also quits when the game is gone.
+  The game keeps its protocol-v2 UDP session unchanged; only the address it talks to is the local bridge.
+- **N players:**
+  - The host's bridge opens **one loopback socket per remote player** (127.0.0.1:ephemeral), so the host's session sees
+    each guest at its own address, exactly as over UDP.
+  - A guest's bridge has one socket; its remote is the lobby owner.
+  - Lobby MaxMembers = `[Coop] Players`.
+- **Packet size:** EOS P2P caps a packet at 1170 B (`EOS_P2P_MAX_PACKET_SIZE`). `kMaxDatagram` goes from 1200 to 1170
+  (`v2/net/codec.h`) for every transport. A larger datagram is dropped and counted by the bridge (`tooBig`), never split.
+- **Firewall:** the game socket binds 127.0.0.1 in EOS mode, so there is no Windows Firewall prompt for the game. EOS
+  makes its own outbound connections.
+- **Lobby:**
+  - Bucket `ac4coop:v2`, permission PUBLICADVERTISED, join by id enabled, presence off, host migration off.
+  - Public attributes: `VER` (protocol + build: only matching builds list each other), `NAME` (`[Net] ServerName`),
+    `CODE` (6 characters for sharing), `BROWSE` (1 = listed, 0 = code only: a private lobby).
+  - Players and free slots come from the lobby's own details.
+- **Login:**
+  - Connect device ID: no Epic account and no sign-in window.
+  - On `AuthExpiration` the bridge logs in again (sessions longer than the token, about 1 h).
+  - Test only: `--fresh-identity` deletes the device ID first. Two bridges under one Windows user are otherwise the same
+    EOS user (measured 2026-12-08: PUID 000252c6... in both, also with APPDATA / LOCALAPPDATA / USERPROFILE redirected).
+- **Bridge modes:**
+  - `host --name --players --ver [--private]`
+  - `join --lobby <id> | --code <C>`
+  - `list --ver --out <file>`: one shot, one TSV line per lobby: id, name, members/max, code.
+  - Each mode writes a one-line status file (state, code, link DIRECT / RELAYED, peers, lobby).
+
+## Where the user meets it
+- **Launcher (ImGui, x86):** *Host* (name, public or private, players), *Browse* (Refresh runs `eos_bridge list`;
+  shows name, players, version; *Join*), *Join by code*. It writes `[Net] Transport=eos`, `Mode`, `EosLobby` /
+  `JoinCode`, `ServerName`, `Public`, then starts the game. The game joins at once, so SaveFollow's window holds.
+- **In game:**
+  - The window title shows the bridge state and the host's code; F7 copies the code.
+  - F8 joins the code on the clipboard (the bridge restarts as `join --code`).
+
+## Config (`[Net]`)
+| key | meaning |
+|---|---|
+| `Transport=udp\|eos` | code default `udp` until E2 passes; then default `eos` (the owner's call is made: "our core") |
+| `ServerName` | the name shown in the list; default "AC4 co-op" (never the Windows user name) |
+| `Public` | 1 = listed in the browser, 0 = code only |
+| `EosLobby` | join: the lobby id from the browser |
+| `JoinCode` | join: in EOS mode, the 6-character code |
+| `EosRelay=allow\|force` | test |
+| `[Dev] EosFreshIdentity` | DevTools only, test |
+
+UPnP, STUN and the LAN/VPN codes stay for `Transport=udp` only.
+
+## Oracles (pre-registered, before any run)
+- **E1 (bridge, no game)**, on one PC with `--fresh-identity` on the second bridge. Run with relays allowed, then with
+  relays forced:
+  - `list` returns the host's lobby with its NAME and VER;
+  - join by lobby id and join by code each connect;
+  - `udp_probe.py` 1200 packets of 1170 B each way, loss < 1 %, in order not required;
+  - a 1171 B packet is counted `tooBig`;
+  - a third bridge's join is refused when players = 2.
+
+  PASS iff all hold in both relay modes.
+- **E2 (game)**: S-link with both copies `Transport=eos` (the host `Mode=host`, the guest `Mode=join EosLobby=<listed
+  id>`), 10 min, Havana save. PASS iff:
+  - S-link L1-L6 PASS (L6 reload exception);
+  - both bridges `connected`;
+  - 0 crash contexts;
+  - no `[Eos]` error lines.
+
+  Once with relays allowed, once forced.
+- **E3 (launcher, offline)**: `--list-file` fixture rows are shown. Join writes the five `[Net]` keys. Host writes
+  `Mode=host`, `ServerName`, `Public`. `--report` checks both.
+- **E4 (two machines, the owner)**: the owner hosts from the launcher, a friend joins from the browser. PASS = the
+  two-machine runbook's checks.
