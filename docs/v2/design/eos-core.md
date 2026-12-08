@@ -240,7 +240,7 @@ link is half the route's asymmetry and varies by session (E2 runs 3 / 4 / 6: off
 2000 us holds or not by the route; the drops of run 4 have one sample. Direct (the default): E2 run 5 PASS at 63 us.
 
 ## E4 runbook (two machines, the owner and a friend on different networks)
-1. Both: unzip the same `AC4Coop-Launcher-<commit>.zip` (`tools/package_launcher.ps1`) anywhere and run
+1. Both: unzip the same `AC4Coop-<commit>.zip` (`tools/package.ps1`) anywhere and run
    `AC4CoopLauncher.exe`; it must show "Supported game build".
 2. Host: the Host tab, a server name, Listed, 2 players, HOST AND PLAY. The 6-character code is in the game's title.
 3. Friend: the Browse tab, Refresh (a new game shows up about 20 s after the host's game reaches the title), select it,

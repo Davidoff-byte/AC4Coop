@@ -1,16 +1,18 @@
-# Builds the v2 co-op launcher package: <Out>\AC4Coop-Launcher-<commit>\ (+ .zip). Run after the v2 Release build,
-# v2\eosbridge\build.cmd and the launcher build.
+# Builds THE co-op package: <Out>\AC4Coop-<commit>\ (+ .zip). One package for players: the launcher plus the same files
+# for a manual install. Run after the v2 Release build, v2\eosbridge\build.cmd and the launcher build.
 #   AC4CoopLauncher.exe, README.txt
 #   files\AC4Coop.asi (bin\v2\Release)  dinput8.dll (Ultimate ASI Loader)  known_builds.txt  AC4Coop.ini (v2 template)
+#         collect.ps1 (the launcher's Save logs)
 #   files\eos\      eos_bridge.exe (/MT, no VC runtime) + EOSSDK-Win64-Shipping.dll + XAudio2_9Redist.dll + eos.ini
 #   files\coop_ui\  Lato fonts + licence (the launcher's own UI font)
 # eos.ini holds the EOS client credentials: it comes from the ignored local\eos.ini, goes into the package only, and is
-# never printed. The package and zip must never be committed.
+# never printed. The package and zip are build output: never commit them.
+# -Loader: Ultimate ASI Loader (Win32 dinput8.dll), default the ignored local\dinput8.dll.
 # -Overrides <file>: key=value lines applied to the packaged AC4Coop.ini's [Coop] section (replace in place, else add).
 # -Guide <file>: copied into the package as GUIDE.md. -Tag <name>: appended to the package name (e.g. test-2026-11-25).
 param(
     [string]$Out = (Join-Path $PSScriptRoot "..\..\..\dist"),
-    [string]$Loader = (Join-Path $PSScriptRoot "..\..\..\dist\AC4Coop-Launcher-8afd481\files\dinput8.dll"),
+    [string]$Loader = (Join-Path $PSScriptRoot "..\local\dinput8.dll"),
     [string]$Overrides = "",
     [string]$Guide = "",
     [string]$Tag = ""
@@ -19,7 +21,7 @@ $ErrorActionPreference = "Stop"
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $commit = (git -C $root rev-parse --short HEAD).Trim()
 $dirty = (git -C $root status --porcelain --untracked-files=no) -ne $null
-$name = "AC4Coop-Launcher-$commit" + $(if ($dirty) { "-dirty" } else { "" }) + $(if ($Tag) { "-$Tag" } else { "" })
+$name = "AC4Coop-$commit" + $(if ($dirty) { "-dirty" } else { "" }) + $(if ($Tag) { "-$Tag" } else { "" })
 $pkg = Join-Path $Out $name
 $need = @{
     "bin\AC4CoopLauncher.exe" = "AC4CoopLauncher.exe"; "bin\v2\Release\AC4Coop.asi" = "files\AC4Coop.asi";
@@ -54,25 +56,53 @@ if ($Overrides) {
     [IO.File]::WriteAllText($iniPath, $ini)
 }
 if ($Guide) { Copy-Item -LiteralPath $Guide -Destination (Join-Path $pkg "GUIDE.md") }
+$hash = (Get-FileHash (Join-Path $pkg "files\AC4Coop.asi") -Algorithm SHA256).Hash.ToLower()
 @"
-AC4 Co-op v2 ($name) - Assassin's Creed IV Black Flag, PC 1.05 only
+AC4 Co-op ($name) - Assassin's Creed IV Black Flag, PC 1.05 only. 2 players (3-4 with [Coop] Players).
+Both players use this same package.
 
-1. Unzip this folder anywhere (keep the files\ folder next to AC4CoopLauncher.exe).
-2. Run AC4CoopLauncher.exe and check it found your game.
-3. Host: the Host tab - a server name, Listed (in the browser) or private (code only), HOST AND PLAY.
-   Join: the Browse tab - pick a game, JOIN; or the Join by code tab - the host's 6-character code.
-   The connection goes through Epic Online Services (P2P, Epic's relay when a direct path fails):
-   no port forwarding, no VPN, no Epic account.
+PLAY (launcher)
+  1. Unzip this folder anywhere (keep the files\ folder next to AC4CoopLauncher.exe).
+  2. Run AC4CoopLauncher.exe and check it found your game. It installs the mod into the game folder.
+  3. Host: the Host tab - a server name, Listed (in the browser) or private (code only), HOST AND PLAY.
+     Join: the Browse tab - pick a game, JOIN; or the Join by code tab - the host's 6-character code.
+  The connection goes through Epic Online Services (P2P, Epic's relay when a direct path fails):
+  no port forwarding, no VPN, no Epic account.
+  Starting the game from Steam or Ubisoft Connect runs the normal game without co-op.
 
-Starting the game from Steam or Ubisoft Connect runs the normal game without co-op.
-Logs: phase1_log_<pid>.txt in the game folder, eos\bridge_<pid>.log. To send them: the launcher's Advanced section,
-Save logs (a zip on your Desktop). The logs hold your PC's IP address: send the zip only to the mod's author.
+MANUAL INSTALL (no launcher)
+  1. Copy everything inside files\ except coop_ui\ and collect.ps1 (AC4Coop.asi, dinput8.dll, known_builds.txt,
+     AC4Coop.ini and the eos folder) into the game folder, next to AC4BFSP.exe.
+  2. Set [Net] in AC4Coop.ini, then start AC4BFSP.exe directly.
+     Host:  Mode=host. ServerName= is the name in the browser; Public=0 hides it (code only). The 6-character code is
+            in the window title and the log (phase1_log_<pid>.txt); F7 copies it.
+     Guest: Mode=join and JoinCode=<the host's code>, or copy the code and press F8 in the game.
+     Same PC (two copies): Mode=manual on both; the second copy joins the first by itself.
+     Transport=udp: the older direct link (IP-based code, UPnP, LocalPort 47801/UDP) for LAN or VPN setups.
+  The mod refuses any other game build than 1.05 (it logs UNKNOWN_BUILD and patches nothing).
+
+ON BY DEFAULT
+  The partner's body (with its worn weapons, and an idle pose while its game is paused); guards by ownership (combat,
+  kills, stealth, your assassination on the partner's screen with the same death, hit blood and sound); the host's AI
+  ships on the guest; the partner's Jackdaw with its look, water, sails and broadsides, and standing on it while it
+  sails; naval combat and boarding; PvP between the two Jackdaws; weather and time of day from the host; one wanted
+  level; plunder, chests, shanties and animus fragments for both; fort tower hits and captures on both; the guest plays
+  on the host's save (join at the title screen); the partner on the HUD, minimap and map; F6 goes to the partner;
+  F9 fast travel together; crash guards.
+  Built but off ([Coop] in AC4Coop.ini, set to 1 to try; each one's state is written next to it): Players=3 or 4,
+  PeerShipDeck, PuppetOverlay, PuppetBlendLerp, ReplicaDie=2, FighterType, PuppetNav, SmokeSync, HiredSync,
+  GhostFaction.
+
+LOGS
+  phase1_log_<pid>.txt in the game folder, eos\bridge_<pid>.log. To send them: the launcher's Advanced section,
+  Save logs (a zip on your Desktop). The logs hold your PC's IP address: send the zip only to the mod's author.
+
+AC4Coop.asi sha256 $hash
 "@ | Set-Content -Encoding ascii (Join-Path $pkg "README.txt")
 $zip = "$pkg.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }
 Compress-Archive -Path (Join-Path $pkg "*") -DestinationPath $zip
-$asi = (Get-FileHash (Join-Path $pkg "files\AC4Coop.asi") -Algorithm SHA256).Hash.ToLower()
 "package $pkg"
 "zip     $zip ($([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB)"
-"asi     sha256 $asi"
+"asi     sha256 $hash"
 "loader  $prod $((Get-Item -LiteralPath $Loader).VersionInfo.FileVersion)"

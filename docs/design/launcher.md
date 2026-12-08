@@ -30,7 +30,7 @@ Seamless-Co-op-style "start the game and inject" launcher: the process the launc
 `AC4CoopLauncher.exe --game-dir <scratch> --payload <pkg>\files --no-launch --auto-play --report r.txt`:
 - clean folder (only AC4BFSP.exe): all payload files installed, loader `dinput8.dll`, marker written, ini keys as above;
 - folder with a foreign `dinput8.dll` (SysWOW64 copy): left untouched, loader installed as `version.dll`.
-Packaging: `tools\package_launcher.ps1` (eos.ini comes from the ignored `local\eos.ini`; the package is never committed).
+Packaging: `tools\package.ps1`, the one player package (launcher + the files for a manual install; eos.ini comes from the ignored `local\eos.ini`; the package is never committed).
 
 ---
 
