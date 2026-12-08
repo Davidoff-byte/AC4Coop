@@ -112,3 +112,9 @@ Amendment 1 (after run 2, before run 3; checks unchanged): L retries `list` ever
 new lobby reaches EOS search with a delay.
 | E1 run 3 | allow | **PASS** | every check; L found the lobby (amendment 1); A, B DIRECT; probes 0 % loss |
 | E1 run 3 | force | **FAIL** (A, B probes) | every link RELAYED, rtt median 259 ms (p95 342 / 670); loss 2.0 % and 6.5 % (bar 1 %): 71 of 2400 lost guest -> host, 31 of 2329 host -> guest, sendFail 0 (lost inside the relay path, not in our queues). The probe is 1170 B at 60 Hz (~70 KB/s each way); the game's host sends ~20 KB/s at 84 datagrams/s, max 1045 B (S-release run 9 `[Stats] netbytes`), and its STATE stream is unreliable by design (events resend). E1 stays FAIL in force mode; E2 with relays forced is the game-level check |
+
+Amendment 2 (before E2 run 1; checks unchanged): on one PC, S-link runs both copies in `Mode=manual` with
+`-Set Net.Transport=eos` (plus `Net.EosRelay=force` for the forced run). The host copy's bridge hosts; the joining copy
+reads the host's code from `eos\manual_code.txt` (written by the host copy once its lobby exists) and joins by code with a
+fresh EOS identity. Join by lobby id is covered by E1. The game folder gets an `eos\` folder (bridge, EOS SDK DLL, eos.ini)
+for the run. Builds: DevTools from this commit.
