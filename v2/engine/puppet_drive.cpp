@@ -31,9 +31,29 @@ uint32_t AliasOf(uint32_t act) { uint32_t a = 0; return act && mem::Read(act + 8
 //    back to the sub_4ADD10 reset, ops/evidence/need-re-closure-presence-2026-11-27.md Q2; ctrl +0x28 null returns at
 //    0x4C7712). Controllers from sub_666BB0 (key = channel | layer << 28). Retried every 15 frames while layer 1 still plays.
 // UNVERIFIED live: that the stop leaves no frozen pose (Q2's open point) and that the overlays read right on the puppet.
+uint64_t NowMs() { return (uint64_t)GetTickCount64(); }
+
+void OvRelEnd(DriveState& st, int outcome, uint32_t cur) {
+    DriveState::OvRel& r = st.ovRel;
+    r.active = false; r.ready = true; r.outcome = outcome; r.cur = cur; r.ms = NowMs() - r.startMs;
+}
+
 void Overlay(ActionComponent* ac, const avatar::Anim& a, DriveState& st) {
     unsigned char mir = 0;
     const uint32_t cur = AliasOf((uint32_t)(uintptr_t)ac->GetCurrentAction(&mir, 1, 1));
+    const uint32_t prev = st.ovPrev;
+    st.ovPrev = a.ovAlias;
+    DriveState::OvRel& rel = st.ovRel;
+    if (a.ovAlias && rel.active) OvRelEnd(st, 2, cur);
+    if (!a.ovAlias && prev && !rel.ready) {   // a release: one record (an unread one is never overwritten)
+        rel = {}; rel.active = true; rel.wasAlias = prev; rel.startMs = NowMs();
+    }
+    if (rel.active && !a.ovAlias) {
+        ++rel.frames;
+        if (!cur) OvRelEnd(st, 0, 0);
+        else if (rel.frames >= 180) OvRelEnd(st, 1, cur);
+        else if (a.alias && a.layer >= 1) { ++rel.blocked; rel.blockAlias = a.alias; rel.blockLayer = (uint32_t)a.layer; }
+    }
     if (a.ovAlias) {
         st.ovStopCd = 0;
         if (a.ovAlias != st.ovLast) {
@@ -80,12 +100,14 @@ void Overlay(ActionComponent* ac, const avatar::Anim& a, DriveState& st) {
         if ((key >> 28) == 1) keys[nk++] = key;
     }
     ++st.ovStops;
+    if (rel.active) ++rel.stops;
     for (int i = 0; i < nk; ++i) {
         const int ch = (int)(keys[i] & 0x0FFFFFFFu);
         void* ctrl = ((void*(__thiscall*)(void*, int, int))0x00666BB0)(ac, ch, 1);
         if (!ctrl || !mem::Readable(ctrl, 0x80) || !mem::ReadOr<uint32_t>((uintptr_t)ctrl + 0x28, 0)) continue;
         ((void(__thiscall*)(void*, char, int))0x004C7700)(ctrl, 0, 0);
         ++st.ovStopCtrls;
+        if (rel.active) ++rel.ctrls;
     }
 }
 }  // namespace

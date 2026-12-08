@@ -72,6 +72,16 @@ struct DriveState {
     uint32_t ovLast = 0;          // the overlay alias last targeted
     int      ovStopCd = 0;        // frames until the next stop attempt while the puppet's layer 1 still plays
     uint32_t ovSets = 0, ovWhole = 0, ovKeyRejects = 0, ovStops = 0, ovStopCtrls = 0, ovBlendWrites = 0;
+    // One record per peer overlay release (S-aim run 2, OV2 (b) 6 of 8: why does the puppet's (1, 1) stay busy > 0.6 s?).
+    // Filled in Overlay from the frame the peer's overlay goes to 0; done when (1, 1) reads empty (0), the overlay comes back
+    // (2) or after 180 frames (1). The owner logs and clears `ready` ([Aim] ovrel).
+    struct OvRel {
+        bool     active, ready;
+        int      outcome;          // 0 empty, 1 still playing after 180 frames, 2 the peer's overlay came back first
+        uint32_t frames, stops, ctrls, blocked, blockAlias, blockLayer, cur, wasAlias;
+        uint64_t startMs, ms;
+    } ovRel = {};
+    uint32_t ovPrev = 0;          // last frame's Anim::ovAlias
     uint32_t allBlendAlias = 0, allBlendWrites = 0;   // the primary's blend factors on every controller playing it
 };
 void Drive(void* ent, void* human, HookMath::Transform& m, const avatar::Anim& a, int ctx, DriveState& st);

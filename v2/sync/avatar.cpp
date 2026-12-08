@@ -465,6 +465,13 @@ void OwnUpdate(void* human) {
             v.appPos[0] = v.drive.actual[0]; v.appPos[1] = v.drive.actual[1]; v.appPos[2] = v.drive.actual[2]; v.appT = sampleT;
             v.appSeq.store(q + 2, std::memory_order_release);
         }
+        if (v.drive.ovRel.ready) {   // [Coop] PuppetOverlay: one line per peer overlay release (DriveState::OvRel)
+            const engine::puppet::DriveState::OvRel& r = v.drive.ovRel;
+            static const char* const kOut[] = { "empty", "still playing", "overlay back" };
+            LOGI("[Aim] ovrel peer=%u was %08X: %s after %llu ms / %u frames, stops %u ctrls %u, blocked %u frames (primary %08X ly=%u), cur %08X\n",
+                 id, r.wasAlias, kOut[r.outcome], (unsigned long long)r.ms, r.frames, r.stops, r.ctrls, r.blocked, r.blockAlias, r.blockLayer, r.cur);
+            v.drive.ovRel.ready = false;
+        }
         if (Cfg().logCtl) CtlLog(human, id, "pup", id);
         if (Cfg().logCtl && a.alias && a.blendCount) AimPup(human, id, a);
         if (deck) { v.deckAppliedUs.store(planUs, std::memory_order_release); v.deckSeq.fetch_add(1, std::memory_order_acq_rel); }
