@@ -39,21 +39,21 @@ Connect ([Net] in AC4Coop.ini):
   Guest: Mode=join and JoinCode=<the host's code>, or copy the code and press F8 in the game.
   Same PC (two copies): Mode=manual.
 
-On by default: the partner's body; guards by ownership (combat, kills, stealth); the host's AI ships on the guest; the
-  partner's Jackdaw (PeerShip) with naval combat and boarding (Naval, Boarding); weather and time of day from the host
-  (WorldWeather, WorldTime); AI ships ignore the partner's Jackdaw copy (GhostNeutral); the partner's Jackdaw
-  customization (PeerShipLook); the AI ships' full hull on both (NavalMaxMirror); fort tower hits on both (Forts) and a
-  captured fort's towers spare both (FortCapture); crash guards (NavNullGuard, PropCacheGuard, DeadListenerGuard).
+On by default: the partner's body (with its worn weapons, and an idle pose while its game is paused); guards by
+  ownership (combat, kills, stealth, your assassination on the partner's screen with the same death, hit blood and sound);
+  the host's AI ships on the guest; the partner's Jackdaw (PeerShip) with its look, its water and sails, its broadsides,
+  and standing on it while it sails (WalkPartnerShip); naval combat and boarding (Naval, Boarding); PvP between the two
+  Jackdaws (PvpShips); weather and time of day from the host; one wanted level (SharedNotoriety); plunder, chests,
+  shanties and animus fragments for both (SharedRewards, SharedCollect); fort tower hits and captures on both; the guest
+  plays on the host's save (SaveFollow: join at the title within SaveFollowWaitSec); the partner on the HUD, minimap and
+  map (PartnerMarker); F6 goes to the partner (on foot: beside them; at your wheel: your Jackdaw beside theirs); F9 fast
+  travel together (TravelFollow); the guest's clock follows the host's (JoinerClock); crash guards.
 Built but off ([Coop], set to 1 to try; each one's state is written next to it in the ini and in docs/v2/STATUS.md):
-  Passed their own tests: Players=3 or 4 (the host relays between guests), AssassinPair (your assassination on the
-  partner's screen), SharedNotoriety (one wanted level), SharedRewards (plunder for both), TravelFollow / TravelKey (fast
-  travel together), WalkPartnerShip (stand on the partner's ship while it sails), PeerShipFire (the partner's
-  broadsides on your screen), PvpShips, PartnerMarker (the partner on the HUD, minimap and map), PeerShipDeck /
-  PeerShipWater / PeerShipSails (10 min; the body slips far from the partner), HitFx (hit blood on the partner's
-  screen; no hit sound yet), PuppetGear=2 (the partner's worn weapons).
-  Built, not yet passed: PuppetOverlay (the partner's aim; fixes the stuck aim), PuppetBlendLerp, ReplicaDie=2,
-  FighterType, SmokeSync, HiredSync, ActionNullGuard (a crash guard).
-  RegroupKey=117 (F6): on foot, go to the partner's side; at your wheel, your Jackdaw goes beside the partner's ship.
+  Passed their own tests: Players=3 or 4 (the host relays between guests), PeerShipDeck (the partner's body on its deck;
+  slips far from you).
+  Built, not yet passed: PuppetOverlay (the partner's aim), PuppetBlendLerp, ReplicaDie=2, FighterType, PuppetNav,
+  SmokeSync, HiredSync, GhostFaction.
+[Boot] AutoContinue=0: choose the save at the menu (1 boots straight into the last save).
 
 AC4Coop.asi sha256 $hash
 "@ | Set-Content -Encoding ascii (Join-Path $pkg "README.txt")
