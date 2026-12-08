@@ -60,9 +60,12 @@ pick a listed game; Host: name, listed or private, 2-4 players; Join by code: 6 
 bridge (`eos\eos_bridge.exe`, the EOS SDK has no 32-bit build) on 127.0.0.1; the bridge does the lobby, NAT
 punch-through, and Epic's relay when no direct path exists. No port forwarding, VPN or Epic account (device-ID login).
 Without the eos folder the ASI falls back to the direct udp link. Verified on one PC: E1 bridge (allow) PASS, E2 S-link
-over EOS (allow) PASS (clock p95 1113 us, 0 drops, rtt 5 ms), E3 launcher PASS. FAIL on record: relays forced, E1 (loss
-2-6.5 % at 3.5x the game's load) and E2 run 3 (clock p95 2013 us, bar 2000; every link check held, rtt 239 ms). Not run:
-two machines (E4).
+over EOS (allow) PASS (run 5, 68e2b26 era: clock p95 63 us, 0 drops, rtt 1.8 ms), E3 launcher PASS. 2026-12-08: the
+bridge forwards on arrival (was a 1 ms poll + a Tick later: +566 us one-way bias) and PeerClock is a detrended median (was
+a min-rtt pick; p95 on relay-like jitter 1150 -> 639 us in the unit tests). Relays forced: E2 run 6 PASS (clock p95 1650
+us, 0 drops); FAIL on record: E1 (loss 2-6.5 % at 3.5x the game's load), E2 run 3 (clock 2013 us), E2 run 4 (3 recovered
+drops each side, unattributed; clock 2059 us). On a relayed link the clock error is half the route's asymmetry (K1: 0.1
+to 1.4 ms per session), which no two-way timing can remove. Not run: two machines (E4).
 
 ## Built, default off (turn on in the ini)
 | feature | key | state |
