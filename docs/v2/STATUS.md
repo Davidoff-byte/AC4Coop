@@ -10,6 +10,8 @@ here has run on two machines yet.
 All eight feature branches are merged (d515881). The merged build was reviewed (`docs/v2/evidence/review-2026-12-05.md`)
 and every feature's own scenario ran again on it (`docs/v2/evidence/integration-2026-12-05.md`). Unit tests 2726/2726.
 
+2026-12-08, the owner: "turn all working features on by default". 25 keys with a PASS on record now default on in code and the shipped ini: `[Net] JoinerClock`, `VpnCode`; `[Coop] PuppetPauseIdle`, `PuppetGear=2`, `AssassinPair`, `AssassinPairExact`, `PauseBeat`, `PlayerStatus`, `MissionObserve`, `SaveFollow`, `HitFx`, `ShipReserveWorld`, `PeerShipWater`, `PeerShipSails`, `PeerShipFire`, `WalkPartnerShip`, `SharedNotoriety`, `SharedRewards`, `SharedCollect`, `SightOwnerRecheck`, `ActionNullGuard`, `PartnerMarker`, `RegroupKey=117` (F6), `TravelFollow=2`, `TravelKey=120` (F9). Boot check with the shipped ini: S-boot + S-link PASS (`polish-2026-12-07.md`). Remarks below that say "default 0" for these keys predate the flip. Still off: PeerShipDeck (soak FAIL), PvpShips (opt-in), the five built flags and PuppetNav (FAIL / INVALID / UNVERIFIED), keys with no PASS (HiredSync, SmokeSync, GhostFaction, ShipRemoveByRequest, PeerShipKeepFar, Combat), guards that never fired (OwnedSpecRedirect, ClientLookupGuard), AutoContinue (the owner's 0).
+
 ## On by default
 | feature | keys | verified by |
 |---|---|---|
