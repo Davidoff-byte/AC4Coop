@@ -128,7 +128,20 @@ static void WatchP2P(bool host)
     }
 }
 
-static void PumpHost()
+// Waits up to 1 ms for a datagram from the game on any loopback socket, so one is forwarded the moment it arrives (K1:
+// with a plain Sleep(1) each one waited for the next loop and then the next Tick; the PONG leg, sent right after a Pump,
+// always waited the full loop, a +566 us bias in the clock offset on the direct path; docs/v2/design/eos-core.md).
+static void WaitLocal(bool host)
+{
+    fd_set r; FD_ZERO(&r);
+    if (host) { for (const Slot& s : g_slot) if (s.used) FD_SET(s.s, &r); }
+    else if (g_guestSock != INVALID_SOCKET) FD_SET(g_guestSock, &r);
+    if (!r.fd_count) { Sleep(1); return; }         // select() with no socket fails at once (WSAEINVAL)
+    timeval tv = { 0, 1000 };
+    select(0, &r, nullptr, nullptr, &tv);
+}
+
+static void PumpHostOut()
 {
     uint8_t buf[2048];
     for (Slot& s : g_slot) {                       // game -> each remote
@@ -143,6 +156,11 @@ static void PumpHost()
             if (Send(s.puid, kDataChannel, buf, (uint32_t)n, EOS_EPacketReliability::EOS_PR_UnreliableUnordered)) ++g_st.p2pOut; else ++g_st.sendFail;
         }
     }
+}
+
+static void PumpHostIn()
+{
+    uint8_t buf[2048];
     for (;;) {                                     // remotes -> game
         EOS_ProductUserId from = nullptr; uint8_t ch = 0;
         const int n = Recv(&from, &ch, buf, sizeof(buf));
@@ -159,7 +177,7 @@ static void PumpHost()
     for (Slot& s : g_slot) if (s.used && now - s.lastRxMs > 30000.0) FreeSlot(s, "silent 30 s");
 }
 
-static void PumpGuest()
+static void PumpGuestOut()
 {
     uint8_t buf[2048];
     for (;;) {                                     // game -> host
@@ -171,6 +189,11 @@ static void PumpGuest()
         if (!g_owner) continue;
         if (Send(g_owner, kDataChannel, buf, (uint32_t)n, EOS_EPacketReliability::EOS_PR_UnreliableUnordered)) ++g_st.p2pOut; else ++g_st.sendFail;
     }
+}
+
+static void PumpGuestIn()
+{
+    uint8_t buf[2048];
     for (;;) {                                     // host -> game
         EOS_ProductUserId from = nullptr; uint8_t ch = 0;
         const int n = Recv(&from, &ch, buf, sizeof(buf));
@@ -281,6 +304,11 @@ int main(int argc, char** argv)
         double nextTry = 0, nextHello = 0, nextStat = NowMs() + 5000.0;
         bool ready = false;
         while (!g_quit) {
+            // Game datagrams go out the moment they arrive: wait on the loopback sockets (<= 1 ms), queue them, then Tick
+            // (which sends what was queued and receives). Only the receiving bridge's poll (0-1 ms) is left, the same
+            // for both directions. Until K1 the loop was Tick; Pump; Sleep(1).
+            WaitLocal(host);
+            if (host) PumpHostOut(); else if (ready) PumpGuestOut();
             EOS_Platform_Tick(g_plat);
             if (parent && WaitForSingleObject(parent, 0) == WAIT_OBJECT_0) { printf("the game exited\n"); break; }
             if (g_authExpiring) {
@@ -332,7 +360,7 @@ int main(int argc, char** argv)
                 Send(g_owner, kCtlChannel, hello, sizeof(hello), EOS_EPacketReliability::EOS_PR_ReliableOrdered);
                 nextHello = now + 2000.0;
             }
-            if (host) PumpHost(); else if (ready) PumpGuest();
+            if (host) PumpHostIn(); else if (ready) PumpGuestIn();
             if (ready && g_link != "none" && g_state != "connected") SetState("connected");
             if (ready && g_link == "none" && g_state == "connected") SetState(host ? "hosting" : "joined");
             if (now >= nextStat) {
@@ -340,7 +368,6 @@ int main(int argc, char** argv)
                 printf("[stats] state=%s link=%s peers=%d udpIn=%llu udpOut=%llu p2pIn=%llu p2pOut=%llu tooBig=%llu sendFail=%llu refused=%llu foreign=%llu\n",
                        g_state.c_str(), g_link.c_str(), g_peers, g_st.udpIn, g_st.udpOut, g_st.p2pIn, g_st.p2pOut, g_st.tooBig, g_st.sendFail, g_st.refused, g_st.foreign);
             }
-            Sleep(1);
         }
         LeaveLobby(host);
         timeEndPeriod(1);
