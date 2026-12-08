@@ -50,12 +50,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bridge-port", type=int, default=47900)
     ap.add_argument("--game-port", type=int, default=47801)
+    ap.add_argument("--e1", action="store_true", help="docs/v2/design/eos-core.md E1: 1200 x 1170 B @60 Hz, loss < 1 %%, 1171 B never delivered")
     a = ap.parse_args()
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("127.0.0.1", a.game_port))
     sock.setblocking(False)
     dst = ("127.0.0.1", a.bridge_port)
     print(f"udp_probe: game side 127.0.0.1:{a.game_port} -> bridge 127.0.0.1:{a.bridge_port}")
+    if a.e1:
+        r1 = phase(sock, dst, "1170 B @60 Hz", 1200, 1170, 60.0, 4)
+        r3 = phase(sock, dst, "1171 B oversize @10 Hz", 5, 1171, 10.0, 5)
+        ok = r1[0] == 1200 and r1[2] < 1.0 and r3[1] == 0
+        print(f"\nE1 VERDICT: {'PASS' if ok else 'FAIL'} (1200 x 1170 B loss < 1 %, 1171 B never delivered)")
+        return
     r1 = phase(sock, dst, "576 B @60 Hz", 600, 576, 60.0, 1)
     r2 = phase(sock, dst, "1170 B @30 Hz", 300, 1170, 30.0, 2)
     r3 = phase(sock, dst, "1400 B oversize @10 Hz", 20, 1400, 10.0, 3)
