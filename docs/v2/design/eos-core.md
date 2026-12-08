@@ -449,6 +449,19 @@ a friend joins from another network; the guest's logs only, plus the host's game
   two workers (tid 14520, 2972). UNVERIFIED that Kill's delivery is the second thread; it is the only engine statechart
   write of ours in that window.
 - Amendment (before E4 run 2): `e4.overrides` also pins those 7 keys to their code defaults (0).
+- Dump follow-up: the stale entry 0x0A69FB70 lies in the stack of thread #17 = tid 0xB9C (2972), the thread that logged
+  `replica dies as its owner 01000030` at 656.625 (cdb `~*e kv`, stack index checked against the crash thread #22 =
+  0x3F24 at 0x0AD4xxxx). The job that crashed is `UpdateCoordinatorMultiThreaded` (sub_59BD50, registered in sub_6626C0
+  at 0x00662C48), which takes the coordinator's own lock (sub_D587F0(this+0x16C)); every Kill path (ReplicaDie 0, 1, 2:
+  SetLife(-1) -> sub_A014A0) runs on a guard's own update without it, so pinning ReplicaDie=0 does not remove the race.
+- Fix: `[Coop] CoordGate` (v2/engine/coordgate.*, default 0): hooks 0x0059BD50 / 0x0059BCA0; Guards=2 death, take and
+  release steps (owned.cpp, 8 sites) back off for one update while a coordinator update runs; a coordinator waits for a
+  step already inside (<= 2 ms, then runs: `timeouts`). No lock is held while waiting.
+- **Pre-registered (2026-12-09, before its first run): CG run 1** = S-kills-own -AsShipped, DevTools build of this
+  change, `-Extra Coop.ReplicaDie=2, Coop.CoordGate=1`. PASS iff: CG1 S-kills-own PASS (its own oracle, unchanged);
+  CG2 0 crash contexts; CG3 both copies log `[Own] coordinator gate on` and a last `[Stats] coordgate` line with
+  coordRuns > 0 and entered > 0. Reported, not judged: deferred, waits, timeouts, waitMaxUs (whether overlaps occur on
+  one PC). It cannot show the race is gone (it was seen once in ~11 min); E4 run 2 with CoordGate=1 is the field check.
 
 ## E4 runbook (two machines, the owner and a friend on different networks)
 1. Both: unzip the same `AC4Coop-<commit>-e4.zip` (`tools/package.ps1 -Overrides tools/two_machine/e4.overrides

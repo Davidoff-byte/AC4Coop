@@ -27,6 +27,7 @@
 #include "../core/tick.h"
 #include "../engine/coord.h"
 #include "../engine/npc.h"
+#include "../engine/coordgate.h"
 #include "../engine/assassin.h"
 #include "../engine/spawnkey.h"
 #include "../engine/spawnlib.h"
@@ -389,7 +390,11 @@ public:
             LOGI("[Own] damage applied to %08X: amount %d, life %d -> %d%s, body %p host %llu us\n", (uint32_t)k, amount, cur, next > 0 ? next : 0,
                  next <= 0 ? " (kill)" : "", e->ent, (unsigned long long)net::HostNowUs());
         }
-        if (next <= 0) { engine::npc::Kill(e->ent, true); return 0; }
+        if (next <= 0) {   // a request cannot wait for the next frame: retry the gate up to 2 ms (coordgate.h)
+            engine::coordgate::Section g(2000);
+            engine::npc::Kill(e->ent, true);
+            return 0;
+        }
         engine::npc::SetLifeOwned(e->svc, next);
         return next;
     }
@@ -842,7 +847,11 @@ void OwnUpdate(void* human) {
         // AssassinPair (3E): the victim's half of another copy's assassination, on this body, by the killer's puppet here
         const int pr = e.pair.load(std::memory_order_acquire);
         if (pr == 1) {   // a taken body has its behaviour off, and the victim's AI answers the request (0x01ABD8F0)
-            if (e.taken) { engine::npc::Release(e.ent); e.taken = false; }
+            if (e.taken) {
+                engine::coordgate::Section g;   // E4 run 1: no behaviour switch while an AI coordinator update runs
+                if (!g) return;                 // next update
+                engine::npc::Release(e.ent); e.taken = false;
+            }
             int one = 1; e.pair.compare_exchange_strong(one, 2, std::memory_order_acq_rel);   // the tick's timeout may have reset it
             return;
         }
@@ -864,6 +873,10 @@ void OwnUpdate(void* human) {
         if (pr == 4) return;   // the tick logs the refusal and puts the entry back on its normal path
         const int life = e.life.load(std::memory_order_acquire);
         if (life == 1 && Cfg().replicaDie == 2) {
+            // E4 run 1 (crash 0x009FF6B0): Kill's death event and Take's behaviour switch reach the guard's AI coordinator's
+            // statechart; not while a coordinator update runs on another thread (coordgate.h). Deferred = next update.
+            engine::coordgate::Section g;
+            if (!g) return;
             // ReplicaDie=2 (play54: the Dead-context jump of ReplicaDie=1 left the bodies in a T-pose, 5/5 Die calls ok; it skips
             // the engine's dying states and ragdolls at once). The body stays ours (behaviour off: the Ground chart never stands
             // it up), keeps copying its owner's stream, which carries the owner's own death action (play54 host: 0000001E went
@@ -910,6 +923,8 @@ void OwnUpdate(void* human) {
             // else: the normal drive below (pose and the owner's actions)
         }
         if (life == 1) {   // the owner's death: back to the engine, then killed (v1 GuestKillMirrorEntity)
+            engine::coordgate::Section g;   // E4 run 1: see the ReplicaDie=2 branch
+            if (!g) return;
             if (e.taken) engine::npc::Release(e.ent);
             e.taken = false;
             if (Cfg().replicaDie) {   // bug 1: the engine's own Dead context (it never stands up), its own death action and ragdoll
@@ -926,10 +941,21 @@ void OwnUpdate(void* human) {
             e.life.store(2, std::memory_order_release);
             return;
         }
-        if (life == 2) { if (++e.dyingUpdates >= 8) { engine::npc::Take(e.ent); e.taken = true; e.life.store(3, std::memory_order_release); } return; }
+        if (life == 2) {
+            if (++e.dyingUpdates >= 8) {
+                engine::coordgate::Section g;
+                if (!g) return;   // dyingUpdates stays >= 8: next update
+                engine::npc::Take(e.ent); e.taken = true; e.life.store(3, std::memory_order_release);
+            }
+            return;
+        }
         if (life == 3) return;
         if (e.want.load(std::memory_order_acquire) != 1) {   // owner, unowned or leaving: its own AI
-            if (e.taken) { engine::npc::Release(e.ent); e.taken = false; e.releasedUpdates = 0; return; }   // the AI resumes next update
+            if (e.taken) {   // the AI resumes next update
+                engine::coordgate::Section g;
+                if (!g) return;
+                engine::npc::Release(e.ent); e.taken = false; e.releasedUpdates = 0; return;
+            }
             if (Cfg().ownCombat) {
                 uint16_t path[6] = {};
                 const bool readable = engine::fight::Path(human, path);
@@ -977,7 +1003,8 @@ void OwnUpdate(void* human) {
                 // seed is taken for one update and released again, then seeded again; at most 2 tries per engagement.
                 if (e.fightSeed.load(std::memory_order_acquire) == 2 && e.engagedNow.load(std::memory_order_acquire)) {
                     if (!readable || path[2] == 0) {
-                        if (++e.deadPathUpdates > 45 && e.unstickTries < 2) {
+                        engine::coordgate::Section g;   // deferred: deadPathUpdates keeps counting, tried next update
+                        if (++e.deadPathUpdates > 45 && e.unstickTries < 2 && g) {
                             ++e.unstickTries; e.deadPathUpdates = 0;
                             if (engine::npc::Take(e.ent)) e.taken = true;
                             e.fmStarted = false; e.stimDue.store(0, std::memory_order_release); e.reactWait = 0;
@@ -996,7 +1023,12 @@ void OwnUpdate(void* human) {
         const float ratio = e.plan.ratio; const bool physics = e.plan.physics != 0; const bool valid = e.plan.valid != 0;
         std::atomic_thread_fence(std::memory_order_acquire);
         if (e.plan.seq.load(std::memory_order_relaxed) != s1 || !valid) return;
-        if (!e.taken) { if (!engine::npc::Take(e.ent)) return; e.taken = true; }
+        if (!e.taken) {
+            engine::coordgate::Section g;
+            if (!g) return;
+            if (!engine::npc::Take(e.ent)) return;
+            e.taken = true;
+        }
         engine::npc::Drive(e.ent, m, physics);
         float now[3];
         if (engine::npc::Position(e.ent, now)) memcpy(e.actual, now, sizeof(now));
@@ -1082,6 +1114,13 @@ void LogStats(uint64_t nowUs) {
          s_dieReplay.load());
     if (Cfg().fighterTypeFallback)   // own line: the ownedtype line above is judged
         LOGI("[Stats] ownedtypefb fallback pick/pair=%u/%u\n", engine::spawnlib::TypeFallbacks(), s_typeFbPair);
+    if (engine::coordgate::Active()) {   // E4 run 1 crash gate (coordgate.h)
+        const engine::coordgate::Stats g = engine::coordgate::Read();
+        LOGI("[Stats] coordgate entered=%llu deferred=%llu forced=%llu coordRuns=%llu waits=%llu timeouts=%llu nested=%llu waitMaxUs=%u\n",
+             (unsigned long long)g.entered, (unsigned long long)g.deferred, (unsigned long long)g.forced,
+             (unsigned long long)g.coordRuns, (unsigned long long)g.coordWaits, (unsigned long long)g.coordTimeouts,
+             (unsigned long long)g.nested, g.waitMaxUs);
+    }
     LOGI("[Stats] ownedtable announces=%llu claims=%llu refused=%llu held=%llu grants=%llu applied=%llu stale=%llu takeovers=%llu "
          "dmgFwd=%llu dmgDropped=%llu outcomes=%llu/%llu deaths=%llu bad=%llu postFails=%llu\n",
          (unsigned long long)t.announces, (unsigned long long)t.claimsSent, (unsigned long long)t.claimsRefused,
@@ -1834,6 +1873,10 @@ void Init() {
     net::OnEventType(wire::kGuardRemoved, &OnRemoved);
     for (uint16_t t = wire::kOwnAnnounce; t <= wire::kOwnOutcome; ++t) net::OnEventType(t, &OnOwnEvent);
     if (!engine::npc::InstallLifeHook(&LifeFilter)) LOGE("[Own] SetLife hook refused: hits on replicas stay local\n");
+    if (Cfg().coordGate) {
+        if (engine::coordgate::Install()) LOGI("[Own] coordinator gate on (crash 0x009FF6B0: deaths / takes wait for AI coordinator updates)\n");
+        else LOGE("[Own] coordinator gate refused (0x0059BD50 / 0x0059BCA0 differ): deaths / takes run ungated\n");
+    }
     if (Cfg().replicaSpawn && !engine::spawnlib::Install()) LOGE("[Own] spawnlib hooks refused: no replica spawns\n");
     if (!engine::fight::InstallHitWatch()) LOGE("[Own] hit watch not installed: S-combat-own cannot count hits\n");
     else if (Cfg().deadListenerGuard) {
