@@ -224,6 +224,7 @@ void Msg(bool ok, const std::string& m) { g_msg = m; g_msgOk = ok; LogLine("%s",
 
 std::wstring Widen(const std::string& s);
 bool ApplyInstallKeys(const std::string& iniA);
+bool ApplyPackageOverrides();
 bool Install() {
     if (!G.payloadOk) { Msg(false, "This launcher's files\\ folder is incomplete - unzip the whole package again"); return false; }
     if (GameRunning()) { Msg(false, "Close Assassin's Creed IV first"); return false; }
@@ -279,6 +280,7 @@ bool Play() {
     if (!G.found) { Msg(false, "Find the game folder first"); return false; }
     if (GameRunning()) { Msg(false, "Assassin's Creed IV is already running - close it, then press Play co-op"); return false; }
     if (!G.upToDate && !Install()) return false;
+    if (!ApplyPackageOverrides()) return false;
     // Arm this start: the ASI checks the marker's age ([Launcher] ArmWindowSec, default 300 s).
     const std::string marker = Join(g_gameDir, "AC4Coop.armed");
     FILE* f = fopen(marker.c_str(), "w");
@@ -317,6 +319,24 @@ bool IniSet(const wchar_t* sec, const wchar_t* key, const std::wstring& val) {
     LogLine("ini [%ls] %ls=%ls -> %s", sec, key, val.c_str(), ok ? "ok" : "FAILED");
     if (!ok) Msg(false, "Could not write AC4Coop.ini");
     return ok;
+}
+
+// A test package's settings (tools/package.ps1 -Overrides also writes files\overrides.ini, [Section] key=value). The
+// template copy reaches only a fresh install (the player's ini is never overwritten), so every start writes these keys
+// into the player's ini, one IniSet each. A normal package has no overrides.ini: nothing is written.
+bool ApplyPackageOverrides() {
+    const std::wstring ov = Widen(Join(PayloadDir(), "overrides.ini"));
+    if (GetFileAttributesW(ov.c_str()) == INVALID_FILE_ATTRIBUTES) return true;
+    std::vector<wchar_t> secs(4096), keys(8192);
+    GetPrivateProfileSectionNamesW(secs.data(), (DWORD)secs.size(), ov.c_str());
+    for (const wchar_t* s = secs.data(); *s; s += wcslen(s) + 1) {
+        GetPrivateProfileStringW(s, nullptr, L"", keys.data(), (DWORD)keys.size(), ov.c_str());
+        for (const wchar_t* k = keys.data(); *k; k += wcslen(k) + 1) {
+            wchar_t v[256]; GetPrivateProfileStringW(s, k, L"", v, 256, ov.c_str());
+            if (!IniSet(s, k, v)) return false;
+        }
+    }
+    return true;
 }
 
 // The keys the launcher shows or checks, with the mod's code defaults (v2/core/config.cpp: [Net] Mode manual :42,

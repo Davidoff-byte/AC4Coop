@@ -8,7 +8,8 @@
 # eos.ini holds the EOS client credentials: it comes from the ignored local\eos.ini, goes into the package only, and is
 # never printed. The package and zip are build output: never commit them.
 # -Loader: Ultimate ASI Loader (Win32 dinput8.dll), default the ignored local\dinput8.dll.
-# -Overrides <file>: key=value lines applied to the packaged AC4Coop.ini's [Coop] section (replace in place, else add).
+# -Overrides <file>: key=value lines applied to the packaged AC4Coop.ini (replace in place, else add); a [Section] line
+#   switches the target section (default [Coop]). e.g. tools\two_machine\e4.overrides.
 # -Guide <file>: copied into the package as GUIDE.md. -Tag <name>: appended to the package name (e.g. test-2026-11-25).
 param(
     [string]$Out = (Join-Path $PSScriptRoot "..\..\..\dist"),
@@ -42,18 +43,24 @@ Copy-Item -LiteralPath $Loader -Destination (Join-Path $pkg "files\dinput8.dll")
 if ($Overrides) {
     $iniPath = Join-Path $pkg "files\AC4Coop.ini"
     $ini = [IO.File]::ReadAllText($iniPath)
+    $sec = "Coop"; $ovOut = New-Object System.Collections.Generic.List[string]; $ovSec = ""
     foreach ($line in Get-Content $Overrides) {
+        if ($line -match '^\s*\[(\w+)\]\s*$') { $sec = $Matches[1]; continue }
         if ($line -match '^\s*#' -or $line -notmatch '^\s*(\w+)\s*=\s*(.*)$') { continue }
         $k = $Matches[1]; $v = $Matches[2].Trim()
-        $coop = [regex]::Match($ini, '(?ms)^\[Coop\][^\r\n]*\r?\n.*?(?=^\[|\z)')
-        if (-not $coop.Success) { throw "no [Coop] section in the ini" }
-        $body = $coop.Value
+        $m = [regex]::Match($ini, "(?ms)^\[$sec\][^\r\n]*\r?\n.*?(?=^\[|\z)")
+        if (-not $m.Success) { throw "no [$sec] section in the ini" }
+        $body = $m.Value
         if ($body -match "(?m)^$k\s*=") { $body = [regex]::Replace($body, "(?m)^$k\s*=.*$", "$k=$v") }
-        else { $body = [regex]::Replace($body, '^(\[Coop\][^\r\n]*\r?\n)', "`$1$k=$v`r`n") }
-        $ini = $ini.Substring(0, $coop.Index) + $body + $ini.Substring($coop.Index + $coop.Length)
-        "override $k=$v"
+        else { $body = [regex]::Replace($body, "^(\[$sec\][^\r\n]*\r?\n)", "`$1$k=$v`r`n") }
+        $ini = $ini.Substring(0, $m.Index) + $body + $ini.Substring($m.Index + $m.Length)
+        "override [$sec] $k=$v"
+        if ($sec -ne $ovSec) { $ovOut.Add("[$sec]"); $ovSec = $sec }
+        $ovOut.Add("$k=$v")
     }
     [IO.File]::WriteAllText($iniPath, $ini)
+    # The launcher writes these into an existing player ini at every start (launcher/main.cpp ApplyPackageOverrides).
+    $ovOut | Set-Content -Encoding ascii (Join-Path $pkg "files\overrides.ini")
 }
 if ($Guide) { Copy-Item -LiteralPath $Guide -Destination (Join-Path $pkg "GUIDE.md") }
 $hash = (Get-FileHash (Join-Path $pkg "files\AC4Coop.asi") -Algorithm SHA256).Hash.ToLower()

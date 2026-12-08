@@ -418,9 +418,22 @@ costs ~1-2 s, sometimes twice.
   sessions, which neither redundancy (40 ms) nor the guard (a 3 s jam) addresses. `EosJamGuard` stays 0 as
   pre-registered; what run 7 adds is 10 min in the game with the guard on and 0 false resets.
 
+**Amendment (before E4, 2026-12-08, the owner: "whatever is best for a two machine test").** E4 runs with the relay-jam
+guard on, through the package, not the code default: `tools/package.ps1 -Overrides tools/two_machine/e4.overrides
+-Tag e4` sets `[Net] EosJamGuard=1` in the packaged ini and writes `files\overrides.ini`, which the launcher writes into
+an existing player ini at every start (`ApplyPackageOverrides`). Why: a K3-type jam (one-way, never recovered) would
+end E4 with nothing learned, the heal path PASSED K5a/b/d (1.1-1.8 s), and E2 run 7 had 10 min with it on and 0 false
+resets. `EosRedundant` stays 0 (K5c FAIL; it also doubles relay traffic). The code default and the template stay 0.
+Added to E4's oracle (not gating for S-2pc; they decide the code default):
+- G1: both `[Eos]` lines say `jam guard 1` (else the run did not test the guard: record, no verdict on it).
+- G2: every bridge `[jam]` line is followed by `RELAYED`/`DIRECT` (Established) within 5 s, and the game logs no more
+  than one link down per reset. A reset with no recovery in 5 s = guard FAIL.
+- G3: report `jamResets` per bridge and whether a link down in the game log coincides with one.
+`EosJamGuard`'s code default becomes 1 only on E4 PASS with G1 and G2 holding.
+
 ## E4 runbook (two machines, the owner and a friend on different networks)
-1. Both: unzip the same `AC4Coop-<commit>.zip` (`tools/package.ps1`) anywhere and run
-   `AC4CoopLauncher.exe`; it must show "Supported game build".
+1. Both: unzip the same `AC4Coop-<commit>-e4.zip` (`tools/package.ps1 -Overrides tools/two_machine/e4.overrides
+   -Tag e4`) anywhere and run `AC4CoopLauncher.exe`; it must show "Supported game build".
 2. Host: the Host tab, a server name, Listed, 2 players, HOST AND PLAY. The 6-character code is in the game's title.
 3. Friend: the Browse tab, Refresh (a new game shows up about 20 s after the host's game reaches the title), select it,
    JOIN. Or the Join by code tab with the host's code.

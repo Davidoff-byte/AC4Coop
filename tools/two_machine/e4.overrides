@@ -1,0 +1,5 @@
+# E4 (the first two-machine run over EOS, docs/v2/design/eos-core.md "Amendment (before E4)"): the package's ini
+# overrides. tools\package.ps1 -Overrides tools\two_machine\e4.overrides -Tag e4
+[Net]
+# The relay-jam guard: K5 heal PASS on the bridge, 0 false resets in E2 run 7; without it a K3-type jam ends the run.
+EosJamGuard=1
