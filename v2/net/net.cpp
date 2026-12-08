@@ -452,6 +452,7 @@ bool Start() {
     g_session->Start(sc, &g_sink, clock::NowUs());
     g_isHost.store(host ? 1 : 0);
     g_hc.joinerClock = c.joinerClock != 0;
+    PeerClock::SetLowRtt(c.clockLowRtt != 0);   // [Net] ClockLowRtt (net/peerclock.h)
     g_hc.Start(host, clock::NowUs());   // [Net] JoinerClock: a joiner's host time from 600 s
     Publish();
     char ipb[20];

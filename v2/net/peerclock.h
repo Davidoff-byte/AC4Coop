@@ -7,7 +7,11 @@
 // the drift slope, which is a least-squares fit of every sample of the last 60 s (0 with fewer than 20 samples or under
 // 10 s of span; clamped to +-200 ppm). Until 2026-12-08 it was the min-rtt sample of the current and the previous 2 s
 // window: exact on a LAN, but through Epic's relay (one-way jitter ~7 ms each way) its p95 error was 1552 us against the
-// detrended median's 425 (K1 run 2's samples). The published offset steps on the first sample and on a change > 50 ms (and a
+// detrended median's 425 (K1 run 2's samples). Since 2026-12-09 the median is over the window's lowest-rtt quarter
+// (kLowRttMin samples at least, else all): a one-way wait (a frame before a stamp) adds to both rtt and offset error, so
+// the low-rtt samples carry the least of it (two copies on one PC: ~-3.6 ms for ~2 min with all samples). Unit-test p95,
+// all samples -> lowest quarter: frame wait 4940 -> 1772 us, relay + frame wait 5474 -> 2929, relay 639 -> 644, relay +
+// 100 ppm 534 -> 633, internet 540 -> 545, lan 29 -> 31 (the lowest tenth: 1067, 2438, 748, 598, 511, 31). The published offset steps on the first sample and on a change > 50 ms (and a
 // step clears the history: a new regime); otherwise it slews at most 5 % of the elapsed local time, so the host time a
 // consumer reads never runs backwards. RttUs stays the min rtt of the current and previous 2 s window (the reliable
 // channel's RTO). Pure code, unit-tested in v2/tests.
@@ -25,8 +29,11 @@ public:
     static constexpr uint64_t kSlopeMinSpanUs = 10000000;
     static constexpr int      kSlopeMinSamples = 20;
     static constexpr double   kMaxSlope   = 2e-4;       // 200 ppm
+    static constexpr int      kLowRttDiv  = 4;          // [Net] ClockLowRtt=1: the level uses the lowest-rtt 1 / kLowRttDiv
+    static constexpr int      kLowRttMin  = 8;          // ... when that share holds this many samples, else all count
     static constexpr int      kHist       = 640;        // 64 s of the 10 Hz pings (kPingEveryUs); a full ring drops the oldest
 
+    static void SetLowRtt(bool on) { s_lowRtt = on; }   // [Net] ClockLowRtt (default 0: every sample of the window)
     void     OnSample(uint64_t t0, uint64_t t1, uint64_t t2, uint64_t t3);
     bool     Synced() const { return synced_; }
     int64_t  OffsetUs() const { return offset_; }     // remote clock - local clock
@@ -37,7 +44,7 @@ public:
 
 private:
     struct Best { bool have; uint32_t rtt; int64_t off; };
-    struct Smp  { uint64_t t; int64_t off; };
+    struct Smp  { uint64_t t; int64_t off; uint32_t rtt; };
     int64_t  Estimate(uint64_t now);
 
     Best     cur_ = {}, prev_ = {};
@@ -48,6 +55,7 @@ private:
     int64_t  offset_ = 0;
     uint32_t rtt_ = 0;
     bool     synced_ = false;
+    inline static bool s_lowRtt = false;
 };
 
 }  // namespace v2::net

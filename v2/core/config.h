@@ -28,6 +28,7 @@ struct Config {
     int  upnp;                // Upnp: Mode=host maps LocalPort on the router (UPnP-IGD)
     char stunServer[128];     // StunServer: Mode=host asks it through the game socket; empty = none
     int  joinerClock;         // JoinerClock: a joiner's host time before its first sync and across rejoins
+    int  clockLowRtt;         // ClockLowRtt: PeerClock's level over the lowest-rtt quarter of the window (net/peerclock.h)
     int  vpnCode;             // VpnCode: share a VPN adapter's code when no internet code is good
     char netTransport[8];     // Transport: udp | eos (docs/v2/design/eos-core.md)
     char serverName[40];      // ServerName: the name in the EOS server browser

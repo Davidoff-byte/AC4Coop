@@ -22,12 +22,24 @@ int64_t PeerClock::Estimate(uint64_t now) {
         if (sxx > 0) b = std::clamp(sxo / sxx, -kMaxSlope, kMaxSlope);
     }
     slope_ = b;
-    // The level: the median of the last 10 s, each offset moved to now along the slope.
+    // The level: the median of the last 10 s, each offset moved to now along the slope, over the samples whose rtt is in the
+    // window's lowest 1 / kLowRttDiv (when that share holds kLowRttMin or more; else every sample of the window).
     static thread_local int64_t v[kHist];
+    static thread_local uint32_t r[kHist];
+    int nr = 0;
+    for (int i = 0; i < count_; ++i) {
+        const Smp& s = hist_[(head_ + i) % kHist];
+        if (now - s.t < kLevelUs) r[nr++] = s.rtt;
+    }
+    uint32_t cut = UINT32_MAX;
+    if (s_lowRtt && nr / kLowRttDiv >= kLowRttMin) {
+        std::nth_element(r, r + nr / kLowRttDiv, r + nr);
+        cut = r[nr / kLowRttDiv];
+    }
     int n = 0;
     for (int i = 0; i < count_; ++i) {
         const Smp& s = hist_[(head_ + i) % kHist];
-        if (now - s.t < kLevelUs) v[n++] = s.off + (int64_t)(b * (double)(now - s.t));
+        if (now - s.t < kLevelUs && s.rtt <= cut) v[n++] = s.off + (int64_t)(b * (double)(now - s.t));
     }
     // The upper median, never the mean of the two middle ones: across a clock jump those two sit on either side of it and
     // their mean is a level no sample has (which would step twice).
@@ -53,7 +65,7 @@ void PeerClock::OnSample(uint64_t t0, uint64_t t1, uint64_t t2, uint64_t t3) {
     rtt_ = (prev_.have && prev_.rtt < cur_.rtt) ? prev_.rtt : cur_.rtt;
     // offset: the detrended median of the history.
     if (count_ == kHist) { head_ = (head_ + 1) % kHist; --count_; }
-    hist_[(head_ + count_) % kHist] = Smp{ t3, off };
+    hist_[(head_ + count_) % kHist] = Smp{ t3, off, (uint32_t)rtt };
     ++count_;
     const int64_t est = Estimate(t3);
     const int64_t d = est - offset_;
