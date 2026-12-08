@@ -20,6 +20,7 @@
 //   --install-dry FILE (run only Install()'s ini-key step on FILE, then exit)
 //   --list-file FILE (browser rows from FILE instead of the bridge)  --browse-join N (join row N of the list)
 //   --host-name NAME (host with this name)  --join-code CODE (join by code); with --no-launch these only write the ini
+//   --tab browse|host|join (open on that tab)  --advanced (open the Advanced section): for --shot images
 #define _CRT_SECURE_NO_WARNINGS
 #include <winsock2.h>   // before windows.h (winsock.h clash); bind test, local IPv4s, UPnP probe
 #include <ws2tcpip.h>
@@ -57,7 +58,7 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM,
 namespace {
 
 // ---------------------------------------------------------------- settings + args
-struct Args { std::string gameDir, report, shot, payload, ini, setRole, installDry, listFile, hostName, joinCode; int exitAfter = 0, browseJoin = -1; bool noLaunch = false, autoPlay = false; } A;
+struct Args { std::string gameDir, report, shot, payload, ini, setRole, installDry, listFile, hostName, joinCode, tab; int exitAfter = 0, browseJoin = -1; bool noLaunch = false, autoPlay = false, advanced = false; } A;
 char g_exeDir[MAX_PATH], g_settings[MAX_PATH], g_gameDir[MAX_PATH] = {0};
 
 void LoadSettings() {
@@ -667,8 +668,10 @@ void CoopUi() {
     if (!N.present) { ImGui::TextColored(kDim, "Press Host, Join or Play once to install the co-op mod (AC4Coop.ini appears in the game folder)."); }
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.16f, 0.14f, 0.10f, 1));
     const bool canStart = G.found && G.known && G.payloadOk && (G.upToDate || !G.loaderName.empty());
+    static int tabFrames = 0; const bool pick = !A.tab.empty() && tabFrames++ < 2;   // --tab: select once at start
+    auto tabFlag = [&](const char* t) { return pick && A.tab == t ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None; };
     if (ImGui::BeginTabBar("##coop")) {
-        if (ImGui::BeginTabItem("Browse")) {
+        if (ImGui::BeginTabItem("Browse", nullptr, tabFlag("browse"))) {
             const bool busy = InterlockedCompareExchange(&g_browsing, 0, 0) != 0;
             ImGui::BeginDisabled(busy || !G.payloadOk);
             if (ImGui::Button(busy ? "Searching..." : "Refresh")) Refresh();
@@ -697,7 +700,7 @@ void CoopUi() {
             }
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("Host")) {
+        if (ImGui::BeginTabItem("Host", nullptr, tabFlag("host"))) {
             static char name[40]; static int gen = -1;
             if (gen != g_netGen) { gen = g_netGen; lstrcpynA(name, N.serverName, sizeof(name)); }
             ImGui::SetNextItemWidth(320); if (ImGui::InputText("Game name", name, 33)) lstrcpynA(N.serverName, name, sizeof(N.serverName));
@@ -710,7 +713,7 @@ void CoopUi() {
             ImGui::TextColored(kDim, "The game's window title shows the 6-character code to share; F7 copies it again.");
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("Join by code")) {
+        if (ImGui::BeginTabItem("Join by code", nullptr, tabFlag("join"))) {
             static char code[16] = "";
             ImGui::SetNextItemWidth(160); ImGui::InputText("Host's code", code, sizeof(code), ImGuiInputTextFlags_CharsUppercase);
             char c[8]; const bool valid = ValidCode(code, c);
@@ -782,6 +785,7 @@ void Ui() {
     CoopUi();
     if (!g_msg.empty()) ImGui::TextColored(g_msgOk ? kOk : kBad, "%s", g_msg.c_str());
     ImGui::Spacing(); ImGui::Separator();
+    if (A.advanced) ImGui::SetNextItemOpen(true, ImGuiCond_Once);
     if (ImGui::CollapsingHeader("Advanced")) {
         ImGui::BeginDisabled(!canPlay);
         if (ImGui::Button("Play with the current AC4Coop.ini")) { Play(); RefreshNet(); }
@@ -807,6 +811,7 @@ void ParseArgs() {
         else if (a == "--list-file") A.listFile = next(); else if (a == "--browse-join") A.browseJoin = atoi(next().c_str());
         else if (a == "--host-name") A.hostName = next(); else if (a == "--join-code") A.joinCode = next();
         else if (a == "--no-launch") A.noLaunch = true; else if (a == "--auto-play") A.autoPlay = true;
+        else if (a == "--tab") A.tab = next(); else if (a == "--advanced") A.advanced = true;
     }
     LocalFree(w);
 }
