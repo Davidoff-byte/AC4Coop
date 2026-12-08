@@ -50,12 +50,17 @@ unsigned __stdcall PilotPoll(void*) { for (;;) { Pilot::Poll(); Sleep(50); } }
 void Init() {
     // Tick order bands: 100 net in, 200 sync apply, 300 capture, 900 dev.
     if (Cfg().actionNullGuard) {   // crash 0x00681AED (engine/actguard); not tied to the link: the puppet outlives a drop
-        if (engine::actguard::Install()) {
-            LOGI("[Guard] action null guard on (0x00681AC9: a node with a null +0x114 / +0x118 takes AnimNode_Dispatch's default case)\n");
+        if (engine::actguard::Install(Cfg().actionNullGuard)) {
+            LOGI("[Guard] action null guard on, mode %d (0x00681AC9: %s takes AnimNode_Dispatch's default case)\n", Cfg().actionNullGuard,
+                 Cfg().actionNullGuard == 2 ? "a node the switch would dereference null in" : "a node with a null +0x114 / +0x118");
             tick::Register("actguard", 950, [](void*, uint64_t nowUs) {
                 static uint64_t s_last = 0; static uint32_t s_shown = 0;
-                const uint32_t h = engine::actguard::Hits();
-                if (h != s_shown && nowUs - s_last >= 5000000) { s_last = nowUs; s_shown = h; LOGI("[Stats] actguard hits=%u\n", h); }
+                const engine::actguard::Counts c = engine::actguard::Get();
+                if (c.skipped + c.wouldCrash != s_shown && nowUs - s_last >= 5000000) {
+                    s_last = nowUs; s_shown = c.skipped + c.wouldCrash;
+                    LOGI("[Stats] actguard hits=%u wouldCrash=%u by state 1/2/3/4/6=%u/%u/%u/%u/%u\n", c.skipped, c.wouldCrash, c.byState[1],
+                         c.byState[2], c.byState[3], c.byState[4], c.byState[6]);
+                }
             });
         } else LOGE("[Guard] action null guard refused (0x00681AC9 differs)\n");
     }
