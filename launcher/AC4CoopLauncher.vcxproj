@@ -61,7 +61,6 @@
     <ClCompile Include="..\third_party\imgui\backends\imgui_impl_dx11.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="party_net.h" />
     <ClInclude Include="..\src\party_proto.h" />
     <ClInclude Include="..\src\relay_proto.h" />
   </ItemGroup>

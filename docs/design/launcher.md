@@ -54,6 +54,9 @@ Status: **built and checked offline (two launchers + relay on one PC); not run w
    the NAT / UPnP mappings - and with them the code - carry over.
 
 ## Pieces
+**2026-12-08 audit:** `launcher/party_net.{h,cpp}` and `launcher/firewall.{h,cpp}` were removed. Neither had been
+compiled since the EOS rewrite (the vcxproj builds `main.cpp`, `src/upnp.cpp`, `src/stun.cpp` and ImGui only); the
+party below is history. The firewall button lives in `main.cpp` and shows only with `Transport=udp`.
 - `src/party_proto.h`: the party wire protocol ('AC4P' header 12 B; JOIN 260 B padded so no reply is larger;
   ROSTER 228 B; START 100 B; REFUSE 4 B; static_asserted).
 - `launcher/party_net.{h,cpp}`: one socket, one receive thread (also completes STUN), host setup thread (relay
