@@ -8,7 +8,7 @@ namespace v2::net {
 constexpr uint32_t kMagic       = 0x32344341u;   // the bytes 'A' 'C' '4' '2'
 constexpr uint16_t kProto       = 1;
 constexpr size_t   kHeaderBytes = 16;
-constexpr size_t   kMaxDatagram = 1200;          // under every common path MTU: no IP fragmentation
+constexpr size_t   kMaxDatagram = 1170;          // EOS P2P cap (EOS_P2P_MAX_PACKET_SIZE, Transport=eos); was 1200, under every common path MTU
 constexpr uint8_t  kNoPeer      = 0xFF;          // sender id before WELCOME assigned one
 constexpr size_t   kMaxRecordPayload = 240;      // per STATE record (len is a u8; 241-255 are invalid)
 constexpr size_t   kMaxEventPayload  = 64;       // per event (the reliable window keeps 256 per peer)

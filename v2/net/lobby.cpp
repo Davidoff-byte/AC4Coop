@@ -17,6 +17,7 @@
 
 #include "lobby.h"
 #include "lobbycode.h"
+#include "eosctl.h"
 #include "net.h"
 #include "upnp.h"
 #include "../core/config.h"
@@ -288,6 +289,7 @@ void Stop() {
 }
 
 bool HostCode(char out[16]) {
+    if (eosctl::Active()) return eosctl::Code(out);   // Transport=eos: the lobby's 6-character code
     AcquireSRWLockShared(&g_codeLock);
     strncpy_s(out, 16, g_code, _TRUNCATE);
     ReleaseSRWLockShared(&g_codeLock);

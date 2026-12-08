@@ -377,7 +377,7 @@ TEST(session_relay_split_state) {
     uint8_t body[kMaxDatagram - kHeaderBytes]; Writer w(body, sizeof(body));
     const size_t off = BeginState(w, h.now);
     for (int i = 0; i < 4; ++i) { Record r; r.netId = 0x01000100u + i; r.kind = 2; r.len = 240; CHECK(AddRecord(w, r)); }
-    Record last; last.netId = 0x01000104u; last.kind = 2; last.len = 175; CHECK(AddRecord(w, last));
+    Record last; last.netId = 0x01000104u; last.kind = 2; last.len = (uint8_t)(175 - (1200 - kMaxDatagram)); CHECK(AddRecord(w, last));   // fills the body exactly (175 at the old 1200 cap)
     EndCount(w, off, 5);
     CHECK(w.size() == sizeof(body));
     a->s.SendState(a->Local(h.now), body, w.size());

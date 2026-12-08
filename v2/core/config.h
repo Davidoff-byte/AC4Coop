@@ -29,6 +29,12 @@ struct Config {
     char stunServer[128];     // StunServer: Mode=host asks it through the game socket; empty = none
     int  joinerClock;         // JoinerClock: a joiner's host time before its first sync and across rejoins
     int  vpnCode;             // VpnCode: share a VPN adapter's code when no internet code is good
+    char netTransport[8];     // Transport: udp | eos (docs/v2/design/eos-core.md)
+    char serverName[40];      // ServerName: the name in the EOS server browser
+    int  netPublic;           // Public: 1 = listed in the browser, 0 = join by code only
+    char eosLobby[72];        // EosLobby: Mode=join, the lobby id picked in the browser
+    char eosRelay[8];         // EosRelay: allow | force (test) | none
+    int  eosBridgePort;       // EosBridgePort: a joiner's loopback port to its bridge (+ the copy's slot - 1)
     int  clockSkewSec;        // ClockSkewSec (DevTools): seconds added to this copy's clock
     // [Coop]
     int  players;             // Players

@@ -296,7 +296,7 @@ int main(int argc, char** argv)
                     }
                     if (!ready) { SetState("retrying"); nextTry = now + 15000.0; }
                 } else {
-                    const char* why = "not found"; EOS_HLobbyDetails det = nullptr; std::vector<LobbyRow> rows;
+                    const char* why = "notfound"; EOS_HLobbyDetails det = nullptr; std::vector<LobbyRow> rows;
                     if (!codeArg.empty()) {
                         if (Search({ { EOS_LOBBY_SEARCH_BUCKET_ID, AC4COOP_EOS_BUCKET, 0, false }, { "CODE", codeArg, 0, false } }, 1, rows, &det) && !rows.empty()) {
                             if (rows[0].ver != ver) why = "version";
@@ -305,7 +305,7 @@ int main(int argc, char** argv)
                         if (det) EOS_LobbyDetails_Release(det);
                     } else if (!lobbyArg.empty()) {
                         g_owner = JoinLobby(nullptr, lobbyArg, &why);
-                    } else why = "no lobby or code";
+                    } else why = "notarget";
                     if (g_owner) {
                         if (Puid(g_owner) == Puid(g_me)) { why = "sameuser"; g_owner = nullptr; LeaveLobby(false); }
                     }
@@ -316,7 +316,7 @@ int main(int argc, char** argv)
                         printf("joined lobby %s, host %s\n", g_lobbyId.c_str(), Puid(g_owner).c_str());
                     } else {
                         printf("join failed: %s\n", why);
-                        const bool final = !strcmp(why, "full") || !strcmp(why, "version") || !strcmp(why, "sameuser") || !strcmp(why, "no lobby or code");
+                        const bool final = !strcmp(why, "full") || !strcmp(why, "version") || !strcmp(why, "sameuser") || !strcmp(why, "notarget");
                         SetState((std::string(final ? "failed-" : "retrying-") + why).c_str());
                         nextTry = final ? 1e300 : now + 10000.0;
                     }

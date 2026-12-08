@@ -291,7 +291,7 @@ static EOS_ProductUserId JoinLobby(EOS_HLobbyDetails det, const std::string& lob
         owner = EOS_LobbyDetails_GetLobbyOwner(mine, &go);
         EOS_LobbyDetails_Release(mine);
     }
-    if (!owner) *why = "no owner";
+    if (!owner) *why = "noowner";
     return owner;
 }
 

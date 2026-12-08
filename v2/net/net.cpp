@@ -12,6 +12,7 @@
 #include "lobby.h"
 #include "lobby_ui.h"
 #include "lobbycode.h"
+#include "eosctl.h"
 #include "hostclock.h"
 #include "session.h"
 #include "stun.h"
@@ -381,10 +382,18 @@ bool Start() {
     else host = slot == 1;   // manual: the same-PC rig
     uint32_t peerIp = 0; uint16_t peerPort = (uint16_t)c.peerPort;
     JoinTarget target = JoinTarget::kPeerIp;
-    if (!host && _stricmp(c.netMode, "join") == 0) target = JoinCodeTarget(c, peerIp, peerPort);
-    else if (c.joinCode[0]) LOGW("[Lobby] JoinCode ignored: [Net] Mode=%s%s (only Mode=join reads it)\n", c.netMode,
+    // Transport=eos (docs/v2/design/eos-core.md): the session talks to eos\eos_bridge.exe on 127.0.0.1. A joiner's host
+    // address is its bridge; the host's bridge sends each guest from its own loopback port to LocalPort.
+    const bool eos = _stricmp(c.netTransport, "eos") == 0;
+    if (eos) {
+        peerIp = 0x7F000001u;
+        peerPort = (uint16_t)(c.eosBridgePort + (slot > 1 ? slot - 1 : 0));
+        if (!host) { char t[32]; _snprintf_s(t, sizeof(t), _TRUNCATE, "%s", c.eosLobby[0] ? "the browser's lobby" : c.joinCode[0] ? c.joinCode : "EOS"); SetJoinText(t); }
+    }
+    else if (!host && _stricmp(c.netMode, "join") == 0) target = JoinCodeTarget(c, peerIp, peerPort);
+    else if (c.joinCode[0] && !eos) LOGW("[Lobby] JoinCode ignored: [Net] Mode=%s%s (only Mode=join reads it)\n", c.netMode,
                                  host ? ", this copy hosts" : "");
-    if (target == JoinTarget::kPeerIp && !host && !ParseIp(c.peerIp, peerIp)) {
+    if (target == JoinTarget::kPeerIp && !host && !eos && !ParseIp(c.peerIp, peerIp)) {
         LOGE("[Net] PeerIP '%s' is not a dotted IPv4 address - co-op off\n", c.peerIp);
         return false;
     }
@@ -395,8 +404,8 @@ bool Start() {
         LOGI("[Net] JoinDelayMs %d: idle until then, as a late F8 join\n", c.devJoinDelayMs);
     }
     if (target == JoinTarget::kIdle) { peerIp = 0; peerPort = 0; }
-    g_joinMode = !host && _stricmp(c.netMode, "join") == 0;
-    if (target == JoinTarget::kPeerIp && !host) {
+    g_joinMode = !host && (_stricmp(c.netMode, "join") == 0 || eos);
+    if (target == JoinTarget::kPeerIp && !host && !eos) {
         char t[32]; _snprintf_s(t, sizeof(t), _TRUNCATE, "%s:%u", c.peerIp, (unsigned)peerPort);
         SetJoinText(t);
     }
@@ -411,6 +420,7 @@ bool Start() {
     uint32_t bindIp = 0;
     if (c.bindIp[0] && _stricmp(c.bindIp, "any") != 0 && _stricmp(c.bindIp, "auto") != 0 && !ParseIp(c.bindIp, bindIp))
         LOGW("[Net] BindIP '%s' is not an IPv4 address - all adapters\n", c.bindIp);
+    if (eos) bindIp = 0x7F000001u;   // only the local bridge talks to the game socket: no firewall prompt
     sa.sin_addr.S_un.S_addr = htonl(bindIp);
     sa.sin_port = htons(host ? (u_short)c.localPort : 0);
     if (bind(g_sock, (sockaddr*)&sa, sizeof(sa)) == SOCKET_ERROR) {
@@ -451,7 +461,14 @@ bool Start() {
               target == JoinTarget::kCode ? " from JoinCode" : "", kProto);
     g_thread = (HANDLE)_beginthreadex(nullptr, 0, NetThread, nullptr, 0, nullptr);
     if (!g_thread) return false;
-    if (host && _stricmp(c.netMode, "host") == 0) {   // lobby host mode: UPnP + STUN + the codes, on their own thread
+    if (eos) {
+        eosctl::Params ep;
+        ep.host = host; ep.players = sc.players; ep.gamePort = ntohs(got.sin_port); ep.bridgePort = peerPort;
+        ep.name = c.serverName; ep.priv = c.netPublic == 0; ep.lobby = c.eosLobby; ep.code = c.joinCode; ep.relay = c.eosRelay;
+        ep.manual = _stricmp(c.netMode, "manual") == 0;
+        if (!eosctl::Start(ep)) LOGE("[Net] Transport=eos: the bridge is not running - no partner can reach this copy\n");
+        lobbyui::Start(host);
+    } else if (host && _stricmp(c.netMode, "host") == 0) {   // lobby host mode: UPnP + STUN + the codes, on their own thread
         char m[160];
         if (stun::SelfTest(m, sizeof(m))) LOGI("%s\n", m); else LOGE("%s\n", m);
         lobby::StartHost(ntohs(got.sin_port));
@@ -464,6 +481,7 @@ bool Start() {
 
 void Stop() {
     lobbyui::Stop();
+    eosctl::Stop();
     lobby::Stop();    // first: it may still remove the UPnP mapping (bounded wait)
     if (!g_thread) return;
     g_stop.store(1); SetEvent(g_wake);
@@ -534,6 +552,12 @@ bool JoinByCode(const char* text, char* err, size_t errN) {
     if (!g_thread) return fail("the network link is off");
     if (!g_joinMode) return fail("joining by code needs [Net] Mode=join in AC4Coop.ini");
     if (g_self.load() != kNoPeer) return fail("already connected to a host");
+    if (eosctl::Active()) {   // Transport=eos: a 6-character lobby code; the bridge restarts as join --code
+        char code[8];
+        if (!text || !eosctl::ValidCode(text, code)) return fail("not a 6-character EOS code (the host's title shows it; F7 copies it)");
+        SetJoinText(code);
+        return eosctl::JoinCode(code) ? true : fail("the bridge is not running");
+    }
     uint32_t ip = 0; uint16_t port = 0; char canon[lobbycode::kTextBytes];
     if (!text || !CodeToHost(text, ip, port, canon, why, sizeof(why))) return fail(why[0] ? why : "no text");
     SetJoinText(canon);

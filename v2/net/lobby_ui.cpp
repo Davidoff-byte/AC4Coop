@@ -9,6 +9,7 @@
 
 #include "lobby_ui.h"
 #include "lobby.h"
+#include "eosctl.h"
 #include "net.h"
 #include "../core/log.h"
 
@@ -67,7 +68,10 @@ void Status(char* out, size_t n) {
         char who[32];
         if (!guests) strcpy_s(who, "waiting for a guest");
         else _snprintf_s(who, sizeof(who), _TRUNCATE, "%d guest%s joined", guests, guests == 1 ? "" : "s");
-        _snprintf_s(out, n, _TRUNCATE, "host code %s (F7 copies) | %s", have ? code : "...", who);
+        if (eosctl::Active()) {
+            char eos[40]; eosctl::StatusText(eos, sizeof(eos));
+            _snprintf_s(out, n, _TRUNCATE, "host code %s (F7 copies) | %s | %s", have ? code : "...", who, eos);
+        } else _snprintf_s(out, n, _TRUNCATE, "host code %s (F7 copies) | %s", have ? code : "...", who);
         return;
     }
     char target[32];
@@ -75,7 +79,11 @@ void Status(char* out, size_t n) {
     const bool joined = net::SelfId() != kNoPeer;
     const char* st = joined ? (net::PeerLive(0) ? "connected" : "host silent")
                             : target[0] ? "joining... (F8 joins the code on the clipboard)" : "copy the host's code, press F8";
-    if (target[0]) _snprintf_s(out, n, _TRUNCATE, "join %s | %s", target, st);
+    if (eosctl::Active()) {
+        char eos[40]; eosctl::StatusText(eos, sizeof(eos));
+        if (target[0]) _snprintf_s(out, n, _TRUNCATE, "join %s | %s | %s", target, st, eos);
+        else _snprintf_s(out, n, _TRUNCATE, "%s | %s", st, eos);
+    } else if (target[0]) _snprintf_s(out, n, _TRUNCATE, "join %s | %s", target, st);
     else _snprintf_s(out, n, _TRUNCATE, "%s", st);
 }
 
