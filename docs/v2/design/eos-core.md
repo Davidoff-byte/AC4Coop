@@ -473,6 +473,15 @@ a friend joins from another network; the guest's logs only, plus the host's game
 - **Amendment (2026-12-09, before CG run 2):** CG run 2 = CG run 1 plus `Coop.OwnNear=0` in -Extra (the GH case
   can happen); DevTools build with SpawnGapMs (default 1500, the same spawn timing) and the ActMatch stale skip.
   CG1-CG3 unchanged.
+- **CG run 2 (2026-12-09, DevTools e354f468, commit 956bedd, logs 27988 host / 8272 guest): INVALID** (S-kills-own
+  V=False, GH 0/0 again; L True with L4 p95 59 us; K2 True; C5 True). The rig's GH guard 00000019 went to the
+  guest by `transfer 00000019 -> peer 1 (engagement claim)` at 185.672 s (OwnCombat, shipped 1), before the guest's
+  kill, so the judge filed that kill as GG. Under the shipped flags GH cannot happen either (an attack claims the guard
+  first). CG2 True (no crash context, no dump). CG3 True: host entered 6, coordRuns 346385; guest entered 22, coordRuns
+  345585; deferred, forced, waits and timeouts 0 on both. Kills that qualified: HH, HG, GG x2 dead on both copies in
+  0.032-0.178 s.
+- **Amendment (2026-12-09, before CG run 3):** CG run 3 = S-kills-own without -AsShipped (its pinned keys, the run 8
+  PASS configuration, kills-own-2026-11-29.md) with `-Extra Coop.CoordGate=1`. CG1-CG3 unchanged.
 - Combat jank, E4 run 1 host log 1512 (2026-12-09 reading):
   - Missing guards: 20 replicas announced at 196.6 s got bodies at one per 1.5 s (replica40 0, 2, 5, 9, 12, 15, 19, 20
     per 5 s; 30 s in all). Each build lands ~50 ms after its fire (`[Spawn] fire` 199.281 -> `replica built` 199.328),
@@ -488,6 +497,32 @@ a friend joins from another network; the guest's logs only, plus the host's game
   contexts; SG3 every copy's last `[Stats] replicas` line has timeouts=0 and submitFail=0, and built = fired. Reported,
   not judged: fired, and the least time between two `[Spawn] fire` lines. One PC rarely builds many replicas at once, so
   this shows a 200 ms gap is safe for the builds it makes, not the 20-guard case; E4 run 2 is the field check.
+- **SG run 1 (2026-12-09, DevTools e354f468, commit 956bedd, logs 28276 host / 17280 guest): FAIL** on SG1: S-rebody
+  FAIL on L only (S-link L4: clock |offset| p95 3823 us, bar 2000; V, R1 (missing40 0, 0, 0), R2 (0 guest builds),
+  C5 True). SG2 True (no crash context, no dump). SG3 True: host fired 5 built 5, timeouts 0, submitFail 0; guest 0/0.
+  Reported: least fire-to-fire 0.265 s. L4: the joiner's offset sat at -3.3..-3.9 ms from 15 s to 120 s, then
+  +0.04..+0.5 ms from 135 s (the samples' own median, not slew). CG run 1 failed L4 the same way (3707 us) and CG run 2
+  passed it (59 us) on the same gate code, so L4 on one PC varies between runs; it was not met. Follow-up, not done:
+  PeerClock's level is the median of all samples; offsets from the lowest-RTT samples carry the least frame-quantization
+  asymmetry.
+- **SG run 2 (registered 2026-12-09, before it ran):** SG run 1 repeated unchanged (same build, same keys, same
+  SG1-SG3).
+- **CG run 3 (2026-12-09, DevTools e354f468, logs 20356 host / 29400 guest): INVALID** (V=False, GH 0/0; L True,
+  L4 p95 59 us; K2 True; C5 True). The pinned keys keep OwnCombat=1, so the engagement claim takes the GH guard first
+  here too: S-kills-own's GH case cannot happen in the current code, whichever keys (its PASS, run 8 of 2026-11-29,
+  predates the engagement claim). CG2 True; CG3 True (host entered 9, coordRuns 309208; guest entered 23, coordRuns
+  303899; 0 deferred / forced / waits / timeouts). Kills that qualified: HH, HG, GG x2 on both copies.
+- **SG run 2 (2026-12-09, logs 29420 host / 20996 guest): INVALID** (the host lost no NetIds to the guest in B;
+  R1 True, R2 False: the guest built 2 replicas in C; L True, L4 p95 71 us; C5 True). SG2 True; SG3 True (host fired 4
+  built 4, guest fired 2 built 2, timeouts and submitFail 0). Least fire-to-fire 0.234 s.
+- **Verdict for both flags (2026-12-09): UNVERIFIED.** CG1 and SG1 never passed: 1 FAIL (L4) + 2 INVALID for CG,
+  1 FAIL (L4) + 1 INVALID for SG, from rig causes that do not depend on these flags. Measured over 5 runs on one PC:
+  0 crash contexts; the gate active (coordRuns 300k+ per copy per run) with 0 waits; 11 spawnlib builds at 0.23-0.27 s
+  gaps with 0 timeouts and 0 submit failures. Code defaults stay CoordGate=0 and SpawnGapMs=1500. The E4 test package
+  sets CoordGate=1 and SpawnGapMs=200 through overrides.ini (as EosJamGuard), and E4 run 2 is their field check: the
+  boarding-together crash gone (0 crash contexts with a boarding together), and on the host `missing40` back to 0 within
+  10 s after a replica wave (vs 30 s in run 1). Open: S-kills-own needs a GH case the engagement claim cannot pre-empt
+  (the guest's kill must land before it engages).
 
 ## E4 runbook (two machines, the owner and a friend on different networks)
 1. Both: unzip the same `AC4Coop-<commit>-e4.zip` (`tools/package.ps1 -Overrides tools/two_machine/e4.overrides
