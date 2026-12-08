@@ -407,6 +407,17 @@ longest loss run **1095 ms**, loss 7.46 % (guest->host 4.42 %, host->guest 2.04 
 EOS closed the fresh link again once (host reason 9, then 7; guest reason 2) and the reopen healed it each time: a reset
 costs ~1-2 s, sometimes twice.
 
+**E2 run 7** (ASI c6f147d7 = bf4beda DevTools, bridge be07e38b, force, `EosJamGuard=1`): **FAIL** (L3, L4).
+- S-boot PASS (both copies, 27.1 Hz, 0 crash contexts); L1, L2, L5, L6 PASS; `[Eos]` lines say `jam guard 1`; both bridges
+  `outgoing packet queue 64 KB: EOS_Success`, RELAYED; no `[Eos]` error lines.
+- **L3: downs 4 / 3** (recovered), **L4: clock p95 2019 us** (limit 2000; max 3057).
+- Attribution (E2 run 6's rule): every drop matches a bridge stats line with `rxGapMaxMs` 500-911 ms and `loopMaxMs`
+  <= 3.3 ms, so the relay path went silent 0.5-0.9 s, not a bridge stall. All 7 in the first ~100 s, none after. The
+  guard did nothing: `jamResets` 0, no close, sendFail 0, outQMax <= 9; the guest got one EOS `interrupted` notice.
+- So relayed E2 stands at run 4 FAIL (3/3 drops), run 6 PASS, run 7 FAIL (4/3): sub-second relay silences in some
+  sessions, which neither redundancy (40 ms) nor the guard (a 3 s jam) addresses. `EosJamGuard` stays 0 as
+  pre-registered; what run 7 adds is 10 min in the game with the guard on and 0 false resets.
+
 ## E4 runbook (two machines, the owner and a friend on different networks)
 1. Both: unzip the same `AC4Coop-<commit>.zip` (`tools/package.ps1`) anywhere and run
    `AC4CoopLauncher.exe`; it must show "Supported game build".
