@@ -54,6 +54,16 @@ and every feature's own scenario ran again on it (`docs/v2/evidence/integration-
 | the guest's clock follows the host's; Radmin / VPN join codes | `[Net] JoinerClock=1`, `VpnCode=1` | default since 2026-12-08. S-clock arm F PASS (skewed guest clock, one PC); two-machine not re-run |
 | the ghost rebuilt after a fast travel at sea with no AI traffic | `ShipReserveWorld=1` | default since 2026-12-08. S-reserve run 2 PASS (6/6 reserve-only builds through 3 travels); a change of World still needs live traffic |
 
+2026-12-08, the owner: "i want this to be our core. Free of Radmin, free of all that". **The connection is Epic Online
+Services** (`docs/v2/design/eos-core.md`): `[Net] Transport=eos` by default. The launcher has a server browser (Browse:
+pick a listed game; Host: name, listed or private, 2-4 players; Join by code: 6 characters). The game talks to a 64-bit
+bridge (`eos\eos_bridge.exe`, the EOS SDK has no 32-bit build) on 127.0.0.1; the bridge does the lobby, NAT
+punch-through, and Epic's relay when no direct path exists. No port forwarding, VPN or Epic account (device-ID login).
+Without the eos folder the ASI falls back to the direct udp link. Verified on one PC: E1 bridge (allow) PASS, E2 S-link
+over EOS (allow) PASS (clock p95 1113 us, 0 drops, rtt 5 ms), E3 launcher PASS. FAIL on record: relays forced, E1 (loss
+2-6.5 % at 3.5x the game's load) and E2 run 3 (clock p95 2013 us, bar 2000; every link check held, rtt 239 ms). Not run:
+two machines (E4).
+
 ## Built, default off (turn on in the ini)
 | feature | key | state |
 |---|---|---|
@@ -61,7 +71,7 @@ and every feature's own scenario ran again on it (`docs/v2/evidence/integration-
 | crash guard: a ghost or replay ship's spec freed under its live request | `OwnedSpecRedirect=1` (0x00F8F34A) | built 19e146d; not exercised live (S-capture run 3 had no spec deaths) |
 | 3 or 4 players (the host relays between guests) | `Players=3` / `4` | S-three PASS 3 times (run 1 `npeers-2026-12-01.md`; merged build twice: joiners self 1 and 2, downs 0/0/0). Four copies (2026-12-06, `S-three -Players 4`): run 2 every N = 4 check true (roster, relay, 0 drops, each copy sees its three partners, clock p95 <= 21 us) but FAIL on S-boot B4: the fourth copy ran ~10 Hz on this one PC (run 1 on the sea save: one 0.86 s host frame stall dropped every link once) |
 | the partner's body on its deck | `PeerShipDeck` | S-sea-aboard run 6 PASS (10 min); 30 min soak FAIL: deck slip 1 % within 100 m, 9-78 % beyond 300 m (engine LOD); S-reserve run 2 D 0.82 |
-| join by code, UPnP / STUN host, F7 copy / F8 join | `[Net] Mode=host|join`, `JoinCode`, `Upnp`, `StunServer` | unit tests and a loopback harness; not run on a real router or two machines |
+| the direct udp link (`Transport=udp`): join by IP code, UPnP / STUN host, F7 copy / F8 join | `[Net] Transport=udp`, `Mode=host|join`, `JoinCode`, `Upnp`, `StunServer` | unit tests and a loopback harness; not run on a real router or two machines |
 
 ## Open
 - Crash 0x00519E66 (S-forts on the merged build, the host): a felled tower's state change told its owner's listeners,

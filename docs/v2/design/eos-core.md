@@ -144,3 +144,19 @@ clock by 13 us, every link check held), and anything on two machines (E4). A cop
 udp (logged). Pre-registered F1 (fallback, before its run): S-link 10 min, the flip build (DevTools), the shipped ini
 (Transport not overridden), the game folder's `eos\` renamed away. PASS iff S-link L1-L6 PASS, both copies log
 `Transport=eos falls back to udp`, and neither logs `[Eos] bridge started`.
+
+| run | verdict | numbers |
+|---|---|---|
+| F1 run 1 | **PASS** | ASI e85497e4 (8bab50e DevTools, tree clean), shipped ini, game folder without eos\: S-link L1-L6 PASS (downs 0/0, beatGaps 0/0, presence ageUs avg 15.5 / 19.2 ms); each copy logged the `[Eos] ... falls back to udp` warning once and no `bridge started`; 0 crash contexts |
+
+## E4 runbook (two machines, the owner and a friend on different networks)
+1. Both: unzip the same `AC4Coop-Launcher-<commit>.zip` (`tools/package_launcher.ps1`) anywhere and run
+   `AC4CoopLauncher.exe`; it must show "Supported game build".
+2. Host: the Host tab, a server name, Listed, 2 players, HOST AND PLAY. The 6-character code is in the game's title.
+3. Friend: the Browse tab, Refresh (a new game shows up about 20 s after the host's game reaches the title), select it,
+   JOIN. Or the Join by code tab with the host's code.
+4. Play at least 20 minutes together: meet, on foot with guards, at sea with AI ships.
+5. Both: the launcher's Advanced section, Save logs; the zip on the Desktop goes to the owner.
+6. Judge: `py -3.14 tools/two_machine_judge.py <host zip> <guest zip>`. PASS = every S-2pc gating check
+   (`docs/v2/evidence/two-machine.md`); C3 reports `EOS DIRECT` or `EOS RELAYED` (EOS does not expose the partner's
+   address, so "different networks" is the testers' statement, recorded with the run).
