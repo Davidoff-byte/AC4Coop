@@ -68,7 +68,7 @@ void Tick(void*, uint64_t nowUs) {
         const uint32_t id = d[i].victim ? owned::NetIdOf(d[i].victim, &own) : 0;
         const char* who = !id ? "unsynced" : own ? "ours" : "replica";
         if (!id) ++s_dazeOther; else if (own) ++s_dazeOwn; else ++s_dazeReplica;
-        if (s_lines < kLineCap) { ++s_lines; LOGI("[Smoke] daze body %p netId %08X (%s) host %llu us\n", d[i].victim, id, who, (unsigned long long)net::HostNowUs()); }
+        if (s_lines < kLineCap) { ++s_lines; LOGI("[Smoke] daze body %p netId %08X (%s) host %llu us source %p\n", d[i].victim, id, who, (unsigned long long)net::HostNowUs(), d[i].source); }
     }
     if (nowUs - g_lastStatsUs >= kStatsUs && (s_ours || s_rx || s_others || s_dazeOwn || s_dazeReplica || s_dazeOther)) {
         g_lastStatsUs = nowUs;
