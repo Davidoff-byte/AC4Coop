@@ -23,6 +23,7 @@ struct Params {
                                       // joiner waits for it, with a fresh EOS identity (one Windows user = one EOS user)
 };
 
+bool Available();                     // <ModuleDir>\eos\eos_bridge.exe and eos\eos.ini both exist
 bool Start(const Params& p);          // false = the bridge is missing or did not start (logged)
 void Stop();                          // ends the bridge (it leaves / closes its lobby) and the watcher
 bool Active();

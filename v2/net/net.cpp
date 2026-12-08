@@ -384,7 +384,11 @@ bool Start() {
     JoinTarget target = JoinTarget::kPeerIp;
     // Transport=eos (docs/v2/design/eos-core.md): the session talks to eos\eos_bridge.exe on 127.0.0.1. A joiner's host
     // address is its bridge; the host's bridge sends each guest from its own loopback port to LocalPort.
-    const bool eos = _stricmp(c.netTransport, "eos") == 0;
+    bool eos = _stricmp(c.netTransport, "eos") == 0;
+    if (eos && !eosctl::Available()) {   // a manual install without the package's eos folder: the direct link still works
+        LOGW("[Eos] eos\\eos_bridge.exe or eos\\eos.ini missing next to the ASI - Transport=eos falls back to udp\n");
+        eos = false;
+    }
     if (eos) {
         peerIp = 0x7F000001u;
         peerPort = (uint16_t)(c.eosBridgePort + (slot > 1 ? slot - 1 : 0));

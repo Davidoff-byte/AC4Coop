@@ -182,6 +182,11 @@ bool ValidCode(const char* text, char out[8]) {
     return n == 6;
 }
 
+bool Available() {
+    const std::string dir = std::string(Paths::ModuleDir()) + "\\eos";
+    return FileExists(dir + "\\eos_bridge.exe") && FileExists(dir + "\\eos.ini");
+}
+
 bool Start(const Params& p) {
     if (g_active) return true;
     g_p = p;
