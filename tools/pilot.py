@@ -215,6 +215,8 @@ def cmd_status(p, a):
 def cmd_scan(p, a):
     s = p.read()
     me = s['pos']
+    if a.at:   # 2026-12-09 (S-hire): count around another point, e.g. the partner's position read on the other copy
+        me = (a.at[0], a.at[1], me[2])
     rows = sorted((c for c in s['chars'] if dist2(c['pos'], me) <= a.r * a.r), key=lambda c: dist2(c['pos'], me))
     print(f"{len(rows)} of {s['nChars']} characters within {a.r} m of ({me[0]:.1f},{me[1]:.1f},{me[2]:.1f})")
     for c in rows:
@@ -785,7 +787,7 @@ def main():
     ap.add_argument('--pid', type=int)
     sub = ap.add_subparsers(dest='cmd', required=True)
     sub.add_parser('status')
-    x = sub.add_parser('scan'); x.add_argument('--r', type=float, default=40)
+    x = sub.add_parser('scan'); x.add_argument('--r', type=float, default=40); x.add_argument('--at', type=float, nargs=2)
     x = sub.add_parser('tap'); x.add_argument('button'); x.add_argument('--sec', type=float, default=0.15)
     x = sub.add_parser('pad'); x.add_argument('--buttons', default=''); x.add_argument('--lt', type=int, default=0); x.add_argument('--rt', type=int, default=0)
     x.add_argument('--lx', type=float, default=0.0); x.add_argument('--ly', type=float, default=0.0); x.add_argument('--rx', type=float, default=0.0)
