@@ -431,6 +431,25 @@ Added to E4's oracle (not gating for S-2pc; they decide the code default):
 - G3: report `jamResets` per bridge and whether a link down in the game log coincides with one.
 `EosJamGuard`'s code default becomes 1 only on E4 PASS with G1 and G2 holding.
 
+**E4 run 1** (2026-12-08, package AC4Coop-73655e3-e4: ASI 4a1f1425, bridge be07e38b, launcher cfb84846; the owner hosts,
+a friend joins from another network; the guest's logs only, plus the host's game folder): **FAIL** (a guest crash).
+- Link: host bridge RELAYED (host NAT Strict), guest bridge reports DIRECT; rtt ~129 ms; guest `downs=0` while connected;
+  every host link down = the guest crashing (779.9 s) or quitting (1132 s). The owner: "ship syncing is good".
+- G1 PASS (both `[Eos]` lines `jam guard 1`; the guest's old ini got it from `overrides.ini`). G2/G3: one host `[jam]`
+  reset, 4 s after the guest's quit (`interrupted`, then `left (closed)`): no live link, so no verdict; 0 false resets.
+- **Settings drift:** both copies' existing inis (from earlier kits) had 7 unverified features on: ReplicaDie=2,
+  FighterType=1, HiredSync=1, PeerShipDeck=1, PuppetOverlay=1, PuppetBlendLerp=1, SmokeSync=1 (`[Config] *` lines).
+  The run tested those, not the shipped set. Combat ("quite jank"): host `missing40=18 replicaNoBody=32 pairFail=370`;
+  guest's puppet of the host matched the host's played action 3.3 % (host's puppet of the guest 76.4 %).
+- **Crash** (guest, boarding a ship together, 656.6 s): read of 0x4C at 0x009FF6B0 (sub_9FF640, `mov edi,[edi+4Ch]`),
+  job thread, via sub_59BD50 -> sub_A014A0 -> sub_A00FD0 (our observe-only collect hook passes it through) -> sub_A00470.
+  The statechart's list (+0x10) held 0x0A69FB70, a stack slot of another worker that was idle in the dump: two threads
+  ran the same statechart, which has no lock (sub_A00FD0 only queues when its busy count > 0). In the same millisecond
+  two `replica dies as its owner` (ReplicaDie=2, `engine::npc::Kill` -> SetLife(-1) -> sub_A014A0 death event) ran on
+  two workers (tid 14520, 2972). UNVERIFIED that Kill's delivery is the second thread; it is the only engine statechart
+  write of ours in that window.
+- Amendment (before E4 run 2): `e4.overrides` also pins those 7 keys to their code defaults (0).
+
 ## E4 runbook (two machines, the owner and a friend on different networks)
 1. Both: unzip the same `AC4Coop-<commit>-e4.zip` (`tools/package.ps1 -Overrides tools/two_machine/e4.overrides
    -Tag e4`) anywhere and run `AC4CoopLauncher.exe`; it must show "Supported game build".

@@ -3,3 +3,13 @@
 [Net]
 # The relay-jam guard: K5 heal PASS on the bridge, 0 false resets in E2 run 7; without it a K3-type jam ends the run.
 EosJamGuard=1
+[Coop]
+# E4 run 1 (2026-12-08): both testers' old inis had these unverified features on ("built but off" in README.txt); the
+# guest crashed at a boarding with ReplicaDie=2 (eos-core.md E4 run 1). E4 measures the shipped set: the code defaults.
+ReplicaDie=0
+FighterType=0
+HiredSync=0
+PeerShipDeck=0
+PuppetOverlay=0
+PuppetBlendLerp=0
+SmokeSync=0
