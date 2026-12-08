@@ -4,9 +4,10 @@
 # life hook turns it into a request to the owner):
 #   A   both players at the soldier group nearest (33, -75) (host 4 m, guest 6 m from it); 30 s: the host owns the group
 #   HH  the host kills the soldier nearest its player (its own body; the host owns it after A)
-#   GH  the guest kills the soldier nearest its player (its body of it is a replica of the host's)
-#   GG  the guest provokes the nearest soldier (lifehit 5: the engagement hands it to the guest), 4 s, then kills it
+#   GH  the guest kills the soldier nearest its player (its body of it is a replica of the host's), from where it stands
 #   HG  the guest provokes the next one, 4 s, then the host kills its own body of it (a replica of the guest's)
+#   GG  the guest provokes the nearest soldier (lifehit 5: the engagement hands it to the guest), 4 s, then kills it
+#  Run order HH, GH, HG, GG (2026-12-09; before: HH, HG, GH, GG)
 # Bodies within 1.5 m of a killed one are skipped (corpses). Prints "phase K at ... guestLogLine N hostLogLine M" for the
 # judge and "kill <case> ..." per kill.
 param([Parameter(Mandatory)][string]$Repo)
@@ -61,7 +62,9 @@ function Live($id, $x, $y, $r) {
 # Run 4: the guest's GH pick had no body on the host (not counted): a pick must have a live body on the other copy
 # within 1.0 m ($pair is that body, for the caller; run 5: 2.5 m matched a neighbour of a guard whose host body the
 # engine had freed; replicas track <= 1.00 m)
-function Pick($id, $who, $other, $avoid = $null) {   # $avoid: (x, y) a pick stays >= 12 m from
+# -Stay (2026-12-09, GH): the killer does not walk up; lifehit takes any entity address, and walking up let the guest's
+# fight focus land on the guard (OwnCombat engagement claim) before the kill (CG runs 1-3, eos-core.md)
+function Pick($id, $who, $other, $avoid = $null, [switch]$Stay) {   # $avoid: (x, y) a pick stays >= 12 m from
   for ($try = 0; $try -lt 3; ++$try) {
     $m = Me $id
     $b = $null; $script:pair = $null
@@ -70,6 +73,7 @@ function Pick($id, $who, $other, $avoid = $null) {   # $avoid: (x, y) a pick sta
       $o = Live $other $c.X $c.Y 60 | Where-Object { ($_.X - $c.X) * ($_.X - $c.X) + ($_.Y - $c.Y) * ($_.Y - $c.Y) -lt 1.0 } | Select-Object -First 1
       if ($o) { $b = $c; $script:pair = $o; break }
     }
+    if ($b -and $Stay) { return $b }
     if ($b) {
       $p = GroundNear $id $b 3
       if ($p) { Go $id $p $who }
@@ -134,7 +138,15 @@ Try-Case 'HH' {
   if ($b) { Invoke-Kill 'HH' $hostId 'host' $b } else { "kill HH: no live soldier within 60 m of the host" }
 }
 Start-Sleep 4
-# HG second, before the fight around the guest grows (run 4: the guest died before HG and reloaded): the guest goes 3 m
+# GH second (2026-12-09; was third, after HG): after HG the guest is in a fight, and its focus on the GH guard claimed it
+# for the guest (OwnCombat engagement claim) before the kill, so the judge filed the kill as GG (CG runs 1-3: GH 0/0).
+# Now before the guest fights at all, and from where the guest stands (-Stay).
+Try-Case 'GH' {
+  $b = Pick $guestId 'guest' $hostId -Stay; $b | Where-Object { $_ -is [string] }; $b = $b | Where-Object { $_ -isnot [string] } | Select-Object -First 1
+  if ($b) { Invoke-Kill 'GH' $guestId 'guest' $b } else { "kill GH: no live soldier within 60 m of the guest" }
+}
+Start-Sleep 4
+# HG third (second until 2026-12-09; GH's kill from a distance starts no guest fight), before the fight around the guest grows (run 4: the guest died before HG and reloaded): the guest goes 3 m
 # from a soldier with bodies on both copies (run 3: no host body) >= 12 m from the host's player, which stays where it is
 # (run 7: the host that walked up held the guard by its latch, an HH), provokes it (the engagement hands it to the
 # guest), 4 s, then the host kills its body of it (now a replica) from where it stands
@@ -148,11 +160,6 @@ Try-Case 'HG' -GuestOwner {
     if (-not $hNow) { $hNow = $hb }
     Invoke-Kill 'HG' $hostId 'host' $hNow
   } else { "kill HG: no soldier with bodies on both copies >= 12 m from the host" }
-}
-Start-Sleep 4
-Try-Case 'GH' {
-  $b = Pick $guestId 'guest' $hostId; $b | Where-Object { $_ -is [string] }; $b = $b | Where-Object { $_ -isnot [string] } | Select-Object -First 1
-  if ($b) { Invoke-Kill 'GH' $guestId 'guest' $b } else { "kill GH: no live soldier within 60 m of the guest" }
 }
 Start-Sleep 4
 Try-Case 'GG' {

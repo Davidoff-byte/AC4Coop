@@ -523,6 +523,21 @@ a friend joins from another network; the guest's logs only, plus the host's game
   boarding-together crash gone (0 crash contexts with a boarding together), and on the host `missing40` back to 0 within
   10 s after a replica wave (vs 30 s in run 1). Open: S-kills-own needs a GH case the engagement claim cannot pre-empt
   (the guest's kill must land before it engages).
+- **Rig change + amendment (2026-12-09, before CG run 4):** in CG run 2 the guest log shows
+  `engage 00000019 by our focus` at 179.531 s, 6 s before the GH kill: after HG the guest is in a fight, and walking up
+  to the GH guard made it the guest's focus. kills_own_rig.ps1 now runs HH, GH, HG, GG (was HH, HG, GH, GG). GH kills
+  from where the guest stands (`Pick -Stay`: lifehit takes any entity address), before the guest has fought.
+  kills_own_judge.py is unchanged (it files a kill by the role at kill time, not by order). CG run 4 = S-kills-own with
+  its pinned keys and `-Extra Coop.CoordGate=1`, DevTools e354f468. CG1-CG3 unchanged. If GH is still 0/0 with an
+  `engage ... by our hit` before the guest's death line, the lethal hit itself claims first: then S-kills-own's GH needs
+  the claim off for that one hit, and the run stays INVALID.
+- **CG run 4 (2026-12-09, DevTools e354f468, commit 956bedd + the rig change, logs 10104 host / 25012 guest): PASS.**
+  CG1: S-kills-own PASS (V, K1, K2, C5, L all True; L4 p95 62 us); cases HH, GH, HG, GG 1/1 each. GH: the guest kills
+  0000001A (replica there), the owner applies 36 -> 0 (kill) +0.022 s, dead on the guest +0.099 s and the host +0.055 s.
+  CG2: no crash context, no dump. CG3: both copies log `[Own] coordinator gate on`; last `[Stats] coordgate`: host
+  entered 18, coordRuns 688364; guest entered 47, coordRuns 674992; 0 deferred / forced / waits / timeouts.
+  CoordGate=1 does no harm to the kill paths on one PC. It does not show the race is gone (no overlap occurred here: 0
+  waits), so the code default stays 0, and E4 run 2 (the package sets it to 1) is still the field check.
 
 ## E4 runbook (two machines, the owner and a friend on different networks)
 1. Both: unzip the same `AC4Coop-<commit>-e4.zip` (`tools/package.ps1 -Overrides tools/two_machine/e4.overrides
