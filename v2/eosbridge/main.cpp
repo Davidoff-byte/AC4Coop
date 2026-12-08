@@ -15,6 +15,8 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #pragma comment(lib, "ws2_32.lib")
+#include <timeapi.h>
+#pragma comment(lib, "winmm.lib")
 #include "eos_core.h"
 #include "../net/eosver.h"
 
@@ -270,6 +272,9 @@ int main(int argc, char** argv)
         SetState(ok ? "listed" : "failed-search");
         rc = ok ? 0 : 1;
     } else {
+        // 1 ms timer for the pump loop's Sleep(1): at Windows' default ~15.6 ms each bridge added 0-15.6 ms per packet
+        // (E2 run 1: rtt 33-48 ms and clock offset swings of +-14 ms on one PC; docs/v2/design/eos-core.md).
+        timeBeginPeriod(1);
         SetRelay(relay.c_str());
         WatchP2P(host);
         g_nat = QueryNat();
@@ -338,6 +343,7 @@ int main(int argc, char** argv)
             Sleep(1);
         }
         LeaveLobby(host);
+        timeEndPeriod(1);
         if (g_state.rfind("failed", 0) != 0) SetState("stopped");
     }
     EOS_Platform_Release(g_plat); EOS_Shutdown();
