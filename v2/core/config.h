@@ -61,6 +61,7 @@ struct Config {
     int  guestShipTraffic;    // GuestShipTraffic: 0 = the guest declines its own naval spawns in the shared area
     int  shipReplay;          // ShipReplay: the guest builds missing host ships (engine/spawnlib ship path)
     int  buildLock;           // BuildLock: our puppet build excludes the engine's EntityBuilder applies (engine/buildlock)
+    int  shipReserveWorld;    // ShipReserveWorld: the Jackdaw reserve spec lives while its naval manager is the current World's (engine/spawnlib)
     int  shipReplaySettleMs;  // ShipReplaySettleMs: after a world reload, engine/spawnlib fires no ship build for this long (old wants dropped)
     int  peerShipDeck;        // PeerShipDeck: with PeerShip, the partner's body is drawn on its ghost's deck (deck pose x ghost pose)
     int  peerShipWater;       // PeerShipWater: with PeerShip, the ghost's height and tilt come from the local water (+ its draft)
@@ -113,6 +114,7 @@ struct Config {
     int  devWeatherCycleSec;  // WeatherCycleSec: DevTools, the host requests its next weather preset every N s (S-sea-soak W)
     int  devPvpTestHitSec;    // PvpTestHitSec: DevTools, the host sends a synthetic hit on the partner's ghost every N s
     int  devWorldTimeJumpSec; // WorldTimeJumpSec: DevTools, the host's clock jumps 3 h every N s
+    int  devJackdawReserveOnly; // JackdawReserveOnly: DevTools, the partner's Jackdaw is built from the reserve spec only (S-reserve)
     int  devNavalTestHitSec;  // NavalTestHitSec: DevTools, the guest hits one bound AI hull through the host every N s
     int  devFactionProbeSec;  // FactionProbeSec: DevTools, faction sources and EnemyOf around our ship every N s
     int  devJoinDelayMs;      // JoinDelayMs: test rigs, a joiner sends its first HELLO this late (a late F8 join)

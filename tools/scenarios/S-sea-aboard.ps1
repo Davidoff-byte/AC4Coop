@@ -75,7 +75,8 @@ param(
   [Parameter(Mandatory)][string]$SaveFrom,
   [int]$Minutes = 30,
   [int]$SoakSec = 600,            # S-sea-soak: 1800 (and -Minutes 55)
-  [switch]$Weather,               # amendment 6: Coop.WorldWeather=1, Dev.WeatherCycleSec=600, check W
+  [switch]$Weather,
+  [string[]]$Extra = @(),         # extra S-link -Set keys (S-reserve 2026-12-08: Coop.ShipReserveWorld, Dev.JackdawReserveOnly)               # amendment 6: Coop.WorldWeather=1, Dev.WeatherCycleSec=600, check W
   [string]$Out = $(Join-Path $env:TEMP 'sseaaboard'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
@@ -86,6 +87,7 @@ $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', "$SoakSec") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $set = @('Coop.PeerShip=1', 'Coop.PeerShipDeck=1', 'Coop.PeerShipWater=1', 'Coop.PeerShipSails=1', 'Coop.ShipReplaySettleMs=15000', 'Pilot.KeepFocus=1')
 if ($Weather) { $set += @('Coop.WorldWeather=1', 'Dev.WeatherCycleSec=600') }
+if ($Extra) { $set += $Extra }
 $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6

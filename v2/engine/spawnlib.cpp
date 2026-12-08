@@ -6,6 +6,7 @@
 #include "ship.h"
 #include "shiplook.h"
 #include "spawnkey.h"
+#include "world.h"
 #include "scimitar/DuplicationManager.h"
 #include "../core/config.h"
 #include "../core/dbuf.h"
@@ -151,19 +152,67 @@ uint32_t g_shipGen = 0; uint64_t g_shipGenUs = 0; uint32_t s_sSettleDrop = 0, s_
 // checked with ShipSpecValid each time (its owner is the world's naval manager: a reload ends it). One clone is left per
 // world reload (not freed: no engine release path known for an unregistered spec). UNVERIFIED live.
 ShipLibE g_reserve{}; bool g_haveReserve = false; uint32_t g_reserveGen = 0, s_sReserve = 0, s_sReserveUsed = 0;
-bool ReserveOk() { return g_haveReserve && g_reserveGen == tick::WorldGen() && ShipSpecValid(g_reserve); }
+// [Coop] ShipReserveWorld: the naval manager of a World (pure reads). sub_1977C10(world), a per-World init callback
+// (sub_F72C70), builds one (ctor sub_1977A60: vt 0x02708F04, +8 the owner interface vt 0x02708E80, +0x30 the container,
+// +0xA8 = the World) and appends it to the array *0x04E24D70 (count u16 0x04E24D76); sub_195EF60(world) removes and frees
+// it with the World. sub_194AFB0 is the engine's lookup. A spec whose owner is mgr + 8 lives with that World, and our
+// submit's ctx (sub_569560 a3 -> dword_2AC1E88 vt+132) is the World, as the manager's own spawner passes *(mgr+0xA8).
+constexpr uint32_t kNavalMgrVt = 0x02708F04u;
+uintptr_t NavalManagerOf(uintptr_t world) {
+    if (!world) return 0;
+    const uintptr_t arr = mem::ReadOr<uintptr_t>(0x04E24D70u, 0);
+    const uint32_t n = mem::ReadOr<uint16_t>(0x04E24D76u, 0);
+    if (!arr || n > 64) return 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        const uintptr_t m = mem::ReadOr<uintptr_t>(arr + 4 * i, 0);
+        if (m && mem::ReadOr<uint32_t>(m, 0) == kNavalMgrVt && mem::ReadOr<uintptr_t>(m + 0xA8, 0) == world) return m;
+    }
+    return 0;
+}
+uintptr_t CurrentNavalOwner() { const uintptr_t m = NavalManagerOf((uintptr_t)CurrentWorld()); return m ? m + 8 : 0; }
+// S-reserve run 1: a fast travel at sea passes through the loading World (its own manager) while the sea World's manager
+// stays in the array ("of 2"), and the travel returns to the same World and manager; a change of World (Havana -> sea)
+// leaves one ("of 1"). So the reserve is kept while its manager is listed, and used while that is the current World's.
+bool ManagerListed(uintptr_t mgr) {
+    const uintptr_t arr = mem::ReadOr<uintptr_t>(0x04E24D70u, 0);
+    const uint32_t n = mem::ReadOr<uint16_t>(0x04E24D76u, 0);
+    if (!mgr || !arr || n > 64) return false;
+    for (uint32_t i = 0; i < n; ++i) if (mem::ReadOr<uintptr_t>(arr + 4 * i, 0) == mgr) return mem::ReadOr<uint32_t>(mgr, 0) == kNavalMgrVt;
+    return false;
+}
+bool ReserveKept() { return g_haveReserve && g_reserve.owner && ManagerListed(g_reserve.owner - 8) && ShipSpecValid(g_reserve); }
+bool ReserveOk() {   // usable for a build now
+    if (!g_haveReserve) return false;
+    if (Cfg().shipReserveWorld) { if (!g_reserve.owner || g_reserve.owner != CurrentNavalOwner()) return false; }
+    else if (g_reserveGen != tick::WorldGen()) return false;
+    return ShipSpecValid(g_reserve);
+}
+uint32_t g_reserveSeenGen = 0;
 void KeepReserve() {
+    if (Cfg().shipReserveWorld && g_reserveSeenGen != tick::WorldGen()) {   // evidence for ShipReserveWorld (own line)
+        g_reserveSeenGen = tick::WorldGen();
+        const uintptr_t w = (uintptr_t)CurrentWorld(), m = NavalManagerOf(w);
+        LOGI("[Spawn] world gen %u: world %08X naval manager %08X (of %u), reserve %08X owner %08X listed %d usable %d\n", g_reserveSeenGen,
+             (uint32_t)w, (uint32_t)m, (uint32_t)mem::ReadOr<uint16_t>(0x04E24D76u, 0), g_haveReserve ? (uint32_t)g_reserve.spec : 0u,
+             g_haveReserve ? (uint32_t)g_reserve.owner : 0u, ReserveKept() ? 1 : 0, ReserveOk() ? 1 : 0);
+    }
     if (ReserveOk()) return;
-    g_haveReserve = false;
+    if (Cfg().shipReserveWorld && ReserveKept() && !CurrentNavalOwner()) return;   // between Worlds: keep it
+    const bool keepOld = Cfg().shipReserveWorld && ReserveKept();   // another live World's: replaced only by a clone of ours
+    if (!keepOld) g_haveReserve = false;
     if (mem::ReadOr<uintptr_t>(kSpecVt + 0x0C, 0) != 0x004FECD0u) return;
+    const uintptr_t curOwner = Cfg().shipReserveWorld ? CurrentNavalOwner() : 0;
+    if (Cfg().shipReserveWorld && !curOwner) return;   // no naval manager for the current World (yet)
     for (int j = 0; j < g_shipLibN; ++j) {
         const ShipLibE& e = g_shipLib[j];
         if (e.bad || !ShipSpecValid(e) || mem::ReadOr<uint32_t>(e.spec, 0) != kSpecVt) continue;
+        if (curOwner && e.owner != curOwner) continue;   // a spec of a World that is going away
         DuplicationManager::Begin(0, 1);
         const uintptr_t c = ((uintptr_t(__thiscall*)(uintptr_t, uint32_t, uint32_t))0x004FECD0)(e.spec, 0, 0);
         DuplicationManager::End();
         if (!c || !Readable(c, 0x60) || mem::ReadOr<uint32_t>(c, 0) != kSpecVt || !IsShipSpec(c)) return;
         g_reserve = e; g_reserve.spec = c; g_reserve.specVt = kSpecVt; g_reserve.bad = false;
+        if (curOwner) g_reserve.ctx = (uintptr_t)CurrentWorld();
         g_haveReserve = true; g_reserveGen = tick::WorldGen(); ++s_sReserve;
         LOGI("[Spawn] jackdaw reserve spec %08X cloned from %08X (class %u, world gen %u)\n", (uint32_t)c, (uint32_t)e.spec, e.cls, g_reserveGen);
         return;
@@ -653,7 +702,11 @@ void ShipTick(uint64_t nowUs) {
     ShipLibE e;
     bool picked = false;
     if (w.jack) {
-        for (int j = 0; j < g_shipLibN && !picked; ++j) if (!g_shipLib[j].bad && ShipSpecValid(g_shipLib[j])) { e = g_shipLib[j]; picked = true; }
+        bool liveOk = true;
+#ifdef AC4COOP_DEVTOOLS
+        liveOk = !Cfg().devJackdawReserveOnly;
+#endif
+        for (int j = 0; liveOk && j < g_shipLibN && !picked; ++j) if (!g_shipLib[j].bad && ShipSpecValid(g_shipLib[j])) { e = g_shipLib[j]; picked = true; }
         if (!picked && ReserveOk()) { e = g_reserve; picked = true; ++s_sReserveUsed; LOGI("[Spawn] jackdaw from the reserve spec %08X (no live AI ship spec)\n", (uint32_t)e.spec); }
     }
     else picked = ShipPick(w.cls, &e);
@@ -823,6 +876,9 @@ bool WantJackdaw(uint32_t tag) {
     if (!g_installed || !tag) return false;
     if (ShipPending(tag)) return true;
     bool any = ReserveOk();
+#ifdef AC4COOP_DEVTOOLS
+    if (Cfg().devJackdawReserveOnly && !any) { ++s_sNoSpec; return false; }
+#endif
     for (int j = 0; j < g_shipLibN && !any; ++j) if (!g_shipLib[j].bad && ShipSpecValid(g_shipLib[j])) any = true;
     if (!any) { ++s_sNoSpec; return false; }
     if (g_sqN >= kShipQ) { ++s_sThrottle; return false; }
