@@ -67,6 +67,8 @@ struct DriveState {
     // [Coop] PuppetOverlay (bugs 2 and 7): the peer's layer-1 overlay (Anim::ovAlias) on the puppet's (1, 1) controller,
     // and every layer-1 controller stopped (sub_4C7700, the engine's per-controller stop) when the peer's layer 1 is idle.
     bool     overlay = false;     // set by the owner of this state before Drive
+    bool     stale = false;       // set by the owner before Drive: no pose from the peer for >= 400 ms; [ActMatch] skips the frame
+                                  // (E4 run 1 host: 1317 frames after the guest crashed scored 1 match, ctx 10 live 89.4 % read 58.7 %)
     uint32_t ovLast = 0;          // the overlay alias last targeted
     int      ovStopCd = 0;        // frames until the next stop attempt while the puppet's layer 1 still plays
     uint32_t ovSets = 0, ovWhole = 0, ovKeyRejects = 0, ovStops = 0, ovStopCtrls = 0, ovBlendWrites = 0;

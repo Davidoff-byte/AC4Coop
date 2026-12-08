@@ -101,6 +101,7 @@ struct Remote {
     uint32_t             wornRx = 0, wornApplies = 0, wornUnmatched = 0, wornChanges = 0, wornLines = 0;
     // shared
     std::atomic<void*>   human{nullptr};
+    std::atomic<uint8_t> silent{0};           // game thread -> own update: no pose for >= 400 ms (DriveState::stale)
     Plan                 plan;
     std::atomic<int>     fightWant{0};        // sync/combat -> the own update: fight mode (phase 3c)
     std::atomic<uint64_t> deckAppliedUs{0};   // the own update -> sync/peership: planUs of the last ghost + body applied
@@ -261,6 +262,7 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     }
     // [Coop] PuppetPauseIdle: a live partner silent for 400 ms (its map / menu / pause stops its tick) stands in its idle anim
     const bool silent = hostNow - v.lastRxUs >= 400000;
+    v.silent.store(silent ? 1 : 0, std::memory_order_release);
     const bool idleHold = Cfg().puppetPauseIdle && silent && v.haveIdle && v.ctx == 4 && net::PeerLive(id) && v.ent;
     if (!live && !idleHold) return;   // waiting for the peer: no new plan, the body holds its last pose
     const int64_t T = (int64_t)hostNow - (int64_t)Cfg().puppetDelayMs * 1000;
@@ -454,6 +456,7 @@ void OwnUpdate(void* human) {
         }
         v.drive.fight = v.fightWant.load(std::memory_order_acquire) != 0;
         v.drive.overlay = Cfg().puppetOverlay != 0;
+        v.drive.stale = v.silent.load(std::memory_order_acquire) != 0;
         engine::puppet::Drive(v.ent, human, m, a, ctx, v.drive);
         {   // what was applied, from which sample (S-freerun)
             const uint32_t q = v.appSeq.load(std::memory_order_relaxed);

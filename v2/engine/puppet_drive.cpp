@@ -144,7 +144,7 @@ void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim&
         if (lac && mem::Readable(lac, 0x40)) { ac->ActivateCharacterActionSet((char*)lac + 0x18); st.casDone = true; }
     }
     DriveState::Match& mb = st.match[ctx >= 0 && ctx < 32 ? ctx : 31];
-    if (st.lastAlias) {   // did the engine keep last frame's target until now?
+    if (st.lastAlias && !st.stale) {   // did the engine keep last frame's target until now?
         unsigned char mir0 = 0;
         ++mb.keptScored;
         if (AliasOf((uint32_t)(uintptr_t)ac->GetCurrentAction(&mir0, 0, kLayerPrimary)) == st.lastAlias) ++mb.kept;
@@ -246,6 +246,7 @@ void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim&
     }
     if (st.overlay) Overlay(ac, a, st);
     // Alias match, after our writes (v1 ActMatchNote: layer 0 only, the puppet's current action vs the given alias).
+    if (st.stale) return;   // no pose from the peer for >= 400 ms: nothing current to match against
     ++mb.frames;
     if (!a.alias) ++mb.rxZero;
     else {

@@ -88,6 +88,7 @@ struct Config {
     int  actionNullGuard;     // ActionNullGuard: crash 0x00681AED guard (engine/actguard)
     int  hiredSync;           // HiredSync: dancers / brutes that left their group spot are owned by that copy (pinned)
     int  coordGate;           // CoordGate: our guard death / take steps wait for AI coordinator updates (crash 0x009FF6B0)
+    int  spawnGapMs;          // SpawnGapMs: least time between two replica guard spawns (engine/spawnlib)
     int  replicaDie;        // ReplicaDie: a killed replica enters the engine's Dead context (bug 1, engine/npc Die)
     int  smokeSync;           // SmokeSync: our smoke bombs spawned on the other copies (sync/smoke)
     int  partnerMarker;       // PartnerMarker: the partner on the minimap and world map (sync/marker)

@@ -801,7 +801,8 @@ void Tick(uint64_t nowUs) {
             else if (nowUs - g_fly.goneUs > 1000000) { ++s_timeouts; g_fly.active = false; }
         }
     }
-    if (g_fly.active || !g_qN || nowUs - g_lastFireUs < kGapUs) return;
+    const uint64_t gapUs = Cfg().spawnGapMs > 0 ? (uint64_t)Cfg().spawnGapMs * 1000 : kGapUs;   // [Coop] SpawnGapMs (v1 kGapMs 1500)
+    if (g_fly.active || !g_qN || nowUs - g_lastFireUs < gapUs) return;
     const WantE w = g_q[0];
     memmove(g_q, g_q + 1, sizeof(WantE) * (size_t)(--g_qN));
     LibE e;

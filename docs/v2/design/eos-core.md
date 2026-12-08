@@ -462,6 +462,32 @@ a friend joins from another network; the guest's logs only, plus the host's game
   CG2 0 crash contexts; CG3 both copies log `[Own] coordinator gate on` and a last `[Stats] coordgate` line with
   coordRuns > 0 and entered > 0. Reported, not judged: deferred, waits, timeouts, waitMaxUs (whether overlaps occur on
   one PC). It cannot show the race is gone (it was seen once in ~11 min); E4 run 2 with CoordGate=1 is the field check.
+- **CG run 1 (2026-12-09, DevTools ASI 51fa2dcc, commit 25b3e5a, logs 16804 host / 31696 guest): FAIL** on CG1.
+  S-kills-own FAIL: V=False (GH 0/0), K1=False (the judge prints K1 = k1 and V), K2 True, C5 True (0 overlapping keys),
+  L=False (S-link L4: clock |offset| p95 3707 us, bar 2000; L1-L3, L5, L6 True). CG1 could not pass as registered:
+  with -AsShipped, OwnNear=1 makes the GH case impossible (lesson 117; flags-2026-12-06 marked the same run INVALID).
+  That was my registration error, and the FAIL stands. CG2 True: no `AC4Coop_crashctx_*` and no dump. CG3 True: both
+  copies log `[Own] coordinator gate on`; last `[Stats] coordgate`: host entered 10, coordRuns 384959; guest entered
+  22, coordRuns 383596. Reported: deferred 0, forced 0, waits 0, timeouts 0, waitMaxUs 0 on both (no overlap on
+  one PC in this run). Kills that qualified: HH, HG, GG x2 dead on both copies in 0.033-0.140 s.
+- **Amendment (2026-12-09, before CG run 2):** CG run 2 = CG run 1 plus `Coop.OwnNear=0` in -Extra (the GH case
+  can happen); DevTools build with SpawnGapMs (default 1500, the same spawn timing) and the ActMatch stale skip.
+  CG1-CG3 unchanged.
+- Combat jank, E4 run 1 host log 1512 (2026-12-09 reading):
+  - Missing guards: 20 replicas announced at 196.6 s got bodies at one per 1.5 s (replica40 0, 2, 5, 9, 12, 15, 19, 20
+    per 5 s; 30 s in all). Each build lands ~50 ms after its fire (`[Spawn] fire` 199.281 -> `replica built` 199.328),
+    so spawnlib's gap (v1 kGapMs 1500, no reason recorded) is the whole wait. At ~252 s the engine freed bodies of
+    both roles at once (area unload as the host boarded; the mod handed its own over, `transfer ... unloaded here`), and
+    the rebuild ran at the same rate. Knob: `[Coop] SpawnGapMs` (default 1500 = v1; one build still in flight at a time).
+  - Puppet action match: the host's ctx 10 (guest on foot) 58.7 % is an artifact. While the link was live it was
+    2249/2517 = 89.4 %; 1317 frames scored after the guest crashed (782-797 s, `poses=0 tx=0`) matched 1. All contexts
+    live: ctx 4 98.9 %, 6 99.3 %, 9 90.4 %, 25 98.6 %, 8 73.7 % (n 57). [ActMatch] now skips frames with no pose for
+    >= 400 ms (DriveState::stale); the puppet's drive is unchanged.
+- **Pre-registered (2026-12-09, before its first run): SG run 1** = S-rebody -Arm 1, DevTools build with SpawnGapMs,
+  `Coop.SpawnGapMs=200` added to its keys. PASS iff: SG1 S-rebody PASS (its own oracle, unchanged); SG2 0 crash
+  contexts; SG3 every copy's last `[Stats] replicas` line has timeouts=0 and submitFail=0, and built = fired. Reported,
+  not judged: fired, and the least time between two `[Spawn] fire` lines. One PC rarely builds many replicas at once, so
+  this shows a 200 ms gap is safe for the builds it makes, not the 20-guard case; E4 run 2 is the field check.
 
 ## E4 runbook (two machines, the owner and a friend on different networks)
 1. Both: unzip the same `AC4Coop-<commit>-e4.zip` (`tools/package.ps1 -Overrides tools/two_machine/e4.overrides
