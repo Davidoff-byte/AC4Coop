@@ -15,7 +15,7 @@ and every feature's own scenario ran again on it (`docs/v2/evidence/integration-
 
 2026-12-08, the owner: "turn all working features on by default". 25 keys with a PASS on record now default on in code and the shipped ini: `[Net] JoinerClock`, `VpnCode`; `[Coop] PuppetPauseIdle`, `PuppetGear=2`, `AssassinPair`, `AssassinPairExact`, `PauseBeat`, `PlayerStatus`, `MissionObserve`, `SaveFollow`, `HitFx`, `ShipReserveWorld`, `PeerShipWater`, `PeerShipSails`, `PeerShipFire`, `WalkPartnerShip`, `SharedNotoriety`, `SharedRewards`, `SharedCollect`, `SightOwnerRecheck`, `ActionNullGuard`, `PartnerMarker`, `RegroupKey=117` (F6), `TravelFollow=2`, `TravelKey=120` (F9). Boot check with the shipped ini: S-boot + S-link PASS (`polish-2026-12-07.md`). Remarks below that say "default 0" for these keys predate the flip. Still off: PeerShipDeck (soak FAIL), PvpShips (opt-in), the five built flags and PuppetNav (FAIL / INVALID / UNVERIFIED), keys with no PASS (HiredSync, SmokeSync, GhostFaction, ShipRemoveByRequest, PeerShipKeepFar, Combat), guards that never fired (OwnedSpecRedirect, ClientLookupGuard), AutoContinue (the owner's 0).
 
-2026-12-09, by the same rule: `PuppetOverlay` (S-aim run 3) and `HiredSync` (S-hire run 1) passed with their negative controls and default to 1 (f25a793).
+2026-12-09, by the same rule: `PuppetOverlay` (S-aim run 3), `HiredSync` (S-hire run 1) and `SmokeSync` (S-smoke run 4) passed with their negative controls and default to 1.
 
 ## On by default
 | feature | keys | verified by |
@@ -127,9 +127,9 @@ to 1.4 ms per session), which no two-way timing can remove. Not run: two machine
 - The built flags of 2026-12-06 (`flags-2026-12-06.md`, reruns `flags-2026-12-09.md`):
   - `PuppetOverlay`: S-aim run 3 PASS (releases 6/6 empty within 31-79 ms, control 0/6); default 1.
   - `ReplicaDie=2`, `FighterType`: PASS (see the table); default 0.
-  - `SmokeSync`: S-smoke run 3 PASS (3/3 guest throws daze the host's guard within 3 s, control 0 throws 0 dazes) after
-    runs 1-2 failed on the daze watch reading the wrong body (fixed 994c22e). Default 0: one later arm-1 run had the
-    group owned by the guest, which SM2 cannot judge (`smoke-2026-12-09.md`).
+  - `SmokeSync`: S-smoke run 4 PASS (2/3 guest throws daze the host's guard within 3 s; the control saw 3 throws and
+    no daze) on amendment 3 (host keeps the group; the control's watch on); default 1. Runs 1-2 failed on the daze watch
+    reading the wrong body (fixed 994c22e); run 3's control was blind (`smoke-2026-12-09.md`).
   - `PuppetBlendLerp`: UNVERIFIED (no measure: the aim blends did not move).
   - `PuppetNav`: FAIL on S-combat-own C6R (one 11.6 m sample; it failed the same way once without the flag). The nav
     service ran (6690 ticks per copy).
