@@ -588,7 +588,8 @@ joiner 25660) both V False: 0 fires, so neither run had a wave. Both FAIL (L4 to
 0); the control is INVALID. Cause: the join drop (below), not the gap. The joiner's guard session started at 110.6 s,
 after the host had announced its 21 NetIds (108 s): annRx=21 but entries=0, so no NetId to build a replica for.
 Amendment 1 (2026-12-09, before run 3): S-wave adds `Coop.OwnJoinResync=1`, and only after S-join credits it
-(join-2026-12-09.md); ClockLowRtt is now default 1. V, W1-W3 and the control rule are unchanged.
+(join-2026-12-09.md), and `Net.ClockLowRtt=1` (runs 1-2 failed L4 on the one-PC clock bias; clock verdict 2: the low-rtt level
+holds it under 600 us; the code default stays 0). V, W1-W3 and the control rule are unchanged.
 
 CB run 1 result (DevTools 5fd61f19, host 10588, guest 1416): **FAIL** (CB1). S-capture VALID, K1-K3 True (boarded
 state 24, K3 capped at the engine max), C True, L False: L4 p95 3564 us (ClockLowRtt was 0) and L6 False (both copies
@@ -599,7 +600,7 @@ entered 87 deferred 0 waits 0, guest entered 410 deferred 0 waits 0, coordRuns 2
 with ReplicaDie=2 kills: no harm, not the race fixed (the gate never had to hold).
 
 ## The join drop (2026-12-09): why E4 run 1 doubled the guards
-A joiner whose world loads after the link is up starts its guard session late. `owned.cpp` Peers() resets the table at
+A copy whose world loads after the link is up (the joiner in E4 run 1; on one PC either copy) starts its guard session late. `owned.cpp` Peers() resets the table at
 session start, and `owners.cpp` Table::OnEvent refuses events while self is none, so the host's join resync (its
 announces at peer up and its owner grants) is gone. The joiner then loads the same guards, finds no NetId for them and
 announces its own: two NetIds per guard, each copy building a replica of the other's.

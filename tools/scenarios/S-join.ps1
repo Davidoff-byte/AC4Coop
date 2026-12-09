@@ -1,11 +1,13 @@
-# S-join ([Coop] OwnJoinResync: the joiner's guard session starts after the host's announces, drops them, and claims the
+# S-join ([Coop] OwnJoinResync: the copy whose guard session starts second drops the other's announces, and claims the
 # same guards under its own NetIds; E4 run 1's doubled guards). Runs S-link from the Havana boot save with the shipped
-# defaults plus Coop.OwnJoinResync=<Arm>, no rig (both players at the boot spot, ~20 guards within 40 m), then judges
+# defaults plus Coop.OwnJoinResync=<Arm> and Net.ClockLowRtt=1 (the E4 kit value: the one-PC clock bias fails L4 for no join
+# reason), no rig (both players at the boot spot, ~20 guards within 40 m), then judges
 # both logs with tools\join_judge.py. Pre-registered 2026-12-09 (docs/v2/evidence/join-2026-12-09.md), before the first run:
-#   V   the host's last [Stats] owned line has alloc >= 15; else INVALID
-#   J1  every joiner [Stats] owned line in the 60 s after its session start has alloc <= 2
-#   J2  the host's last [Stats] owned line has annRx <= 5
-#   J3  a joiner [Stats] owned line within 30 s of its session start has replica40 >= 15
+#   (the late copy, host or joiner, is the one whose first [Stats] owned line at its session start counts annRx >= 15)
+#   V   exactly one copy is late, and the early copy's last [Stats] owned line has alloc >= 15; else INVALID
+#   J1  every late-copy [Stats] owned line in the 60 s after its session start has alloc <= 2
+#   J2  every early-copy [Stats] owned line has entries - mine <= 5
+#   J3  a late-copy [Stats] owned line within 30 s of its session start has replica40 >= 15
 #   C   0 crash contexts from either copy
 #   L   S-link PASS (with the L6 reload exception, tools\link_l6_reload.py)
 #  Arm 0 is the negative control and must FAIL J1 (the S-kills-own and E4 baselines read alloc 20). OwnJoinResync is
@@ -22,7 +24,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set ([string[]](@("Coop.OwnJoinResync=$Arm") + $Extra))
+$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set ([string[]](@("Coop.OwnJoinResync=$Arm", 'Net.ClockLowRtt=1') + $Extra))
 $link | Select-Object -Last 6
 $m = $link | Select-String '^host (\d+) join (\d+)' | Select-Object -First 1
 if (-not $m) { 'S-join FAIL (no S-link roles)'; return }

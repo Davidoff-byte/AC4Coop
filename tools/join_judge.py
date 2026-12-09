@@ -1,12 +1,15 @@
-"""S-join judge (written 2026-12-09, before the first run): [Coop] OwnJoinResync against the join drop (a joiner whose
-guard session starts after the host's announces drops them, then claims the same guards under its own NetIds: E4 run 1,
-and S-kills-own 2026-12-09 guest 4904). Reads both copies' phase1 logs.
+"""S-join judge (written 2026-12-09, before the first run; made role-agnostic before the first run): [Coop] OwnJoinResync
+against the join drop. The copy whose guard session starts second (the late copy, host or joiner: either can load last)
+drops the other copy's announces, then claims the same guards under its own NetIds (E4 run 1, and S-kills-own 2026-12-09
+guest 4904). Reads both copies' phase1 logs. The late copy is the one whose first "[Stats] owned" line at or after its
+session start already counts annRx >= 15 (the other copy's announces arrived before its session); the early one reads 0.
 
-  V   the host's last "[Stats] owned" line has alloc >= 15 (the boot spot's guards got host NetIds; else INVALID)
-  J1  every joiner "[Stats] owned" line in the 60 s after its "[Own] session self=" line has alloc <= 2 (the bug: 20)
-  J2  the host's last "[Stats] owned" line has annRx <= 5 (the joiner announced no copies of its guards; the bug: 20)
-  J3  a joiner "[Stats] owned" line within 30 s of its session start has replica40 >= 15 (it took the host's guards)
-Reported: the host's "[Own] hello from peer" lines (NetIds re-sent), the joiner's "[Stats] ownhello" line.
+  V   exactly one copy is late, and the early copy's last "[Stats] owned" line has alloc >= 15; else INVALID
+  J1  every late-copy "[Stats] owned" line in the 60 s after its session start has alloc <= 2 (the bug: 20)
+  J2  on every early-copy "[Stats] owned" line, entries - mine <= 5 (the NetIds the late copy allocated: duplicates of the
+      early copy's guards; the bug: 20)
+  J3  a late-copy "[Stats] owned" line within 30 s of its session start has replica40 >= 15 (it took the early copy's)
+Reported: roles, the "[Own] hello from peer" lines (NetIds re-sent), the "[Stats] ownhello" lines.
 
 usage: join_judge.py <host log> <joiner log> | test
 Last line: "JUDGE V=.. J1=.. J2=.. J3=..".
@@ -15,45 +18,68 @@ import re
 import sys
 
 SESSION = re.compile(r'^\s*([\d.]+)\s.*\[Own\] session self=(\d+)')
-OWNED = re.compile(r'^\s*([\d.]+)\s.*\[Stats\] owned self=.*\breplica40=(\d+).*\balloc=(\d+) .*\bannRx=(\d+)')
+OWNED = re.compile(r'^\s*([\d.]+)\s.*\[Stats\] owned self=\d+ entries=(\d+) mine=(\d+) .*\breplica40=(\d+) .*\balloc=(\d+) .*\bannRx=(\d+)')
 HELLO = re.compile(r'\[Own\] hello from peer \d+: join resync sent again \((\d+) NetIds\)')
 OHSTATS = re.compile(r'\[Stats\] ownhello .*')
 
 
-def owned(lines):
-    return [(float(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))) for ln in lines if (m := OWNED.search(ln))]
+class Copy:
+    def __init__(self, name, lines):
+        self.name = name
+        # (t, entries, mine, replica40, alloc, annRx)
+        self.owned = [(float(m.group(1)), *(int(m.group(i)) for i in range(2, 7))) for ln in lines if (m := OWNED.search(ln))]
+        ss = [float(m.group(1)) for ln in lines if (m := SESSION.search(ln))]
+        self.t0 = ss[-1] if ss else None   # the last session start (a re-join starts another)
+        first = [o for o in self.owned if self.t0 is not None and o[0] >= self.t0]
+        self.ann0 = first[0][5] if first else None
+        self.hello = [int(m.group(1)) for ln in lines if (m := HELLO.search(ln))]
+        self.oh = [m.group(0) for ln in lines if (m := OHSTATS.search(ln))]
+
+    def window(self, sec):
+        return [o for o in self.owned if self.t0 is not None and self.t0 <= o[0] <= self.t0 + sec]
 
 
 def judge(host, joiner):
-    ho, jo = owned(host), owned(joiner)
-    ss = [float(m.group(1)) for ln in joiner if (m := SESSION.search(ln)) and m.group(2) != '0']
-    t0 = ss[-1] if ss else None   # the joiner's last session start (a re-join starts another)
-    v = bool(ho) and ho[-1][2] >= 15
-    w60 = [o for o in jo if t0 is not None and t0 <= o[0] <= t0 + 60]
-    j1 = v and bool(w60) and all(o[2] <= 2 for o in w60)
-    j2 = v and ho[-1][3] <= 5
-    w30 = [o for o in jo if t0 is not None and t0 <= o[0] <= t0 + 30]
-    j3 = v and any(o[1] >= 15 for o in w30)
-    hello = [int(m.group(1)) for ln in host if (m := HELLO.search(ln))]
-    oh = [m.group(0) for ln in joiner if (m := OHSTATS.search(ln))]
-    print(f'  host alloc {ho[-1][2] if ho else "-"} annRx {ho[-1][3] if ho else "-"}; joiner session at {t0}; '
-          f'joiner alloc max in 60 s {max((o[2] for o in w60), default="-")}; replica40 max in 30 s {max((o[1] for o in w30), default="-")}')
-    print(f'  host hello lines: {len(hello)} (NetIds re-sent {hello}); joiner {oh[-1] if oh else "no ownhello line"}')
+    cs = [Copy('host', host), Copy('joiner', joiner)]
+    late = [c for c in cs if c.ann0 is not None and c.ann0 >= 15]
+    v = len(late) == 1
+    L = late[0] if v else None
+    E = next((c for c in cs if c is not L), None) if v else None
+    v = v and bool(E.owned) and E.owned[-1][4] >= 15
+    w60, w30 = (L.window(60), L.window(30)) if L else ([], [])
+    j1 = v and bool(w60) and all(o[4] <= 2 for o in w60)
+    j2 = v and all(o[1] - o[2] <= 5 for o in E.owned)
+    j3 = v and any(o[3] >= 15 for o in w30)
+    for c in cs:
+        print(f'  {c.name}: session at {c.t0}, annRx at session {c.ann0}, last alloc {c.owned[-1][4] if c.owned else "-"}, '
+              f'max entries-mine {max((o[1] - o[2] for o in c.owned), default="-")}; hello lines {c.hello}; '
+              f'{c.oh[-1] if c.oh else "no ownhello line"}')
+    if L:
+        print(f'  late copy: {L.name}; alloc max in 60 s {max((o[4] for o in w60), default="-")}, '
+              f'replica40 max in 30 s {max((o[3] for o in w30), default="-")}')
+    else:
+        print(f'  late copy: none found ({len(late)} copies with annRx >= 15 at session start)')
     return {'V': v, 'J1': j1, 'J2': j2, 'J3': j3}
 
 
 def selftest():
-    def ow(t, r40, alloc, ann): return f'{t:10.3f}  1 I [Stats] owned self=1 entries=21 mine=0 bodies=20 replica40={r40} driven=20 alloc={alloc} pair=20/0/0 pairFail=0 merged=0 roleSync=0 annTx=0 annRx={ann} applies=0'
-    sess = '   110.578  1 I [Own] session self=1: the table starts empty'
-    host_ok = [ow(100 + 5 * i, 0, 21, 0) for i in range(20)]
-    join_ok = [sess] + [ow(115 + 5 * i, 20, 0, 21) for i in range(12)]
-    assert judge(host_ok, join_ok) == {'V': True, 'J1': True, 'J2': True, 'J3': True}
-    host_bug = [ow(100 + 5 * i, 0, 21, 0 if i < 5 else 20) for i in range(20)]   # the bug: the joiner's 20 copies arrive
-    join_bug = [sess] + [ow(115 + 5 * i, 3, 0 if i < 2 else 20, 21) for i in range(12)]
-    bug = judge(host_bug, join_bug)
+    def ow(t, r40, dup, alloc, ann, mine=21):   # dup: entries beyond mine
+        return (f'{t:10.3f}  1 I [Stats] owned self=1 entries={mine + dup} mine={mine} bodies=20 owner=0 replica=20 unowned=0 '
+                f'owner40=0 replica40={r40} driven=20 untakenReplica=0 replicaNoBody=0 noBody40=0 missing40=0 loose40=0 '
+                f'alloc={alloc} pair=20/0/0 pairFail=0 merged=0 roleSync=0 annTx=0 annRx={ann} applies=0')
+    def sess(t, s): return f'{t:10.3f}  1 I [Own] session self={s}: the table starts empty'
+    early_ok = [sess(98, 0)] + [ow(98 + 5 * i, 0, 0, 21, 0) for i in range(30)]
+    late_ok = [sess(110, 1)] + [ow(110 + 5 * i, 20, 21, 0, 21, mine=0) for i in range(30)]
+    ok = {'V': True, 'J1': True, 'J2': True, 'J3': True}
+    assert judge(early_ok, late_ok) == ok
+    assert judge(late_ok, early_ok) == ok                                       # the host can be the late copy
+    early_bug = [sess(98, 0)] + [ow(98 + 5 * i, 0, 0 if i < 5 else 20, 21, 0 if i < 5 else 20) for i in range(30)]
+    late_bug = [sess(110, 1)] + [ow(110 + 5 * i, 3, 21, 0 if i < 2 else 20, 21, mine=0 if i < 2 else 20) for i in range(30)]
+    bug = judge(early_bug, late_bug)
     assert bug == {'V': True, 'J1': False, 'J2': False, 'J3': False}, bug
-    assert judge([ow(100, 0, 3, 0)], join_ok)['V'] is False                     # too few host guards: INVALID
-    assert judge(host_ok, [sess] + [ow(115 + 5 * i, 20, 0 if i != 9 else 5, 21) for i in range(12)])['J1'] is False   # one late alloc
+    assert judge([sess(98, 0)] + [ow(98, 0, 0, 3, 0)], late_ok)['V'] is False                       # too few guards
+    assert judge(early_ok, [sess(110, 1)] + [ow(110 + 5 * i, 20, 21, 0, 0, mine=0) for i in range(30)])['V'] is False  # no late copy
+    assert judge(early_ok, [sess(110, 1)] + [ow(110 + 5 * i, 20, 21, 0 if i != 9 else 5, 21, mine=0) for i in range(30)])['J1'] is False
     print('join_judge self-test: PASS')
 
 
