@@ -81,13 +81,13 @@ uint32_t g_dtail = 0;   // tick only
 char __fastcall MyDaze(void* self, void* edx, int a2, int a3) {
     const char r = g_origDaze(self, edx, a2, a3);
     (void)self;
-    uintptr_t victim = 0;   // the entity of the handle at [a3 + 8] (0x0163E6B2..C0), as the engine resolves it
+    uintptr_t smoke = 0;    // the entity of the handle at [a3 + 8] (0x0163E6B2..C0), as the engine resolves it: the smoke
     const uintptr_t hc = a3 ? mem::ReadOr<uintptr_t>((uintptr_t)a3 + 8, 0) : 0;
     int32_t w2 = 0;
-    if (hc && mem::Read(hc + 8, &w2) && w2 < 0) victim = mem::ReadOr<uintptr_t>(hc, 0);
+    if (hc && mem::Read(hc + 8, &w2) && w2 < 0) smoke = mem::ReadOr<uintptr_t>(hc, 0);
     const uint32_t i = g_dhead.fetch_add(1, std::memory_order_relaxed);
     DSlot& s = g_dring[i % kRing];
-    s.d.victim = (void*)victim; s.d.source = (void*)(uintptr_t)a2; s.d.us = clock::NowUs();
+    s.d.victim = (void*)(uintptr_t)a2; s.d.source = (void*)smoke; s.d.us = clock::NowUs();   // a2: the dazed body (smoke.h)
     s.seq.store(i + 1, std::memory_order_release);
     return r;
 }

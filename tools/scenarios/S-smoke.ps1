@@ -4,7 +4,7 @@
 # with tools\smoke_judge.py. Pre-registered 2026-12-09, before the first run:
 #   V    each copy logs >= 3 sent throws in phase T; else INVALID
 #   SM1  every throw replayed on the other copy (same point within 0.1 m, within 1.0 s, a non-null smoke)
-#   SM2  >= 2 of the guest's 3 throws followed within 6 s by a daze of a host-owned guard on the host
+#   SM2  >= 2 of the guest's 3 throws followed within 3 s (amendment 2 of smoke-2026-12-09.md; was 6 s) by a daze of a host-owned guard on the host
 #   C    0 crash contexts from either copy
 #   L    S-link PASS (with the L6 reload exception, tools\link_l6_reload.py)
 #  Arm 0 (SmokeSync=0) is the negative control and must FAIL SM2 (no smoke on the host, no daze there); V and SM1 do not

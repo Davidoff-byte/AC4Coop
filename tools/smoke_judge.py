@@ -4,7 +4,7 @@ phase T started; every time is the copy's "host <us> us" stamp (one timeline).
   V    each copy logs >= 3 "[Smoke] ours ... sent 1" (else INVALID)
   SM1  every such throw has a "[Smoke] replay from peer" on the other copy within 0.1 m of its point, within 1.0 s,
        with a non-null smoke
-  SM2  >= 2 of the guest's throws are followed within 6 s by a "[Smoke] daze body ... (ours)" line on the host (the host
+  SM2  >= 2 of the guest's throws are followed within 3 s (amendment 2; was 6 s) by a "[Smoke] daze body ... (ours)" line on the host (the host
        owns the group: the guards the guest's smoke hits are dazed by the host's own copy of that smoke)
 
 usage: smoke_judge.py <host log> <guest log> <host start line> <guest start line> | test
@@ -16,7 +16,7 @@ import sys
 OURS = re.compile(r'\[Smoke\] ours at ([-\d.]+) ([-\d.]+) ([-\d.]+) smoke ([0-9A-Fa-fx]+) sent (\d) host (\d+) us')
 REPLAY = re.compile(r'\[Smoke\] replay from peer \d+ at ([-\d.]+) ([-\d.]+) ([-\d.]+) via \w+ -> smoke ([0-9A-Fa-fx(nil)]+) .*host (\d+) us')
 DAZE = re.compile(r'\[Smoke\] daze body \S+ netId ([0-9A-F]{8}) \((\w+)\) host (\d+) us')
-REPLAY_US, DAZE_US = 1000000, 6000000
+REPLAY_US, DAZE_US = 1000000, 3000000   # DAZE 6 s -> 3 s: amendment 2 (smoke-2026-12-09.md)
 
 
 def parse(lines):
@@ -49,7 +49,7 @@ def judge(host, guest):
     dz = 0
     for t, x, y, z in go:
         d = [e for e in hd if 0 <= e[0] - t <= DAZE_US and e[2] == 'ours']
-        print(f'  guest throw {t / 1e6:.3f} s: host dazes of its own guards within 6 s: {len(d)} {sorted({e[1] for e in d})}')
+        print(f'  guest throw {t / 1e6:.3f} s: host dazes of its own guards within 3 s: {len(d)} {sorted({e[1] for e in d})}')
         dz += 1 if d else 0
     sm2 = dz >= 2
     print(f'  throws host {len(ho)} guest {len(go)}; dazes host ours/replica/unsynced '
@@ -70,6 +70,8 @@ def selftest():
     assert bad['SM1'] is False, bad
     nod = judge([x for x in host if 'daze' not in x], guest)   # no daze on the host
     assert nod['SM2'] is False, nod
+    late = judge([x for x in host if 'daze' not in x] + [d(10_500_000), d(20_500_000)], guest)   # dazes 5.5 s on: the host's own throws
+    assert late['SM2'] is False, late
     print('smoke_judge self-test: PASS')
 
 

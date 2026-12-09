@@ -23,11 +23,12 @@ uint32_t Spawned();                     // native spawns seen since start (any t
 
 // The daze: sub_163E5E0 (thiscall(handler, a2, a3), retn 8; prologue `55 8B EC 83 EC 08`), a reaction table slot (0x026DDB8C)
 // that builds a CLDazedBySmoke (sub_1B111D0, 0xD0 bytes) and attaches it (sub_197D230(handler, a2, behaviour, a3): the
-// behaviour goes to `a3 + 8` through sub_1322AA0 / B00 / C00). The dazed body is the entity of the handle at [a3 + 8]
-// (resolved at 0x0163E6C0, the engine's own `(h[2] >> 31) & h[0]`); a2 is the stimulus source (sub_6F5F70 only reads its
-// +0xE8 -> +0x1C). Until 2026-12-09 the watch read [handler + 0x60] (dword 24, a handle sub_163E5E0 copies into the
-// behaviour's +0xAC): S-smoke arm 1 run 1 logged one body, FEAB5F7C, for all 9 host dazes. Observe-only, for the S-smoke oracle.
-struct Daze { void* victim; void* source; uint64_t us; };
+// behaviour goes through `a3 + 8`, sub_1322AA0 / B00 / C00). The dazed body is a2 (sub_6F5F70 reads its +0xE8 -> +0x1C;
+// sub_197D230 refuses without it), and the handle at [a3 + 8] (resolved at 0x0163E6C0) is the smoke. Live, S-smoke run 2
+// (host 9320, 2026-12-09): [a3 + 8] was the replayed smoke itself on every daze (42356C40, 4242F510, 4043F0F0) and a2 two
+// bodies per throw, one of them 3D7FFEE0 = the host's guard 00000016 (owner). Earlier reads, both wrong: [handler + 0x60]
+// (run 1: FEAB5F7C on all 9 dazes) and [a3 + 8] as the victim (run 2). Observe-only, for the S-smoke oracle.
+struct Daze { void* victim; void* source; uint64_t us; };   // source: the smoke entity
 bool InstallDazeWatch();                // init thread
 int  DrainDazes(Daze* out, int cap);    // tick
 
