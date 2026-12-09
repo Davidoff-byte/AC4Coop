@@ -15,6 +15,8 @@ and every feature's own scenario ran again on it (`docs/v2/evidence/integration-
 
 2026-12-08, the owner: "turn all working features on by default". 25 keys with a PASS on record now default on in code and the shipped ini: `[Net] JoinerClock`, `VpnCode`; `[Coop] PuppetPauseIdle`, `PuppetGear=2`, `AssassinPair`, `AssassinPairExact`, `PauseBeat`, `PlayerStatus`, `MissionObserve`, `SaveFollow`, `HitFx`, `ShipReserveWorld`, `PeerShipWater`, `PeerShipSails`, `PeerShipFire`, `WalkPartnerShip`, `SharedNotoriety`, `SharedRewards`, `SharedCollect`, `SightOwnerRecheck`, `ActionNullGuard`, `PartnerMarker`, `RegroupKey=117` (F6), `TravelFollow=2`, `TravelKey=120` (F9). Boot check with the shipped ini: S-boot + S-link PASS (`polish-2026-12-07.md`). Remarks below that say "default 0" for these keys predate the flip. Still off: PeerShipDeck (soak FAIL), PvpShips (opt-in), the five built flags and PuppetNav (FAIL / INVALID / UNVERIFIED), keys with no PASS (HiredSync, SmokeSync, GhostFaction, ShipRemoveByRequest, PeerShipKeepFar, Combat), guards that never fired (OwnedSpecRedirect, ClientLookupGuard), AutoContinue (the owner's 0).
 
+2026-12-09, by the same rule: `PuppetOverlay` (S-aim run 3) and `HiredSync` (S-hire run 1) passed with their negative controls and default to 1 (f25a793).
+
 ## On by default
 | feature | keys | verified by |
 |---|---|---|
@@ -52,8 +54,8 @@ and every feature's own scenario ran again on it (`docs/v2/evidence/integration-
 | the partner on the HUD, minimap and world map | `PartnerMarker=1` | S-marker run 1 PASS; seen (marker look 3: a blue ring with the distance, e.g. "60 m") |
 | go to the partner (a key) | `RegroupKey=117` (F6) | on foot: S-regroup run 2 PASS (7/7 moves 1.2 m beside the partner, held); at your wheel at sea: your Jackdaw goes 80 m beside the partner's ship (S-regroup-sea run 3 PASS: 3/3 from 467-695 m, arrived 82-95 m beside, held). A real F6 (OS keyboard input to the foreground window, no test pilot) works at sea: `regroup-key-2026-12-06.md` run 1 PASS (3/3 guest moves from 342-523 m to 80 m, 1/1 host move, the window behind moved none); on foot not re-run with a real key |
 | the partner's broadsides fired by its ship on your screen | `PeerShipFire=1` (needs `PeerShip`) | S-shipfire run 3 PASS (captured 20/20 and relayed 20/20 each way, the ghosts fired 20/20 and 19/20; runs 1-2 FAIL on drift and a stuck menu; run 4 FAIL after the host's own test broadside angered an AI brig that sank it, every miss after the sink). The ghost's broadside makes projectile entities (Visual, Visual, VisualTrail, FX) 24-43 m from the ghost on the partner's copy (2026-12-06, entity scan); a frame of the cannonballs and smoke is still not taken |
-| crash guards | `SightOwnerRecheck=1` (0x006F5F7E), `ActionNullGuard=1` | default since 2026-12-08 (CF series B 3/3 crash-free with both on; neither has fired: the original crash's cause is UNVERIFIED) |
-| a paused copy keeps sending a paused record | `PauseBeat=1` | default since 2026-12-08. Pause probe run 3 PASS (5/5 pauses seen within 0.5 s, ends within 0.11 s); nothing consumes it yet |
+| crash guards | `SightOwnerRecheck=1` (0x006F5F7E), `ActionNullGuard=1` | default since 2026-12-08 (CF series B 3/3 crash-free with both on; the original crash's cause is UNVERIFIED). ActionNullGuard's hits were not crashes avoided: mode 1 also skips nodes that would not crash (IDA 2026-12-09); since 644a3be both modes log `wouldCrash` by state, and the first runs read hits=6, wouldCrash=0. Mode 2 (only would-crash nodes) is built, UNVERIFIED (`actguard-2026-12-09.md`). Guard census of 84 logs: NavNullGuard 0 hits, DeadListenerGuard 0 |
+| a paused copy keeps sending a paused record | `PauseBeat=1` | default since 2026-12-08. Pause probe run 3 PASS (5/5 pauses seen within 0.5 s, ends within 0.11 s). Consumer: S-link L6 excuses a stall inside the other copy's logged pause (`tools/link_l6_reload.py` amendment 2, self-test PASS); the puppet already holds idle on silence |
 | the guest's clock follows the host's; Radmin / VPN join codes | `[Net] JoinerClock=1`, `VpnCode=1` | default since 2026-12-08. S-clock arm F PASS (skewed guest clock, one PC); two-machine not re-run |
 | the ghost rebuilt after a fast travel at sea with no AI traffic | `ShipReserveWorld=1` | default since 2026-12-08. S-reserve run 2 PASS (6/6 reserve-only builds through 3 travels); a change of World still needs live traffic |
 
@@ -79,26 +81,26 @@ to 1.4 ms per session), which no two-way timing can remove. Not run: two machine
 | the partner's body on its deck | `PeerShipDeck` | S-sea-aboard run 6 PASS (10 min); 30 min soak FAIL: deck slip 1 % within 100 m, 9-78 % beyond 300 m (engine LOD); S-reserve run 2 D 0.82 |
 | crash fix: our guard deaths / takes wait for the engine's AI fight coordinator updates (E4 run 1's boarding crash 0x009FF6B0) | `CoordGate=1` | CG run 4 PASS 2026-12-09 (S-kills-own, all four kill cases, 0 crash contexts, gate on in both copies, 0 waits): no harm to kills on one PC. The race never overlapped on one PC, so the fix itself is for E4 run 2 (its kit sets 1). `eos-core.md` |
 | faster bodies for the partner's guards (one build at a time, 200 ms apart instead of 1.5 s) | `SpawnGapMs=200` (code default 1500 = v1) | E4 run 1: 20 replicas took 30 s to get bodies (builds take ~50 ms). SG runs 1-2: FAIL (S-link L4) / INVALID (rig), 11 builds at 0.23-0.27 s gaps, 0 failures. UNVERIFIED; the E4 kit sets 200 |
+| the clock median over the fastest quarter of samples (one PC: a frame wait biased the joiner offset ~3.6 ms for ~2 min) | `[Net] ClockLowRtt=1` | unit tests (frame wait p95 4940 -> 1772 us, no regression); verdict 1 PASS, no harm only (4 runs, pooled p95 46 vs 63 us; no run had the bias); S-link with it PASS. The E4 kit sets 1 (`clock-2026-12-09.md`) |
+| a killed replica plays its owner's death and holds it | `ReplicaDie=2` | RD runs 1-2 PASS 2026-12-09 (7 of 8 held). Off: it was on in E4 run 1's boarding crash, whose fix (CoordGate) is field-unverified (`flags-2026-12-09.md`) |
+| a replica guard gets a body of its own fight type | `FighterType=1` | FT run 1 PASS 2026-12-09 (13/13 matches, all on the guest; the host side not exercised) |
 | the direct udp link (`Transport=udp`): join by IP code, UPnP / STUN host, F7 copy / F8 join | `[Net] Transport=udp`, `Mode=host|join`, `JoinCode`, `Upnp`, `StunServer` | unit tests and a loopback harness; not run on a real router or two machines |
 
 ## Open
 - E4 run 2 (two machines): the field check of CoordGate and SpawnGapMs; relay loss under game load and sub-second relay
   silences are still unmeasured on two machines.
 - S-link L4 on one PC: 2 of 6 runs on 2026-12-09 failed at a steady ~3.7 ms joiner offset for ~2 min (the samples'
-  median sat there), then fell to ~0.05 ms. PeerClock's level is the median of every sample.
+  median sat there), then fell to ~0.05 ms. `ClockLowRtt` (see the table) targets it; the joiner's `[Stats] clock` line
+  logs both levels in every run, so the next biased run measures the fix (`tools/clock_judge.py`).
 - The puppet's [ActMatch] counted frames after the partner went silent (E4 run 1 host: 58.7 % read for a live 89.4 %);
   stale frames are skipped since 956bedd.
 - Crash 0x00519E66 (S-forts on the merged build, the host): a felled tower's state change told its owner's listeners,
   and one was a guard replica body the engine had freed 9 s before; our hit-watch detour's original read its component
   list. The replica churn behind it is not new (S-forts run 6: 84 replica builds, 269 freed by the engine).
   `DeadListenerGuard` skips a listener whose vtable is not in the exe or whose component list is gone.
-- A copy paused by the world map or a menu stops its stream: the partner's puppet freezes and S-link L6 counts a stall
-  unless a reload follows (S-fortcapture-owner run 6: the capture's map, ~8 s). Whether L6 should excuse a pause, or a
-  paused copy should keep sending a paused record, is the owner's call. A beat sent from the net thread would hide a real
-  hang (L6 exists to catch one), so an exception needs the engine's own pause state as its signal. Found 2026-12-08
-  (`pause-2026-12-08.md` run 3): the engine loop's pass counter `dword_4DD9688` keeps ~60/s through the map's pause while
-  our tick stops (a hang stops both). `[Coop] PauseBeat` (default 0) sends a paused record on that signal; the guest saw
-  5/5 pauses within 0.5 s and their ends within 0.11 s. Nothing consumes it yet (L6, puppet): the owner's call.
+- A copy paused by the world map or a menu stops its stream. Since 2026-12-08 it sends a paused record from the net
+  thread on the engine's own loop counter (`PauseBeat`, on), and since 2026-12-09 S-link L6 excuses a stall inside such
+  a pause (a hang sends no beat and stays a stall). Not yet seen in a judged run.
 - The guest's bound AI hulls keep their own max hull (S-rewards run 1: 10.0 where the host's is 350.0): fixed behind
   `NavalMaxMirror=1`, on by default since 2026-12-06 (see the table).
 - Crash 0x00539D6E (three times: S-sea-aboard run 5, S-board run 2, S-rewards run 2, each on the guest right after a
@@ -122,12 +124,13 @@ to 1.4 ms per session), which no two-way timing can remove. Not run: two machine
   a fast travel at sea keeps the World and its naval manager (it passes through the loading World), so the reserve is
   kept while its manager is listed and used while that is the current World's; S-reserve run 2 PASS (6/6 reserve-only
   builds, the reserve through 3 travels, 0 crash contexts). A change of World (Havana -> sea) still needs live traffic.
-- The five built flags (`docs/v2/evidence/flags-2026-12-06.md`), all default 0:
-  - `PuppetOverlay`: the stuck aim is fixed (control 0 of 6 releases, flag 6 of 6). Its pre-registered checks failed:
-    OV1 by a check fault, and OV2 at 6 of 8 releases (bar 80 %).
+- The built flags of 2026-12-06 (`flags-2026-12-06.md`, reruns `flags-2026-12-09.md`):
+  - `PuppetOverlay`: S-aim run 3 PASS (releases 6/6 empty within 31-79 ms, control 0/6); default 1.
+  - `ReplicaDie=2`, `FighterType`: PASS (see the table); default 0.
+  - `SmokeSync`: S-smoke run 3 PASS (3/3 guest throws daze the host's guard within 3 s, control 0 throws 0 dazes) after
+    runs 1-2 failed on the daze watch reading the wrong body (fixed 994c22e). Default 0: one later arm-1 run had the
+    group owned by the guest, which SM2 cannot judge (`smoke-2026-12-09.md`).
   - `PuppetBlendLerp`: UNVERIFIED (no measure: the aim blends did not move).
-  - `ReplicaDie=2`, `FighterType`: INVALID. S-kills-own's GH case cannot happen with OwnNear=1, and their counters are
-    cut by the 480-byte log line. ReplicaDie held the death 4 of 5 (reported).
   - `PuppetNav`: FAIL on S-combat-own C6R (one 11.6 m sample; it failed the same way once without the flag). The nav
     service ran (6690 ticks per copy).
 - The land capture of a fort: mapped statically (`docs/v2/design/forts.md` s6): no engine capture call and no commander
