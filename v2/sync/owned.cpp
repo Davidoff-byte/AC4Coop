@@ -610,9 +610,23 @@ const engine::npc::Guard* ScanRow(void* ent) { for (int i = 0; i < g_nScan; ++i)
 bool OthersGuard(const Entry& e) { return e.alloc != g_self || (Cfg().ownRebody && e.role == own::Role::Replica); }
 bool OthersGuardFwd(const Entry& e) { return OthersGuard(e); }
 
+// [Dev] ReplicaWave (DevTools, a joiner only): pair no remote NetId with this engine's bodies and announce none of them,
+// so every streamed guard within 40 m needs a replica build here at once: the spawn-gap wave of E4 run 1 (20 replicas
+// announced together took 30 s at 1.5 s a build), staged on one PC (S-wave).
+bool ReplicaWave() {
+#ifdef AC4COOP_DEVTOOLS
+    return Cfg().devReplicaWave && g_self != own::kNone && g_self != 0;
+#else
+    return false;
+#endif
+}
+
 void Pair(uint64_t nowUs) {
+    const bool wave = ReplicaWave();
+    static bool s_waveLogged = false;
+    if (wave && !s_waveLogged) { s_waveLogged = true; LOGI("[Own] replica wave on ([Dev] ReplicaWave=1): no pairing with our bodies, none announced\n"); }
     // Remote NetIds without a body here: exact key, then near key, then class + position among loose bodies.
-    for (int pass = 1; pass <= 2; ++pass)
+    for (int pass = 1; pass <= 2 && !wave; ++pass)
     for (Entry& e : g_e) {
         if (!e.used || e.ent || !OthersGuard(e) || !e.haveDesc || e.life.load() != 0) continue;
         if (pass == 1 && !e.key) continue;
@@ -712,7 +726,7 @@ void Pair(uint64_t nowUs) {
     auto nearLow = [&](const float* at) { for (int i = 0; i < nLow; ++i) if (Dist2(at, lowPlayers[i]) <= 3600.0f) return true; return false; };
     float myPos[3];
     const bool haveMyPos = avatar::LocalPos(myPos);   // HiredSync: a follower past kLeashM is not ours to claim (run 65: re-claimed every 4 s)
-    for (int j = 0; j < g_nLoose;) {
+    for (int j = 0; j < g_nLoose && !wave;) {
         const engine::npc::Guard* g = ScanRow(g_loose[j].ent);
         if (g && !g->dead) {   // a replacement for one of our NetIds whose body was just freed (same class within 12 m)
             Entry* best = nullptr; float bestD = 12.0f * 12.0f;

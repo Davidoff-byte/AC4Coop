@@ -550,3 +550,27 @@ a friend joins from another network; the guest's logs only, plus the host's game
 6. Judge: `py -3.14 tools/two_machine_judge.py <host zip> <guest zip>`. PASS = every S-2pc gating check
    (`docs/v2/evidence/two-machine.md`); C3 reports `EOS DIRECT` or `EOS RELAYED` (EOS does not expose the partner's
    address, so "different networks" is the testers' statement, recorded with the run).
+
+## E4 run 1 combat numbers re-read (2026-12-09, logs host 1512, guest 28540 from AC4Coop-Logs-Guest-20261208-2100.zip)
+- **"Guest's puppet of the host matched 3.3 %" was one 5 s window, not the run.** It is the guest's last [ActMatch]
+  line (655.453 s, 1 s before its crash: ctx 4, 10/297). The whole run on the guest: ctx 4 13102/13516 = 96.9 %,
+  ctx 6 94.0 %, ctx 9 91.7 %, ctx 25 98.9 %, ctx 10 / 30 / 31 / 7 / 8 100 % (n 607 / 312 / 68 / 19 / 50); 5 windows of
+  204 below 80 %. In that window the host's action had no alias: `[Pose] pup ... rx=FFFFFFFF` from 650.688 s (the
+  action's +8 reads 0xFFFFFFFF; the host's own `[Pose] self ... alias=FFFFFFFF` at host 772-780 s, ctx 4). The same
+  alias-less stretch (~18 s, ctx 4, ~10 s after the boarding crew's last kill) is in 4 local S-board-real runs of
+  2026-12-08 (logs 16960, 28920, 22796, 29920): the end of a boarding. No alias lookup can play it, so the partner's body
+  holds its last action there. Not combat. `[ActMatch]` now reports these frames as `rxNone` (still scored).
+- **pairFail=370 is the missing bodies counted again.** `Pair()` runs every 250 ms (owned.cpp kBindUs) and counts one
+  pairFail per remote NetId with no loose body to take: 20 bodiless NetIds x 20 calls a 5 s period = 400. The host's
+  series tracks replicaNoBody exactly (20 -> 368, 15 -> 309, 9 -> 186, 1 -> 56; 20 -> 380/400 at 426-471 s). It is the
+  replica-wave delay (SpawnGapMs), not a pairing fault.
+- wave_judge.py on the E4 logs (the field baseline): host first fire 199.281 s, 20 fired / 20 built in 60 s, 15th built
+  +21.19 s, missing40 <= 1 at +27.5 s, fire-to-fire 1.500 s, timeouts 2; guest 24 fired / 13 built, timeouts 1.
+
+## S-wave (pre-registered 2026-12-09, before its first run): SpawnGapMs against a real wave on one PC
+SG runs 1-2 built 4-5 replicas each; no one-PC run had a wave. `[Dev] ReplicaWave=1` (DevTools; the joiner pairs and
+announces none of its own bodies) makes the joiner build a replica for every host guard within 40 m at the boot spot
+(~20). `tools/scenarios/S-wave.ps1 -Gap 200|1500`, judged by `tools/wave_judge.py` (self-test PASS; its docstring
+holds V, W1-W3). PASS iff L, C, V, W1 (15th build <= 10 s after the first fire), W2 (timeouts 0, submitFail 0), W3
+(missing40 <= 1 within 15 s). `-Gap 1500` is the control and must fail W1. Credit for SpawnGapMs=200 on one PC: gap 200
+PASS and gap 1500 W1 False. A default change to 200 needs that credit; E4 run 2 stays the field check.

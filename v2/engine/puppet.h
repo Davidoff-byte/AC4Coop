@@ -58,7 +58,9 @@ struct DriveState {
     // alias we were given (rxZero = frames with no alias to match). Read and reset by the tick every 5 s.
     // kept: at the start of an apply, the puppet still plays the alias we targeted last time (the engine kept it for a
     // frame): stricter than match, which reads right after our own SetTargetAction.
-    struct Match { uint32_t frames, match, rxZero, kept, keptScored; };
+    // rxNone (2026-12-09, reported only, still scored): frames whose given action has no alias (0xFFFFFFFF at +8; the
+    // end of a boarding: E4 run 1 guest, the 3.3 % window), which no alias lookup can play.
+    struct Match { uint32_t frames, match, rxZero, kept, keptScored, rxNone; };
     Match    match[32] = {};
     float    actual[3] = {};      // the puppet entity's position after the last apply
     // NavTick ([Coop] PuppetNav)

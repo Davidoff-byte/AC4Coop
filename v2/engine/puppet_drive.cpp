@@ -272,6 +272,7 @@ void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim&
     ++mb.frames;
     if (!a.alias) ++mb.rxZero;
     else {
+        if (a.alias == 0xFFFFFFFFu) ++mb.rxNone;
         unsigned char mir = 0;
         if (AliasOf((uint32_t)(uintptr_t)ac->GetCurrentAction(&mir, 0, kLayerPrimary)) == a.alias) ++mb.match;
     }
