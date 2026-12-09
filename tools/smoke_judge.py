@@ -6,9 +6,11 @@ phase T started; every time is the copy's "host <us> us" stamp (one timeline).
        with a non-null smoke
   SM2  >= 2 of the guest's throws are followed within 3 s (amendment 2; was 6 s) by a "[Smoke] daze body ... (ours)" line on the host (the host
        owns the group: the guards the guest's smoke hits are dazed by the host's own copy of that smoke)
+  T    (amendment 3, reported) the guest's throws seen, sent or not: arm 0 runs with [Dev] SmokeWatch=1, which logs
+       'sent 0' throws, so SM2 is timed from every guest throw and the control can see a host daze
 
 usage: smoke_judge.py <host log> <guest log> <host start line> <guest start line> | test
-Last line: "JUDGE V=.. SM1=.. SM2=..".
+Last line: "JUDGE V=.. SM1=.. SM2=.. T=..".
 """
 import re
 import sys
@@ -23,8 +25,8 @@ def parse(lines):
     ours, rep, daze = [], [], []
     for ln in lines:
         m = OURS.search(ln)
-        if m and m.group(5) == '1':
-            ours.append((int(m.group(6)), float(m.group(1)), float(m.group(2)), float(m.group(3))))
+        if m:   # amendment 3: 'sent 0' lines (arm 0, [Dev] SmokeWatch) are throws too; V and SM1 count only 'sent 1'
+            ours.append((int(m.group(6)), float(m.group(1)), float(m.group(2)), float(m.group(3)), m.group(5) == '1'))
             continue
         m = REPLAY.search(ln)
         if m:
@@ -37,8 +39,10 @@ def parse(lines):
 
 
 def judge(host, guest):
-    ho, hr, hd = parse(host)
-    go, gr, gd = parse(guest)
+    hall, hr, hd = parse(host)
+    gall, gr, gd = parse(guest)
+    ho = [t[:4] for t in hall if t[4]]
+    go = [t[:4] for t in gall if t[4]]
     v = len(ho) >= 3 and len(go) >= 3
     sm1 = True
     for who, throws, reps in (('host', ho, gr), ('guest', go, hr)):
@@ -47,7 +51,7 @@ def judge(host, guest):
             print(f'  {who} throw at ({x:.2f}, {y:.2f}) {t / 1e6:.3f} s: replay {"+%.3f s" % ((hit[0][0] - t) / 1e6) if hit else "none"}')
             sm1 = sm1 and bool(hit)
     dz = 0
-    for t, x, y, z in go:
+    for t, x, y, z, _ in gall:
         d = [e for e in hd if 0 <= e[0] - t <= DAZE_US and e[2] == 'ours']
         print(f'  guest throw {t / 1e6:.3f} s: host dazes of its own guards within 3 s: {len(d)} {sorted({e[1] for e in d})}')
         dz += 1 if d else 0
@@ -55,7 +59,7 @@ def judge(host, guest):
     print(f'  throws host {len(ho)} guest {len(go)}; dazes host ours/replica/unsynced '
           f'{sum(e[2] == "ours" for e in hd)}/{sum(e[2] == "replica" for e in hd)}/{sum(e[2] == "unsynced" for e in hd)}, guest '
           f'{sum(e[2] == "ours" for e in gd)}/{sum(e[2] == "replica" for e in gd)}/{sum(e[2] == "unsynced" for e in gd)}')
-    return {'V': v, 'SM1': v and sm1, 'SM2': sm2}
+    return {'V': v, 'SM1': v and sm1, 'SM2': sm2, 'T': len(gall)}
 
 
 def selftest():
@@ -65,13 +69,21 @@ def selftest():
     host = [o(10_000_000, 1), o(20_000_000, 2), o(30_000_000, 3), r(5_300_000, 4), r(15_300_000, 5), r(25_300_000, 6), d(7_000_000), d(17_000_000)]
     guest = [o(5_000_000, 4), o(15_000_000, 5), o(25_000_000, 6), r(10_200_000, 1), r(20_200_000, 2), r(30_200_000, 3)]
     ok = judge(host, guest)
-    assert ok == {'V': True, 'SM1': True, 'SM2': True}, ok
+    assert ok == {'V': True, 'SM1': True, 'SM2': True, 'T': 3}, ok
     bad = judge(host, guest[:-1])                         # the host's third throw never replayed on the guest
     assert bad['SM1'] is False, bad
     nod = judge([x for x in host if 'daze' not in x], guest)   # no daze on the host
     assert nod['SM2'] is False, nod
     late = judge([x for x in host if 'daze' not in x] + [d(10_500_000), d(20_500_000)], guest)   # dazes 5.5 s on: the host's own throws
     assert late['SM2'] is False, late
+    # amendment 3: arm 0 with [Dev] SmokeWatch logs 'sent 0' throws and no replays. They time SM2 but are not V's throws.
+    def o0(t, x): return o(t, x).replace('sent 1', 'sent 0')
+    h0 = [o0(10_000_000, 1), o0(20_000_000, 2), o0(30_000_000, 3)]
+    g0 = [o0(5_000_000, 4), o0(15_000_000, 5), o0(25_000_000, 6)]
+    quiet = judge(h0, g0)                                  # the control as it should read: throws seen, no host daze
+    assert quiet == {'V': False, 'SM1': False, 'SM2': False, 'T': 3}, quiet
+    leak = judge(h0 + [d(6_000_000), d(16_000_000)], g0)   # a host daze 1 s after the guest's unsent throw: the control sees it
+    assert leak['SM2'] is True and leak['T'] == 3, leak
     print('smoke_judge self-test: PASS')
 
 

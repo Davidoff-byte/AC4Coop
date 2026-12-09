@@ -9,6 +9,10 @@
 #   L    S-link PASS (with the L6 reload exception, tools\link_l6_reload.py)
 #  Arm 0 (SmokeSync=0) is the negative control and must FAIL SM2 (no smoke on the host, no daze there); V and SM1 do not
 #  apply to arm 0 (it sends nothing). SmokeSync is credited only if arm 1 PASSes and arm 0 fails SM2.
+#  Amendment 3 (smoke-2026-12-09.md, before run 4): both arms set Coop.OwnNear=0 and Coop.OwnCombat=0, so the host keeps
+#  the group (SM2 is about host-owned guards; a near or engagement claim moved 00000016 to the guest in one run), and
+#  Dev.SmokeWatch=1, so arm 0 logs the guest's throws ('sent 0') and the host's dazes. Arm 0 needs >= 3 guest throws
+#  seen (judge T), else the control is INVALID.
 #   tools\scenarios\S-smoke.ps1 -Asi bin\v2\DevTools\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save> -Arm 1
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -24,7 +28,7 @@ $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'smoke_rig.ps1')`"", '-Repo', "`"$repo`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set ([string[]](@('Pilot.KeepFocus=1', "Coop.SmokeSync=$Arm") + $Extra))
+$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set ([string[]](@('Pilot.KeepFocus=1', "Coop.SmokeSync=$Arm", 'Coop.OwnNear=0', 'Coop.OwnCombat=0', 'Dev.SmokeWatch=1') + $Extra))
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
@@ -49,7 +53,8 @@ $r.C = $crash.Count -eq 0
 foreach ($n in 'V', 'SM1', 'SM2') { $r[$n] = Flag $n }
 "S-smoke arm $Arm L: " + (($r.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
 if ($Arm -eq 0) {
-  "S-smoke arm 0 " + $(if (-not $r.L -or -not $r.C) { 'FAIL (link or crash)' } elseif ($r.SM2) { 'CONTROL SAW A DAZE (the check cannot tell the flag)' } else { 'CONTROL OK (SM2 False)' })
+  $t = [int][regex]::Match($jl, '\bT=(\d+)').Groups[1].Value
+  "S-smoke arm 0 " + $(if (-not $r.L -or -not $r.C) { 'FAIL (link or crash)' } elseif ($t -lt 3) { "CONTROL INVALID (guest throws seen $t < 3: no watch)" } elseif ($r.SM2) { 'CONTROL SAW A DAZE (the check cannot tell the flag)' } else { 'CONTROL OK (SM2 False)' })
 } else {
   $verdict = if (-not $r.L -or -not $r.C) { 'FAIL' } elseif (-not $r.V) { 'INVALID (fewer than 3 throws a copy)' } elseif ($r.Values -contains $false) { 'FAIL' } else { 'PASS' }
   "S-smoke arm 1 " + $verdict

@@ -20,6 +20,7 @@ constexpr uint64_t kStatsUs = 5000000;
 uint32_t s_lines = 0, s_ours = 0, s_others = 0, s_tx = 0, s_rx = 0, s_replayed = 0, s_replayFail = 0;
 uint32_t s_dazeOwn = 0, s_dazeReplica = 0, s_dazeOther = 0;
 uint64_t g_lastStatsUs = 0;
+bool s_sync = false;   // SmokeSync on; false in [Dev] SmokeWatch's watch-only mode (nothing sent or replayed)
 
 void OnSmoke(const net::InEvent& in) {
     net::Reader rd(in.ev.data, in.ev.len);
@@ -57,7 +58,7 @@ void Tick(void*, uint64_t nowUs) {
         net::Writer w(ev.data, sizeof(ev.data));
         w.F32(t[i].pos[0]); w.F32(t[i].pos[1]); w.F32(t[i].pos[2]);
         ev.len = (uint8_t)w.size();
-        const bool sent = net::PostEvent(net::kAllPeers, ev);
+        const bool sent = s_sync && net::PostEvent(net::kAllPeers, ev);
         if (sent) ++s_tx;
         if (s_lines < kLineCap) { ++s_lines; LOGI("[Smoke] ours at %.2f %.2f %.2f smoke %p sent %d host %llu us\n", t[i].pos[0], t[i].pos[1], t[i].pos[2], t[i].smoke, sent ? 1 : 0, (unsigned long long)net::HostNowUs()); }
     }
@@ -80,12 +81,18 @@ void Tick(void*, uint64_t nowUs) {
 }  // namespace
 
 void Init() {
-    if (!Cfg().smokeSync) return;
+    s_sync = Cfg().smokeSync != 0;
+    bool watchOnly = false;
+#ifdef AC4COOP_DEVTOOLS
+    watchOnly = !s_sync && Cfg().devSmokeWatch;   // S-smoke arm 0: see the throws and dazes without syncing them
+#endif
+    if (!s_sync && !watchOnly) return;
     if (!engine::smoke::InstallWatch()) { LOGE("[Smoke] spawn watch refused (0x01462DB0 differs): SmokeSync off\n"); return; }
     if (!engine::smoke::InstallDazeWatch()) LOGW("[Smoke] daze watch refused (0x0163E5E0 differs): no daze lines\n");
-    net::OnEventType(wire::kSmoke, &OnSmoke);
+    if (s_sync) net::OnEventType(wire::kSmoke, &OnSmoke);
     tick::Register("smoke", 265, &Tick);
-    LOGI("[Smoke] on: our smoke bombs go to every peer and theirs are spawned here (0x01462DB0)\n");
+    if (s_sync) LOGI("[Smoke] on: our smoke bombs go to every peer and theirs are spawned here (0x01462DB0)\n");
+    else LOGI("[Smoke] watch only ([Dev] SmokeWatch=1, SmokeSync=0): throws and dazes are logged, nothing is sent\n");
 }
 
 #ifdef AC4COOP_DEVTOOLS

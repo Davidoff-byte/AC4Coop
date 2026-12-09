@@ -133,6 +133,7 @@ struct Config {
     int  devGhostPlayerFlagAfterSec;   // GhostPlayerFlagAfterSec: DevTools, the ghost's player-ship byte set N s after it appears (S-ghostflag)
     int  devTargetProbe;      // TargetProbe: DevTools, scan up to N AI attackers of a ghost (and a control ship) for references to it
     int  devGhostFactionAfterSec;   // GhostFactionAfterSec: DevTools, the faction copy waits N s after the ghost appears (A/B)
+    int  devSmokeWatch;       // SmokeWatch: DevTools, with SmokeSync=0 the smoke throw / daze watches still log (S-smoke arm 0)
     int  devShipFireTestSec;  // ShipFireTestSec: DevTools, each copy orders its own Jackdaw's broadside every N s (sides 0-3 in turn)
     int  devFortTestHitSec;   // FortTestHitSec: DevTools, the host hits the newest tower it saw every N s
     int  devNavalTestHitPct;  // NavalTestHitPct: DevTools, the test hit's damage in % of max (0 = 8)
