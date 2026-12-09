@@ -184,6 +184,7 @@ uint32_t s_edges = 0, s_alloc = 0, s_pairExact = 0, s_pairNear = 0, s_pairPos = 
          s_rxNotReplica = 0, s_rxWrongSender = 0, s_full = 0, s_dmgReq = 0, s_reported = 0, s_shown = 0, s_unloads = 0,
          s_reloads = 0, s_forgot = 0, s_annRx = 0, s_annTx = 0, s_merged = 0, s_roleSync = 0, s_spawnWants = 0, s_spawnAttached = 0,
          s_spawnOrphans = 0, s_spawnReused = 0;
+uint32_t s_helloTx = 0, s_helloRx = 0, s_helloDropped = 0, s_helloResent = 0;   // OwnJoinResync
 std::atomic<uint32_t> s_blocked{0}, s_postDropped{0};
 float    s_stepMax = 0; uint32_t s_steps = 0, s_stepsOver1 = 0;
 
@@ -546,6 +547,12 @@ void Peers() {
         if (live && !g_up[p]) {
             g_up[p] = true; g_table.PeerUp(p);
             for (const Entry& e : g_e) if (e.used && e.alloc == self && e.haveDesc) Announce(p, e);   // join resync of our NetIds
+            // OwnJoinResync: what p sent before our session started was dropped (the table above was reset, and
+            // Table::OnEvent refuses events while self is none): ask p for its join resync again
+            if (Cfg().ownJoinResync) {
+                net::Event ev; ev.type = wire::kOwnHello; ev.netId = 0; ev.len = 0;
+                if (net::PostEvent(p, ev)) ++s_helloTx;
+            }
             LOGI("[Own] peer %u up\n", p);
         } else if (!live && g_up[p]) { g_up[p] = false; g_table.PeerDown(p); LOGI("[Own] peer %u down\n", p); }
     }
@@ -824,6 +831,18 @@ void OnGuard(const net::InRecord& r) {
 }
 
 void OnOwnEvent(const net::InEvent& e) { g_table.OnEvent(e.peer, e.ev); }
+
+// OwnJoinResync: a peer's guard session started (its world loaded after the link came up): it dropped our join resync,
+// so it gets it again: our owner grants (Table::PeerUp, idempotent) and our NetIds' announces.
+void OnHello(const net::InEvent& in) {
+    if (!Cfg().ownJoinResync || g_self == own::kNone || in.peer == g_self || in.peer >= net::kMaxPeers) { ++s_helloDropped; return; }
+    ++s_helloRx;
+    g_table.PeerUp(in.peer);
+    int n = 0;
+    for (const Entry& e : g_e) if (e.used && e.alloc == g_self && e.haveDesc) { Announce(in.peer, e); ++n; }
+    s_helloResent += (uint32_t)n;
+    LOGI("[Own] hello from peer %u: join resync sent again (%d NetIds) host %llu us\n", in.peer, n, (unsigned long long)net::HostNowUs());
+}
 
 void PublishPlans(uint64_t hostNow) {
     const int64_t T = (int64_t)hostNow - (int64_t)Cfg().guardDelayMs * 1000;
@@ -1152,6 +1171,8 @@ void LogStats(uint64_t nowUs) {
          (unsigned long long)t.grantsStale, (unsigned long long)t.takeovers, (unsigned long long)t.damageForwarded,
          (unsigned long long)t.damageDropped, (unsigned long long)t.outcomesSent, (unsigned long long)t.outcomesApplied,
          (unsigned long long)t.deaths, (unsigned long long)t.badEvents, (unsigned long long)t.postFails);
+    if (Cfg().ownJoinResync)
+        LOGI("[Stats] ownhello tx=%u rx=%u dropped=%u resent=%u\n", s_helloTx, s_helloRx, s_helloDropped, s_helloResent);
     if (Cfg().assassinPair || Cfg().logDetect)
         LOGI("[Stats] asn seen=%u tests=%u ours=%u tx=%u rx=%u noBody=%u replayOk=%u replayNo=%u\n", s_asnSeen, s_asnTests, s_asnOurs,
              s_asnTx, s_asnRx, s_asnNoBody, s_asnReplayOk, s_asnReplayNo);
@@ -1896,6 +1917,7 @@ void Init() {
     net::OnEventType(wire::kGuardSpawned, &OnSpawned);
     net::OnEventType(wire::kGuardRemoved, &OnRemoved);
     for (uint16_t t = wire::kOwnAnnounce; t <= wire::kOwnOutcome; ++t) net::OnEventType(t, &OnOwnEvent);
+    net::OnEventType(wire::kOwnHello, &OnHello);   // OnHello drops it unless [Coop] OwnJoinResync
     if (!engine::npc::InstallLifeHook(&LifeFilter)) LOGE("[Own] SetLife hook refused: hits on replicas stay local\n");
     if (Cfg().coordGate) {
         if (engine::coordgate::Install()) LOGI("[Own] coordinator gate on (crash 0x009FF6B0: deaths / takes wait for AI coordinator updates)\n");

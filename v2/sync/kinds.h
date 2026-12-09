@@ -64,6 +64,8 @@ constexpr uint16_t kTravel = 42;        // sync/travel ([Coop] TravelFollow): to
                                         // TargetWorld id u64 | seq u32 | flags u8 (1 map, 2 script, 4 other) | name len u8 | name (<= 40 B)
 constexpr uint16_t kCollect = 48;       // sync/collect ([Coop] SharedCollect): to every peer, our player opened a chest / took a collectible:
                                         // seq u32 | kind u8 | n u8 (<= 11) | entity pos 3 x f32 | n x trigger-role global u32 (0 = unmapped)
+constexpr uint16_t kOwnHello = 49;      // sync/owned ([Coop] OwnJoinResync): "my guard session started" (no payload): the
+                                        // receiver re-sends its join resync to the sender (its NetIds' announces, its owner grants)
 constexpr uint16_t kReward = 27;        // sync/rewards ([Coop] SharedRewards): to every peer, the plunder our engine gave for ship
                                         // netId: seq u32 | flags u8 (1 DevTools test) | n u8 (<= 9) | n x (type u16 | count u32)
 
