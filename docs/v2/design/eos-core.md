@@ -574,3 +574,11 @@ announces none of its own bodies) makes the joiner build a replica for every hos
 holds V, W1-W3). PASS iff L, C, V, W1 (15th build <= 10 s after the first fire), W2 (timeouts 0, submitFail 0), W3
 (missing40 <= 1 within 15 s). `-Gap 1500` is the control and must fail W1. Credit for SpawnGapMs=200 on one PC: gap 200
 PASS and gap 1500 W1 False. A default change to 200 needs that credit; E4 run 2 stays the field check.
+
+## CB run 1 (pre-registered 2026-12-09, before it ran): CoordGate in a boarding battle with ReplicaDie=2
+E4 run 1's crash came at a boarding with ReplicaDie=2 kills; CG runs 1-4 were on foot in Havana (0 waits). CB run 1 =
+`S-capture -Extra Coop.CoordGate=1,Coop.ReplicaDie=2` (the rig kills every fighter within 30 m of the host after the
+boarding; S-capture runs 8-9 PASS). PASS iff CB1 S-capture PASS (its own oracle, unchanged), CB2 0 crash contexts and no
+dump, CB3 both copies log `[Own] coordinator gate on`. Reported, not judged: each copy's last `[Stats] coordgate` line
+(entered, deferred, waits) and the guest's replica deaths. A PASS with waits 0 shows no harm in that set-up, not the race
+fixed; waits > 0 with no crash would be the first sign of the gate holding a real overlap.
