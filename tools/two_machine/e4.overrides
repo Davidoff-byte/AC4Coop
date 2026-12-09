@@ -11,11 +11,10 @@ ClockLowRtt=1
 # guest crashed at a boarding with ReplicaDie=2 (eos-core.md E4 run 1). E4 measures the shipped set: the code defaults.
 ReplicaDie=0
 FighterType=0
-HiredSync=0
 PeerShipDeck=0
-PuppetOverlay=0
 PuppetBlendLerp=0
 SmokeSync=0
+# HiredSync and PuppetOverlay are no longer pinned: default 1 since 2026-12-09 (S-hire / S-aim run 3 PASS with controls).
 # E4 run 2 (2026-12-09): the boarding-together crash (0x009FF6B0) fix and faster replica bodies, both UNVERIFIED in the
 # field (eos-core.md "Verdict for both flags"); E4 run 2 is their check.
 CoordGate=1
