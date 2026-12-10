@@ -78,6 +78,11 @@ bool PoseReadable(uint32_t pose, uint8_t bone) {
     if (!mem::Read(a58 + 2u * i, &w2)) return false;
     const uint32_t at = mode == 1 ? a4 + 12u * w2 + 6 : a4 + 2u * (mode + 6u * w2) + 4;
     if (!mem::Read(at, &w3)) return false;
+    // mode != 1: sub_758E50 reads the matrix with movaps (0x00758EE2, 0x00758EE9), which faults on an address that is not
+    // 16-byte aligned however readable it is. 2026-12-10 S-timer arm 0, host crash context 18684_1: eax 0x3856DE94 at
+    // 0x00758EE2, under this module's call, in the ms the host re-cloned the partner's gear after the owner changed outfit
+    // and sword in the captain's cabin. A live pose's bone data is aligned (the engine's own reads would fault otherwise).
+    if (mode != 1 && ((base + w3) & 0xF)) return false;
     uint8_t probe[32];
     return mem::Read((const void*)(uintptr_t)(base + w3), probe, mode == 1 ? 6 : 32);
 }
@@ -92,7 +97,14 @@ bool BoneWorld(uint32_t skel, uint8_t bone, HookMath::Transform& out) {
     // bit 0x20: the pose is stale. The engine's own reader (sub_4A1C90) then runs the skeleton's on-demand refresh
     // sub_43ACE0 thiscall(skeleton, char 0, int 0), retn 8: under the skeleton's critical section (+0x104) it rebuilds the
     // pose and clears the bit (play68: without it 90 % of the puppet's ticks found the bit set and skipped the drive).
-    if (f & 0x20) Hook::CallClassMethod<void, void*, char, int>(0x0043ACE0, (void*)(uintptr_t)skel, 0, 0);
+    if (f & 0x20) {
+        Hook::CallClassMethod<void, void*, char, int>(0x0043ACE0, (void*)(uintptr_t)skel, 0, 0);
+        // the refresh rebuilds the pose: check the chain again, and read the pose pointer again, before the engine reads it
+        if (!mem::Read(skel + 0x138, &pose) || !pose || !PoseReadable(pose, bone)) {
+            if (g_poseRejects.fetch_add(1) < 10) LOGW("[Gear] skeleton %08X pose %08X bone %u: unreadable after the refresh; skipped\n", skel, pose, bone);
+            return false;
+        }
+    }
     alignas(16) HookMath::Transform m;
     Hook::CallClassMethod<void, void*, int, void*>(0x0075A3D0, (void*)(uintptr_t)pose, (int)bone, &m);
     out = m;
