@@ -102,6 +102,12 @@ ON BY DEFAULT
   PeerShipDeck, PuppetBlendLerp, ReplicaDie=2, FighterType, PuppetNav, GhostFaction.
 
 KNOWN LIMITS
+  Story missions are NOT shared. Each game runs its own copy of the mission: when the host starts one, the guest is not
+  in it (no mission targets, cutscenes or objectives on the guest's screen) and the guest's story does not advance. The
+  guest loads the host's last save when it joins at the title screen (tested on one PC only), so after the host's game
+  has saved past a mission, the guest can restart and rejoin to catch up. Play it as open-world
+  co-op (sailing, naval combat, boarding, forts, guards, plunder) with the host doing the story. Viewpoints and the map
+  reveal are not shared either.
   Tested on one PC with two game copies. Over two PCs (one session so far) the link and ship sync held; combat with
   enemies was rough and a boarding crashed the guest: CoordGate=1 (on in this package) guards that crash, untested
   over two PCs yet. Keep both games in front while playing if you can: a minimized game used to skew the clock (fixed
