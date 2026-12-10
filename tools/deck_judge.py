@@ -15,6 +15,10 @@ v2 (registered 2026-12-10 after run 1 of arm 1, before run 2; run 1 stays FAIL u
   - "replica held" lines (CrewDeck hides a replica whose ship is not on this copy yet, e.g. the ~15 s ghost settle after
     a world reload) are counted as H and left out of K1 / K2: there is nothing to stand on and the body is hidden. H is
     reported; the missing ship itself is a ship-presence defect (parity S1), not a crew one.
+v3 (registered 2026-12-11 after run 4, before run 5; runs 1-4 keep their verdicts):
+  - a body known dead ("[Own] death of <NetId> known here ... host <us> us", either copy) is a corpse, not crew, from
+    its death until a new life of that NetId ("key <NetId> unowned -> ..."): its samples are counted as D and left out
+    of K1 / K2. Corpse placement is its own parity item (parity C1), judged elsewhere.
 Usage: deck_judge.py <log a> <log b> [delayMs]
 Last line: "DECK N=<n> K1=<frac> K2p95=<m> VERDICT=<PASS|FAIL|INVALID>".
 """
@@ -29,11 +33,18 @@ OFF = re.compile(r"\[Deck\] ([0-9A-F]{8}) replica off want (\d+) ([0-9A-F]{8}) a
 
 
 HELD_N = [0]
+DEATH = re.compile(r"\[Own\] death of ([0-9A-F]{8}) known here: .* host (\d+) us")
+LIFE = re.compile(r"\[Own\] key 00000000([0-9A-F]{8}) unowned -> \S+ epoch \d+ host (\d+) us")
+EDGES = {}   # NetId -> sorted [(host us, 'd' death | 'l' new life)]
 
 
 def read(path, owners, replicas):
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
+            m = DEATH.search(line) or LIFE.search(line)
+            if m:
+                EDGES.setdefault(m.group(1), []).append((int(m.group(2)), "d" if "death of" in line else "l"))
+                continue
             if HELD.search(line):
                 HELD_N[0] += 1
                 continue
@@ -60,9 +71,22 @@ def main():
     read(b, owners, replicas)
     for v in owners.values():
         v.sort()
-    n = on = 0
+    for v in EDGES.values():
+        v.sort()
+
+    def dead(nid, t):
+        st = False
+        for ts, k in EDGES.get(nid, ()):
+            if ts > t:
+                break
+            st = (k == "d")
+        return st
+    n = on = dn = 0
     errs = []
     for nid, t, kind, sid, loc in replicas:
+        if dead(nid, t - delay) or dead(nid, t):
+            dn += 1
+            continue
         lst = owners.get(nid)
         if not lst:
             continue
@@ -95,7 +119,8 @@ def main():
     else:
         v = "PASS" if (k1 >= 0.995 and p95 <= 0.5) else "FAIL"
     print(f"held (ship not here, hidden): {HELD_N[0]} samples")
-    print(f"DECK N={n} K1={k1:.4f} K2p95={p95:.3f} H={HELD_N[0]} VERDICT={v}")
+    print(f"dead (corpse, not crew): {dn} samples")
+    print(f"DECK N={n} K1={k1:.4f} K2p95={p95:.3f} H={HELD_N[0]} D={dn} VERDICT={v}")
 
 
 if __name__ == "__main__":

@@ -65,4 +65,17 @@ world-objects.
   (R-own-3b) moved bodies standing on one player's Jackdaw to the other copy, whose new body of each stood on its own
   Jackdaw (e.g. 0000003E: host ship 0 local y -8..2 z 5.1; guest ship 1 local y 9.9 z 2.85). Fix before run 4:
   the owner refuses every claim on a body that stood on a Jackdaw within 1 s (HoldEngaged, "claimHeld"). Judge unchanged.
+- Run 4 (e1313cb): K1 0.9931, K2 p95 0.110 m (p50 0.025), H 85, claimHeld 226 + 586, 0 crashes: FAIL (K1).
+  The largest miss (00000044, 50 samples) was a corpse: dead on both copies at 243 s, the owner's corpse kept
+  sliding 0.2 m/s in the overlap of the two Jackdaws, the replica's did not.
+
+## Amendment 2 (2026-12-11, after run 4, before run 5): judge v3
+- A body known dead on either copy is a corpse, not crew, from its death until a new life of that NetId: its samples
+  are counted as D and left out of K1 / K2. Corpse placement is a new item, C1 (corpses lie in the same place), not
+  yet judged.
+- Re-judged under v3, for discrimination only (none of these is credited):
+  - arm 0 control: K1 0.9267, K2 p95 5.18 m, D 536: FAIL.
+  - run 3: K1 0.9800, K2 p95 0.443 m: FAIL.
+  - run 4: K1 0.9958, K2 p95 0.110 m, D 263: would PASS, but v3 was written after seeing run 4, so it is not credited.
+- Run 5 decides arm 1 under v3. Bars unchanged.
 
