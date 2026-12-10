@@ -61,4 +61,8 @@ world-objects.
   reload). Fixes before run 3: hide/show only for a body of this world, in the world, with a readable +0x68 record
   (SafeHide, crumb "deck hide"); a held replica stays hidden until it stands on its ship here (<= 10 s, "showLate").
   All 60 K1 misses were at 190-220 s: held replicas shown in the sea when the ghost appeared. Judge unchanged.
+- Run 3 (700d559): K1 0.9727, K2 p95 0.497 m, H 195, 0 crashes: FAIL (K1). 357 misses, all at 200-240 s: near claims
+  (R-own-3b) moved bodies standing on one player's Jackdaw to the other copy, whose new body of each stood on its own
+  Jackdaw (e.g. 0000003E: host ship 0 local y -8..2 z 5.1; guest ship 1 local y 9.9 z 2.85). Fix before run 4:
+  the owner refuses every claim on a body that stood on a Jackdaw within 1 s (HoldEngaged, "claimHeld"). Judge unchanged.
 

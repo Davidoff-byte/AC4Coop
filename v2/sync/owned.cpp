@@ -94,7 +94,8 @@ struct Entry {
     interp::Buffer deckBuf;                   // [Coop] CrewDeck: the owner's ship-local poses (deck::Ref deckRef)
     deck::Ref   deckRef{};
     bool        deckHidden = false;           // [Coop] CrewDeck: hidden here while its ship is not (yet) on this copy
-    uint64_t    deckShipUs = 0;               // while hidden: when its ship turned up (it is shown once on that deck, <= 10 s)
+    uint64_t    deckShipUs = 0;
+    uint8_t     deckOwnKind = 0; uint64_t deckOwnUs = 0;   // owner: the ship kind it stood on at the last Stream (host us)               // while hidden: when its ship turned up (it is shown once on that deck, <= 10 s)
     guardwire::Rx last{};
     bool        haveRx = false;
     // shared with the body's own update
@@ -182,7 +183,7 @@ uint64_t g_lastScanUs = 0, g_lastBindUs = 0, g_lastStatsUs = 0;
 std::atomic<uint32_t> g_reasserts{0};   // ReplicaAliasKeep: streamed actions played again on a replica body (own updates)
 std::atomic<uint32_t> g_keepGaveUp{0};  // ReplicaAliasKeep: streamed aliases left after kKeepFails tries that did not hold
 uint32_t s_how[6] = {};               // replica plan samples by interp::How (hold/lin/spl/step/ext), 3E delay A/B
-uint32_t s_deckTx = 0, s_deckPlans = 0, s_deckNoHull = 0, s_deckHides = 0, s_deckShowLate = 0;   // [Coop] CrewDeck
+uint32_t s_deckTx = 0, s_deckPlans = 0, s_deckNoHull = 0, s_deckHides = 0, s_deckShowLate = 0, s_deckClaimHeld = 0;   // [Coop] CrewDeck
 uint32_t s_holdWrites = 0;              // ReplicaHold: physics writes because the scanned body was > kHoldM off its plan
 constexpr float kHoldM = 0.75f;
 constexpr uint32_t kKeepFails = 3;
@@ -284,7 +285,7 @@ void Reset(Entry& e) {
     }
     e.used = false; e.id = 0; e.alloc = 0; e.key = 0; e.keyKind = 0xFF; e.arch = 0; e.ftype = -1; e.hireRole = 0; e.annSpot = false; e.dropAtUs = 0; e.haveDesc = false; e.ent = nullptr;
     e.handle = e.svc = 0; e.lastSeenUs = e.lastRxUs = e.createdUs = 0; e.loaded = false; e.pairedBy = 0;
-    e.role = own::Role::Unowned; e.haveSnap = false; e.reportedHp = 0xFFFF; e.buf.Clear(); e.haveRx = false; e.deckBuf.Clear(); e.deckRef = deck::Ref{}; e.deckHidden = false; e.deckShipUs = 0;
+    e.role = own::Role::Unowned; e.haveSnap = false; e.reportedHp = 0xFFFF; e.buf.Clear(); e.haveRx = false; e.deckBuf.Clear(); e.deckRef = deck::Ref{}; e.deckHidden = false; e.deckShipUs = 0; e.deckOwnKind = 0; e.deckOwnUs = 0;
     e.human.store(nullptr); e.want.store(0); e.life.store(0); e.lost.store(0); e.taken = false; e.lastAlias = 0;
     e.dyingUpdates = 0; e.applies = 0; e.noBodyUs = 0; e.unloadAtUs = 0; e.lastBodyHostUs = 0;
     e.engagedUs = 0; e.engagedBy = 0; e.seedPending = false; e.guardFocus.store(nullptr); e.fightSeed.store(0); e.seedResult.store(0);
@@ -395,6 +396,9 @@ public:
         if (Cfg().hiredSync && e->hireRole && e->ent && !Home(e->ent, kHomeM)) { ++s_hireHeld; return true; }   // with our player, away from its spot
         const uint64_t now = net::HostNowUs();
         if (Cfg().ownCombat && e->engagedUs && now - e->engagedUs < kLatchUs) return true;
+        // [Coop] CrewDeck (S-crewdeck run 3): a near claim gave the host's Jackdaw crew to the guest, whose new body of it
+        // stood on the guest's own Jackdaw (60 % of the K1 misses). A body on a player's Jackdaw stays with its owner.
+        if (Cfg().crewDeck && e->deckOwnKind == deck::kJackdaw && now - e->deckOwnUs < 1000000) { ++s_deckClaimHeld; return true; }
         return Cfg().ownNear && e->detectUs && now - e->detectUs < kLatchUs;
     }
     int32_t ApplyDamage(own::Key k, int32_t amount, own::Key) override {
@@ -831,7 +835,9 @@ void Stream() {   // owner: every owned body seen by this scan
         if (!e.used || !e.ent || !e.haveSnap || e.role != own::Role::Owner || e.lastSeenUs != g_lastScanUs) continue;
         net::Record r; r.netId = e.id;
         guardwire::Deck d; deck::Ref ref;
-        if (Cfg().crewDeck && deck::Find(e.snap.pos, e.snap.quat, ref, d.lpos, d.lquat)) { d.kind = ref.kind; d.id = ref.id; ++s_deckTx; }
+        if (Cfg().crewDeck && deck::Find(e.snap.pos, e.snap.quat, ref, d.lpos, d.lquat)) {
+            d.kind = ref.kind; d.id = ref.id; ++s_deckTx; e.deckOwnKind = ref.kind; e.deckOwnUs = net::HostNowUs();
+        }
         guardwire::Encode(e.snap, r, d.kind ? &d : nullptr);
         if (!net::AddRecord(w, r)) {
             net::EndCount(w, off, cnt); net::SendState(body, w.size());
@@ -1276,7 +1282,7 @@ void LogStats(uint64_t nowUs) {
              s_detectLatched, s_detectNoEntry, s_detectDropped);
     LOGI("[Stats] ownedfar owner40=%d replica40=%d aliasKeep=%u keepGaveUp=%u holdWrites=%u how hold/lin/spl/step/ext=%u/%u/%u/%u/%u deadRecv=%u\n", farOwner40, farReplica40, g_reasserts.load(std::memory_order_relaxed),
          g_keepGaveUp.load(std::memory_order_relaxed), s_holdWrites, s_how[1], s_how[2], s_how[3], s_how[4], s_how[5], engine::fight::DeadReceivers());
-    if (Cfg().crewDeck) LOGI("[Stats] crewdeck tx=%u plans=%u noHull=%u hides=%u showLate=%u\n", s_deckTx, s_deckPlans, s_deckNoHull, s_deckHides, s_deckShowLate);
+    if (Cfg().crewDeck) LOGI("[Stats] crewdeck tx=%u plans=%u noHull=%u hides=%u showLate=%u claimHeld=%u\n", s_deckTx, s_deckPlans, s_deckNoHull, s_deckHides, s_deckShowLate, s_deckClaimHeld);
     if (Cfg().statechartGuard) LOGI("[Stats] scguard calls=%u skipped=%u\n", engine::scguard::Calls(), engine::scguard::Skipped());
     {
         const engine::fight::HitCounts hc = engine::fight::Counts(1);
