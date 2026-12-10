@@ -575,6 +575,15 @@ holds V, W1-W3). PASS iff L, C, V, W1 (15th build <= 10 s after the first fire),
 (missing40 <= 1 within 15 s). `-Gap 1500` is the control and must fail W1. Credit for SpawnGapMs=200 on one PC: gap 200
 PASS and gap 1500 W1 False. A default change to 200 needs that credit; E4 run 2 stays the field check.
 
+S-wave run 3 (2026-12-10, amendment 1, DevTools 2d83e5c9 at 8b6cc63, bridge 62a28f77): gap 1500 (host 30984, joiner
+25624) **CONTROL OK** (V True, W1 False: 15th build +21.16 s; W2 True, W3 False; L True, C True). Gap 200 (host 11392,
+joiner 15164): **FAIL on L only** (L3 3 recovered drops, L5, L6): V True, W1 True (15th build +3.01 s), W2 True, W3 True,
+C True. The drop was not the wave: the bodies were built by ~142 s at a 60 Hz tick; ~15 s later both bridges' loops
+stopped at the same wall time, 8194 / 8515 ms (`[stats] loops=1`, 17:18:46-54), then twice ~2.7 s, while both games ticked
+at 60 Hz (maxUs <= 1.3 ms); the game link went silent 8.6 s and rejoined. Shorter bridge stalls (1.2-2.1 s, mostly just
+after connecting) are in 4 of today's 14 bridge logs. Cause UNKNOWN; 9357c1b adds `[slow]` lines (per-step ms of any
+loop pass over 250 ms). Run 4 (gap 200 again) is a rerun with a stated cause: an outage outside what the gap changes.
+
 ## CB run 1 (pre-registered 2026-12-09, before it ran): CoordGate in a boarding battle with ReplicaDie=2
 E4 run 1's crash came at a boarding with ReplicaDie=2 kills; CG runs 1-4 were on foot in Havana (0 waits). CB run 1 =
 `S-capture -Extra Coop.CoordGate=1,Coop.ReplicaDie=2` (the rig kills every fighter within 30 m of the host after the
