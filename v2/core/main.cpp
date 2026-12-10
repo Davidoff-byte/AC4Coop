@@ -87,6 +87,10 @@ BOOL APIENTRY DllMain(HMODULE mod, DWORD reason, LPVOID) {
     const char* flavour = "";
 #endif
     LOGI("[Build] asi=%s commit=%s tree=%s version=v2%s\n", asiHash, BUILD_GIT_COMMIT, BUILD_GIT_TREE, flavour);
+    {   // maps the log's seconds to wall time (timer-2026-12-10.md: the bridge logs and the rig's cover log are in wall time)
+        SYSTEMTIME lt; GetLocalTime(&lt);
+        LOGI("[Build] wall=%04u-%02u-%02u %02u:%02u:%02u.%03u\n", lt.wYear, lt.wMonth, lt.wDay, lt.wHour, lt.wMinute, lt.wSecond, lt.wMilliseconds);
+    }
     if (!BuildGate::Verify(mod)) { LOGE("[Init] build not trusted - inert (no patches)\n"); return TRUE; }
     if (!LaunchArmed()) { LOGI("[Init] not started by the co-op launcher - inert\n"); return TRUE; }
     v2::boot::InstallEarly();

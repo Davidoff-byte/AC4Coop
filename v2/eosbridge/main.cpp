@@ -11,6 +11,8 @@
 //           for second copies). [--jam-guard] (also on with any --redundant): the relay-jam guards (eos-core.md K4/K5):
 //           the jam watchdog, reopening a closed connection at once, the host's 15 s slot grace, [--out-queue-kb 64]
 //           (0 = EOS's default queue); [--test-reset-at <s>] (tests: one watchdog reset)
+//           [--timer-optout] opt out of Windows 11's timer-resolution throttling, so the 1 ms pump wait stays 1 ms while
+//           the game's window is minimized (docs/v2/evidence/timer-2026-12-10.md; [Net] EosTimerOptOut)
 //
 // Host data path: one loopback socket per remote player (127.0.0.1:ephemeral -> 127.0.0.1:<game-port>), so the host's
 // session sees every guest at its own address, as over UDP. Guest: one socket on 127.0.0.1:<bridge-port>; the remote
@@ -35,6 +37,9 @@ struct Stats { uint64_t udpIn, udpOut, p2pIn, p2pOut, tooBig, sendFail, refused,
 // Per 5 s stats line: the longest pump-loop period and the longest gap between P2P data packets received. A link drop
 // with loopMaxMs small and rxGapMaxMs >= 500 on both bridges is the path (the relay), not a bridge stall (E2 run 4).
 static double g_loopMaxMs = 0, g_rxGapMaxMs = 0, g_lastP2pInMs = 0;
+// timer-2026-12-10.md: loops in the 5 s interval and how many took over 10 ms (a throttled 1 ms wait takes ~15.6 ms).
+static uint64_t g_loops = 0, g_loopOver10 = 0;
+static bool g_timerOptOut = false;   // --timer-optout ([Net] EosTimerOptOut)
 static uint64_t g_interrupts = 0, g_queueFull = 0, g_inQMax = 0, g_outQMax = 0;   // K2: cumulative / 5 s peak packet counts
 // Relay jam (eos-core.md K4/K5): a per-peer budget for second copies (--budget pps, with --redundant), and with the guards
 // (g_guard) a watchdog that closes a connection whose outgoing queue stopped draining (and asks for it again at once), and a
@@ -393,6 +398,7 @@ int main(int argc, char** argv)
         else if (!strcmp(argv[i], "--jam-guard")) g_guard = true;
         else if (arg("--budget")) g_budgetPps = atof(argv[++i]);
         else if (arg("--out-queue-kb")) g_outQueueKb = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--timer-optout")) g_timerOptOut = true;
         else if (arg("--test-reset-at")) g_testResetAtMs = NowMs() + 1000.0 * atof(argv[++i]);
     }
     if (g_redMode) g_guard = true;
@@ -438,6 +444,17 @@ int main(int argc, char** argv)
         // 1 ms timer for the pump loop's Sleep(1): at Windows' default ~15.6 ms each bridge added 0-15.6 ms per packet
         // (E2 run 1: rtt 33-48 ms and clock offset swings of +-14 ms on one PC; docs/v2/design/eos-core.md).
         timeBeginPeriod(1);
+        if (g_timerOptOut) {
+            // Windows 11 stops honouring a process's timeBeginPeriod while its (or, for this windowless child, the game's)
+            // window is minimized: the 1 ms wait became ~15.6 ms and biased the clock (timer-2026-12-10.md). Opting out of
+            // power throttling for timer resolution (and execution speed) keeps it; StateMask 0 = never throttle.
+            PROCESS_POWER_THROTTLING_STATE ps = {};
+            ps.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+            ps.ControlMask = PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION | PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+            ps.StateMask = 0;
+            if (SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &ps, sizeof(ps))) printf("timer opt-out: ok\n");
+            else printf("timer opt-out: error %lu\n", GetLastError());
+        }
         SetRelay(relay.c_str());
         WatchP2P(host);
         if (g_guard && g_outQueueKb > 0) {
@@ -457,6 +474,7 @@ int main(int argc, char** argv)
                 static double lastLoop = 0;
                 const double t = NowMs();
                 if (lastLoop > 0 && t - lastLoop > g_loopMaxMs) g_loopMaxMs = t - lastLoop;
+                if (lastLoop > 0) { ++g_loops; if (t - lastLoop > 10.0) ++g_loopOver10; }
                 lastLoop = t;
             }
             if (host) PumpHostOut(); else if (ready) PumpGuestOut();
@@ -545,9 +563,11 @@ int main(int argc, char** argv)
             if (ready && g_link == "none" && g_state == "connected") SetState(host ? "hosting" : "joined");
             if (now >= nextStat) {
                 nextStat = now + 5000.0;
-                printf("[stats] state=%s link=%s peers=%d udpIn=%llu udpOut=%llu p2pIn=%llu p2pOut=%llu tooBig=%llu sendFail=%llu refused=%llu foreign=%llu loopMaxMs=%.1f rxGapMaxMs=%.1f interrupts=%llu queueFull=%llu inQMax=%llu outQMax=%llu\n",
+                SYSTEMTIME lt; GetLocalTime(&lt);
+                printf("[stats] state=%s link=%s peers=%d udpIn=%llu udpOut=%llu p2pIn=%llu p2pOut=%llu tooBig=%llu sendFail=%llu refused=%llu foreign=%llu loopMaxMs=%.1f rxGapMaxMs=%.1f interrupts=%llu queueFull=%llu inQMax=%llu outQMax=%llu wall=%02u:%02u:%02u.%03u loops=%llu loopOver10=%llu\n",
                        g_state.c_str(), g_link.c_str(), g_peers, g_st.udpIn, g_st.udpOut, g_st.p2pIn, g_st.p2pOut, g_st.tooBig, g_st.sendFail, g_st.refused, g_st.foreign,
-                       g_loopMaxMs, g_rxGapMaxMs, g_interrupts, g_queueFull, g_inQMax, g_outQMax);
+                       g_loopMaxMs, g_rxGapMaxMs, g_interrupts, g_queueFull, g_inQMax, g_outQMax,
+                       lt.wHour, lt.wMinute, lt.wSecond, lt.wMilliseconds, g_loops, g_loopOver10);
                 if (g_redMode || g_guard) {   // K3: summed over this bridge's peers (host: its slots; guest: g_slot[0])
                     uint64_t f = 0, rv = 0, du = 0, lo = 0, ol = 0, cp = 0, sk = 0, ob = 0; int caps = 0, on = 0;
                     for (int k = 0; k < kMaxSlots; ++k) {
@@ -560,7 +580,7 @@ int main(int argc, char** argv)
                     printf("[red] mode=%d caps=%d on=%d first=%llu rec=%llu dup=%llu lost=%llu old=%llu copies=%llu skipped=%llu overBudget=%llu jamResets=%llu\n",
                            g_redMode, caps, on, f, rv, du, lo, ol, cp, sk, ob, g_jamResets);
                 }
-                g_loopMaxMs = g_rxGapMaxMs = 0; g_inQMax = g_outQMax = 0;
+                g_loopMaxMs = g_rxGapMaxMs = 0; g_inQMax = g_outQMax = 0; g_loops = g_loopOver10 = 0;
             }
         }
         LeaveLobby(host);
