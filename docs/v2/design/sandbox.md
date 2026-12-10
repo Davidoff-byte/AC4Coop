@@ -81,3 +81,17 @@ scenarios passes, 0 crash contexts, and O1-O4's live checks hold. Then OwnSaves 
 Also: a guest that played with SaveFollow=1 has the host's save in its slot; OwnSaves does not restore it. The launcher
 could offer the oldest AC4Coop_save_backup file back (which slot file a key maps to: UNVERIFIED).
 Order: O1, O2 (switches) -> O3, O4 (IDA then code) -> diverged saves -> O-soak -> O7, O6 (RE heavy) -> O5.
+
+## Static answers (IDA, AC4BFSP.exe 1.08, session 2026-12-10; MP binary not checked: these are SP-only paths)
+- **O3 VERIFIED (decompile).** Travel `sub_1A91BC0` reads only the entry's +0x0C (world handle) and +0x14 (ref handle);
+  it never reads or writes the +0x1C byte. Its 3 callers (xrefs): `sub_14BAF40` (name lookup `sub_98FC60` ->
+  `sub_1A98A10`) travels only if `*(u8*)(entry+0x1C) == 0`; `sub_1A989C0` and `sub_1AAAD80` (handle callers) have no
+  lock check. The +0x1C setter `sub_1ABED30` writes the byte and posts a change event (`sub_649FE0`); its 4 call sites
+  are 0x01AC5264 (no function), `sub_1AC52A0`, `sub_1AC52E0`, `sub_1AC5300`. So a forced follow to a locked entry
+  teleports without unlocking it. Writer families: only the setter's `mov [this+0x1C]` was read; an exhaustive writer
+  sweep of +0x1C was not done (UNPROVEN that nothing else writes it). The O3 change copies `sub_14BAF40`'s rule.
+- **O4 VERIFIED (decompile).** The DamageTower handler `sub_17FA3D0` (event kind 3) has no friendly-fort test. Its one
+  damage veto `sub_17F9700(attacker, ammo)` is a repeat-hit test (attacker == tower +456 handle and ammo == +460). A
+  posted DamageTower damages a friendly fort's tower. The O4 change skips a fort for which the engine's captured test
+  `sub_1B84CC0` (forts.md s6, VERIFIED there) is true on the receiver. Whether the native projectile path filters a
+  friendly fort before posting: not read (not needed for the change).
