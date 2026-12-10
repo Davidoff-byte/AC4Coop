@@ -98,6 +98,7 @@ struct Config {
     int  logAiFire;           // [Log] AiFire: count the three group-volley implementations per ship (read-only probe)
     int  logDeck;             // [Log] Deck: once a second the ship-local pose of every guard body standing on a ship (parity K1/K2)
     int  crewDeck;            // CrewDeck: replica bodies on a ship streamed and placed in that ship's frame (sync/deck)
+    int  statechartGuard;     // StatechartGuard: skip a statechart transition whose state descriptors are not valid (R6 0x009F9444)
     int  removeOnce;          // RemoveOnce: watch world removals (0x005A8AC0) of ships we built; never remove one twice
     int  spawnGapMs;          // SpawnGapMs: least time between two replica guard spawns (engine/spawnlib)
     int  replicaDie;        // ReplicaDie: a killed replica enters the engine's Dead context (bug 1, engine/npc Die)

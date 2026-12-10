@@ -32,6 +32,7 @@
 #include "sync/smoke.h"
 #include "sync/collect.h"
 #include "engine/actguard.h"
+#include "engine/scguard.h"
 #include "engine/ship.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
@@ -55,6 +56,10 @@ void Init() {
     if (Cfg().shipSails == 1) {
         if (engine::ship::InstallSailHook()) LOGI("[Ship] ship sails on: the nav apply 0x01A64880 takes the host's sail state on bound hulls and ghosts\n");
         else LOGE("[Ship] ship sails: the nav apply hook at 0x01A64880 was refused; sails stay local\n");
+    }
+    if (Cfg().statechartGuard) {
+        if (engine::scguard::Install()) LOGI("[SC] statechart guard on (0x00A01BA0)\n");
+        else LOGE("[SC] statechart guard: the transition hook at 0x00A01BA0 was refused\n");
     }
     if (Cfg().removeOnce) {   // crash 0x009F9444 (R6 attempt 3): a hull the engine removed was removed by us again (engine/ship)
         if (engine::ship::EnableRemoveWatch())

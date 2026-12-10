@@ -18,6 +18,7 @@
 #include "avatar.h"
 #include "guard_wire.h"
 #include "deck.h"
+#include "../engine/scguard.h"
 #include "kinds.h"
 #include "owners.h"
 #include "../core/clock.h"
@@ -1233,6 +1234,7 @@ void LogStats(uint64_t nowUs) {
     LOGI("[Stats] ownedfar owner40=%d replica40=%d aliasKeep=%u keepGaveUp=%u holdWrites=%u how hold/lin/spl/step/ext=%u/%u/%u/%u/%u deadRecv=%u\n", farOwner40, farReplica40, g_reasserts.load(std::memory_order_relaxed),
          g_keepGaveUp.load(std::memory_order_relaxed), s_holdWrites, s_how[1], s_how[2], s_how[3], s_how[4], s_how[5], engine::fight::DeadReceivers());
     if (Cfg().crewDeck) LOGI("[Stats] crewdeck tx=%u plans=%u noHull=%u\n", s_deckTx, s_deckPlans, s_deckNoHull);
+    if (Cfg().statechartGuard) LOGI("[Stats] scguard calls=%u skipped=%u\n", engine::scguard::Calls(), engine::scguard::Skipped());
     {
         const engine::fight::HitCounts hc = engine::fight::Counts(1);
         LOGI("[Stats] owncombat engaged hit/focus/theirs=%u/%u/%u claims=%u held=%llu seeds=%u stim=%u enterOk=%u fighting=%u refused=%u noFsm=%u "
