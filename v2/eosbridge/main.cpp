@@ -40,6 +40,18 @@ static double g_loopMaxMs = 0, g_rxGapMaxMs = 0, g_lastP2pInMs = 0;
 // timer-2026-12-10.md: loops in the 5 s interval and how many took over 10 ms (a throttled 1 ms wait takes ~15.6 ms).
 static uint64_t g_loops = 0, g_loopOver10 = 0;
 static bool g_timerOptOut = false;   // --timer-optout ([Net] EosTimerOptOut)
+// release-gate.md S-wave run 4: both bridges' loops stopped for 8.2 / 8.5 s at the same wall time while both games ticked
+// at 60 Hz (S-wave gap 200 run 3). Each pass through the loop is split at fixed points; a pass with any part over 250 ms
+// prints "[slow]" with every part's ms and the wall time, so the next stall names the call that held it.
+static void SlowPass(const double* mark, int n, const char* const* names)
+{
+    bool slow = false; for (int k = 1; k < n; ++k) slow |= mark[k] - mark[k - 1] > 250.0;
+    if (!slow) return;
+    SYSTEMTIME lt; GetLocalTime(&lt);
+    printf("[slow] wall=%02u:%02u:%02u.%03u", lt.wHour, lt.wMinute, lt.wSecond, lt.wMilliseconds);
+    for (int k = 1; k < n; ++k) printf(" %s=%.1f", names[k], mark[k] - mark[k - 1]);
+    printf("\n");
+}
 static uint64_t g_interrupts = 0, g_queueFull = 0, g_inQMax = 0, g_outQMax = 0;   // K2: cumulative / 5 s peak packet counts
 // Relay jam (eos-core.md K4/K5): a per-peer budget for second copies (--budget pps, with --redundant), and with the guards
 // (g_guard) a watchdog that closes a connection whose outgoing queue stopped draining (and asks for it again at once), and a
@@ -469,7 +481,12 @@ int main(int argc, char** argv)
             // Game datagrams go out the moment they arrive: wait on the loopback sockets (<= 1 ms), queue them, then Tick
             // (which sends what was queued and receives). Only the receiving bridge's poll (0-1 ms) is left, the same
             // for both directions. Until K1 the loop was Tick; Pump; Sleep(1).
+            double mark[8]; int nm = 0; mark[nm++] = NowMs();
+            static double s_passEnd = 0;   // the rest of the last pass (state / status file, the stats print) is the "tail"
+            if (s_passEnd > 0 && mark[0] - s_passEnd > 250.0) { SYSTEMTIME lt; GetLocalTime(&lt); printf("[slow] wall=%02u:%02u:%02u.%03u tail=%.1f\n", lt.wHour, lt.wMinute, lt.wSecond, lt.wMilliseconds, mark[0] - s_passEnd); }
+            static const char* const kPart[8] = { "start", "wait", "pumpOut", "tick", "auth", "lobby", "queue", "pumpIn" };
             WaitLocal(host);
+            mark[nm++] = NowMs();
             {
                 static double lastLoop = 0;
                 const double t = NowMs();
@@ -478,7 +495,9 @@ int main(int argc, char** argv)
                 lastLoop = t;
             }
             if (host) PumpHostOut(); else if (ready) PumpGuestOut();
+            mark[nm++] = NowMs();
             EOS_Platform_Tick(g_plat);
+            mark[nm++] = NowMs();
             if (parent && WaitForSingleObject(parent, 0) == WAIT_OBJECT_0) { printf("the game exited\n"); break; }
             if (g_authExpiring) {
                 g_authExpiring = false;
@@ -486,6 +505,7 @@ int main(int argc, char** argv)
                 if (!Login(model.c_str())) printf("re-login failed (the current token stays until it expires)\n");
                 else if (Puid(g_me) != before) printf("re-login gave another user %s (was %s)\n", Puid(g_me).c_str(), before.c_str());
             }
+            mark[nm++] = NowMs();
             const double now = NowMs();
             if (!ready && now >= nextTry) {
                 if (host) {
@@ -530,6 +550,7 @@ int main(int argc, char** argv)
                 Send(g_owner, kCtlChannel, hello, sizeof(hello), EOS_EPacketReliability::EOS_PR_ReliableOrdered);
                 nextHello = now + 2000.0;
             }
+            mark[nm++] = NowMs();
             {   // queue depth after the Tick, before we drain: the peak tells whether EOS held packets back
                 EOS_P2P_GetPacketQueueInfoOptions qo = {}; qo.ApiVersion = EOS_P2P_GETPACKETQUEUEINFO_API_LATEST; EOS_P2P_PacketQueueInfo qi = {};
                 if (EOS_P2P_GetPacketQueueInfo(EOS_Platform_GetP2PInterface(g_plat), &qo, &qi) == EOS_EResult::EOS_Success) {
@@ -558,7 +579,11 @@ int main(int argc, char** argv)
                     }
                 }
             }
+            mark[nm++] = NowMs();
             if (host) PumpHostIn(); else if (ready) PumpGuestIn();
+            mark[nm++] = NowMs();
+            SlowPass(mark, nm, kPart);
+            s_passEnd = NowMs();
             if (ready && g_link != "none" && g_state != "connected") SetState("connected");
             if (ready && g_link == "none" && g_state == "connected") SetState(host ? "hosting" : "joined");
             if (now >= nextStat) {
