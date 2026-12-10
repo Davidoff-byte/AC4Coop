@@ -56,3 +56,28 @@ the partner's look (built from the receiver's own progression). NONE: MissionObs
 Found on the way (verified in code, savefollow.cpp:30-31, 100-108): with SaveFollow=1 the guest's slot holds the host's
 save after its first write; the guest's own save survives only in the oldest AC4Coop_save_backup file of that slot. The
 tester README warns guests to back up first. Turning SaveFollow off for an old guest does not bring its own save back.
+
+## Own-saves plan (the owner, 2026-12-10: "okay, perfect, prepare for that")
+Rule: **your progress is yours.** What belongs to one save (captures, chests, collectibles, unlocks) stays on that save;
+what happens in a shared moment (a fight, a sink, the wanted level, weather, time) stays shared.
+One player-facing switch, `[Coop] OwnSaves` (default 0 until the S2 soak passes), turns the mode on: SaveFollow off and
+the per-item behaviour below. Each item also keeps its own test so a failure points at one item.
+
+| # | item | change under OwnSaves=1 | static first (IDA) | oracle (pre-registered) |
+|---|---|---|---|---|
+| O1 | fort captures | FortCapture not sent or applied | none (a send/apply switch) | unit: no kFortCapture sent or applied with OwnSaves=1; live in O-soak: a fort friendly on A and hostile on B stays hostile on B |
+| O2 | chests, collectibles | SharedCollect not sent or applied | none | unit as O1; live: a chest opened on A stays closed on B |
+| O3 | fast travel together | refuse a locked entry on the receiver; tell both players | Travel 0x01A91BC0 on a locked entry (+0x1C): unlocks? saves? | live: A travels to a point locked on B: B logs `refused (locked)` and stays; control: an unlocked point is followed |
+| O4 | fort tower hits | skip a fort that is friendly (or a tower destroyed) on the receiver | 0x017FA3D0 on a friendly fort's tower | live: A shoots a fort friendly on B: 0 DamageTower posts on B; control: a hostile fort takes the hits |
+| O5 | go to partner | refuse into a restricted area | how the engine marks a restricted area from save state | live: refused with a message; control: an open area works |
+| O6 | guest's own naval spawns | exempt mission / scripted ship spawns from the decline | the owner vt of mission ship spawns (0x02708E80 or other) | S-sea-defaults still PASS; S4 mission run: the guest's mission ships appear |
+| O7 | guard pairing | pair only on an exact spawn key; no class+40 m pairing, no replica for an unmatched guard (each player's own) | do spawn keys / spawner specs depend on story state; mission NPC roles | S-shipped and S-kills-own still PASS on one save; O-soak on two saves: own_overlap.py 0, 0 crash contexts |
+
+O-soak (the S2 gate): S-sea-defaults + S-shipped with `-GuestSaveFrom` a diverged save. A diverged pair is needed: save B =
+save A plus a fort captured, a chest opened and a fast-travel point unlocked (to be made by the rig from the Havana
+checkpoint; `rig-20261207-0030` differs from it but its story point is unknown). PASS iff every judged check of both
+scenarios passes, 0 crash contexts, and O1-O4's live checks hold. Then OwnSaves default 1 and SaveFollow default 0.
+
+Also: a guest that played with SaveFollow=1 has the host's save in its slot; OwnSaves does not restore it. The launcher
+could offer the oldest AC4Coop_save_backup file back (which slot file a key maps to: UNVERIFIED).
+Order: O1, O2 (switches) -> O3, O4 (IDA then code) -> diverged saves -> O-soak -> O7, O6 (RE heavy) -> O5.
