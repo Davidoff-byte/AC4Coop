@@ -49,5 +49,9 @@ $c = $crash.Count -eq 0
 "S-crewdeck arm $Arm L: judge=$v C=$c (crash contexts $($crash.Count); logs kept in $keep)"
 if (@($cfg | Where-Object { $_ -eq "$Arm" }).Count -ne 2) { "S-crewdeck arm $Arm INVALID (CrewDeck not read as $Arm on both copies)"; return }
 if ($v -eq 'INVALID') { "S-crewdeck arm $Arm INVALID (too few crew pairs)"; return }
+# amendment 2026-12-10 before arm 1 ran (journal lesson 144): arm 1 needs the fix's own path: plans > 0 on some copy
+$plans = @($lh, $lj | ForEach-Object { Select-String -Path $_ -Pattern '\[Stats\] crewdeck tx=(\d+) plans=(\d+)' | Select-Object -Last 1 | ForEach-Object { [int64]$_.Matches[0].Groups[2].Value } } | Measure-Object -Sum).Sum
+"crewdeck plans (both copies): $plans"
+if ($Arm -eq 1 -and -not $plans) { "S-crewdeck arm 1 INVALID (CrewDeck placed no replica: plans=0)"; return }
 if ($Arm -eq 1) { "S-crewdeck arm 1 " + $(if ($v -eq 'PASS' -and $c) { 'PASS' } else { 'FAIL' }) }
 else { "S-crewdeck arm 0 " + $(if ($v -eq 'FAIL') { 'CONTROL OK' } else { 'CONTROL BAD (the drift did not reproduce)' }) }

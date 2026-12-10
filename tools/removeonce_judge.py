@@ -57,11 +57,14 @@ def main():
         x, d, k, r = judge(p)
         print(f"{p}: X={x} D={d} K={k} R={r}")
         X += x; D += d; R = R and r
+    # amendment 2026-12-10 (after arm 1 run 1, journal lesson 144): the fix must have run. Arm 1 counts K, the fix's own
+    # forget / skip lines; K == 0 means every engine removal was caught by another guard first (a world reload): INVALID.
+    Ktot = sum(judge(p)[2] for p in sys.argv[2:])
     if arm == 1:
-        v = "PASS" if (X >= 1 and D == 0 and R) else "FAIL"
+        v = "INVALID" if Ktot == 0 else ("PASS" if (X >= 1 and D == 0 and R) else "FAIL")
     else:
         v = "CONTROL OK" if (X >= 1 and D >= 1) else "CONTROL BAD"
-    print(f"RO X={X} D={D} R={R} arm={arm} VERDICT={v}")
+    print(f"RO X={X} D={D} K={Ktot} R={R} arm={arm} VERDICT={v}")
 
 
 if __name__ == "__main__":
