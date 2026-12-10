@@ -14,7 +14,8 @@ flag at 0 with its own pre-registered scenario.
 | `fort-state.md` | the whole fort state | towers: DestroyAllTowers `sub_1B94670`, health +0x16C, state 6; capture is data-driven (no exe setter); MapIcon flag diff is HideIfUnknown, not ownership |
 | `ship-visuals.md` | sails, fire, damage on every ship | AI sails on bound hulls follow the guest's own AI (nav apply `sub_1A64880`); fire choke points `sub_1724940` / 0x1747BF0 / `sub_1724AE0`; per-hit damage stages not mirrored |
 | `npc-spawning.md` | NPC sources and a guest suppression point | SpawningRequest::Spawn `sub_79B8D0`; the naval decline owner is the CrowdHerder (land crowd too); replica bodies are unspawnable by the guest's engine; mission spawns must not be refused |
-| `ship-population.md` | every ship source, identity, keep-alive | (pending) |
-| `mp-replication.md` | what AC4BFMP replicates (checklist) | (pending) |
-| `world-objects.md` | barrels, loot, survivors, animals, props | (pending) |
-| `spec-lifetime.md` | do borrowed specs die under live replica bodies (R6 crash lead) | (pending) |
+| `ship-population.md` | every ship source, identity, keep-alive | the guest decline owner is the CrowdHerder (non-ship members refused too -> `DeclineShipsOnly`); ghosts lost through the herder's re-test of released requests (`sub_198F080` / `sub_F8F260`), not the KeepFar call; wanted hunters and GameplayCoordinator ships never refused; MP: no naval code |
+| `mp-replication.md` | what AC4BFMP replicates (checklist) | Quazal Net-Z ("HackNetZ") duplicated objects, 29 net classes / 111 fields / 197 calls; relevance 45 m out / 35 m in with a full snapshot; ranked GAPs: re-sync on re-entering range, first-come lock on contested actions, NPC awareness state, status effects; no naval net class |
+| `world-objects.md` | barrels, loot, survivors, animals, props | one timer-seeded RNG stream (`sub_A36900`): rolls must be relayed as results; sink drops (barrels, survivors) rolled per copy (`sub_1205B30` / `sub_1205E20`) -> relay + force (`sub_1205A70` / `sub_1205D60`); supply-drop take not relayed |
+| `spec-lifetime.md` | do borrowed specs die under live replica bodies (R6 lead) | **refuted**: statechart descriptors are static .data; the bad pointer is a CSrvPickpocketBump machine's per-instance active-state record; rule kept for 0x00F8F34A: hold the spec from submit to the request dtor |
+| `r6-statechart.md` | the R6 machine-state fault: our detour in the deliver chain, double shutdown, races | (pending) |

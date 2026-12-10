@@ -78,6 +78,8 @@ struct Config {
     int  peerShipWater;       // PeerShipWater: with PeerShip, the ghost's height and tilt come from the local water (+ its draft)
     int  worldWeather;        // WorldWeather: the guest's weather follows the host's (sync/weather)
     int  sharedNotoriety;     // SharedNotoriety: one land and one naval wanted level for the pair (sync/notoriety)
+    int  declineShipsOnly;    // DeclineShipsOnly: the guest's CrowdHerder decline refuses ship specs only
+    int  shipSails;           // ShipSails: the host's AI ships' sail state on their bound hulls (and the ghost) through the nav apply detour
     int  peerShipSails;       // PeerShipSails: with PeerShip, the partner's SailState goes to its ghost through the engine setter
     int  peerShipRangeM;      // PeerShipRangeM: the ghost is kept within this distance of our ship, built within 150 m less
     int  peerShipKeepFar;     // PeerShipKeepFar: the engine's request unspawn (sub_79B920 mode 4) is refused for the ghost

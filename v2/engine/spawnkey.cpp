@@ -4,6 +4,7 @@
 #include "../core/hooks.h"
 #include "../core/mem.h"
 #include "../core/tick.h"
+#include "../core/config.h"
 
 #include <windows.h>
 #include <cmath>
@@ -102,7 +103,18 @@ void __fastcall DetSrc(void* req, void*, uintptr_t owner, uint32_t lo, uint32_t 
 // the owner (set by sub_79C6C0), vtable 0x02708E80 = the naval owner (v1 spawn_census.cpp:602-623 GuestNoShipTraffic,
 // T1 PASS; returning 0 is the request's own "no", as v1 DisableSpawns does). Our own submits pass.
 std::atomic<int>* g_navalDecline = nullptr;
-volatile LONG s_navalDeclined = 0;
+volatile LONG s_navalDeclined = 0, s_herderPassed = 0;
+// [Coop] DeclineShipsOnly (docs/v2/re/ship-population.md F1, npc-spawning.md): the owner vtable 0x02708E80 is the
+// CrowdHerder's owner interface (ctor sub_1977A60: vt 0x02708F04, +8 = 0x02708E80), whose unspawn sub_195F160 counts ship
+// members (+0x130) and non-ship members (+0x12C) apart: declining by owner alone also declines its non-ship spawns.
+// With the flag, only a request whose spec is an AI ship spec (spec vt 0x01E4A278, +0x32 count, +0x2C[0] params vt
+// 0x0270A538, the test spawnlib's IsShipSpec makes) is declined; a request whose spec was not captured still is.
+bool ShipSpec(uintptr_t spec) {
+    if (mem::ReadOr<uint32_t>(spec, 0) != 0x01E4A278u || mem::ReadOr<uint16_t>(spec + 0x32, 0) == 0) return false;
+    const uintptr_t arr = mem::ReadOr<uintptr_t>(spec + 0x2C, 0);
+    const uintptr_t p0 = arr ? mem::ReadOr<uintptr_t>(arr, 0) : 0;
+    return p0 && mem::ReadOr<uint32_t>(p0, 0) == 0x0270A538u;
+}
 // A request declined here: sub_569560 ignores Spawn's 0 (0x00569599) and nothing frees the request: the factory's
 // sub_5B06B0 put it in the spec's current-request slot (sub_4EDF60 at 0x005B06C8: spec+0x3C = req, the old pointer is only
 // replaced), where it stays at state 1 (sub_79C6C0) until the spec's next submit replaces it.
@@ -124,6 +136,7 @@ char __fastcall DetSubmit(void* reqv, void*) {
     if (!ours && !t_ours && g_navalDecline && g_navalDecline->load(std::memory_order_acquire)) {
         const uintptr_t o = mem::ReadOr<uintptr_t>(req + 0x0C, 0);
         if (o && mem::ReadOr<uint32_t>(o, 0) == 0x02708E80u) {
+            if (Cfg().declineShipsOnly && item && !ShipSpec(item)) { InterlockedIncrement(&s_herderPassed); return g_origSubmit(reqv); }
             InterlockedIncrement(&s_navalDeclined);
             return 0;
         }
@@ -200,6 +213,7 @@ bool Installed() { return g_installed; }
 
 void SetNavalDecline(std::atomic<int>* on) { g_navalDecline = on; }
 uint32_t NavalDeclined() { return (uint32_t)s_navalDeclined; }
+uint32_t HerderPassed() { return (uint32_t)s_herderPassed; }
 
 void SetObservers(OurReqFn ours, BuiltFn built) { g_obsOurs = ours; g_obsBuilt = built; }
 

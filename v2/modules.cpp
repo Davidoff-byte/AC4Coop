@@ -50,6 +50,10 @@ unsigned __stdcall PilotPoll(void*) { for (;;) { Pilot::Poll(); Sleep(50); } }
 
 void Init() {
     // Tick order bands: 100 net in, 200 sync apply, 300 capture, 900 dev.
+    if (Cfg().shipSails == 1) {
+        if (engine::ship::InstallSailHook()) LOGI("[Ship] ship sails on: the nav apply 0x01A64880 takes the host's sail state on bound hulls and ghosts\n");
+        else LOGE("[Ship] ship sails: the nav apply hook at 0x01A64880 was refused; sails stay local\n");
+    }
     if (Cfg().removeOnce) {   // crash 0x009F9444 (R6 attempt 3): a hull the engine removed was removed by us again (engine/ship)
         if (engine::ship::EnableRemoveWatch())
             LOGI("[Ship] remove-once watch on (0x005A8AC0): a ship we built that the engine removes is forgotten, never removed again\n");

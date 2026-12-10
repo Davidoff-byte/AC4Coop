@@ -316,6 +316,7 @@ ReqSlot& SlotOf(const Ghost& g) { return g_rs[&g - g_g]; }
 
 void Drop(Ghost& g, bool remove) {
     { ReqSlot& s = SlotOf(g); s.on.store(0, std::memory_order_release); s.comp.store(0, std::memory_order_release); }
+    engine::ship::ClearSail((uint32_t)(uintptr_t)g.comp);   // [Coop] ShipSails
     engine::ship::KeepFarSet((int)(&g - g_g), nullptr);   // before our own removal: the engine may unspawn it again
     engine::ship::GhostSet((int)(&g - g_g), nullptr);     // [Coop] WalkPartnerShip: no longer a ghost to skip
     engine::pvp::SetGhost((int)(&g - g_g), nullptr);
@@ -470,6 +471,7 @@ void Sails(uint8_t peer, Ghost& g, const FSnap* fs, uint64_t nowUs) {
     s.speed.store(fs->req.speed, std::memory_order_relaxed);
     s.comp.store((uint32_t)(uintptr_t)g.comp, std::memory_order_relaxed); s.on.store(1, std::memory_order_release);
     ++s_reqWrites; g.wrote = fs->req; g.haveWrote = true;
+    if (Cfg().shipSails == 1) engine::ship::SetSail(g.ent, fs->req.sail);   // [Coop] ShipSails: the GcLShip writer too
     if ((int)fs->req.sail != g.target) { g.prevTarget = g.target; g.target = (int)fs->req.sail; g.confirmed = false; }
     if (!g.confirmed && g.ghostSail == g.target) {   // the ghost's own SetRequestedState call has carried it (the detour)
         LOGI("[PeerShip] sail ghost %u %d -> %d (read back %d) host %llu us\n", peer, g.prevTarget, g.target, g.ghostSail,

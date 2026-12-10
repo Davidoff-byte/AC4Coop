@@ -323,6 +323,65 @@ bool InstallRemoveHook() {
     g_removeHooked = hooks::FunctionHook("ship", "world remove 5A8AC0", 0x005A8AC0, kPro, sizeof(kPro), (void*)&MyWorldRemove, (void**)&g_origRemove);
     return g_removeHooked;
 }
+// [Coop] ShipSails (docs/v2/re/ship-visuals.md R1, checked in IDA 2026-12-10): the navigation apply step sub_1A64880
+// (thiscall, one stack arg st, retn 4; prologue 55 8B EC 56 8B F1 83 BE F0 00 00 00 00) runs every frame for every AI-driven
+// ship. It passes st+0x14 (the sail state) to sub_1220B40 -> sub_1220960 (GcLShip nav+0xEC: +0xCC and the sail objects)
+// at 0x01A64900..0x01A6490F, then calls SetRequestedState (nav+0xF0 = the ShipPhysicComponent, vtable slot +0x188) with
+// st at 0x01A64936, which copies it into +0x300.. (+0x314 = sail). A registered component gets the other copy's sail in
+// st+0x14 for that one call (restored after it), so both writers take it.
+namespace {
+constexpr int kSailSlots = 48;
+std::atomic<uint32_t> g_sComp[kSailSlots], g_sSail[kSailSlots];
+std::atomic<uint32_t> g_sailApplied{0};
+using NavApplyFn = void(__thiscall*)(void*, uint8_t*);
+NavApplyFn g_origNav = nullptr;
+bool g_navHooked = false;
+void __fastcall MyNavApply(void* nav, void*, uint8_t* st) {
+    uint32_t comp = 0;
+    if (st && mem::Read((uintptr_t)nav + 0xF0, &comp) && comp) {
+        for (int k = 0; k < kSailSlots; ++k) {
+            if (g_sComp[k].load(std::memory_order_acquire) != comp) continue;
+            const uint32_t want = g_sSail[k].load(std::memory_order_relaxed);
+            if (want > 3) break;
+            uint32_t was = 0; memcpy(&was, st + 0x14, 4);
+            memcpy(st + 0x14, &want, 4);
+            g_sailApplied.fetch_add(1, std::memory_order_relaxed);
+            g_origNav(nav, st);
+            memcpy(st + 0x14, &was, 4);
+            return;
+        }
+    }
+    g_origNav(nav, st);
+}
+}  // namespace
+bool InstallSailHook() {
+    if (g_navHooked) return true;
+    static const uint8_t kPro[13] = { 0x55, 0x8B, 0xEC, 0x56, 0x8B, 0xF1, 0x83, 0xBE, 0xF0, 0x00, 0x00, 0x00, 0x00 };
+    g_navHooked = hooks::FunctionHook("ship", "nav apply 1A64880", 0x01A64880, kPro, sizeof(kPro), (void*)&MyNavApply, (void**)&g_origNav);
+    return g_navHooked;
+}
+uint32_t SetSail(void* ent, uint32_t sail) {
+    if (!g_navHooked || !IsShip(ent)) return 0;
+    const uint32_t comp = PhysicOf((uint32_t)(uintptr_t)ent);
+    if (!comp) return 0;
+    int free = -1;
+    for (int k = 0; k < kSailSlots; ++k) {
+        const uint32_t c = g_sComp[k].load(std::memory_order_acquire);
+        if (c == comp) { g_sSail[k].store(sail, std::memory_order_relaxed); return comp; }
+        if (!c && free < 0) free = k;
+    }
+    if (free < 0) return 0;
+    g_sSail[free].store(sail, std::memory_order_relaxed);
+    g_sComp[free].store(comp, std::memory_order_release);
+    return comp;
+}
+void ClearSail(uint32_t comp) {
+    for (int k = 0; k < kSailSlots; ++k)
+        if (comp && g_sComp[k].load(std::memory_order_acquire) == comp) g_sComp[k].store(0, std::memory_order_release);
+}
+void ClearAllSails() { for (auto& c : g_sComp) c.store(0, std::memory_order_release); }
+uint32_t SailApplied() { return g_sailApplied.load(std::memory_order_relaxed); }
+
 bool EnableRemoveWatch() { if (!InstallRemoveHook()) return false; g_watchOn.store(true, std::memory_order_release); return true; }
 bool RemoveWatchOn() { return g_watchOn.load(std::memory_order_acquire); }
 void Track(void* ent) {

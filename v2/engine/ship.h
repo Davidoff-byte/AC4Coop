@@ -95,6 +95,13 @@ void* LogicRaw(void* ent, uint32_t* vt, uint32_t* ownerEnt);   // diagnostics: s
 // sailing players' ships for 10 min.
 struct Requested { uint32_t sail; float steer, speed; };
 bool  GetRequested(void* ent, Requested* r);
+// [Coop] ShipSails: detour on the navigation apply step 0x01A64880 (ship.cpp). SetSail(ent, s): every apply on this
+// ship's navigation uses sail state s (0..3) instead of its own AI's, for both writers (GcLShip and SetRequestedState).
+bool  InstallSailHook();
+uint32_t SetSail(void* ent, uint32_t sail);   // returns the ShipPhysicComponent registered (0: not)
+void  ClearSail(uint32_t comp);   // by component: the entity may be gone; ClearAllSails on a world reload
+void  ClearAllSails();
+uint32_t SailApplied();
 bool  RequestedRaw(void* ent, Requested* r);       // the same three fields, no range check (diagnostics)
 // The ship's wheel entity: the handle GcLShip+0x8E4 that sub_1211A10 (GcLShip vtable slot +0xA0, 0x026A3588) caches
 // (the element whose WatercraftControlPoint +0x34 ControlPointType is 1, Wheel). A pure read: null until the engine
