@@ -25,5 +25,7 @@ float HostMaxHull(uint32_t netId);
 // a host ship), and back. 0 / null: none. Tick thread.
 uint32_t NetIdOfHull(void* ent);
 void*    HullOfNetId(uint32_t netId);
+uint32_t NetIdOfLogic(void* gcl);     // [Coop] SinkDrops: by GcLShip (game tick)
+void*    LogicOfNetId(uint32_t netId); // the GcLShip of the hull for netId here (game tick), null when none
 
 }  // namespace v2::ships

@@ -992,4 +992,23 @@ void* HullOfNetId(uint32_t netId) {
     return nullptr;
 }
 
+// [Coop] SinkDrops: the same mapping by the ship's GcLShip (game tick: engine::ship::Logic walks the entity)
+uint32_t NetIdOfLogic(void* gcl) {
+    if (!gcl) return 0;
+    if (net::IsHost()) {
+        for (const HostShip& h : g_host) if (h.used && h.ent && (h.gcl == gcl || (!h.gcl && engine::ship::Logic(h.ent) == gcl))) return h.netId;
+        return 0;
+    }
+    for (const Bound& b : g_b) if (b.used && b.ent && b.gen == tick::WorldGen() && (b.gcl == gcl || (!b.gcl && engine::ship::Logic(b.ent) == gcl))) return b.netId;
+    return 0;
+}
+
+void* LogicOfNetId(uint32_t netId) {
+    void* ent = HullOfNetId(netId);
+    if (!ent || !engine::ship::IsShip(ent)) return nullptr;
+    if (net::IsHost()) { for (const HostShip& h : g_host) if (h.used && h.netId == netId && h.gcl) return h.gcl; }
+    else { for (const Bound& b : g_b) if (b.used && b.netId == netId && b.gcl) return b.gcl; }
+    return engine::ship::Logic(ent);
+}
+
 }  // namespace v2::ships

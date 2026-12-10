@@ -198,6 +198,36 @@ bool Post(void* towerEnt, void* attacker, const TowerHit& h) {
     return true;
 }
 
+bool PostKill(void* towerEnt) {
+    if (!towerEnt || !mem::Readable(towerEnt, 0xD0) || !npc::Alive(towerEnt)) return false;
+    using AllocFn = uint8_t*(__cdecl*)();
+    using SetFn = void(__thiscall*)(void*, void*);
+    using BusFn = void*(__cdecl*)();
+    uint8_t* ev = ((AllocFn)0x01082950u)();
+    if (!ev) return false;
+    ((SetFn)0x01250230u)(ev, (uint8_t*)towerEnt + 0xC8);   // +0x38 TowerEntity (as Post)
+    const uint32_t type = 4;
+    memcpy(ev + 0x40, &type, 4);
+    void* bus = ((BusFn)0x0128C890u)();
+    if (!bus) return false;
+    ((SetFn)0x00649FE0u)(ev, bus);
+    return true;
+}
+
+bool Down(void* tower) {
+    if (!tower) return false;
+    float mx = -1.0f, mn = -1.0f;
+    const float h = Health(tower, &mx, &mn);
+    if (h < -0.5f) return false;
+    return Disabled(tower) || h <= (mn > 0.0f ? mn : 0.0f) + 0.01f;
+}
+
+void* TowerAt(const float pos[3]) {
+    const uint32_t ent = FindTowerEnt(pos);
+    uint32_t t = 0;
+    return ent && IsTowerOf(ent, &t) ? (void*)(uintptr_t)t : nullptr;
+}
+
 bool Replay(const TowerHit& h, void* attacker, float* health) {
     if (health) *health = -1.0f;
     const uint32_t ent = FindTowerEnt(h.towerPos);

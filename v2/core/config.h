@@ -43,6 +43,8 @@ struct Config {
     // [Coop]
     int  players;             // Players
     int  avatar, guards, combat, aiShips, peerShip, naval, boarding, worldTime, forts;
+    int  sinkDrops;           // SinkDrops: a sinking ship's supply / survivor drop happens on every copy or none
+    int  fortTowers;          // FortTowers: towers down on the host are killed on the guest (kind-4 event)
     int  fortCapture;         // FortCapture: a fort captured on one copy (its towers spare the player) is captured on the other
     int  fighterTypeFallback; // FighterTypeFallback: with FighterType, a guard of no matching type gets a body of another type
     int  fighterType;         // FighterType: guard pairing / replica builds keep the owner's fight archetype (bug 4)

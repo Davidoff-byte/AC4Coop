@@ -113,6 +113,88 @@ void WatchTick(void* mine) {
     }
 }
 
+// [Coop] FortTowers (docs/v2/re/fort-state.md recipe 1-2; the owner: "same fort states"): the host is the authority on
+// which towers are down. Once a second it checks the towers it knows (engine::fort::KnownTowers); a tower that is down
+// (engine::fort::Down) is sent as kFortDown, at once and again every 15 s (a guest arriving later, a tower not loaded
+// there yet). A guest given a tower down that is not down here posts the engine's own kill (kind 4, as DestroyAllTowers);
+// a tower not found here is retried every 1 s for 30 s. Each tower is killed at most once per world gen here.
+constexpr uint64_t kDownResendUs = 15000000;
+struct DownTx { float pos[3]; uint64_t lastUs; };
+DownTx g_downTx[64]; int g_downTxN = 0;
+struct DownIn { float pos[3]; uint64_t firstUs, nextUs; };
+DownIn g_downIn[32]; int g_downInN = 0;
+struct DownDone { float pos[3]; uint32_t gen; };
+DownDone g_downDone[64]; int g_downDoneN = 0;
+uint64_t g_downScanUs = 0;
+uint32_t s_downTx = 0, s_downRx = 0, s_downKill = 0, s_downAlready = 0, s_downMissing = 0, s_downKillFail = 0;
+bool Near4(const float a[3], const float b[3]) { const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2]; return dx * dx + dy * dy + dz * dz <= 16.0f; }
+
+void SendDown(const float p[3]) {
+    net::Event e; e.type = wire::kFortDown; e.netId = 0;
+    net::Writer w(e.data, sizeof(e.data));
+    for (int k = 0; k < 3; ++k) w.F32(p[k]);
+    e.len = (uint8_t)w.size();
+    if (net::PostEvent(net::kAllPeers, e)) ++s_downTx;
+}
+
+void HostDownTick(uint64_t nowUs) {
+    if (nowUs - g_downScanUs < 1000000) return;
+    g_downScanUs = nowUs;
+    void* t[64];
+    const int n = engine::fort::KnownTowers(t, 64);
+    for (int i = 0; i < n; ++i) {
+        void* ent = engine::fort::TowerEntity(t[i]);
+        HookMath::Transform m;
+        if (!ent || !engine::ship::EntityMatrix(ent, &m) || !engine::fort::Down(t[i])) continue;
+        const float p[3] = { m.M41, m.M42, m.M43 };
+        DownTx* d = nullptr;
+        for (int k = 0; k < g_downTxN; ++k) if (Near4(g_downTx[k].pos, p)) { d = &g_downTx[k]; break; }
+        if (!d) {
+            if (g_downTxN >= 64) continue;
+            d = &g_downTx[g_downTxN++]; memcpy(d->pos, p, sizeof(d->pos)); d->lastUs = 0;
+            LOGI("[Fort] tower at %.1f %.1f %.1f is down here: sent host %llu us\n", p[0], p[1], p[2], (unsigned long long)net::HostNowUs());
+        }
+        if (!d->lastUs || nowUs - d->lastUs >= kDownResendUs) { d->lastUs = nowUs; SendDown(d->pos); }
+    }
+}
+
+void OnDown(const net::InEvent& in) {
+    if (in.ev.type != wire::kFortDown || !Cfg().fortTowers || net::IsHost() || in.peer != 0) return;
+    net::Reader r(in.ev.data, in.ev.len);
+    DownIn x{};
+    for (float& f : x.pos) f = r.F32();
+    if (!r.ok()) return;
+    ++s_downRx;
+    for (int k = 0; k < g_downDoneN; ++k) if (g_downDone[k].gen == tick::WorldGen() && Near4(g_downDone[k].pos, x.pos)) return;
+    for (int k = 0; k < g_downInN; ++k) if (Near4(g_downIn[k].pos, x.pos)) return;
+    if (g_downInN < 32) g_downIn[g_downInN++] = x;
+}
+
+void GuestDownTick(uint64_t nowUs) {
+    int keep = 0;
+    for (int i = 0; i < g_downInN; ++i) {
+        DownIn x = g_downIn[i];
+        if (!x.firstUs) x.firstUs = nowUs;
+        if (nowUs < x.nextUs) { g_downIn[keep++] = x; continue; }
+        void* tw = engine::fort::TowerAt(x.pos);
+        if (!tw) {
+            if (nowUs - x.firstUs < kRetryForUs) { x.nextUs = nowUs + kRetryUs; g_downIn[keep++] = x; }
+            else ++s_downMissing;
+            continue;
+        }
+        const bool already = engine::fort::Down(tw);
+        float mx = -1.0f; const float h = engine::fort::Health(tw, &mx);
+        bool ok = true;
+        if (already) ++s_downAlready;
+        else { ok = engine::fort::PostKill(engine::fort::TowerEntity(tw)); if (ok) ++s_downKill; else ++s_downKillFail; }
+        LOGI("[Fort] host tower down at %.1f %.1f %.1f: here health %.2f/%.2f %s host %llu us\n", x.pos[0], x.pos[1], x.pos[2], h, mx,
+             already ? "already down" : (ok ? "kill posted" : "kill FAILED"), (unsigned long long)net::HostNowUs());
+        DownDone& d = g_downDone[g_downDoneN < 64 ? g_downDoneN++ : (int)(s_downRx % 64)];
+        memcpy(d.pos, x.pos, sizeof(d.pos)); d.gen = tick::WorldGen();
+    }
+    g_downInN = keep;
+}
+
 void Write(net::Writer& w, const engine::fort::TowerHit& h) {
     for (float f : h.towerPos) w.F32(f);
     for (float f : h.pos) w.F32(f);
@@ -215,6 +297,7 @@ void Tick(void*, uint64_t nowUs) {
     void* mine = engine::ship::PlayerShip();
     engine::fort::SetSelf(mine);
     if (Cfg().fortCapture) CaptureTick(nowUs);
+    if (Cfg().fortTowers) { if (net::IsHost()) HostDownTick(nowUs); else GuestDownTick(nowUs); }
     WatchTick(mine);
     engine::fort::TowerHit h{};
     while (engine::fort::TakeHit(&h)) Send(h, "hit sent");
@@ -303,9 +386,10 @@ void Tick(void*, uint64_t nowUs) {
         if (at) IconTick(mp, true);
         const engine::fort::Stats s = engine::fort::GetStats();
         void* towers[engine::fort::kKnownTowers]; const int n = engine::fort::KnownTowers(towers, engine::fort::kKnownTowers);
-        LOGI("[Stats] forts handled=%u captured=%u dropped=%u tx=%u txFail=%u rx=%u rxDrop=%u pending=%d replayed=%u replayFail=%u noGhost=%u test=%u towers=%d census towers=%d forts=%d actions=%u capTx=%u capRx=%u capOwn=%u capApplied=%u capLate=%u capFail=%u ghostDrop=%u\n",
+        LOGI("[Stats] forts handled=%u captured=%u dropped=%u tx=%u txFail=%u rx=%u rxDrop=%u pending=%d replayed=%u replayFail=%u noGhost=%u test=%u towers=%d census towers=%d forts=%d actions=%u capTx=%u capRx=%u capOwn=%u capApplied=%u capLate=%u capFail=%u ghostDrop=%u | down tx=%u rx=%u kill=%u already=%u missing=%u killFail=%u\n",
              s.handled, s.captured, s.dropped, s_tx, s_txFail, s_rx, s_rxDrop, g_inN, s_replayed, s_replayFail, s_noGhost, s_test, n, nt, nf,
-             s_actions, s_capTx, s_capRx, s_capOwn, s_capApplied, s_capLate, s_capFail, s.ghostDropped);
+             s_actions, s_capTx, s_capRx, s_capOwn, s_capApplied, s_capLate, s_capFail, s.ghostDropped,
+             s_downTx, s_downRx, s_downKill, s_downAlready, s_downMissing, s_downKillFail);
         for (int k = 0; k < nf; ++k) {
             const engine::fort::FortInfo& f = forts[k];
             if (Track* t = TrackAt(f.pos)) {
@@ -363,6 +447,10 @@ void Init() {
     if (engine::fort::Install()) LOGI("[Fort] on: tower hits cross copies (NavalFortEvent handler 0x017FA3D0)\n");
     else { LOGE("[Fort] tower handler detour refused: off\n"); return; }
     net::OnEventType(wire::kFortHit, &OnHit);
+    if (Cfg().fortTowers) {
+        net::OnEventType(wire::kFortDown, &OnDown);
+        LOGI("[Fort] towers on: the host's down towers go down here (the engine's kind-4 kill, as DestroyAllTowers 0x01B94670)\n");
+    }
     if (Cfg().fortCapture) {
         if (engine::fort::InstallCapture()) {
             net::OnEventType(wire::kFortCapture, &OnCapture);

@@ -31,7 +31,15 @@ float Health(void* tower, float* maxHealth, float* minHealth = nullptr);   // -1
 bool  Disabled(void* tower);                   // GcLNavalTowerACGA +0x2E3 IsFortTowerDisabled (reflection, fort-fields)
 int   KnownTowers(void** out, int cap);        // towers the handler or the census saw (newest first)
 void* TowerEntity(void* tower);                // *(tower+0x174), null when unread
-bool  Post(void* towerEnt, void* attacker, const TowerHit& h);   // game tick: the engine's own event (DevTools test)
+bool  Post(void* towerEnt, void* attacker, const TowerHit& h);
+// [Coop] FortTowers: the engine's own tower kill, as DestroyAllTowers sub_1B94670 posts it for each runtime tower (checked
+// in IDA 2026-12-10: event sub_1082950, +0x38 = the tower entity's +0xC8 handle, +0x40 = 4, posted with sub_649FE0 on
+// the bus sub_128C890; nothing else set). Game tick.
+bool  PostKill(void* towerEnt);
+// Down: health at or below its floor (type 4 deals health - min, docs/v2/re/fort-state.md) or IsFortTowerDisabled.
+// UNVERIFIED that this equals the statechart's state 6 (sub_17DE930), which sub_1BA0500 tests for FortIsDestroyed.
+bool  Down(void* tower);
+void* TowerAt(const float pos[3]);       // game tick: the GcLNavalTowerACGA whose entity is within 4 m of pos, or null   // game tick: the engine's own event (DevTools test)
 
 // A fort as the census sees it. The towers belong to a FortTowerManager component (classinfo 0x02A911C0; reflection,
 // ops/tools/cidump.py): +0x08 its entity (the fort's centre; LIVE scouting 2026-12-01), +0x0C FortRange, +0x2C
