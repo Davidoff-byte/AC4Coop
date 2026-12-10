@@ -95,3 +95,10 @@ Order: O1, O2 (switches) -> O3, O4 (IDA then code) -> diverged saves -> O-soak -
   posted DamageTower damages a friendly fort's tower. The O4 change skips a fort for which the engine's captured test
   `sub_1B84CC0` (forts.md s6, VERIFIED there) is true on the receiver. Whether the native projectile path filters a
   friendly fort before posting: not read (not needed for the change).
+- **O6 PARTLY ANSWERED (decompile + xrefs).** The vt 0x02708E80 is referenced by 2 sites only: the per-World naval
+  manager's constructor `sub_1977A60` (it is the owner interface at mgr+8, polish-2026-12-07.md) and `sub_1978FD0`. The
+  manager's spawner `sub_1978B50` (1 caller: the manager update `sub_19792A0`) picks ambient candidates with
+  `sub_1978790(pos, time)` and submits each through `dword_2AC1E88` vt+132 then `sub_79B8D0`. So the guest's decline
+  covers the World's timed ambient batches. UNPROVEN: that no mission/scripted ship is submitted with a naval-manager
+  owner (method: owner-vt xrefs + the manager's one spawner; not covered: code that adds to the manager's lists, the
+  MP binary). S4's live run decides it: the guest's mission ships must appear.
