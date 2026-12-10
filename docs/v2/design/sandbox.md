@@ -13,9 +13,9 @@ HUD / map marker, go-to-partner, fast travel together. Players 3-4: built (`Play
 (three copies) and run 2 with four copies (`npeers-2026-12-01.md`, `integration-2026-12-05.md`); default 2.
 
 ## Decisions (owner's call; recommendation first)
-- **D1 own saves.** Recommended: each player plays their own save (`SaveFollow=0`), so each one's story advances.
-  This reverses the owner's 2026-12-07 rule "the guest's save always follows the host's"; until the owner confirms,
-  SaveFollow stays 1 in the shipped ini and own saves are an option (`SaveFollow=0`), not the default.
+- **D1 own saves. DECIDED 2026-12-10, the owner: "Yes, own saves"** (reverses the 2026-12-07 rule "the guest's save
+  always follows the host's"). Each player plays their own save (`SaveFollow=0`). The tester build ships as tested
+  (SaveFollow=1); the default flips to 0 when S2 passes.
 - **D2 shared save progress across different saves.** With own saves, a chest, fragment or fort may be in different
   states on the two saves. Recommended: a shared pick-up/capture applies on the partner's copy only where the engine's
   own state allows it (the same gate the engine uses natively); never forces story-locked content open. Each case gets
