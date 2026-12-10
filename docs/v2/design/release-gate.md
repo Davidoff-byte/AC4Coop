@@ -33,6 +33,10 @@ judge (INVALID) is fixed in the rig, not passed.
 
 ## Known limits (stated in the package README, not gate items)
 
+- Story missions are not shared (added 2026-12-10 after the owner's review: "you didn't even bring up quest syncing").
+  `MissionObserve` only measures; quest step 3 (the guest follows the host's mission) is not designed
+  (`quest-world-status.md`). The guest joins on the host's save (SaveFollow) and does not advance with it during play.
+  Viewpoints and the map reveal are not shared. This package is a tester build, not a public co-op playthrough release.
 - Two machines: E4 run 1 FAIL (boarding crash, fixed by CoordGate, unverified there); E4 run 2 not run. Relay loss and
   sub-second relay silences are unmeasured on two machines.
 - The gear crash fix (79a6fd0) is not re-staged (needs an outfit change during a run).
