@@ -1,0 +1,19 @@
+# The release package's ini overrides (docs/v2/design/release-gate.md). tools\package.ps1 -Overrides
+# tools\two_machine\release.overrides -Tag release. The launcher writes these into an existing player ini at every start.
+# Starts from e4.overrides (the set E4 run 2 tests); differences are commented.
+[Net]
+# The relay-jam guard: K5 heal PASS on the bridge, 0 false resets in E2 run 7; without it a K3-type jam ends the run.
+EosJamGuard=1
+# The clock median over the fastest quarter of samples: no harm on one PC (clock-2026-12-09.md verdict 1), the E4 value.
+ClockLowRtt=1
+[Coop]
+# Experimental keys pinned off, so an old player ini with them on (E4 run 1) runs the shipped set.
+ReplicaDie=0
+FighterType=0
+PeerShipDeck=0
+PuppetBlendLerp=0
+# The boarding-together crash guard (E4 run 1, 0x009FF6B0): no harm on one PC (CG run 4, CB run 1); its fix is
+# UNVERIFIED on two machines. Shipped on by the release gate's decision.
+CoordGate=1
+# The partner's guards get bodies at 200 ms a build instead of 1.5 s (E4 run 1: 20 guards took 30 s).
+SpawnGapMs=200

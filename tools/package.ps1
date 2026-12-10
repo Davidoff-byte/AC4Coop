@@ -65,7 +65,8 @@ if ($Overrides) {
 if ($Guide) { Copy-Item -LiteralPath $Guide -Destination (Join-Path $pkg "GUIDE.md") }
 $hash = (Get-FileHash (Join-Path $pkg "files\AC4Coop.asi") -Algorithm SHA256).Hash.ToLower()
 @"
-AC4 Co-op ($name) - Assassin's Creed IV Black Flag, PC 1.05 only. 2 players (3-4 with [Coop] Players).
+AC4 Co-op ($name) - Assassin's Creed IV Black Flag, PC 1.08 only
+(AC4BFSP.exe 45,056,040 bytes, sha256 bc11ad7924e1eca7...). 2 players (3-4 with [Coop] Players).
 Both players use this same package.
 
 PLAY (launcher)
@@ -86,19 +87,25 @@ MANUAL INSTALL (no launcher)
      Guest: Mode=join and JoinCode=<the host's code>, or copy the code and press F8 in the game.
      Same PC (two copies): Mode=manual on both; the second copy joins the first by itself.
      Transport=udp: the older direct link (IP-based code, UPnP, LocalPort 47801/UDP) for LAN or VPN setups.
-  The mod refuses any other game build than 1.05 (it logs UNKNOWN_BUILD and patches nothing).
+  The mod refuses any other game build (it logs UNKNOWN_BUILD and patches nothing).
 
 ON BY DEFAULT
   The partner's body (with its worn weapons, and an idle pose while its game is paused); guards by ownership (combat,
-  kills, stealth, your assassination on the partner's screen with the same death, hit blood and sound); the host's AI
+  kills, stealth, your assassination on the partner's screen with the same death, hit blood and sound, smoke bombs,
+  hired groups, the partner's aiming); the host's AI
   ships on the guest; the partner's Jackdaw with its look, water, sails and broadsides, and standing on it while it
   sails; naval combat and boarding; PvP between the two Jackdaws; weather and time of day from the host; one wanted
   level; plunder, chests, shanties and animus fragments for both; fort tower hits and captures on both; the guest plays
   on the host's save (join at the title screen); the partner on the HUD, minimap and map; F6 goes to the partner;
   F9 fast travel together; crash guards.
   Built but off ([Coop] in AC4Coop.ini, set to 1 to try; each one's state is written next to it): Players=3 or 4,
-  PeerShipDeck, PuppetOverlay, PuppetBlendLerp, ReplicaDie=2, FighterType, PuppetNav, SmokeSync, HiredSync,
-  GhostFaction.
+  PeerShipDeck, PuppetBlendLerp, ReplicaDie=2, FighterType, PuppetNav, GhostFaction.
+
+KNOWN LIMITS
+  Tested on one PC with two game copies. Over two PCs (one session so far) the link and ship sync held; combat with
+  enemies was rough and a boarding crashed the guest: CoordGate=1 (on in this package) guards that crash, untested
+  over two PCs yet. Keep both games in front while playing if you can: a minimized game used to skew the clock (fixed
+  in this version, EosTimerOptOut=1). Report crashes with the launcher's Save logs.
 
 LOGS
   phase1_log_<pid>.txt in the game folder, eos\bridge_<pid>.log. To send them: the launcher's Advanced section,
