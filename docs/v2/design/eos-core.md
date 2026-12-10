@@ -583,6 +583,10 @@ stopped at the same wall time, 8194 / 8515 ms (`[stats] loops=1`, 17:18:46-54), 
 at 60 Hz (maxUs <= 1.3 ms); the game link went silent 8.6 s and rejoined. Shorter bridge stalls (1.2-2.1 s, mostly just
 after connecting) are in 4 of today's 14 bridge logs. Cause UNKNOWN; 9357c1b adds `[slow]` lines (per-step ms of any
 loop pass over 250 ms). Run 4 (gap 200 again) is a rerun with a stated cause: an outage outside what the gap changes.
+S-wave run 4 (gap 200, DevTools 68e5dabc at 9357c1b, bridge d3aa80ac; host 4868, joiner 31160): **PASS** (V, W1 +3.01 s,
+W2, W3, C, L: S-link L1-L6, L4 p95 30 us). **SpawnGapMs=200 credited on one PC** (run 4 PASS, run 3 control W1 False):
+code default and shipped ini 200 from 2026-12-10; E4 run 2 stays the field check. `[slow]` lines in run 4: only the
+lobby create / join at start (host 6377 ms, joiner 1744 ms; before any game traffic); no mid-session stall recurred.
 
 ## CB run 1 (pre-registered 2026-12-09, before it ran): CoordGate in a boarding battle with ReplicaDie=2
 E4 run 1's crash came at a boarding with ReplicaDie=2 kills; CG runs 1-4 were on foot in Havana (0 waits). CB run 1 =
