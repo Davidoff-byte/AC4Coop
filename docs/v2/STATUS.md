@@ -58,6 +58,7 @@ and every feature's own scenario ran again on it (`docs/v2/evidence/integration-
 | a paused copy keeps sending a paused record | `PauseBeat=1` | default since 2026-12-08. Pause probe run 3 PASS (5/5 pauses seen within 0.5 s, ends within 0.11 s). Consumer: S-link L6 excuses a stall inside the other copy's logged pause (`tools/link_l6_reload.py` amendment 2, self-test PASS); the puppet already holds idle on silence |
 | the guest's clock follows the host's; Radmin / VPN join codes | `[Net] JoinerClock=1`, `VpnCode=1` | default since 2026-12-08. S-clock arm F PASS (skewed guest clock, one PC); two-machine not re-run |
 | the ghost rebuilt after a fast travel at sea with no AI traffic | `ShipReserveWorld=1` | default since 2026-12-08. S-reserve run 2 PASS (6/6 reserve-only builds through 3 travels); a change of World still needs live traffic |
+| the EOS bridge keeps its 1 ms timer while the game is minimized (Windows 11 timer throttling) | `[Net] EosTimerOptOut=1` | default since 2026-12-10: S-timer arm 1 PASS (both copies minimized 120 s: bridge loops over 10 ms 0 of 166k, joiner clock p95 31 us, S-link L1-L6 PASS, 0 crashes); arm 0 control 0.42 / 0.65 and 3427 us (`timer-2026-12-10.md`) |
 
 2026-12-08, the owner: "i want this to be our core. Free of Radmin, free of all that". **The connection is Epic Online
 Services** (`docs/v2/design/eos-core.md`): `[Net] Transport=eos` by default. The launcher has a server browser (Browse:
@@ -90,8 +91,11 @@ to 1.4 ms per session), which no two-way timing can remove. Not run: two machine
 - E4 run 2 (two machines): the field check of CoordGate and SpawnGapMs; relay loss under game load and sub-second relay
   silences are still unmeasured on two machines.
 - S-link L4 on one PC: 2 of 6 runs on 2026-12-09 failed at a steady ~3.7 ms joiner offset for ~2 min (the samples'
-  median sat there), then fell to ~0.05 ms. `ClockLowRtt` (see the table) targets it; the joiner's `[Stats] clock` line
-  logs both levels in every run, so the next biased run measures the fix (`tools/clock_judge.py`).
+  median sat there), then fell to ~0.05 ms. **Cause found 2026-12-10**: a minimized (or, while booting, covered) game
+  copy loses Windows 11's 1 ms timer and so does its EOS bridge (pump wait ~15.6 ms). `EosTimerOptOut=1` (default since
+  2026-12-10, S-timer PASS) keeps it; `ClockLowRtt` was a workaround for the same bias (`timer-2026-12-10.md`).
+- The partner's gear crashed the host once (0x00758EE2, an unaligned bone matrix read after an outfit and sword change,
+  S-timer arm 0): fixed by 79a6fd0, not re-staged (an outfit change during a run).
 - The puppet's [ActMatch] counted frames after the partner went silent (E4 run 1 host: 58.7 % read for a live 89.4 %);
   stale frames are skipped since 956bedd.
 - Crash 0x00519E66 (S-forts on the merged build, the host): a felled tower's state change told its owner's listeners,
