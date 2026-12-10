@@ -56,4 +56,9 @@ world-objects.
 - K2 resolution: the 1 Hz census paired samples up to 0.5 s apart. v2: 5 Hz census, owner pose interpolated.
 - K1 / K2 v2 leave held samples out and report them as H. The ghost's absence after a reload is tracked under S1
   (ship missing), not crew. Bars unchanged (K1 >= 99.5 %, K2 p95 <= 0.5 m).
+- Run 2 (4ed2704, judge v2): K1 0.9924, K2 p95 0.214 m (p50 0.054 m), H 256: FAIL (K1, and C: one host crash in
+  Entity::SetIsHidden 0x0050EAF9, lock xadd on *(ent+0x68)+4 = 0x80000000: our hide of a replica built just after a
+  reload). Fixes before run 3: hide/show only for a body of this world, in the world, with a readable +0x68 record
+  (SafeHide, crumb "deck hide"); a held replica stays hidden until it stands on its ship here (<= 10 s, "showLate").
+  All 60 K1 misses were at 190-220 s: held replicas shown in the sea when the ghost appeared. Judge unchanged.
 
