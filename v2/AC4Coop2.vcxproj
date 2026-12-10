@@ -87,6 +87,7 @@
     <ClCompile Include="sync\guards.cpp" />
     <ClCompile Include="sync\combat.cpp" />
     <ClCompile Include="sync\owners.cpp" />
+    <ClCompile Include="sync\deck.cpp" />
     <ClCompile Include="sync\owned.cpp" />
     <ClCompile Include="sync\ships.cpp" />
     <ClCompile Include="sync\peership.cpp" />

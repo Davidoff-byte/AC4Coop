@@ -139,6 +139,10 @@ int Bodies30(const float p[3]) { npc::Body b[64]; return npc::Bodies(p, 30.0f, b
 }  // namespace
 
 void RemoveHull(void* ent, bool byRequest, const char* why, uint64_t nowUs) {
+    if (ship::RemoveRequested(ent)) {   // [Coop] RemoveOnce: the engine (a travel's World sweep) already queued its removal
+        LOGW("[Ship] remove %s hull %p skipped: its removal is already queued (RemoveOnce)\n", why, ent);
+        return;
+    }
     float p[3] = {}, q[4];
     const bool havePos = ship::Pose(ent, p, q);
     const int before = havePos ? Bodies30(p) : -1;

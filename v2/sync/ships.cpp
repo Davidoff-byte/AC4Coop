@@ -180,15 +180,16 @@ std::atomic<int> g_declineOn{0};
 
 Bound* ById(uint32_t id) { for (Bound& b : g_b) if (b.used && b.netId == id) return &b; return nullptr; }
 
-uint32_t g_removed = 0;
+uint32_t g_removed = 0, g_engineRemoved = 0;   // engineRemoved: [Coop] RemoveOnce, bound hulls whose removal the engine queued
 // A hull our spawner built leaves with its record (the engine's own ship removal, engine/ship Remove): it is no ship of
 // the guest's own traffic, and left alone it would sail on as a guest-only ship (A3). Others get their drive back.
 void Unbind(Bound& b) {
-    if (b.ent && b.gen == tick::WorldGen()) {
+    if (b.ent && b.gen == tick::WorldGen() && !engine::ship::RemoveRequested(b.ent)) {   // RemoveOnce: not again
         if (b.ours) { engine::naval::RemoveHull(b.ent, Cfg().shipRemoveByRequest != 0, "replay (record gone)", clock::NowUs()); ++g_removed; }
         else if (b.driveOff) engine::ship::DriveRestore(b.ent, b.comp, b.saved);
     }
     if (b.ent) ++g_unbinds;
+    engine::ship::Untrack(b.ent); engine::ship::Untrack(b.res);
     engine::pvp::SetReplica((int)(&b - g_b), nullptr, nullptr, 0);
     b.ent = nullptr; b.comp = nullptr; b.driveOff = false; b.hist = 0; b.ours = false; b.wj = Jit{}; b.aj = Jit{}; b.oj = Jit{}; b.haveW = false; b.lastWUs = 0;
     b.gcl = nullptr; b.localKnown = false; b.tried = false; b.sinkPosted = false;
@@ -265,6 +266,7 @@ void TakeBuilt() {
             continue;
         }
         to->res = ent; to->resGen = tick::WorldGen(); to->resUs = clock::NowUs();
+        engine::ship::Track(ent);   // [Coop] RemoveOnce
     }
 }
 
@@ -289,7 +291,9 @@ void Bind() {
             if (clock::NowUs() - b.resUs < kSettleUs) { ++g_settleWaits; continue; }
             for (int i = 0; i < n && b.resGen == tick::WorldGen(); ++i) if (g_list[i].ent == b.res) { best = i; bestD = Planar2(g_list[i].pos, b.last); break; }
             if (best < 0) {   // not (yet) on the naval list: kept while it is still a ship of this world
-                if (b.resGen != tick::WorldGen() || !engine::ship::IsShip(b.res)) { b.res = nullptr; ++g_resLost; }
+                if (b.resGen != tick::WorldGen() || !engine::ship::IsShip(b.res) || engine::ship::RemoveRequested(b.res)) {
+                    engine::ship::Untrack(b.res); b.res = nullptr; ++g_resLost;
+                }
                 continue;
             }
             ++g_resBound;
@@ -309,7 +313,9 @@ void Bind() {
             continue;
         }
         b.res = nullptr;
+        if (b.res != g_list[best].ent) engine::ship::Untrack(b.res);
         b.ent = g_list[best].ent; b.gen = tick::WorldGen(); b.hist = 0; ++g_binds;
+        engine::ship::Track(b.ent);   // [Coop] RemoveOnce
         b.wj = Jit{}; b.aj = Jit{}; b.oj = Jit{}; b.haveW = false; b.lastWUs = 0;
         b.driveOff = engine::ship::DriveOff(b.ent, &b.comp, &b.saved);
         if (b.driveOff) ++g_driveOff; else ++g_noDrive;
@@ -328,8 +334,11 @@ void Drive(uint64_t nowUs) {
     const int64_t T = (int64_t)net::HostAtLocal(nowUs) - (int64_t)Cfg().aiShipDelayMs * 1000;
     for (Bound& b : g_b) {
         if (!b.used || !b.ent) continue;
-        if (!engine::ship::IsShip(b.ent) || b.gen != tick::WorldGen()) {   // freed: no restore
+        const bool engineRemoved = engine::ship::RemoveRequested(b.ent);   // [Coop] RemoveOnce: a travel's World sweep
+        if (!engine::ship::IsShip(b.ent) || b.gen != tick::WorldGen() || engineRemoved) {   // freed: no restore
             CrashCtx::Crumb("hull lost", (uint32_t)(uintptr_t)b.ent, b.netId);
+            if (engineRemoved) { ++g_engineRemoved; LOGI("[Ship] bound hull %p of %08X: the engine queued its removal; forgotten, not removed again\n", b.ent, b.netId); }
+            engine::ship::Untrack(b.ent);
             engine::pvp::SetReplica((int)(&b - g_b), nullptr, nullptr, 0);
             b.ent = nullptr; b.driveOff = false; b.ours = false; b.gcl = nullptr; ++g_unbinds; continue;
         }
@@ -510,10 +519,10 @@ void Stats(uint64_t nowUs) {
          g_oldFrames, g_oldOver, g_oldFrames ? 100.0 * g_oldOver / g_oldFrames : 0.0);
     if (Cfg().shipReplay) {
         const engine::spawnlib::ShipStats s = engine::spawnlib::GetShips();
-        LOGI("[Stats] shipreplay removed=%u settleWaits=%u nearSpawn=%u cloneFail=%u lib=%u libCls=%u wants=%u asked=%u noSpec=%u throttle=%u gaveUp=%u fired=%u submitFail=%u built=%u classMiss=%u "
+        LOGI("[Stats] shipreplay removed=%u engineRemoved=%u watchHits=%u watchFull=%u settleWaits=%u nearSpawn=%u cloneFail=%u lib=%u libCls=%u wants=%u asked=%u noSpec=%u throttle=%u gaveUp=%u fired=%u submitFail=%u built=%u classMiss=%u "
              "timeouts=%u badSpec=%u unarmed=%u busy=%u (st1 %u st2 %u bad %u other %u) declSlot=%u | res got=%u given=%u orphan=%u bound=%u lost=%u | ownerSwap=%u miss=%u late=%u "
              "bw restored=%u decl=%u kept=%u early=%u | redir=%u fail=%u owned=%u | inf live=%u dead=%u reqDtor=%u | fo4=%u fo10=%u fo19=%u\n",
-             g_removed, g_settleWaits, s.nearSpawn, s.cloneFail, s.lib, s.libCls, s.wants, g_wantsAsked, s.noSpec, s.throttle, s.gaveUp, s.fired, s.submitFail, s.built, s.classMiss, s.timeouts,
+             g_removed, g_engineRemoved, engine::ship::RemoveWatchHits(), engine::ship::RemoveWatchFull(), g_settleWaits, s.nearSpawn, s.cloneFail, s.lib, s.libCls, s.wants, g_wantsAsked, s.noSpec, s.throttle, s.gaveUp, s.fired, s.submitFail, s.built, s.classMiss, s.timeouts,
              s.badSpec, s.unarmed, s.busy, s.busy1, s.busy2, s.busyBad, s.busyOther, s.declSlot, g_resGot, g_resGiven, g_resOrphan, g_resBound, g_resLost, s.ownerSwap, s.ownerSwapMiss,
              s.lateRestore, s.bwRestored, s.bwRestoredDecl, s.bwKept, s.bwEarly, s.redir, s.redirFail, s.redirOwned, s.infLive, s.infDead, s.reqDtor,
              s.adopt4, s.adopt10, s.released19);
@@ -867,6 +876,7 @@ void Tick(void*, uint64_t nowUs) {
             b.boarding = false; b.overPending = false;
             if (Cfg().naval && Cfg().boarding) SendBoard(0, b.netId, 2, out, "guest boarding over (reload)");
         }
+        for (Bound& b : g_b) { engine::ship::Untrack(b.ent); engine::ship::Untrack(b.res); }
         for (Bound& b : g_b) { b.ent = nullptr; b.res = nullptr; b.ours = false; b.driveOff = false; b.buf.Clear(); b.gcl = nullptr; b.localKnown = false; b.tried = false; }
         for (int i = 0; i < engine::pvp::kSlots && i < kMax; ++i) engine::pvp::SetReplica(i, nullptr, nullptr, 0);
         g_selfGcl = nullptr; g_selfGclOf = nullptr; engine::pvp::SetSelfGcl(nullptr);
@@ -943,6 +953,20 @@ void Init() {
     tick::Register("ships", 240, &Tick);
     LOGI("[Ship] on (AiShipDelayMs %d, ShipSyncRadiusM %d, GuestShipTraffic %d, ShipReplay %d)\n", Cfg().aiShipDelayMs, Cfg().shipSyncRadiusM,
          Cfg().guestShipTraffic, Cfg().shipReplay);
+}
+
+uint32_t NetIdOfHull(void* ent) {
+    if (!ent) return 0;
+    if (net::IsHost()) { for (const HostShip& h : g_host) if (h.used && h.ent == ent) return h.netId; return 0; }
+    for (const Bound& b : g_b) if (b.used && b.ent == ent) return b.netId;
+    return 0;
+}
+
+void* HullOfNetId(uint32_t netId) {
+    if (!netId) return nullptr;
+    if (net::IsHost()) { for (const HostShip& h : g_host) if (h.used && h.netId == netId) return h.ent; return nullptr; }
+    for (const Bound& b : g_b) if (b.used && b.netId == netId && b.ent && b.gen == tick::WorldGen()) return b.ent;
+    return nullptr;
 }
 
 }  // namespace v2::ships

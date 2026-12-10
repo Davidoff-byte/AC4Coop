@@ -30,6 +30,7 @@
 #include "sync/smoke.h"
 #include "sync/collect.h"
 #include "engine/actguard.h"
+#include "engine/ship.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
 #include "dev/peership_test.h"
@@ -49,6 +50,11 @@ unsigned __stdcall PilotPoll(void*) { for (;;) { Pilot::Poll(); Sleep(50); } }
 
 void Init() {
     // Tick order bands: 100 net in, 200 sync apply, 300 capture, 900 dev.
+    if (Cfg().removeOnce) {   // crash 0x009F9444 (R6 attempt 3): a hull the engine removed was removed by us again (engine/ship)
+        if (engine::ship::EnableRemoveWatch())
+            LOGI("[Ship] remove-once watch on (0x005A8AC0): a ship we built that the engine removes is forgotten, never removed again\n");
+        else LOGE("[Ship] remove-once watch refused (0x005A8AC0 prologue): ships the engine removes may be removed twice\n");
+    }
     if (Cfg().actionNullGuard) {   // crash 0x00681AED (engine/actguard); not tied to the link: the puppet outlives a drop
         if (engine::actguard::Install(Cfg().actionNullGuard)) {
             LOGI("[Guard] action null guard on, mode %d (0x00681AC9: %s takes AnimNode_Dispatch's default case)\n", Cfg().actionNullGuard,

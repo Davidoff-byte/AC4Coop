@@ -17,8 +17,10 @@
 #include "owned.h"
 #include "avatar.h"
 #include "guard_wire.h"
+#include "deck.h"
 #include "kinds.h"
 #include "owners.h"
+#include "../core/clock.h"
 #include "../core/config.h"
 #include "../core/dbuf.h"
 #include "../core/interp.h"
@@ -61,7 +63,8 @@ constexpr uint64_t kLatchUs = 12000000;        // R-own-4 engagement latch (= sy
 constexpr uint64_t kTrackUs = 60000000;        // S-combat-own C6/C7: "[Own] track" lines for 60 s after an engagement or a hand-away
 constexpr uint32_t kTrackCap = 20000;          // track lines per session
 
-struct Plan { std::atomic<uint32_t> seq{0}; HookMath::Transform m; uint32_t alias; uint16_t channel; int8_t layer; float ratio; uint8_t physics; uint8_t valid; };
+struct Plan { std::atomic<uint32_t> seq{0}; HookMath::Transform m; uint32_t alias; uint16_t channel; int8_t layer; float ratio; uint8_t physics; uint8_t valid;
+              uint8_t deck = 0; void* hull = nullptr; float lpos[3] = {}, lquat[4] = {}; };   // deck: [Coop] CrewDeck, m from hull x local at the write
 
 struct Entry {
     // tick
@@ -85,6 +88,8 @@ struct Entry {
     bool        haveSnap = false;
     uint16_t    reportedHp = 0xFFFF;
     interp::Buffer buf;
+    interp::Buffer deckBuf;                   // [Coop] CrewDeck: the owner's ship-local poses (deck::Ref deckRef)
+    deck::Ref   deckRef{};
     guardwire::Rx last{};
     bool        haveRx = false;
     // shared with the body's own update
@@ -172,6 +177,7 @@ uint64_t g_lastScanUs = 0, g_lastBindUs = 0, g_lastStatsUs = 0;
 std::atomic<uint32_t> g_reasserts{0};   // ReplicaAliasKeep: streamed actions played again on a replica body (own updates)
 std::atomic<uint32_t> g_keepGaveUp{0};  // ReplicaAliasKeep: streamed aliases left after kKeepFails tries that did not hold
 uint32_t s_how[6] = {};               // replica plan samples by interp::How (hold/lin/spl/step/ext), 3E delay A/B
+uint32_t s_deckTx = 0, s_deckPlans = 0, s_deckNoHull = 0;   // [Coop] CrewDeck
 uint32_t s_holdWrites = 0;              // ReplicaHold: physics writes because the scanned body was > kHoldM off its plan
 constexpr float kHoldM = 0.75f;
 constexpr uint32_t kKeepFails = 3;
@@ -260,7 +266,7 @@ void Reset(Entry& e) {
     }
     e.used = false; e.id = 0; e.alloc = 0; e.key = 0; e.keyKind = 0xFF; e.arch = 0; e.ftype = -1; e.hireRole = 0; e.annSpot = false; e.dropAtUs = 0; e.haveDesc = false; e.ent = nullptr;
     e.handle = e.svc = 0; e.lastSeenUs = e.lastRxUs = e.createdUs = 0; e.loaded = false; e.pairedBy = 0;
-    e.role = own::Role::Unowned; e.haveSnap = false; e.reportedHp = 0xFFFF; e.buf.Clear(); e.haveRx = false;
+    e.role = own::Role::Unowned; e.haveSnap = false; e.reportedHp = 0xFFFF; e.buf.Clear(); e.haveRx = false; e.deckBuf.Clear(); e.deckRef = deck::Ref{};
     e.human.store(nullptr); e.want.store(0); e.life.store(0); e.lost.store(0); e.taken = false; e.lastAlias = 0;
     e.dyingUpdates = 0; e.applies = 0; e.noBodyUs = 0; e.unloadAtUs = 0; e.lastBodyHostUs = 0;
     e.engagedUs = 0; e.engagedBy = 0; e.seedPending = false; e.guardFocus.store(nullptr); e.fightSeed.store(0); e.seedResult.store(0);
@@ -805,7 +811,10 @@ void Stream() {   // owner: every owned body seen by this scan
     uint8_t cnt = 0;
     for (Entry& e : g_e) {
         if (!e.used || !e.ent || !e.haveSnap || e.role != own::Role::Owner || e.lastSeenUs != g_lastScanUs) continue;
-        net::Record r; r.netId = e.id; guardwire::Encode(e.snap, r);
+        net::Record r; r.netId = e.id;
+        guardwire::Deck d; deck::Ref ref;
+        if (Cfg().crewDeck && deck::Find(e.snap.pos, e.snap.quat, ref, d.lpos, d.lquat)) { d.kind = ref.kind; d.id = ref.id; ++s_deckTx; }
+        guardwire::Encode(e.snap, r, d.kind ? &d : nullptr);
         if (!net::AddRecord(w, r)) {
             net::EndCount(w, off, cnt); net::SendState(body, w.size());
             w = net::Writer(body, sizeof(body)); off = net::BeginState(w, net::HostNowUs()); cnt = 0;
@@ -828,6 +837,11 @@ void OnGuard(const net::InRecord& r) {
     e->last = x; e->haveRx = true; e->lastRxUs = net::HostNowUs(); ++s_rx;
     interp::Pose p; memcpy(p.pos, x.pos, sizeof(p.pos)); memcpy(p.quat, x.quat, sizeof(p.quat));
     e->buf.Push((int64_t)r.stampUs, p);
+    if (x.deck.kind) {   // [Coop] CrewDeck: on a ship on the owner's copy
+        if (x.deck.kind != e->deckRef.kind || x.deck.id != e->deckRef.id) { e->deckBuf.Clear(); e->deckRef.kind = x.deck.kind; e->deckRef.id = x.deck.id; }
+        interp::Pose lp; memcpy(lp.pos, x.deck.lpos, sizeof(lp.pos)); memcpy(lp.quat, x.deck.lquat, sizeof(lp.quat));
+        e->deckBuf.Push((int64_t)r.stampUs, lp);
+    } else if (e->deckRef.kind) { e->deckBuf.Clear(); e->deckRef = deck::Ref{}; }
 }
 
 void OnOwnEvent(const net::InEvent& e) { g_table.OnEvent(e.peer, e.ev); }
@@ -844,6 +858,28 @@ void OnHello(const net::InEvent& in) {
     LOGI("[Own] hello from peer %u: join resync sent again (%d NetIds) host %llu us\n", in.peer, n, (unsigned long long)net::HostNowUs());
 }
 
+// [Log] Deck (parity.md K1 / K2): once a second every body of ours or a replica that stands on a ship here, in that
+// ship's frame, with host time; tools/deck_judge.py pairs the owner's line with the replica's (delay-matched).
+// "off" = a replica whose owner streams it on a ship and which stands on no ship here (or on another one).
+uint64_t g_deckCensusUs = 0;
+void DeckCensus(uint64_t nowUs) {
+    if (nowUs - g_deckCensusUs < 1000000) return;
+    g_deckCensusUs = nowUs;
+    const unsigned long long host = (unsigned long long)net::HostNowUs();
+    for (const Entry& e : g_e) {
+        if (!e.used || !e.ent || !e.haveSnap || e.lastSeenUs != g_lastScanUs) continue;
+        if (e.role != own::Role::Owner && e.role != own::Role::Replica) continue;
+        deck::Ref ref; float lp[3], lq[4];
+        const bool on = deck::Find(e.snap.pos, e.snap.quat, ref, lp, lq);
+        if (e.role == own::Role::Replica && e.deckRef.kind && (!on || ref.kind != e.deckRef.kind || ref.id != e.deckRef.id)) {
+            LOGI("[Deck] %08X replica off want %u %08X at %.2f %.2f %.2f host %llu us\n", e.id, e.deckRef.kind, e.deckRef.id, e.snap.pos[0], e.snap.pos[1], e.snap.pos[2], host);
+            continue;
+        }
+        if (!on) continue;
+        LOGI("[Deck] %08X %s on %u %08X local %.3f %.3f %.3f host %llu us\n", e.id, e.role == own::Role::Owner ? "owner" : "replica", ref.kind, ref.id, lp[0], lp[1], lp[2], host);
+    }
+}
+
 void PublishPlans(uint64_t hostNow) {
     const int64_t T = (int64_t)hostNow - (int64_t)Cfg().guardDelayMs * 1000;
     for (Entry& e : g_e) {
@@ -856,6 +892,14 @@ void PublishPlans(uint64_t hostNow) {
         HookMath::Quaternion q; q.x = p.quat[0]; q.y = p.quat[1]; q.z = p.quat[2]; q.w = p.quat[3];
         HookMath::Transform m; HookMath::ToMatrix(&q, &m);
         m.M41 = p.pos[0]; m.M42 = p.pos[1]; m.M43 = p.pos[2]; m.M44 = 1.0f;
+        // [Coop] CrewDeck: on the owner's copy it stands on a ship this copy has too: placed on our hull of that ship
+        // where our hull is drawn now (the write recomputes it), always with physics (the controller moves onto the deck)
+        void* hull = nullptr; interp::Pose lp;
+        if (Cfg().crewDeck && e.deckRef.kind && e.deckBuf.Sample(T, kExtrapUs, lp) != interp::How::Empty && (hull = deck::Resolve(e.deckRef)) != nullptr) {
+            HookMath::Transform hm;
+            if (deck::ToWorld(hull, lp.pos, lp.quat, hm)) { m = hm; p.pos[0] = hm.M41; p.pos[1] = hm.M42; p.pos[2] = hm.M43; ++s_deckPlans; }
+            else hull = nullptr;
+        } else if (Cfg().crewDeck && e.deckRef.kind) ++s_deckNoHull;
         bool snap = !e.applies || Dist2(p.pos, e.actual) > kSnapM * kSnapM;
         // ReplicaHold (S-combat-own swap S1): a body that was AI-run until it became a replica crept +x at 0.11 m/s for
         // 35 s (46.4 -> 50.4) while its owner stood still. e.actual is read right after our own write, so it never shows
@@ -865,7 +909,9 @@ void PublishPlans(uint64_t hostNow) {
         e.plan.seq.store(s + 1, std::memory_order_release);
         std::atomic_thread_fence(std::memory_order_release);
         e.plan.m = m; e.plan.alias = e.last.alias; e.plan.channel = e.last.channel; e.plan.layer = e.last.layer;
-        e.plan.ratio = e.last.ratio; e.plan.physics = snap ? 1 : 0; e.plan.valid = 1;
+        e.plan.ratio = e.last.ratio; e.plan.physics = (snap || hull) ? 1 : 0; e.plan.valid = 1;
+        e.plan.deck = hull ? 1 : 0; e.plan.hull = hull;
+        if (hull) { memcpy(e.plan.lpos, lp.pos, sizeof(e.plan.lpos)); memcpy(e.plan.lquat, lp.quat, sizeof(e.plan.lquat)); }
         e.plan.seq.store(s + 2, std::memory_order_release);
     }
 }
@@ -1064,6 +1110,8 @@ void OwnUpdate(void* human) {
         HookMath::Transform m = e.plan.m;
         const uint32_t alias = e.plan.alias; const uint16_t channel = e.plan.channel; const int8_t layer = e.plan.layer;
         const float ratio = e.plan.ratio; const bool physics = e.plan.physics != 0; const bool valid = e.plan.valid != 0;
+        void* const deckHull = e.plan.deck ? e.plan.hull : nullptr;
+        float dlp[3], dlq[4]; memcpy(dlp, e.plan.lpos, sizeof(dlp)); memcpy(dlq, e.plan.lquat, sizeof(dlq));
         std::atomic_thread_fence(std::memory_order_acquire);
         if (e.plan.seq.load(std::memory_order_relaxed) != s1 || !valid) return;
         if (!e.taken) {
@@ -1072,6 +1120,7 @@ void OwnUpdate(void* human) {
             if (!engine::npc::Take(e.ent)) return;
             e.taken = true;
         }
+        if (deckHull) { HookMath::Transform dm; if (deck::ToWorld(deckHull, dlp, dlq, dm)) m = dm; }   // [Coop] CrewDeck: the hull as drawn now
         engine::npc::Drive(e.ent, m, physics);
         float now[3];
         if (engine::npc::Position(e.ent, now)) memcpy(e.actual, now, sizeof(now));
@@ -1183,6 +1232,7 @@ void LogStats(uint64_t nowUs) {
              s_detectLatched, s_detectNoEntry, s_detectDropped);
     LOGI("[Stats] ownedfar owner40=%d replica40=%d aliasKeep=%u keepGaveUp=%u holdWrites=%u how hold/lin/spl/step/ext=%u/%u/%u/%u/%u deadRecv=%u\n", farOwner40, farReplica40, g_reasserts.load(std::memory_order_relaxed),
          g_keepGaveUp.load(std::memory_order_relaxed), s_holdWrites, s_how[1], s_how[2], s_how[3], s_how[4], s_how[5], engine::fight::DeadReceivers());
+    if (Cfg().crewDeck) LOGI("[Stats] crewdeck tx=%u plans=%u noHull=%u\n", s_deckTx, s_deckPlans, s_deckNoHull);
     {
         const engine::fight::HitCounts hc = engine::fight::Counts(1);
         LOGI("[Stats] owncombat engaged hit/focus/theirs=%u/%u/%u claims=%u held=%llu seeds=%u stim=%u enterOk=%u fighting=%u refused=%u noFsm=%u "
@@ -1877,6 +1927,7 @@ void Tick(void*, uint64_t nowUs) {
     g_table.Tick(net::HostNowUs());
     SyncRoles();
     PublishPlans(net::HostNowUs());
+    if (Cfg().logDeck) DeckCensus(clock::NowUs());
     PublishSvcMap();
     if (Cfg().replicaBlind) PublishBlind();
     LogStats(nowUs);

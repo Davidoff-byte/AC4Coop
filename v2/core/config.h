@@ -91,6 +91,9 @@ struct Config {
     int  actionNullGuard;     // ActionNullGuard: crash 0x00681AED guard (engine/actguard)
     int  hiredSync;           // HiredSync: dancers / brutes that left their group spot are owned by that copy (pinned)
     int  coordGate;           // CoordGate: our guard death / take steps wait for AI coordinator updates (crash 0x009FF6B0)
+    int  logDeck;             // [Log] Deck: once a second the ship-local pose of every guard body standing on a ship (parity K1/K2)
+    int  crewDeck;            // CrewDeck: replica bodies on a ship streamed and placed in that ship's frame (sync/deck)
+    int  removeOnce;          // RemoveOnce: watch world removals (0x005A8AC0) of ships we built; never remove one twice
     int  spawnGapMs;          // SpawnGapMs: least time between two replica guard spawns (engine/spawnlib)
     int  replicaDie;        // ReplicaDie: a killed replica enters the engine's Dead context (bug 1, engine/npc Die)
     int  smokeSync;           // SmokeSync: our smoke bombs spawned on the other copies (sync/smoke)

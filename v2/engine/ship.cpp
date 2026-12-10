@@ -3,6 +3,7 @@
 #include "world.h"
 #include "../core/crash_ctx.h"
 #include "../core/hooks.h"
+#include "../core/log.h"
 #include "../core/mem.h"
 #include "scimitar/Entity.h"
 #include "scimitar/World.h"
@@ -244,26 +245,21 @@ bool Watched(void* ent) {
 // Removal probe: every world removal goes through 0x005A8AC0 (cdecl(world, ent): pushes both and calls sub_5A8080 on
 // *(0x02AC17A0), its only caller; prologue 55 8B EC 8B 45 0C). For the one entity registered here (the partner's
 // ghost), the call's return addresses are kept for the tick to log; the call always goes through. Any thread: atomics.
+// The detour itself is shared with the release-build removal watch (RemoveWatchHit, below the #ifdef).
 namespace {
-using RemoveFn = int(__cdecl*)(void*, void*);
-RemoveFn g_origRemove = nullptr;
 std::atomic<uintptr_t> g_probeEnt{0};
 std::atomic<uint32_t>  g_probeHit{0};
 uint32_t g_probeFrames[10];
-int __cdecl MyWorldRemove(void* world, void* ent) {
+}  // namespace
+void RemoveProbeHit(void* ent) {
     if (ent && (uintptr_t)ent == g_probeEnt.load(std::memory_order_acquire) && !g_probeHit.load(std::memory_order_relaxed)) {
         void* f[10] = {};
-        const USHORT n = CaptureStackBackTrace(0, 10, f, nullptr);
+        const USHORT n = CaptureStackBackTrace(1, 10, f, nullptr);
         for (int k = 0; k < 10; ++k) g_probeFrames[k] = k < n ? (uint32_t)(uintptr_t)f[k] : 0u;
         g_probeHit.store(1, std::memory_order_release);
     }
-    return g_origRemove(world, ent);
 }
-}  // namespace
-bool InstallRemoveProbe() {
-    static const uint8_t kPro[6] = { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x0C };
-    return hooks::FunctionHook("ship", "world remove probe 5A8AC0", 0x005A8AC0, kPro, sizeof(kPro), (void*)&MyWorldRemove, (void**)&g_origRemove);
-}
+bool InstallRemoveProbe() { return InstallRemoveHook(); }
 void ProbeRemoveOf(void* ent) {
     g_probeHit.store(0, std::memory_order_release); g_probeEnt.store((uintptr_t)ent, std::memory_order_release);
     g_dtorHit.store(0, std::memory_order_release); g_dtorEnt.store((uintptr_t)ent, std::memory_order_release);
@@ -284,11 +280,74 @@ bool TakeDtorProbe(uint32_t frames[10]) {
 bool InstallDtorProbe() { return false; }
 void WatchShip(void*) {}
 bool Watched(void*) { return false; }
+void RemoveProbeHit(void*) {}
 bool InstallRemoveProbe() { return false; }
 void ProbeRemoveOf(void*) {}
 bool TakeRemoveProbe(uint32_t*) { return false; }
 bool TakeDtorProbe(uint32_t*) { return false; }
 #endif
+
+// [Coop] RemoveOnce: the world-removal watch. Every removal request goes through 0x005A8AC0 -> sub_5A8080, which
+// decrements ent+0xD0 (0x005A8097) and queues the removal; AddEntity's sub_5A7F20 increments the same counter
+// (0x005A7F39) and queues the add. A fast travel's World sweep sub_562110 queues one for every entity with +0x50 bit 4
+// (0x0056217D), our partner's ghost included (R6 attempt 3, host 11004: "ghost world-removed ... from 00562182" at the
+// host's own travel; World and WorldGen unchanged, so IsShip and the gen check still passed, ~300 more pose writes went to
+// it, and 5 s later our own Remove queued a second removal; no destructor followed, and the next world unload crashed in a
+// statechart walk, 0x009F9444). Track() an entity we built; RemoveRequested() says a removal was queued for it since.
+// Any thread: atomics only. Slots are cleared by Untrack (and reused); a full table tracks nothing more (Tracked false).
+namespace {
+constexpr int kWatch = 256;
+std::atomic<uintptr_t> g_wEnt[kWatch];
+std::atomic<uint8_t>   g_wHit[kWatch];
+std::atomic<uint32_t>  g_wHits{0}, g_wFull{0};
+using RemoveFn = int(__cdecl*)(void*, void*);
+RemoveFn g_origRemove = nullptr;
+bool g_removeHooked = false;
+std::atomic<bool> g_watchOn{false};   // [Coop] RemoveOnce (the DevTools probe installs the same detour without it)
+int __cdecl MyWorldRemove(void* world, void* ent) {
+    if (ent) {
+        RemoveProbeHit(ent);
+        for (int k = 0; k < kWatch; ++k)
+            if (g_wEnt[k].load(std::memory_order_relaxed) == (uintptr_t)ent) { g_wHit[k].store(1, std::memory_order_release); g_wHits.fetch_add(1, std::memory_order_relaxed); }
+    }
+    return g_origRemove(world, ent);
+}
+int SlotOf(void* ent) {
+    for (int k = 0; k < kWatch; ++k) if (g_wEnt[k].load(std::memory_order_acquire) == (uintptr_t)ent) return k;
+    return -1;
+}
+}  // namespace
+bool InstallRemoveHook() {
+    if (g_removeHooked) return true;
+    static const uint8_t kPro[6] = { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x0C };
+    g_removeHooked = hooks::FunctionHook("ship", "world remove 5A8AC0", 0x005A8AC0, kPro, sizeof(kPro), (void*)&MyWorldRemove, (void**)&g_origRemove);
+    return g_removeHooked;
+}
+bool EnableRemoveWatch() { if (!InstallRemoveHook()) return false; g_watchOn.store(true, std::memory_order_release); return true; }
+bool RemoveWatchOn() { return g_watchOn.load(std::memory_order_acquire); }
+void Track(void* ent) {
+    if (!ent || !RemoveWatchOn()) return;
+    int k = SlotOf(ent);
+    if (k < 0) for (int i = 0; i < kWatch; ++i) if (!g_wEnt[i].load(std::memory_order_acquire)) { k = i; break; }
+    if (k < 0) { g_wFull.fetch_add(1, std::memory_order_relaxed); return; }
+    g_wHit[k].store(0, std::memory_order_release);
+    g_wEnt[k].store((uintptr_t)ent, std::memory_order_release);
+}
+void Untrack(void* ent) {
+    if (!ent) return;
+    for (int k = 0; k < kWatch; ++k) {
+        uintptr_t v = (uintptr_t)ent;
+        if (g_wEnt[k].compare_exchange_strong(v, 0)) g_wHit[k].store(0, std::memory_order_release);
+    }
+}
+bool RemoveRequested(void* ent) {
+    if (!ent || !RemoveWatchOn()) return false;
+    const int k = SlotOf(ent);
+    return k >= 0 && g_wHit[k].load(std::memory_order_acquire) != 0;
+}
+uint32_t RemoveWatchHits() { return g_wHits.load(std::memory_order_relaxed); }
+uint32_t RemoveWatchFull() { return g_wFull.load(std::memory_order_relaxed); }
+
 
 void* AboardShip() {
     Human* h = (Human*)LocalPlayerHuman();
@@ -419,6 +478,7 @@ bool EntityMatrix(void* ent, HookMath::Transform* m) {
 void Remove(void* ent) {
     CrashCtx::Crumb("ship::Remove", (uint32_t)(uintptr_t)ent, 0, true);
     if (!IsShip(ent)) return;
+    if (RemoveRequested(ent)) { LOGW("[Ship] remove of %p skipped: its removal is already queued (RemoveOnce)\n", ent); return; }
     uint32_t w = 0;
     if (!mem::Read((uintptr_t)ent + 0x5C, &w) || !w || (void*)(uintptr_t)w != CurrentWorld()) return;   // added to this world only
     ((World*)(uintptr_t)w)->RemoveEntity((Entity*)ent);

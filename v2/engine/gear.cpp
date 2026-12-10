@@ -2,6 +2,7 @@
 #include "../core/crash_ctx.h"
 #include "../core/log.h"
 #include "../core/mem.h"
+#include "ship.h"
 #include "scimitar/World.h"
 #include "scimitar/Entity.h"
 #include "Hook.h"
@@ -150,6 +151,7 @@ int Attach(void* puppet, Set& s) {
         *(uint32_t*)(uintptr_t)(ch + kHierKind) = 0;   // the clone's father kind: none (no engine pull/push to the player)
         world->AddEntity((Entity*)out);                   // deferred by the engine to the next frame
         const int wt = WeaponTypeOf(e);
+        ship::Track(out);   // [Coop] RemoveOnce: a travel's World sweep removes runtime-built clones too (entity-lifecycle.md)
         s.clone[s.n] = out; s.bone[s.n] = bone; s.local[s.n] = local; s.wtype[s.n] = (uint8_t)(wt < 0 ? 0xFF : wt);
         s.hidden[s.n] = (uint8_t)((mem::ReadOr<uint32_t>(e + 0x50, 0) >> 7) & 1); ++s.n;
         LOGI("[Gear] source %08X bone %u -> clone %p (weapon type %d); self-check local x bone %.3f m (bone x local %.3f m)\n", e, bone, out, wt, err, alt);
@@ -161,7 +163,7 @@ int Drive(void* puppet, const Set& s) {
     const uint32_t skel = SkeletonOf((uint32_t)(uintptr_t)puppet);
     int w = 0;
     for (int k = 0; k < s.n; ++k) {
-        if (!s.clone[k]) continue;
+        if (!s.clone[k] || ship::RemoveRequested(s.clone[k])) continue;   // RemoveOnce: removal queued, no more writes
         HookMath::Transform bw;
         if (!BoneWorld(skel, s.bone[k], bw)) continue;
         HookMath::Transform g = HookMath::Multiply(s.local[k], bw);
@@ -266,7 +268,8 @@ int Apply(Set& s, const Worn* w, int n) {
 void Release(Set& s, bool engineFreed) {
     World* world = engineFreed ? nullptr : World::GetCurrentWorld();
     for (int k = 0; k < s.n; ++k) {
-        if (s.clone[k] && world) world->RemoveEntity((Entity*)s.clone[k]);
+        if (s.clone[k] && world && !ship::RemoveRequested(s.clone[k])) world->RemoveEntity((Entity*)s.clone[k]);   // RemoveOnce: not twice
+        ship::Untrack(s.clone[k]);
         s.clone[k] = nullptr;
     }
     s.n = 0;

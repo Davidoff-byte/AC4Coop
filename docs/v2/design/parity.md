@@ -1,0 +1,49 @@
+# Parity: what "perfect sync" means, as numbers (pre-registered 2026-12-10)
+
+The owner, 2026-12-10: "i want the sync to literally be perfect. Same ships, same enemies, same npcs, same fort states,
+synced sails and FX, no duplicate ANYTHING, no falling out ship crew."
+
+"Perfect" is judged by a census, not by eye. Every copy logs what it has; a judge compares the copies. Each goal gets
+one bar below. A bar is fixed before the code that should meet it is built; it is never relaxed to pass. Where a bar
+cannot be measured yet, it says what is missing.
+
+## The census (DevTools and Release; `[Log] Census=1`, default 0)
+Every 2 s, each copy writes one `[Census]` block in host time:
+- `ship`  id (host NetId, or local tag), class, template id (when the RE gives one), pos, heading, hull/max, sail state,
+  crippled/sinking, bound-to (guest: the host NetId it shows), ours (built by us) / native.
+- `npc`   NetId (or `local`), class, pos, role (owner / replica / unpaired), life, on-ship id + ship-local pos (crew).
+- `fort`  id, towers alive / total, tower health list, captured, faction.
+- `fx`    per ship: shots fired (count), fire-on-deck, mast state (when the RE gives fields).
+Shared area: within 300 m of either player (the guest's view of the host's world).
+
+## Bars
+| goal | check | PASS when | measured from |
+|---|---|---|---|
+| same ships | S1 missing | every host ship in the shared area has a hull on the guest within 10 s of entering it and stays (>= 99 % of census rows) | census ship rows, both copies |
+| | S2 position | bound hull vs host ship, delay-matched: p95 <= 1.0 m, heading p95 <= 3 deg | census + the existing ship stream |
+| | S3 same ship | class and template id equal on 100 % of bound pairs | census |
+| no duplicates (ships) | S4 extra | guest hulls in the shared area not bound to a host ship: 0 (outside 10 s after a build or a travel) | census |
+| same enemies / NPCs | N1 missing | every host fighter in the shared area has one body on the guest within 5 s (>= 99 % of rows) | census npc rows |
+| no duplicates (NPCs) | N2 extra | guest fighters in the shared area with no host NetId: 0 (outside 5 s grace); two bodies for one NetId: 0 | census |
+| | N3 position | replica vs owner, delay-matched p95 <= 0.5 m (S-combat-own's A1 measure, generalised) | census + guard stream |
+| | N4 life | dead on one copy and alive on the other for > 1 s: 0 | census |
+| crew stay aboard | K1 on deck | every crew body (npc with an on-ship id) inside its ship's deck bounds on >= 99.5 % of rows, both copies | census (needs the crew-ship link: `docs/v2/re/ship-crew.md`) |
+| | K2 ship-local | crew ship-local pos vs owner's ship-local pos p95 <= 0.5 m | census |
+| same fort states | F1 | per fort in the shared area: towers alive, captured, faction equal on both copies within 2 s of a change; tower health within 1 % | census fort rows |
+| synced sails | V1 | sail state equal on both copies for every ship in the shared area, within 1 s of a change, >= 99 % of rows (ghost and AI hulls) | census ship rows |
+| synced FX | V2 | every broadside fired on the owner copy is fired by that ship on the other copy within 0.5 s (>= 98 %); fire-on-deck / mast state equal within 1 s | census fx + shipfire logs |
+| no crash | C | 0 crash contexts | crash files |
+
+A run PASSes when every bar it covers passes. The soak (S-parity, to be written) covers all of them: Havana harbour on
+foot (guards, civilians kept local), then at sea (AI traffic, a naval fight, a fort, a boarding, three fast travels).
+
+## Negative controls
+Each bar needs a run where it fails on purpose, or it is not shown to measure anything:
+S1/S4: `AiShips=0` (the guest's own traffic: extras, missing). N2: `OwnJoinResync=0` with a late join (S-join arm 0: 20
+duplicates). K1: the current world-space crew drive, if the owner's report reproduces. F1: `FortCapture=0`. V1: AI hulls
+(nothing syncs their sails today). V2: `PeerShipFire=0`.
+
+## Open, from the RE job (2026-12-10, `docs/v2/re/`)
+The template id (S3), the crew-ship link (K1, K2), fort fields (F1) and FX fields (V2) wait on the RE reports:
+spec-loading, ship-crew, entity-lifecycle, fort-state, ship-visuals, npc-spawning, ship-population, mp-replication,
+world-objects.

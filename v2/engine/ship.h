@@ -65,6 +65,20 @@ bool  InstallRemoveProbe();
 void  ProbeRemoveOf(void* ent);
 bool  TakeRemoveProbe(uint32_t frames[10]);
 bool  TakeDtorProbe(uint32_t frames[10]);      // the same ghost's destructor callers (needs the dtor probe, sync/ships)
+void  RemoveProbeHit(void* ent);               // (the shared detour's DevTools half)
+// [Coop] RemoveOnce: the world-removal watch on the same funnel 0x005A8AC0 (release builds too). sub_5A8080 decrements
+// ent+0xD0 and queues the removal (0x005A8097); AddEntity's sub_5A7F20 increments it (0x005A7F39). A fast travel's World
+// sweep sub_562110 queues one for every entity with +0x50 bit 4 (0x0056217D), ships we built included, while the World
+// (and so WorldGen) stays. Track an entity we built; RemoveRequested: a removal of it was queued since (by anyone, us
+// too); the owner then forgets it and never removes it again (Remove skips it). Any thread.
+bool  InstallRemoveHook();
+bool  EnableRemoveWatch();                     // installs the detour and turns the watch on
+bool  RemoveWatchOn();
+void  Track(void* ent);
+void  Untrack(void* ent);
+bool  RemoveRequested(void* ent);
+uint32_t RemoveWatchHits();
+uint32_t RemoveWatchFull();
 
 // ---- phase 4b-2: the partner aboard (sync/peership; docs/v2/design/phase4-sea.md) ----------------------------------
 // The ship the local player stands on: Human m_IsOnShipEntity only (PlayerShip() also takes m_Data.m_Vehicle).

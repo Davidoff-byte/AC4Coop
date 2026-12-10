@@ -2,6 +2,7 @@
 #include "avatar.h"
 #include "buildlock.h"
 #include "ship.h"
+#include "../core/log.h"
 #include "../core/crash_ctx.h"
 #include "../core/hooks.h"
 #include "../core/mem.h"
@@ -168,6 +169,7 @@ bool AddToWorld(void* ent, const float pos[3]) {
     if (!world || !ent) return false;
     g_marker.store(ent, std::memory_order_release);   // stays set while the body lives: its AddToWorld runs next frame
     world->AddEntity((Entity*)ent);                   // deferred by the engine to the next frame
+    ship::Track(ent);                                 // [Coop] RemoveOnce (entity-lifecycle.md: runtime-built, swept at travel)
     Entity* e = (Entity*)ent;
     e->m_GlobalMatrix.M41 = pos[0]; e->m_GlobalMatrix.M42 = pos[1]; e->m_GlobalMatrix.M43 = pos[2];   // v1: SetPosition
     return true;
@@ -178,7 +180,12 @@ void Remove(void* ent) {
     CrashCtx::Crumb("puppet::Remove", (uint32_t)(uintptr_t)ent, 0);
     if (g_marker.load() == ent) g_marker.store(nullptr);
     World* world = World::GetCurrentWorld();
-    if (!world) return;
+    if (!world) { ship::Untrack(ent); return; }
+    if (ship::RemoveRequested(ent)) {   // [Coop] RemoveOnce: the engine (a travel's World sweep) already queued its removal
+        LOGW("[Avatar] puppet %p: its removal is already queued (RemoveOnce); not removed again\n", ent);
+        ship::Untrack(ent);
+        return;
+    }
     // v1 LeaveFightBeforeDespawn: entity+0x5C world, world+0x8DC FightManager, entity+0xE8 AI, ai+0x98 fighter record,
     // whose entity handle at +0x14 must be this body. RemoveFighter takes the FightManager CS: no SEH around it.
     uint32_t w = 0, fm = 0, ai = 0, rec = 0, h = 0;
@@ -188,6 +195,7 @@ void Remove(void* ent) {
         Hook::CallClassMethod<void, void*, void*>(0x0161F420, (void*)(uintptr_t)fm, (void*)(uintptr_t)rec);
     }
     world->RemoveEntity((Entity*)ent);                // deferred by the engine
+    ship::Untrack(ent);
 }
 
 }  // namespace v2::engine::puppet

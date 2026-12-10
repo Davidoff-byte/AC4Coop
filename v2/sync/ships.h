@@ -21,5 +21,9 @@ uint32_t LocalBoardingNetId(uint64_t nowUs);
 // Guest: the host's max hull of a bound ship (from its AI ship stream; 0 unknown). Our bound hull keeps its own max
 // (S-rewards run 1: 10.0 where the host's is 350.0; the mirror sets the hull only). Game tick only.
 float HostMaxHull(uint32_t netId);
+// [Coop] CrewDeck (sync/deck): the host NetId of a hull on this copy (host: a ship it streams; guest: the hull bound to
+// a host ship), and back. 0 / null: none. Tick thread.
+uint32_t NetIdOfHull(void* ent);
+void*    HullOfNetId(uint32_t netId);
 
 }  // namespace v2::ships

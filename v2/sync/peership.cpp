@@ -237,6 +237,7 @@ struct Ghost {
     float hull = -1.0f, maxHull = -1.0f;      // [Coop] PvpShips: the owner's hull, mirrored onto the ghost
 };
 Ghost g_g[net::kMaxPeers];
+uint32_t s_engineRemoved = 0;   // [Coop] RemoveOnce: ghosts whose removal the engine queued
 uint32_t s_rx = 0, s_builds = 0, s_removes = 0, s_lost = 0, s_writes = 0, s_ext = 0, s_asks = 0, s_askFail = 0;
 uint32_t s_frames = 0, s_over = 0, s_pops = 0, s_popsGap = 0, s_framesXY = 0, s_overXY = 0;
 uint32_t s_deckFrames = 0, s_deckOver = 0, s_deckDrawn = 0, s_deckOwner = 0, s_deckFallback = 0, s_deckTorn = 0, s_deckStalls = 0, s_aboardRx = 0; double s_deckSum = 0; float s_deckMax = 0;
@@ -322,6 +323,7 @@ void Drop(Ghost& g, bool remove) {
     if (g.ent && g.gen == tick::WorldGen() && engine::ship::IsShip(g.ent) && remove) {
         engine::naval::RemoveHull(g.ent, Cfg().shipRemoveByRequest != 0, "partner ghost", clock::NowUs()); ++s_removes;
     }
+    engine::ship::Untrack(g.ent);
     g.ent = nullptr; g.comp = nullptr; g.driveOff = false; g.aj = Jit{}; g.ajxy = Jit{}; g.haveW = false; g.lastWUs = 0;
     g.deckReady = false; g.deckTaken = false; g.deckTick = 0; g.ownerWrote = false;
     g.gcl = nullptr; g.gclTryUs = 0; g.ghostSail = g.ghostCapt = g.target = -1; g.haveWrote = false; g.spHave = false;
@@ -339,6 +341,10 @@ float DistToMine(const Ghost& g, void* mine) {
 
 void Keep(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
     if (g.ent && (!engine::ship::IsShip(g.ent) || g.gen != tick::WorldGen())) { Drop(g, false); ++s_lost; }   // freed by the engine
+    if (g.ent && engine::ship::RemoveRequested(g.ent)) {   // [Coop] RemoveOnce: removed by the engine (a travel's World sweep)
+        LOGI("[PeerShip] ghost of peer %u: the engine queued its removal (%p); forgotten, not removed again\n", peer, g.ent);
+        Drop(g, false); ++s_lost; ++s_engineRemoved;
+    }
     if (net::HostNowUs() - g.lastRxUs > kGoneUs) {   // the partner left its ship (or the link): ours goes too
         if (g.ent) { LOGI("[PeerShip] ghost of peer %u removed: no stream for 5 s\n", peer); Drop(g, true); }
         g.used = false; g.buf.Clear(); g.deck.Clear(); g.fN = 0; g.lastF = 0; g.asked = false;
@@ -364,6 +370,7 @@ void Keep(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
     if (void* e = engine::spawnlib::TakeJackdaw(&tag)) {
         if (tag == TagOf(peer)) {
             g.ent = e; g.gen = tick::WorldGen(); g.asked = false; ++s_builds;
+            engine::ship::Track(e);   // [Coop] RemoveOnce
             g.driveOff = engine::ship::DriveOff(e, &g.comp, &g.saved);
             engine::ship::GhostSet((int)(&g - g_g), e);   // PlayerShip / AboardShip skip it ([Coop] WalkPartnerShip)
             float hx = 0, hy = 0; const bool he = engine::ship::HalfExtent(e, &hx, &hy);
@@ -716,8 +723,8 @@ void Tick(void*, uint64_t nowUs) {
         for (uint8_t peer = 0; peer < net::kMaxPeers; ++peer) if (g_g[peer].used && g_g[peer].ent) { ghost = g_g[peer].ent; gg = &g_g[peer]; }
         float dist = -1.0f;
         for (uint8_t peer = 0; peer < net::kMaxPeers; ++peer) if (g_g[peer].used && peer != net::SelfId()) dist = g_g[peer].dist;
-        LOGI("[Stats] peership tx=%u rx=%u ghost=%p asks=%u askFail=%u builds=%u removes=%u lost=%u writes=%u ext=%u | jitter frames=%u over15=%u (%.2f%%) pops=%u | self frames=%u over15=%u (%.2f%%) | xy frames=%u over15=%u | dist=%.0f range=%u popsGap=%u\n",
-             s_tx, s_rx, ghost, s_asks, s_askFail, s_builds, s_removes, s_lost, s_writes, s_ext, s_frames, s_over,
+        LOGI("[Stats] peership tx=%u rx=%u ghost=%p asks=%u askFail=%u builds=%u removes=%u lost=%u engineRemoved=%u writes=%u ext=%u | jitter frames=%u over15=%u (%.2f%%) pops=%u | self frames=%u over15=%u (%.2f%%) | xy frames=%u over15=%u | dist=%.0f range=%u popsGap=%u\n",
+             s_tx, s_rx, ghost, s_asks, s_askFail, s_builds, s_removes, s_lost, s_engineRemoved, s_writes, s_ext, s_frames, s_over,
              s_frames ? 100.0 * s_over / s_frames : 0.0, s_pops, s_selfFrames, s_selfOver,
              s_selfFrames ? 100.0 * s_selfOver / s_selfFrames : 0.0, s_framesXY, s_overXY, dist, s_range, s_popsGap);
         {   // ship spec deaths under our live requests ([Coop] OwnedSpecRedirect; S-capture run 2 crash): logged when they change
