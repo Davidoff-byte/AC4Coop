@@ -25,7 +25,7 @@ $runStart = Get-Date
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_aboard_rig.ps1')`"", '-Repo', "`"$repo`"", '-SoakSec', '300', '-EWaitSec', '30', '-Follow') -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
-$set = @("Coop.ShipSails=$Arm", 'Pilot.KeepFocus=1')
+$set = @("Coop.ShipSails=$Arm", 'Log.AiFire=1', 'Pilot.KeepFocus=1')   # AiFire: read-only probe riding along (ship-visuals.md R2)
 try { $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set } catch { if ($rig -and -not $rig.HasExited) { $rig | Stop-Process -Force }; throw }
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6

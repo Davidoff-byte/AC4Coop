@@ -99,6 +99,7 @@ ShipSyncRadiusM=1000
 [Log]
 Level=1
 Detect=0
+AiFire=0
 Deck=0
 Ctl=0
 Crowd=0

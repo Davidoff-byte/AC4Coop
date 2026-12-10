@@ -12,6 +12,7 @@
 #include "sync/peership.h"
 #include "sync/weather.h"
 #include "sync/worldtime.h"
+#include "sync/aifire.h"
 #include "sync/drops.h"
 #include "sync/forts.h"
 #include "sync/marker.h"
@@ -88,6 +89,7 @@ void Init() {
         worldtime::Init();  // the guest's time of day follows the host's ([Coop] WorldTime=1)
         forts::Init();      // fort tower hits cross copies ([Coop] Forts=1)
         drops::Init();      // a sinking ship's drops once on every copy ([Coop] SinkDrops)
+        aifire::Init();     // probe: which volley implementation ships fire through ([Log] AiFire)
         marker::Init();     // the partner on the minimap ([Coop] PartnerMarker=1)
         regroup::Init();    // go to the partner's side ([Coop] RegroupKey)
         shipfire::Init();   // the partner's broadsides on its ghost ([Coop] PeerShipFire)

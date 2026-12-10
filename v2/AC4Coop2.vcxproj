@@ -106,6 +106,7 @@
     <ClCompile Include="engine\pvp.cpp" />
     <ClCompile Include="engine\naval.cpp" />
     <ClCompile Include="engine\fort.cpp" />
+    <ClCompile Include="sync\aifire.cpp" />
     <ClCompile Include="sync\drops.cpp" />
     <ClCompile Include="sync\forts.cpp" />
     <ClCompile Include="engine\mapicon.cpp" />
