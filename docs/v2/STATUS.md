@@ -1,4 +1,4 @@
-# AC4Coop v2: status (2026-12-09)
+# AC4Coop v2: status (2026-12-10)
 
 Branch `rewrite/v2` (fork). The v2 ASI is `bin\v2\Release\AC4Coop.asi` (from `v2\AC4Coop2.vcxproj`); DevTools builds
 add the test pilot and the `[Dev]` keys. Settings: `v2\AC4Coop.ini` (every key documented in `v2\core\config.cpp`; a
@@ -59,6 +59,8 @@ and every feature's own scenario ran again on it (`docs/v2/evidence/integration-
 | the guest's clock follows the host's; Radmin / VPN join codes | `[Net] JoinerClock=1`, `VpnCode=1` | default since 2026-12-08. S-clock arm F PASS (skewed guest clock, one PC); two-machine not re-run |
 | the ghost rebuilt after a fast travel at sea with no AI traffic | `ShipReserveWorld=1` | default since 2026-12-08. S-reserve run 2 PASS (6/6 reserve-only builds through 3 travels); a change of World still needs live traffic |
 | the EOS bridge keeps its 1 ms timer while the game is minimized (Windows 11 timer throttling) | `[Net] EosTimerOptOut=1` | default since 2026-12-10: S-timer arm 1 PASS (both copies minimized 120 s: bridge loops over 10 ms 0 of 166k, joiner clock p95 31 us, S-link L1-L6 PASS, 0 crashes); arm 0 control 0.42 / 0.65 and 3427 us (`timer-2026-12-10.md`) |
+| faster bodies for the partner's guards (one build at a time, 200 ms apart instead of v1's 1.5 s) | `[Coop] SpawnGapMs=200` | default since 2026-12-10: S-wave run 4 PASS (20-guard wave, 15th body +3.0 s, S-link L1-L6), run 3 control at 1500: +21.2 s (`eos-core.md`). Two machines: E4 run 2 |
+| the partner's guards are not doubled when one copy's guard session starts after the other's announces | `[Coop] OwnJoinResync=1` | default since 2026-12-10: S-join arm 1 PASS (late copy allocated 0 NetIds, replica40 20), arm 0 control: 20 duplicates (`join-2026-12-09.md`) |
 
 2026-12-08, the owner: "i want this to be our core. Free of Radmin, free of all that". **The connection is Epic Online
 Services** (`docs/v2/design/eos-core.md`): `[Net] Transport=eos` by default. The launcher has a server browser (Browse:
@@ -81,7 +83,6 @@ to 1.4 ms per session), which no two-way timing can remove. Not run: two machine
 | 3 or 4 players (the host relays between guests) | `Players=3` / `4` | S-three PASS 3 times (run 1 `npeers-2026-12-01.md`; merged build twice: joiners self 1 and 2, downs 0/0/0). Four copies (2026-12-06, `S-three -Players 4`): run 2 every N = 4 check true (roster, relay, 0 drops, each copy sees its three partners, clock p95 <= 21 us) but FAIL on S-boot B4: the fourth copy ran ~10 Hz on this one PC (run 1 on the sea save: one 0.86 s host frame stall dropped every link once) |
 | the partner's body on its deck | `PeerShipDeck` | S-sea-aboard run 6 PASS (10 min); 30 min soak FAIL: deck slip 1 % within 100 m, 9-78 % beyond 300 m (engine LOD); S-reserve run 2 D 0.82 |
 | crash fix: our guard deaths / takes wait for the engine's AI fight coordinator updates (E4 run 1's boarding crash 0x009FF6B0) | `CoordGate=1` | CG run 4 PASS 2026-12-09 (S-kills-own, all four kill cases, 0 crash contexts, gate on in both copies, 0 waits): no harm to kills on one PC. The race never overlapped on one PC, so the fix itself is for E4 run 2 (its kit sets 1). `eos-core.md` |
-| faster bodies for the partner's guards (one build at a time, 200 ms apart instead of 1.5 s) | `SpawnGapMs=200` (code default 1500 = v1) | E4 run 1: 20 replicas took 30 s to get bodies (builds take ~50 ms). SG runs 1-2: FAIL (S-link L4) / INVALID (rig), 11 builds at 0.23-0.27 s gaps, 0 failures. UNVERIFIED; the E4 kit sets 200 |
 | the clock median over the fastest quarter of samples (one PC: a frame wait biased the joiner offset ~3.6 ms for ~2 min) | `[Net] ClockLowRtt=1` | unit tests (frame wait p95 4940 -> 1772 us, no regression); verdict 1 PASS, no harm only (4 runs, pooled p95 46 vs 63 us; no run had the bias); S-link with it PASS. The E4 kit sets 1 (`clock-2026-12-09.md`) |
 | a killed replica plays its owner's death and holds it | `ReplicaDie=2` | RD runs 1-2 PASS 2026-12-09 (7 of 8 held). Off: it was on in E4 run 1's boarding crash, whose fix (CoordGate) is field-unverified (`flags-2026-12-09.md`) |
 | a replica guard gets a body of its own fight type | `FighterType=1` | FT run 1 PASS 2026-12-09 (13/13 matches, all on the guest; the host side not exercised) |
