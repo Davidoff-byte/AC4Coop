@@ -34,3 +34,25 @@ HUD / map marker, go-to-partner, fast travel together. Players 3-4: built (`Play
 
 ## Not in scope
 Persistent servers, dozens of players, shared story progress.
+
+## S2 static audit, pass 1 (2026-12-10, the mod's own code; engine questions open)
+A code read of every v2/sync module for what each does when the partner's save differs. Engine-side answers are
+UNVERIFIED until checked in IDA. HIGH risks, ranked, with the change and the IDA question:
+1. FortCapture re-sends old captures: the sender sends a capture when it first sees an already-friendly fort ashore within
+   250 m (forts.cpp:315-341), so a fort captured in the sender's save gets captured on the receiver. Change: send only a
+   capture seen this session. IDA: does sub_1B9B3E0 on a hostile manager persist to the save / unlock region, icon, port?
+2. TravelFollow follows a locked fast-travel entry (travel.cpp:117-120, 143; travel-together.md:46-47). Change: refuse when
+   locked (+0x1C). IDA: does Travel 0x01A91BC0 on a locked entry unlock or save it?
+3. SharedCollect has no already-taken check (collect.cpp:206-244). IDA: GcLCollectableChest (vt 0x0272BF68) open trigger in
+   the opened state; does it count toward the receiver's completion?
+4. Guard pairing (owned.cpp:640-662, same class within 40 m) and replicas (owned.cpp:772-783) assume the same population.
+   IDA: do spawn keys / spawner specs depend on story state; are mission NPCs fighter roles (npc.cpp:148)?
+5. The guest declines its own naval spawns with owner vt 0x02708E80 (spawnkey.cpp:123-128, ships.cpp:876). IDA: do mission
+   ship spawns use that owner?
+6. Forts tower hits have no friendly/destroyed check (fort.cpp:201-207). IDA: does 0x017FA3D0 damage a friendly fort?
+7. Regroup teleport has no restricted-area check (regroup.cpp:138).
+LOW: SharedRewards, SharedNotoriety (the higher level wins at join), WorldTime / WorldWeather (may override a mission's),
+the partner's look (built from the receiver's own progression). NONE: MissionObserve, markers, status, FX.
+Found on the way (verified in code, savefollow.cpp:30-31, 100-108): with SaveFollow=1 the guest's slot holds the host's
+save after its first write; the guest's own save survives only in the oldest AC4Coop_save_backup file of that slot. The
+tester README warns guests to back up first. Turning SaveFollow off for an old guest does not bring its own save back.
