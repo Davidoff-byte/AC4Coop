@@ -8,6 +8,13 @@ replica time - delay (GuardDelayMs, default 150 ms), within 0.6 s. Only pairs wh
   K1 on deck: the replica stands on the same ship (same kind and id) on >= 99.5 % of pairs
   K2 ship-local: |replica local - owner local| p95 <= 0.5 m over the K1 pairs
   N  pairs >= 30 (else INVALID: too few crew samples)
+v2 (registered 2026-12-10 after run 1 of arm 1, before run 2; run 1 stays FAIL under v1):
+  - the census is 5 Hz (was 1 Hz: the nearest owner sample could be 0.5 s off, ~1.2 m for walking crew); the owner's
+    ship-local pose is interpolated between the two samples around replica time - delay (same ship, <= 0.5 s apart),
+    else the nearest within 0.25 s.
+  - "replica held" lines (CrewDeck hides a replica whose ship is not on this copy yet, e.g. the ~15 s ghost settle after
+    a world reload) are counted as H and left out of K1 / K2: there is nothing to stand on and the body is hidden. H is
+    reported; the missing ship itself is a ship-presence defect (parity S1), not a crew one.
 Usage: deck_judge.py <log a> <log b> [delayMs]
 Last line: "DECK N=<n> K1=<frac> K2p95=<m> VERDICT=<PASS|FAIL|INVALID>".
 """
@@ -17,12 +24,19 @@ import re
 import sys
 
 ON = re.compile(r"\[Deck\] ([0-9A-F]{8}) (owner|replica) on (\d+) ([0-9A-F]{8}) local (\S+) (\S+) (\S+) host (\d+) us")
+HELD = re.compile(r"\[Deck\] ([0-9A-F]{8}) replica held want")
 OFF = re.compile(r"\[Deck\] ([0-9A-F]{8}) replica off want (\d+) ([0-9A-F]{8}) at \S+ \S+ \S+ host (\d+) us")
+
+
+HELD_N = [0]
 
 
 def read(path, owners, replicas):
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
+            if HELD.search(line):
+                HELD_N[0] += 1
+                continue
             m = ON.search(line)
             if m:
                 nid, role, kind, sid = m.group(1), m.group(2), int(m.group(3)), m.group(4)
@@ -56,10 +70,16 @@ def main():
         want = t - delay
         i = bisect.bisect_left(times, want)
         best = None
-        for j in (i - 1, i):
-            if 0 <= j < len(lst) and abs(lst[j][0] - want) <= 600000:
-                if best is None or abs(lst[j][0] - want) < abs(best[0] - want):
-                    best = lst[j]
+        if 0 < i < len(lst):
+            a0, b0 = lst[i - 1], lst[i]
+            if a0[1] == b0[1] and a0[2] == b0[2] and b0[0] - a0[0] <= 500000:
+                f = (want - a0[0]) / (b0[0] - a0[0]) if b0[0] > a0[0] else 0.0
+                best = (want, a0[1], a0[2], tuple(a0[3][k] + f * (b0[3][k] - a0[3][k]) for k in range(3)))
+        if best is None:
+            for j in (i - 1, i):
+                if 0 <= j < len(lst) and abs(lst[j][0] - want) <= 250000:
+                    if best is None or abs(lst[j][0] - want) < abs(best[0] - want):
+                        best = lst[j]
         if best is None:
             continue
         n += 1
@@ -74,7 +94,8 @@ def main():
         v = "INVALID"
     else:
         v = "PASS" if (k1 >= 0.995 and p95 <= 0.5) else "FAIL"
-    print(f"DECK N={n} K1={k1:.4f} K2p95={p95:.3f} VERDICT={v}")
+    print(f"held (ship not here, hidden): {HELD_N[0]} samples")
+    print(f"DECK N={n} K1={k1:.4f} K2p95={p95:.3f} H={HELD_N[0]} VERDICT={v}")
 
 
 if __name__ == "__main__":

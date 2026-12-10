@@ -47,3 +47,13 @@ duplicates). K1: the current world-space crew drive, if the owner's report repro
 The template id (S3), the crew-ship link (K1, K2), fort fields (F1) and FX fields (V2) wait on the RE reports:
 spec-loading, ship-crew, entity-lifecycle, fort-state, ship-visuals, npc-spawning, ship-population, mp-replication,
 world-objects.
+
+## Amendment 1 (2026-12-10, after S-crewdeck arm 1 run 1, before run 2)
+- Run 1 (arm 0 control: K1 0.892, K2 p95 8.22 m; arm 1: K1 0.903, K2 p95 1.38 m, p50 0.07 m) stays FAIL under v1.
+- Cause of most K1 misses in both arms: the partner's Jackdaw ghost does not exist on the guest for ~15-31 s after a
+  world reload (the ShipReplaySettleMs guard), while the crew replicas are back at once and stood in the sea.
+  CrewDeck now hides such a replica until its ship exists ("replica held").
+- K2 resolution: the 1 Hz census paired samples up to 0.5 s apart. v2: 5 Hz census, owner pose interpolated.
+- K1 / K2 v2 leave held samples out and report them as H. The ghost's absence after a reload is tracked under S1
+  (ship missing), not crew. Bars unchanged (K1 >= 99.5 %, K2 p95 <= 0.5 m).
+

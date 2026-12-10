@@ -19,6 +19,7 @@
 #include "guard_wire.h"
 #include "deck.h"
 #include "../engine/scguard.h"
+#include "../engine/scimitar/Entity.h"
 #include "kinds.h"
 #include "owners.h"
 #include "../core/clock.h"
@@ -91,6 +92,7 @@ struct Entry {
     interp::Buffer buf;
     interp::Buffer deckBuf;                   // [Coop] CrewDeck: the owner's ship-local poses (deck::Ref deckRef)
     deck::Ref   deckRef{};
+    bool        deckHidden = false;           // [Coop] CrewDeck: hidden here while its ship is not (yet) on this copy
     guardwire::Rx last{};
     bool        haveRx = false;
     // shared with the body's own update
@@ -178,7 +180,7 @@ uint64_t g_lastScanUs = 0, g_lastBindUs = 0, g_lastStatsUs = 0;
 std::atomic<uint32_t> g_reasserts{0};   // ReplicaAliasKeep: streamed actions played again on a replica body (own updates)
 std::atomic<uint32_t> g_keepGaveUp{0};  // ReplicaAliasKeep: streamed aliases left after kKeepFails tries that did not hold
 uint32_t s_how[6] = {};               // replica plan samples by interp::How (hold/lin/spl/step/ext), 3E delay A/B
-uint32_t s_deckTx = 0, s_deckPlans = 0, s_deckNoHull = 0;   // [Coop] CrewDeck
+uint32_t s_deckTx = 0, s_deckPlans = 0, s_deckNoHull = 0, s_deckHides = 0;   // [Coop] CrewDeck
 uint32_t s_holdWrites = 0;              // ReplicaHold: physics writes because the scanned body was > kHoldM off its plan
 constexpr float kHoldM = 0.75f;
 constexpr uint32_t kKeepFails = 3;
@@ -260,6 +262,7 @@ void RefreshSpots(uint64_t nowUs) {
 }
 
 void Reset(Entry& e) {
+    if (e.deckHidden && e.ent && engine::npc::StillIs(e.handle, e.ent)) ((Entity*)e.ent)->SetIsHidden(0);   // [Coop] CrewDeck: never leave a body hidden
     if (e.used && e.role != own::Role::Unowned && s_edges < 800) {   // the NetId ends here: close its timeline
         ++s_edges;
         LOGI("[Own] key %016llX %s -> unowned epoch 0 host %llu us (entry dropped)\n", (unsigned long long)e.id, RoleName(e.role),
@@ -267,7 +270,7 @@ void Reset(Entry& e) {
     }
     e.used = false; e.id = 0; e.alloc = 0; e.key = 0; e.keyKind = 0xFF; e.arch = 0; e.ftype = -1; e.hireRole = 0; e.annSpot = false; e.dropAtUs = 0; e.haveDesc = false; e.ent = nullptr;
     e.handle = e.svc = 0; e.lastSeenUs = e.lastRxUs = e.createdUs = 0; e.loaded = false; e.pairedBy = 0;
-    e.role = own::Role::Unowned; e.haveSnap = false; e.reportedHp = 0xFFFF; e.buf.Clear(); e.haveRx = false; e.deckBuf.Clear(); e.deckRef = deck::Ref{};
+    e.role = own::Role::Unowned; e.haveSnap = false; e.reportedHp = 0xFFFF; e.buf.Clear(); e.haveRx = false; e.deckBuf.Clear(); e.deckRef = deck::Ref{}; e.deckHidden = false;
     e.human.store(nullptr); e.want.store(0); e.life.store(0); e.lost.store(0); e.taken = false; e.lastAlias = 0;
     e.dyingUpdates = 0; e.applies = 0; e.noBodyUs = 0; e.unloadAtUs = 0; e.lastBodyHostUs = 0;
     e.engagedUs = 0; e.engagedBy = 0; e.seedPending = false; e.guardFocus.store(nullptr); e.fightSeed.store(0); e.seedResult.store(0);
@@ -864,7 +867,7 @@ void OnHello(const net::InEvent& in) {
 // "off" = a replica whose owner streams it on a ship and which stands on no ship here (or on another one).
 uint64_t g_deckCensusUs = 0;
 void DeckCensus(uint64_t nowUs) {
-    if (nowUs - g_deckCensusUs < 1000000) return;
+    if (nowUs - g_deckCensusUs < 200000) return;   // 5 Hz (v2, 2026-12-10: 1 Hz paired samples up to 0.5 s apart)
     g_deckCensusUs = nowUs;
     const unsigned long long host = (unsigned long long)net::HostNowUs();
     for (const Entry& e : g_e) {
@@ -872,6 +875,10 @@ void DeckCensus(uint64_t nowUs) {
         if (e.role != own::Role::Owner && e.role != own::Role::Replica) continue;
         deck::Ref ref; float lp[3], lq[4];
         const bool on = deck::Find(e.snap.pos, e.snap.quat, ref, lp, lq);
+        if (e.role == own::Role::Replica && e.deckHidden) {
+            LOGI("[Deck] %08X replica held want %u %08X (its ship is not here: hidden) host %llu us\n", e.id, e.deckRef.kind, e.deckRef.id, host);
+            continue;
+        }
         if (e.role == own::Role::Replica && e.deckRef.kind && (!on || ref.kind != e.deckRef.kind || ref.id != e.deckRef.id)) {
             LOGI("[Deck] %08X replica off want %u %08X at %.2f %.2f %.2f host %llu us\n", e.id, e.deckRef.kind, e.deckRef.id, e.snap.pos[0], e.snap.pos[1], e.snap.pos[2], host);
             continue;
@@ -885,6 +892,9 @@ void PublishPlans(uint64_t hostNow) {
     const int64_t T = (int64_t)hostNow - (int64_t)Cfg().guardDelayMs * 1000;
     for (Entry& e : g_e) {
         const int lf = e.life.load();
+        if (e.deckHidden && e.used && e.ent && (e.role != own::Role::Replica || !Cfg().crewDeck)) {   // no longer a replica
+            ((Entity*)e.ent)->SetIsHidden(0); e.deckHidden = false;
+        }
         if (!e.used || !e.ent || e.role != own::Role::Replica || (lf != 0 && lf != 6) || e.pair.load() != 0) continue;
         interp::Pose p;
         const interp::How how = e.buf.Sample(T, kExtrapUs, p);
@@ -900,7 +910,15 @@ void PublishPlans(uint64_t hostNow) {
             HookMath::Transform hm;
             if (deck::ToWorld(hull, lp.pos, lp.quat, hm)) { m = hm; p.pos[0] = hm.M41; p.pos[1] = hm.M42; p.pos[2] = hm.M43; ++s_deckPlans; }
             else hull = nullptr;
-        } else if (Cfg().crewDeck && e.deckRef.kind) ++s_deckNoHull;
+        } else if (Cfg().crewDeck && e.deckRef.kind && !deck::Resolve(e.deckRef)) {
+            // S-crewdeck arm 1 run 1: after a world reload the replicas were back at once while the partner's Jackdaw
+            // ghost waits ~15 s (ShipReplaySettleMs), so its crew stood in the sea. Its ship is not here: hidden and
+            // not moved until the ship is (the owner's deck pose is kept in deckBuf meanwhile).
+            ++s_deckNoHull;
+            if (!e.deckHidden) { ((Entity*)e.ent)->SetIsHidden(1); e.deckHidden = true; ++s_deckHides; }
+            continue;
+        }
+        if (e.deckHidden) { ((Entity*)e.ent)->SetIsHidden(0); e.deckHidden = false; }
         bool snap = !e.applies || Dist2(p.pos, e.actual) > kSnapM * kSnapM;
         // ReplicaHold (S-combat-own swap S1): a body that was AI-run until it became a replica crept +x at 0.11 m/s for
         // 35 s (46.4 -> 50.4) while its owner stood still. e.actual is read right after our own write, so it never shows
@@ -1233,7 +1251,7 @@ void LogStats(uint64_t nowUs) {
              s_detectLatched, s_detectNoEntry, s_detectDropped);
     LOGI("[Stats] ownedfar owner40=%d replica40=%d aliasKeep=%u keepGaveUp=%u holdWrites=%u how hold/lin/spl/step/ext=%u/%u/%u/%u/%u deadRecv=%u\n", farOwner40, farReplica40, g_reasserts.load(std::memory_order_relaxed),
          g_keepGaveUp.load(std::memory_order_relaxed), s_holdWrites, s_how[1], s_how[2], s_how[3], s_how[4], s_how[5], engine::fight::DeadReceivers());
-    if (Cfg().crewDeck) LOGI("[Stats] crewdeck tx=%u plans=%u noHull=%u\n", s_deckTx, s_deckPlans, s_deckNoHull);
+    if (Cfg().crewDeck) LOGI("[Stats] crewdeck tx=%u plans=%u noHull=%u hides=%u\n", s_deckTx, s_deckPlans, s_deckNoHull, s_deckHides);
     if (Cfg().statechartGuard) LOGI("[Stats] scguard calls=%u skipped=%u\n", engine::scguard::Calls(), engine::scguard::Skipped());
     {
         const engine::fight::HitCounts hc = engine::fight::Counts(1);
