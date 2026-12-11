@@ -79,3 +79,13 @@ world-objects.
   - run 4: K1 0.9958, K2 p95 0.110 m, D 263: would PASS, but v3 was written after seeing run 4, so it is not credited.
 - Run 5 decides arm 1 under v3. Bars unchanged.
 
+
+## Amendment 3 (2026-12-11, after run 5, before run 6): the rig, not the bars
+- Run 5 (DevTools 8A160D02 at 8292bd4, judge v3): **INVALID** (N = 0 pairs; S-link L6 FAIL; 0 crash contexts). The rig's map
+  route failed on both copies (map not open, 3 retries for the host), so phase S began at 18:33 with the Jackdaws 438 m
+  apart, -Follow never closed them under 180 m, and the 16-min S-link ended at S+330 s. With no ship within replica range
+  neither copy built a replica (spawnlib wants 0 / 0; owned replicaNoBody 20 / 20; crewdeck plans 0 / 0). Nothing about
+  CrewDeck is shown either way. Logs: `local/crewdeck-arm1-20261211-183949/`.
+- Rig changes for run 6 (checks, bars and judge v3 unchanged): S-link -Minutes 24 (was 16), and `sea_aboard_rig.ps1
+  -RegroupFar`: with -Follow, while the ships are over 300 m apart the guest takes the regroup action (pilot `regroup`,
+  RegroupKey's own action, S-regroup-sea run 3 PASS) at most every 60 s.

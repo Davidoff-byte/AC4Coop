@@ -14,7 +14,9 @@
 #   E  60 s after F3 (both rebuild their ghost)
 # Prints "at sea host|guest: yes|no", "phase S|F|E at ... guestLogLine N hostLogLine M", "ft<k> <who>: ...".
 # -Pvp (S-sea-pvp): S has no inputs at all - both stay at their helms, no sail change, no turn; the mod's test hits act.
-param([Parameter(Mandatory)][string]$Repo, [string]$FrameDir = $(Join-Path $env:TEMP 'sseaaboard_frames'), [int]$SoakSec = 600, [switch]$Far, [switch]$Pvp, [int]$EWaitSec = 5, [switch]$GuestTurns, [int]$RegroupSec = 0, [switch]$Follow)
+param([Parameter(Mandatory)][string]$Repo, [string]$FrameDir = $(Join-Path $env:TEMP 'sseaaboard_frames'), [int]$SoakSec = 600, [switch]$Far, [switch]$Pvp, [int]$EWaitSec = 5, [switch]$GuestTurns, [int]$RegroupSec = 0, [switch]$Follow, [switch]$RegroupFar)
+# -RegroupFar (S-crewdeck amendment 3): with -Follow, while the ships are over 300 m apart the guest takes the regroup
+#   action (DevTools pilot `regroup` = RegroupKey's own action; S-regroup-sea run 3 PASS: 80 m beside), at most every 60 s
 # -Follow (S-sea-defaults amendment 6): instead of the fixed turns, every 10 s one ship (alternating) steers toward the
 # other when they are over 200 m apart (left / right 1-8 s by the bearing error), else circles left 4 s
 # -RegroupSec N (S-sea-defaults amendment 5): every N s of S the guest fast-travels back to the sea point (sea_route)
@@ -96,6 +98,7 @@ if ($Pvp -and $Follow) { $cycle = @(@(0, 'host', 'more'), @(5, 'guest', 'more'))
 $events = @()
 for ($c = 0; $c * 600 -lt $SoakSec; ++$c) { foreach ($e in $cycle) { $events += ,@(($e[0] + 600 * $c), $e[1], $e[2]) } }
 $nextStallCheck = 5; $lastFrame = @{}; $stallN = @{ $hostId = 0; $guestId = 0 }
+$nextFarRegroup = 0
 $t0 = Get-Date; $done = @{}; $nextTurn = 2; $k = 0; $nextRegroup = if ($RegroupSec -gt 0) { $RegroupSec } else { [int]::MaxValue }
 while (((Get-Date) - $t0).TotalSeconds -lt $SoakSec) {
   $s = ((Get-Date) - $t0).TotalSeconds
@@ -156,6 +159,11 @@ while (((Get-Date) - $t0).TotalSeconds -lt $SoakSec) {
       }
     } elseif ($a -and $b) {
       $dx = $b.X - $a.X; $dy = $b.Y - $a.Y; $dist = [math]::Sqrt($dx * $dx + $dy * $dy)
+      if ($RegroupFar -and $dist -gt 300 -and $s -ge $nextFarRegroup) {
+        $nextFarRegroup = $s + 60
+        $rg = @(& py -3.14 $pilotPy --pid $guestId regroup 2>&1) | Select-Object -Last 1
+        "  S+$([int]$s) s: dist $([int]$dist) m: guest regroup ($rg)"
+      }
       if ($dist -gt 200) {
         $ang = [math]::Atan2($a.Hx * $dy - $a.Hy * $dx, $a.Hx * $dx + $a.Hy * $dy) * 180 / [math]::PI   # + = the other is to the left
         if ([math]::Abs($ang) -gt 15) {
