@@ -24,6 +24,8 @@ DECIDED = {                                # release-gate.md: shipped by the pac
     ('Net', 'EosJamGuard'): '1',           # K5 heal PASS on the bridge, 0 false resets in E2 run 7
     ('Net', 'ClockLowRtt'): '1',           # no harm on one PC (clock-2026-12-09.md verdict 1), the E4 value
     ('Coop', 'CoordGate'): '1',            # boarding-together crash guard (E4 run 1); no harm on one PC, UNVERIFIED on two
+    ('Coop', 'StatechartGuard'): '1',      # candidate 2 (release-2026-12-11.md D2): R6 0x009F9444 containment, judged by R6
+    ('Coop', 'RemoveOnce'): '1',           # candidate 2 (release-2026-12-11.md D2): no double removal at a travel sweep
 }
 
 def build():
