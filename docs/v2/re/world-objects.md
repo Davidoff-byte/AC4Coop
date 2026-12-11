@@ -345,3 +345,8 @@ post the same event on the nearest BreakableComponent owner within 0.5 m on the 
   range, `lea` + displacement-free stores (rule 3) - UNPROVEN as "only writers".
 - Consequence: the fire path above is the broadside path; the weapon is not chosen through +0xF4. Stern weapons (fire
   barrels, mines) were not found on this path; R3 stays open (next: `onRequestFireBarrel`'s handler, string xref).
+- Dead end (2026-12-11): the only xref of `onRequestFireBarrel` (0x026D43D0) is `sub_15741A0`, which registers it
+  next to `onOddsInvalidated`, `onRequestOpposition`, `onBattleLaunched`, `onPause/Resume/FleePlunderBattle`. That is
+  the fleet battle mini-game's UI script (handler `sub_15379A0` -> slot pick `sub_10A8D60(3)` -> `sub_156AD50`, event
+  0x026D42E0), not the Jackdaw's stern weapon. Next leads for R3: `NavalMineComponent` (0x026F1B88), `MineDropPatterns`
+  (0x026B3520), `DropNavalMineOperatorData` (0x02707420); `SSrvMines` (0x026D7CEC) has no xref (rule 2: not yet a negative).
