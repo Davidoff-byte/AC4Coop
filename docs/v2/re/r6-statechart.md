@@ -213,3 +213,26 @@ the rest of the arena sane -> M1b foreign store; root busy > own count -> live c
    sweep over the statechart core range 0x009F0000..0x00A10000 (N3); MP equivalents (N7).
 3. Live (one run, after 1): soak at sea with crew aboard and owned guards; PASS = G1 `repaired+skipped` = 0 and no crash;
    any G1/G2 hit gives the writer class by the decision rule.
+
+## Addendum 2026-12-11: M1(a) tested against the 850 state's own stores (static, SP)
+
+- 850 (timer, vt 0x02705B98, V: 11 entries 0x019214B0 dtor, 0x019214E0 enter thunk, 0x01356ED0 exit, rest nullsubs /
+  shared base slots) writes only these fields: enter `sub_191CAA0` dwords +0x10 +0x14 +0x18 +0x1C +0x20 +0x24 +0x2C +0x30
+  +0x34 +0x38 +0x3C +0x4C, byte +0x28 (0x0191CACF..0x0191CB59); exit `sub_1356ED0` dwords +0x10 +0x14 +0x18 +0x1C +0x20
+  +0x24 +0x30 +0x34 +0x38 +0x3C +0x40 +0x44, bytes +0x28 +0x48 (0x01356ED5..0x01356F0F). Every store is a full dword of
+  the clock `*(world+0x5C)+0x888` (or 0); 850+0x14 = 8B0+4 always receives the clock's **high dword**.
+- Against M1(a): (1) the observed +4 = 0x02A30032 would need clock_hi = 0x02A30032, i.e. a 30000/s clock past
+  2^32 x 0x02A30032 / 30000 s (absurd; F2 already noted hi = 0 at 2409 s); (2) every 850 enter / exit also stores
+  850+0x10 = 8B0.vt with the clock's low dword, and the crash shows 8B0.vt = 0x02705BC4 intact. An interleaving that keeps
+  vt needs 8B0's ctor to land between 850's +0x10 and +0x14 stores and nothing of 850 after it, and still gives the
+  clock's hi, not 0x02A30032. **M1(a) REFUTED for the observed value** (METHOD: decompile of both 850 methods with
+  addresses; COVERED: the 850 vtable's non-nullsub slots; NAMES: sub_191CAA0, sub_1356ED0, sub_19214B0. Not covered: slots
+  0x00678550, 0x009EE670, 0x006C7780 (shared base slots, not read this pass)).
+- The change is the low u16 only (0x28B0 -> 0x0032, the high u16 0x02A3 kept): a 16-bit store at 8B0+4 (arena +0x5C) or
+  two byte stores fit; a full dword store would need the writer to hold 0x02A30032 itself. Immediate-word family:
+  `66 C7 4x 04 32 00` and `66 C7 4x 5C 32 00` for base eax/ecx/edx/ebx/ebp/esi/edi over the whole SP image: **0 hits**
+  (METHOD find_bytes; COVERED disp8 4 and 0x5C with imm16 0x32; NOT covered: register-sourced word stores, disp32 forms,
+  esp-based SIB forms, byte stores, rep movs / memcpy). Writer stays **UNPROVEN**; M1(b) (a stale foreign pointer into the
+  recycled arena block) is the remaining live lead. AC4BFMP not read for this addendum.
+- Consequence for the gate: containment (`StatechartGuard`) is the route for R6, judged live with its own hit counter
+  (lesson 144: `[Stats] scguard` skipped >= 1 or no crash with 0 hits is "no harm", not the fix).
