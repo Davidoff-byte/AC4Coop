@@ -97,3 +97,12 @@ world-objects.
   after the boot is UNVERIFIED. Logs: `local/crewdeck-arm1-20261211-190446/`.
 - For run 7 (checks, bars and judge v3 unchanged): the rig retries the route up to 6 times, 20 s apart from the third;
   S-link -Minutes 30.
+
+## Run 7 (2026-12-11, DevTools 8A160D02 at 8292bd4 + amendments 3-4 rig, judge v3): **PASS**
+- N 74058 pairs, K1 **0.9973** (bar 0.995), K2 p95 **0.153 m** (bar 0.5 m; p50 0.032 m, max 30.7 m), H 4195 held, D 2212
+  corpse samples, C 0 crash contexts. Both copies at sea on the first route try (25 m apart on arrival); the rig's
+  -RegroupFar pressed the guest's regroup when they drifted past 300 m. S-link L6 FAIL (not a CrewDeck check).
+  Fix path ran: crewdeck plans 67k / 152k at S+530 s. Logs: `local/crewdeck-arm1-20261211-192647/`.
+- K1 / K2 credited for CrewDeck: arm 0 control on record FAILs (K1 0.9267, K2 p95 5.18 m under v3). CrewDeck defaults
+  to 1 (code, shipped ini, release overrides) by the owner's rule (2026-12-08: a feature with a PASS defaults on).
+- Not shown: the two-machine case (relay latency), corpse placement C1 (unjudged).
