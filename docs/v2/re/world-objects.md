@@ -329,3 +329,19 @@ post the same event on the nearest BreakableComponent owner within 0.5 m on the 
   source (SinkDrops' kSinkDrop ship NetId + kind, the first new kSupply logic object after that copy's drop call), not by
   position. UNVERIFIED that the logic object is created inside or right after `sub_19AF560` on the same tick (the
   service handler body is still unfound, N6).
+
+## Addendum 2026-12-11 (2): R3 stern weapons - what the fire event carries (static, SP)
+- The player's naval fire `sub_1962290` (a4 = the ship's GcLShip) builds a fire event (`sub_10828B0`, posted by
+  `sub_649FE0` at 0x01962500) with +0x44 side = GcLShip vt+0x8C (`0x0121F0E0`: `mov eax,[ecx+0C8h]`), +0x48 = 1, +0x8C =
+  GcLShip vt+0x7C (`0x0121F130`: `mov eax,[ecx+0F4h]`), and then calls the fire signal `sub_18FC890(.., side, 5, 2, 0, 1, ..)`
+  (0x0196252A) **only when vt+0x7C != 8** (0x01962511).
+- The scripted order `sub_11D4A50(gcl, side, force)` (PeerShipFire's replay) builds the same event: +0x44 = side, +0x48 =
+  2, +0x8C = the ordered ship's own vt+0x7C (0x011D4B08), +0xC3 = force.
+- GcLShip+0xF4 writers in 0x01200000..0x01240000 (store sweep, mov/add/sub/inc/dec/or/and/xchg with disp 0xF4): the
+  serializer `sub_1208D00` (0x01209019, a raw read: authored data), the ctor `sub_1224300` (0x012243DC, 0) and the
+  activation `sub_12040B0` (vtable slot 8, 0x0120411E, 0). Other hits in that range belong to other classes (ctors
+  `sub_121E260`, `sub_121E3E0`, `sub_121C4D0`, `sub_12033E0`). So +0xF4 is a per-ship authored value, **not** a
+  current-weapon selection; the 8 that skips the signal is a ship kind, not a weapon. NOT covered: stores outside that
+  range, `lea` + displacement-free stores (rule 3) - UNPROVEN as "only writers".
+- Consequence: the fire path above is the broadside path; the weapon is not chosen through +0xF4. Stern weapons (fire
+  barrels, mines) were not found on this path; R3 stays open (next: `onRequestFireBarrel`'s handler, string xref).
