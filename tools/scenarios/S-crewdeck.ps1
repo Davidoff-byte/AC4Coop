@@ -18,7 +18,7 @@ param(
   [Parameter(Mandatory)][string]$Ini,
   [Parameter(Mandatory)][string]$SaveFrom,
   [Parameter(Mandatory)][ValidateSet(0, 1)][int]$Arm,
-  [int]$Minutes = 24,
+  [int]$Minutes = 30,
   [string]$Out = $(Join-Path $env:TEMP 'screwdeck'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )

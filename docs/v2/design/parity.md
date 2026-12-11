@@ -89,3 +89,11 @@ world-objects.
 - Rig changes for run 6 (checks, bars and judge v3 unchanged): S-link -Minutes 24 (was 16), and `sea_aboard_rig.ps1
   -RegroupFar`: with -Follow, while the ships are over 300 m apart the guest takes the regroup action (pilot `regroup`,
   RegroupKey's own action, S-regroup-sea run 3 PASS) at most every 60 s.
+
+## Amendment 4 (2026-12-11, after run 6, before run 7): the rig again
+- Run 6 (same build, amendment 3 rig): **INVALID** (N = 0; stopped early at the owner's word, both copies still on the
+  Havana dock). The map route failed 3 times on each copy: BACK did not open the map. Minutes later, by hand, the same
+  BACK opened it 6 of 6 (0.15 s and 0.4 s taps alike), so the tap length is not the cause; why the map stays shut right
+  after the boot is UNVERIFIED. Logs: `local/crewdeck-arm1-20261211-190446/`.
+- For run 7 (checks, bars and judge v3 unchanged): the rig retries the route up to 6 times, 20 s apart from the third;
+  S-link -Minutes 30.

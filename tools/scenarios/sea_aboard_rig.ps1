@@ -67,7 +67,10 @@ try { Add-Type -AssemblyName Microsoft.VisualBasic; Focus $guestId } catch {}
 Start-Sleep 2
 $route = @(& (Join-Path $tools 'sea_route.ps1') $hostId $guestId 2>&1); $route | ForEach-Object { "  route: $_" }
 $miss = @($route | Where-Object { $_ -match '^(\d+) NOT AT SEA' } | ForEach-Object { [int]([regex]::Match($_, '^(\d+)').Groups[1].Value) })
-for ($try = 1; $try -le 2 -and $miss.Count; ++$try) {
+# S-crewdeck amendment 4 (2026-12-11): runs 5-6 left copies on the Havana dock after 3 route tries in a row (BACK did not
+# open the map then; the same BACK opened it minutes later, cause UNVERIFIED). Up to 6 retries, 20 s apart from the third.
+for ($try = 1; $try -le 6 -and $miss.Count; ++$try) {
+  if ($try -ge 3) { Start-Sleep 20 }
   $next = @()
   foreach ($id in $miss) {
     "  retry $try for $id"
