@@ -1,5 +1,6 @@
 // engine/collect (collect.h): the collectible probe (two observe-only hooks), the census (heap scan), tick helpers.
 #include "collect.h"
+#include "coord.h"
 
 #include <cmath>
 #include "../core/clock.h"
@@ -184,7 +185,27 @@ bool CensusDone(int* n) {
 }
 const Obj* CensusObjs() { return g_objs; }
 
+namespace {
+bool g_coordEntity = false;
+// A concrete collectible's entity through the gameplay-coordinator chain (engine/coord.h): entity +0x60[] ->
+// GameplayCoordinatorComponent +0x60 -> coordinator +0x64 -> GcLCollectable (0x02716B00) +0x70 ConcreteLogic
+// (deserialiser 0x1A24150, ops/evidence/world-state-tod-collectables-coord-2026-11-27.md). For the kinds whose class has
+// no Entity field: the supply drop (its +0xCC is TargetFX, docs/v2/re/world-objects.md addendum 2026-12-11) and the
+// domino. UNVERIFIED live that these entities carry a coordinator component. Cached 500 ms. Game tick only.
+uint32_t EntityViaCoord(uint32_t concrete) {
+    static coord::Logic s_l[256]; static int s_n = 0; static int64_t s_at = -1;
+    const int64_t now = clock::NowUs();
+    if (s_at < 0 || now - s_at > 500000) { s_n = coord::Collect(s_l, 256, kVtCollectable); s_at = now; }
+    for (int i = 0; i < s_n; ++i)
+        if (mem::ReadOr<uint32_t>((uintptr_t)s_l[i].logic + 0x70, 0) == concrete) return (uint32_t)(uintptr_t)s_l[i].ent;
+    return 0;
+}
+}  // namespace
+
+void SetCoordEntity(bool on) { g_coordEntity = on; }
+
 uint32_t EntityOf(void* concrete, uint32_t vt) {
+    if (g_coordEntity && (vt == kVtSupply || vt == kVtDomino)) return EntityViaCoord((uint32_t)(uintptr_t)concrete);
     uint32_t off = 0;
     if (vt == kVtChest) off = 0xC0;                                   // ChestEntity (reflection; sub_1C64790 reads +0xC0)
     else if (vt == kVtSpawned || vt == kVtSpawnedInteract) off = 0xE8; // CollectableEntity (reflection; UNVERIFIED for SpawnedInteractable)

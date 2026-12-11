@@ -421,6 +421,7 @@ void Tick(void*, uint64_t nowUs) {
 
 void Init() {
     if (!Cfg().logCollectProbe && !Cfg().sharedCollect) return;
+    ec::SetCoordEntity(Cfg().collectCoordEntity != 0);
     const bool ok = ec::InstallProbe();
     LOGI("[Collect] probe hooks (0x00A00FD0 statechart deliver, 0x019DB360 inventory add) %s\n", ok ? "installed" : "NOT installed");
     if (!ok) return;

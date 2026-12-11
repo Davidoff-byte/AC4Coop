@@ -72,6 +72,8 @@ bool     OwnerPos(void* concrete, uint32_t vt, float out[3]);   // spawned: Spec
 // 3 no anchor. *anchorVt = the anchor's vtable (0 when none). The point exists before the entity spawns near a player.
 int      SpecPos(void* concrete, uint32_t vt, float out[3], uint32_t* anchorVt);
 uint64_t PosKey(const float p[3]);                // 0.25 m grid (int16 x, y, z) for log keys only; match by distance
+// [Coop] CollectCoordEntity: supply drop / domino entity through the coordinator chain (see collect.cpp EntityViaCoord).
+void     SetCoordEntity(bool on);
 uint32_t EntityOf(void* concrete, uint32_t vt);   // chest +0xC0 / spawned +0xE8 handle -> entity (0 when none)
 // Probe aid: the dwords of obj[0, len) that are an Entity (vtable 0x01E4CE90) directly or through an engine handle;
 // out[i] = { offset | 0x80000000 when through a handle, entity }. For the kinds with no known entity field (page, domino,
