@@ -1,7 +1,7 @@
 # S-shipsails: do the host's AI ships show the same sail state on the guest? ([Coop] ShipSails; parity.md V1)
 # Pre-registered 2026-12-10, before its first run. docs/v2/re/ship-visuals.md R1: a bound hull's own AI navigation writes
 # its sail state every frame (sub_1A64880), so the guest showed its local AI's sails, not the host's.
-# Run: S-link (-Minutes 10) from the Havana boot save, every default, plus Coop.ShipSails=<Arm>, beside
+# Run: S-link (-Minutes 18; was 10 before run 1: the route can take 8 min, S-crewdeck amendment 4) from the Havana boot save, every default, plus Coop.ShipSails=<Arm>, beside
 # sea_aboard_rig.ps1 -SoakSec 300 -EWaitSec 30 -Follow (at sea near AI ships). DevTools ASI.
 # Read: the guest's last "[Stats] shipsails applied= eq= ne= noComp=" line. eq / ne count drive ticks where a bound hull's
 # ShipPhysicComponent +0x314 (as left by the engine's last apply) equals / differs from the host's last sent value.
@@ -16,7 +16,7 @@ param(
   [Parameter(Mandatory)][string]$Ini,
   [Parameter(Mandatory)][string]$SaveFrom,
   [Parameter(Mandatory)][ValidateSet(1, 2)][int]$Arm,
-  [int]$Minutes = 10,
+  [int]$Minutes = 18,
   [string]$Out = $(Join-Path $env:TEMP 'sshipsails'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
