@@ -307,3 +307,25 @@ post the same event on the nearest BreakableComponent owner within 0.5 m on the 
 5. Trace the BreakableBreakEvent poster and the keg ignite: decides R6.
 6. Differential: read `*(*0x04DD992C+4)` on both copies before and after a save load. That settles N1, which is a
    runtime-only fact.
+
+## Addendum 2026-12-11: the supply drop's +0xCC is TargetFX, not its entity (static, SP)
+- `GcLCollectableNavalSupplyDrop` serializer = vtable slot 2 `sub_17D38C0` (base part `sub_FCEAE0`). Its reflected fields,
+  each as `sub_9FBBE0` / `sub_9FC0B0(type, this+off, desc)` with the descriptor's name hash at desc+4 and type at desc+8
+  (names by the AC4Tweaker dictionary via `ops/tools/known.py`):
+  | off | descriptor | name | type |
+  |---|---|---|---|
+  | +0xCC | 0x029FE140 | 0x68E4946B **TargetFX** | 0x824A23BA FX |
+  | +0xD8 | 0x029FE100 | 0x29645C3D OpenChestMessage | 0x81A7045D UIString |
+  | +0xE0 | 0x029FE1A0 | 0xD1103A94 SFX_Play_NearTarget | 0x7E42F87F SoundInstance |
+  | +0xF8 | 0x029FE1C0 | 0xF2C94496 SFX_Stop_NearTarget | SoundInstance |
+  | +0x110 | 0x029FE1E0 | 0x54C36EA6 SFX_Play_OnCollection | SoundInstance |
+  plus raw reads into +0xC0, +0x128 (byte), +0xC4, +0x90..+0x9C, +0xC8, +0xA0..+0xBC.
+- So F3's "+0xCC = the drop's entity (UNVERIFIED)" is **REFUTED**: +0xCC is an FX handle; the empty cell 0x04DD5F8C is just
+  the empty handle. No field of the class serializer has the Entity type (0x0984415E). METHOD: decompile of slot 2 and
+  the five descriptors' bytes. COVERED: this class's own serializer. NOT covered: the base serializer `sub_FCEAE0`.
+- `NavalSupplyDropEntity` (crc32 0x1F38F09D, type Entity) exists only as a field of a large settings object, +0xA44 in
+  serializer `sub_1930ED0` (0x01931E4F, descriptor 0x02A39FE8): the drop's entity *template*, not a per-drop link.
+- Consequence for R2: identity cannot come from an entity field. Route kept for design: pair a take by the drop's
+  source (SinkDrops' kSinkDrop ship NetId + kind, the first new kSupply logic object after that copy's drop call), not by
+  position. UNVERIFIED that the logic object is created inside or right after `sub_19AF560` on the same tick (the
+  service handler body is still unfound, N6).
