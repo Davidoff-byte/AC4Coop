@@ -1,5 +1,6 @@
 // engine/puppet: the drive (declared in puppet.h). v1 ApplyRemoteState at carry = 2 (phase1.cpp:3368-3607) and
 // PuppetActionBlock (3035-3232), on the puppet's own Human update only.
+#include "../core/finite.h"
 #include "puppet.h"
 #include "../core/mem.h"
 #include "scimitar/World.h"
@@ -119,6 +120,7 @@ void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim&
     Human* h = (Human*)humanv;
     if (!ent || !h) return;
     if (!mem::ReadOr<uint32_t>((uintptr_t)ent + 0x60, 0)) { ++st.noComponents; return; }   // see DriveState::noComponents
+    if (!finite::WriteOk("puppet::Drive", ent, m)) return;
     ++st.applies;
     ent->SetGlobalMatrixInternal(&m, true);
     { HookMath::Transform now; if (mem::Read(&ent->m_GlobalMatrix, &now, sizeof(now))) { st.actual[0] = now.M41; st.actual[1] = now.M42; st.actual[2] = now.M43; } }

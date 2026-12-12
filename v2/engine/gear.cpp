@@ -1,3 +1,4 @@
+#include "../core/finite.h"
 #include "gear.h"
 #include "../core/crash_ctx.h"
 #include "../core/log.h"
@@ -167,6 +168,7 @@ int Drive(void* puppet, const Set& s) {
         HookMath::Transform bw;
         if (!BoneWorld(skel, s.bone[k], bw)) continue;
         HookMath::Transform g = HookMath::Multiply(s.local[k], bw);
+        if (!finite::WriteOk("gear::Drive", s.clone[k], g)) continue;
         ((Entity*)s.clone[k])->SetGlobalMatrixInternal(&g, false);
         ++w;
     }

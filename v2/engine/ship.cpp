@@ -1,3 +1,4 @@
+#include "../core/finite.h"
 #include "ship.h"
 #include "npc.h"
 #include "world.h"
@@ -139,7 +140,7 @@ void DriveRestore(void* ent, void* comp, bool saved) {
 }
 
 void Drive(void* ent, HookMath::Transform& m, bool physics) {
-    if (IsShip(ent) && npc::Alive(ent)) ((Entity*)ent)->SetGlobalMatrixInternal(&m, physics);   // Alive: crashes 0x00520FFC / 0x0052111C
+    if (IsShip(ent) && npc::Alive(ent) && finite::WriteOk("ship::Drive", ent, m)) ((Entity*)ent)->SetGlobalMatrixInternal(&m, physics);   // Alive: crashes 0x00520FFC / 0x0052111C
 }
 
 int ComponentPtrs(void* ent, uint32_t* out, int cap) {

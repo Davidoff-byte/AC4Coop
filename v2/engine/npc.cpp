@@ -1,3 +1,4 @@
+#include "../core/finite.h"
 #include "npc.h"
 #include "../core/mem.h"
 #include "scimitar/World.h"
@@ -236,7 +237,7 @@ void Release(void* entv) {
 }
 
 void Drive(void* ent, HookMath::Transform& m, bool physics) {
-    if (ent) ((Entity*)ent)->SetGlobalMatrixInternal(&m, physics);
+    if (ent && finite::WriteOk("npc::Drive", ent, m)) ((Entity*)ent)->SetGlobalMatrixInternal(&m, physics);
 }
 
 uint32_t CurrentAlias(void* human) {

@@ -65,6 +65,7 @@
     <ClCompile Include="core\hooks.cpp" />
     <ClCompile Include="core\config.cpp" />
     <ClCompile Include="core\tick.cpp" />
+    <ClCompile Include="core\finite.cpp" />
     <ClCompile Include="core\paths.cpp" />
     <ClCompile Include="core\build_gate.cpp" />
     <ClCompile Include="core\crash_ctx.cpp" />
