@@ -111,18 +111,29 @@ uint64_t HandleId(const void* hc) {   // a handle container's object id (+0xC lo
 constexpr int kLoadSlots = 8;
 uint64_t g_loadId[kLoadSlots] = {};
 HandleContainer* g_loadSlot[kLoadSlots] = {};
+bool g_loadAsked[kLoadSlots] = {};
 int g_loadN = 0;
 void* LoadedBuilder(uint64_t id, bool ask, bool* asked) {
-    HandleContainer* hc = HandleManager::GetInstance()->FindContainer(id, nullptr);
-    void* b = hc ? mem::HandleObject(hc) : nullptr;
+    // Guest crash 2026-12-12 (run s16, dump AC4BFSP.exe.3956.dmp: ASI+0x21FBD, edi 0x2D after the build, 4 s after a
+    // swap to Connor's outfit): the partner's builder id was our OWN previous builder, which the swap had just let go
+    // (sub_12F9C90 replaces [0x04DEEF94]); FindContainer still found it and we built with an object being released.
+    // Now a builder is used only through a reference of our own, taken once per id and kept: it holds the object
+    // resident (HandleManager reference) for every later build. UNVERIFIED that the reference alone keeps it alive while
+    // the engine unloads the rest of that outfit: the next mode-3 run decides.
+    int k = -1;
+    for (int i = 0; i < g_loadN; ++i) if (g_loadId[i] == id) { k = i; break; }
+    if (k < 0) {
+        if (g_loadN == kLoadSlots) return nullptr;
+        HandleContainer* ref = HandleManager::GetInstance()->CreateReference(id, nullptr);   // ours, never released
+        if (!ref) return nullptr;
+        k = g_loadN++;
+        g_loadId[k] = id; g_loadSlot[k] = ref;
+        return nullptr;   // never build in the frame the reference is taken: the next build reads it
+    }
+    void* b = mem::HandleObject(g_loadSlot[k]);
     if (b && mem::Readable(b, 8) && mem::ReadOr<uint32_t>((uintptr_t)b, 0) == 0x01E57790u) return b;
-    if (!ask) return nullptr;
-    for (int i = 0; i < g_loadN; ++i) if (g_loadId[i] == id) return nullptr;   // asked already: wait for it
-    if (g_loadN == kLoadSlots) return nullptr;
-    HandleContainer* ref = HandleManager::GetInstance()->CreateReference(id, nullptr);   // kept: the load fills it
-    if (!ref) return nullptr;
-    const int k = g_loadN++;
-    g_loadId[k] = id; g_loadSlot[k] = ref;
+    if (!ask || g_loadAsked[k]) return nullptr;
+    g_loadAsked[k] = true;
     const int c = Hook::CallCdeclMethod<int>(0xA3FBA0);
     LoadingThread::AddLoadTask_Callback(0, LoadingThread::GetFastLoadDataStream(), c, id, (int)&g_loadSlot[k], 0, 0, 0, 0, 0);
     if (asked) *asked = true;
