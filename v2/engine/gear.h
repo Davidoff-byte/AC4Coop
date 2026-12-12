@@ -31,6 +31,7 @@ struct Set {
     uint8_t             wtype[kMax] = {};     // the clone's WeaponComponent +0x30 (WeaponType): the key across copies
     uint8_t             hidden[kMax] = {};    // the hidden bit last applied to the clone (Entity flags +0x50 bit 7)
     int                 n = 0;
+    int                 meshSet = 0, meshPending = 0;   // [Coop] PuppetWeapons: clones given the partner's mesh / waiting for it
 };
 
 // [Coop] PuppetGear=2: one worn weapon of the local player as the partner needs it to mirror draw / sheath / hide.
@@ -40,11 +41,18 @@ struct Set {
 struct Worn {
     uint8_t             type, kind, bone, hidden;   // kind: the source's Hierarchy +0x50 (2 = bone)
     HookMath::Transform local;
+    uint64_t            mesh = 0;   // [Coop] PuppetWeapons: its Visual's mesh object id (Visual +0xC handle, 0: none)
 };
 
 // Tick (local player's update): clone the local player's bone-attached entities onto `puppet`'s world. Logs a self-check per
 // source (bone x local vs its real global matrix). Returns the clones made, -1 when not ready (no player / skeleton).
-int  Attach(void* puppet, Set& s);
+// [Coop] PuppetWeapons: with `meshes` (wtype[i] -> wmesh[i], n of them), a clone whose type has a partner mesh other than
+// its source's gets that mesh before it enters the world: its Visual (vtable 0x01E7F568) +0xC handle is assigned with the
+// engine's handle copy sub_A2D870(dst, src, 0) (cdecl; the Visual clone sub_87D2A0 copies +0xC the same way). The mesh is
+// held through engine/puppet HeldResource (Mesh vtable 0x02595BC8, load asked once). UNVERIFIED that a Visual draws a mesh
+// assigned before AddEntity (+0x10, the Visual's own instance object, is left as cloned): the live run decides.
+int  Attach(void* puppet, Set& s, const uint8_t* wtypes = nullptr, const uint64_t* meshes = nullptr, int nMeshes = 0);
+uint64_t VisualMeshId(uint32_t ent);   // its Visual's mesh object id, 0: none
 // Tick: every clone onto its bone of `puppet`'s skeleton. Returns how many were written (0 when the pose is not readable).
 int  Drive(void* puppet, const Set& s);
 // Tick: the local player's bone-attached weapons (cached; rescanned when one fails validation or every 5 s).

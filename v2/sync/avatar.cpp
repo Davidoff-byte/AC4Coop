@@ -391,7 +391,10 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     // pose read here is the one the engine finished last frame (one frame behind the body, like every tick read).
     if (Cfg().puppetGear && v.ent) {
         if (!v.gearTried && hostNow >= v.gearAtUs) {
-            const int n = engine::gear::Attach(v.ent, v.gear);
+            engine::puppet::Look lk;
+            const bool meshes = Cfg().puppetWeapons && puppetlook::Get(id, &lk) && lk.nw > 0;
+            const int n = engine::gear::Attach(v.ent, v.gear, meshes ? lk.wtype : nullptr, meshes ? lk.wmesh : nullptr, meshes ? lk.nw : 0);
+            if (n >= 0 && v.gear.meshPending) v.lookFull = false;   // rebuilt later (the look-incomplete path) once the mesh loaded
             if (n >= 0) { v.gearTried = true; v.wornNew = v.wornN > 0; LOGI("[Gear] puppet of peer %u: %d clone(s)\n", id, n); }
             else v.gearAtUs = hostNow + 1000000;
         }

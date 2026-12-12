@@ -36,6 +36,7 @@ AssassinPairExact=1
 PauseBeat=1
 PlayerStatus=1
 MissionObserve=1
+PuppetWeapons=0
 SwapHidePuppet=0
 SwapKeepsWorld=0
 SaveFollow=1

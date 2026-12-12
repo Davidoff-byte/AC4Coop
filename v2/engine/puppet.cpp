@@ -105,21 +105,20 @@ uint64_t HandleId(const void* hc) {   // a handle container's object id (+0xC lo
     const uint32_t lo = mem::ReadOr<uint32_t>((uintptr_t)hc + 0xC, 0), hi = mem::ReadOr<uint32_t>((uintptr_t)hc + 0x10, 0);
     return ((uint64_t)hi << 32) | lo;
 }
-// [Coop] PuppetLook=3: one load request per builder id, its handle slot static (it escapes into the queued task:
-// sub_A2A6C0 -> sub_A29AF0, v1 review CR-2). The engine's own player load passes stream sub_A3FB90() and sub_A3FBA0()
-// (0x012FA015 / 0x012FA016); no callback here: the loaded object appears in the container.
-constexpr int kLoadSlots = 8;
+// [Coop] PuppetLook=3 / PuppetWeapons: one reference and at most one load request per object id; the handle slot is static
+// (it escapes into the queued task: sub_A2A6C0 -> sub_A29AF0, v1 review CR-2). The engine's own player load passes stream
+// sub_A3FB90() and sub_A3FBA0() (0x012FA015 / 0x012FA016); no callback here: the loaded object appears in the container.
+// Guest crash 2026-12-12 (run s16, dump AC4BFSP.exe.3956.dmp: ASI+0x21FBD, edi 0x2D after the build, 4 s after a swap to
+// Connor's outfit): the partner's builder id was our OWN previous builder, which the swap had just let go (sub_12F9C90
+// replaces [0x04DEEF94]); FindContainer still found it and we built with an object being released. So an object is used
+// only through a reference of our own, taken once per id and never released (s17: outfit relay worked, no crash).
+constexpr int kLoadSlots = 32;
 uint64_t g_loadId[kLoadSlots] = {};
 HandleContainer* g_loadSlot[kLoadSlots] = {};
 bool g_loadAsked[kLoadSlots] = {};
 int g_loadN = 0;
-void* LoadedBuilder(uint64_t id, bool ask, bool* asked) {
-    // Guest crash 2026-12-12 (run s16, dump AC4BFSP.exe.3956.dmp: ASI+0x21FBD, edi 0x2D after the build, 4 s after a
-    // swap to Connor's outfit): the partner's builder id was our OWN previous builder, which the swap had just let go
-    // (sub_12F9C90 replaces [0x04DEEF94]); FindContainer still found it and we built with an object being released.
-    // Now a builder is used only through a reference of our own, taken once per id and kept: it holds the object
-    // resident (HandleManager reference) for every later build. UNVERIFIED that the reference alone keeps it alive while
-    // the engine unloads the rest of that outfit: the next mode-3 run decides.
+void* const* Held(uint64_t id, uint32_t vt, bool ask, bool* asked) {
+    if (!id) return nullptr;
     int k = -1;
     for (int i = 0; i < g_loadN; ++i) if (g_loadId[i] == id) { k = i; break; }
     if (k < 0) {
@@ -128,10 +127,10 @@ void* LoadedBuilder(uint64_t id, bool ask, bool* asked) {
         if (!ref) return nullptr;
         k = g_loadN++;
         g_loadId[k] = id; g_loadSlot[k] = ref;
-        return nullptr;   // never build in the frame the reference is taken: the next build reads it
+        return nullptr;   // never used in the frame the reference is taken
     }
-    void* b = mem::HandleObject(g_loadSlot[k]);
-    if (b && mem::Readable(b, 8) && mem::ReadOr<uint32_t>((uintptr_t)b, 0) == 0x01E57790u) return b;
+    void* o = mem::HandleObject(g_loadSlot[k]);
+    if (o && mem::Readable(o, 8) && mem::ReadOr<uint32_t>((uintptr_t)o, 0) == vt) return (void* const*)&g_loadSlot[k];
     if (!ask || g_loadAsked[k]) return nullptr;
     g_loadAsked[k] = true;
     const int c = Hook::CallCdeclMethod<int>(0xA3FBA0);
@@ -139,7 +138,13 @@ void* LoadedBuilder(uint64_t id, bool ask, bool* asked) {
     if (asked) *asked = true;
     return nullptr;
 }
+void* LoadedBuilder(uint64_t id, bool ask, bool* asked) {
+    void* const* f = Held(id, 0x01E57790u, ask, asked);
+    return f ? mem::HandleObject(*f) : nullptr;
+}
 }  // namespace
+
+void* const* HeldResource(uint64_t id, uint32_t vt, bool ask, bool* asked) { return Held(id, vt, ask, asked); }
 
 int OwnLook(Look* out) {
     RowSelector* sel = PlayerProgression::GetCachedSelector();

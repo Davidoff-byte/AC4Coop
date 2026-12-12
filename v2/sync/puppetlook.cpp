@@ -1,5 +1,6 @@
 // sync/puppetlook (puppetlook.h).
 #include "puppetlook.h"
+#include "../engine/gear.h"
 #include "kinds.h"
 #include "../core/config.h"
 #include "../core/log.h"
@@ -17,15 +18,20 @@ constexpr uint8_t  kFmt = 1;
 constexpr int      kMaxKeys = 52;
 constexpr int      kHead = 1 + 4 + 8 + 1;   // fmt | ver | builder id | n
 
-struct Peer { bool have = false; uint32_t ver = 0, hash = 0; uint64_t builder = 0; int n = 0; uint32_t keys[kMaxKeys] = {}; };
+struct Peer { bool have = false; uint32_t ver = 0, hash = 0; uint64_t builder = 0; int n = 0; uint32_t keys[kMaxKeys] = {};
+             int nw = 0; uint8_t wtype[8] = {}; uint64_t wmesh[8] = {}; };
 Peer g_p[net::kMaxPeers];
 engine::puppet::Look g_own; uint32_t g_ownHash = 0, g_ownVer = 0, g_sentHash = 0;
 uint64_t g_lastReadUs = 0, g_lastSendUs = 0, g_lastStatsUs = 0;
 uint32_t s_tx = 0, s_rx = 0, s_builds = 0, s_keys = 0, s_builders = 0, s_missed = 0, s_asks = 0;
 
-uint32_t HashLook(const uint32_t* keys, int n, uint64_t builder) {
+uint32_t HashLook(const uint32_t* keys, int n, uint64_t builder, int nw = 0, const uint8_t* wt = nullptr, const uint64_t* wm = nullptr) {
     uint32_t h = engine::shiplook::Hash(keys, n);
     for (int b = 0; b < 8; ++b) { h ^= (uint32_t)(builder >> (8 * b)) & 0xFFu; h *= 0x01000193u; }
+    for (int k = 0; k < nw; ++k) {   // [Coop] PuppetWeapons: the worn weapons' meshes are part of the look
+        h ^= wt[k]; h *= 0x01000193u;
+        for (int b = 0; b < 8; ++b) { h ^= (uint32_t)(wm[k] >> (8 * b)) & 0xFFu; h *= 0x01000193u; }
+    }
     return h ? h : 1u;
 }
 
@@ -36,15 +42,25 @@ void OnRec(const net::InRecord& r) {
     const uint32_t ver = rd.U32();
     const uint64_t builder = rd.U64();
     const int n = rd.U8();
-    if (n > kMaxKeys || r.rec.len != kHead + 4 * n) return;
+    if (n > kMaxKeys || r.rec.len < kHead + 4 * n) return;
     uint32_t keys[kMaxKeys];
     for (int i = 0; i < n; ++i) keys[i] = rd.U32();
+    // [Coop] PuppetWeapons tail (optional): u8 nw | nw x (u8 WeaponType, u64 Visual mesh id)
+    int nw = 0; uint8_t wt[8] = {}; uint64_t wm[8] = {};
+    if (r.rec.len > kHead + 4 * n) {
+        nw = rd.U8();
+        if (nw > 8 || r.rec.len != kHead + 4 * n + 1 + 9 * nw) return;
+        for (int k = 0; k < nw; ++k) { wt[k] = rd.U8(); wm[k] = rd.U64(); }
+    }
     if (!rd.ok()) return;
     ++s_rx;
     Peer& p = g_p[r.peer];
-    const uint32_t h = HashLook(keys, n, builder);
+    const uint32_t h = HashLook(keys, n, builder, Cfg().puppetWeapons ? nw : 0, wt, wm);
     if (p.have && h == p.hash) { p.ver = ver; return; }
     p.have = true; p.ver = ver; p.builder = builder; p.n = n; p.hash = h; memcpy(p.keys, keys, 4u * (size_t)n);
+    p.nw = nw; memcpy(p.wtype, wt, sizeof(wt)); memcpy(p.wmesh, wm, sizeof(wm));
+    for (int k = 0; k < nw; ++k)
+        LOGI("[PLook] partner %u weapon type %u mesh %016llX\n", r.peer, wt[k], (unsigned long long)wm[k]);
     LOGI("[PLook] partner %u ver %u n %d builder %016llX hash %08X (ours: n %d builder %016llX) host %llu us\n", r.peer, ver, n,
          (unsigned long long)builder, h, g_own.n, (unsigned long long)g_own.builderId, (unsigned long long)net::HostNowUs());
 }
@@ -60,6 +76,10 @@ void Send(uint64_t nowUs) {
     net::Writer rw(r.data, sizeof(r.data));
     rw.U8(kFmt); rw.U32(g_ownVer); rw.U64(g_own.builderId); rw.U8((uint8_t)g_own.n);
     for (int i = 0; i < g_own.n; ++i) rw.U32(g_own.keys[i]);
+    if (Cfg().puppetWeapons && g_own.nw > 0 && kHead + 4 * g_own.n + 1 + 9 * g_own.nw <= (int)sizeof(r.data)) {
+        rw.U8((uint8_t)g_own.nw);
+        for (int k = 0; k < g_own.nw; ++k) { rw.U8(g_own.wtype[k]); rw.U64(g_own.wmesh[k]); }
+    }
     r.kind = wire::kPuppetLook; r.mask = 0; r.len = (uint8_t)rw.size();
     net::AddRecord(w, r);
     net::EndCount(w, off, 1);
@@ -71,7 +91,14 @@ void Tick(void*, uint64_t nowUs) {
         g_lastReadUs = nowUs;
         engine::puppet::Look o;
         if (engine::puppet::OwnLook(&o) >= 0 && o.n <= kMaxKeys) {
-            const uint32_t h = HashLook(o.keys, o.n, o.builderId);
+            if (Cfg().puppetWeapons) {   // our worn weapons' meshes, in a stable order (by WeaponType)
+                engine::gear::Worn w[engine::gear::kMax];
+                const int nw = engine::gear::ReadWorn(w);
+                for (int t = 0, k = 0; t < 256 && k < 8; ++t)
+                    for (int i = 0; i < nw && k < 8; ++i)
+                        if (w[i].type == t && w[i].mesh) { o.wtype[k] = (uint8_t)t; o.wmesh[k] = w[i].mesh; o.nw = ++k; }
+            }
+            const uint32_t h = HashLook(o.keys, o.n, o.builderId, o.nw, o.wtype, o.wmesh);
             if (h != g_ownHash) {
                 ++g_ownVer;
                 LOGI("[PLook] self ver %u n %d builder %016llX hash %08X host %llu us\n", g_ownVer, o.n, (unsigned long long)o.builderId, h,
@@ -94,6 +121,7 @@ bool Get(uint8_t peer, engine::puppet::Look* out) {
     if (!Cfg().puppetLook || peer >= net::kMaxPeers || !g_p[peer].have) return false;
     const Peer& p = g_p[peer];
     out->n = p.n; memcpy(out->keys, p.keys, 4u * (size_t)p.n); out->builderId = p.builder; out->mode = Cfg().puppetLook;
+    out->nw = Cfg().puppetWeapons ? p.nw : 0; memcpy(out->wtype, p.wtype, sizeof(p.wtype)); memcpy(out->wmesh, p.wmesh, sizeof(p.wmesh));
     return true;
 }
 

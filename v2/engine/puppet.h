@@ -21,7 +21,12 @@ bool  InstallPadGuard();                                      // init: hook GetU
 // [Coop] PuppetLook: the partner's own body choice. keys: the group-tag keys of its cached selector [0x04DEEF90];
 // builderId: its cached EntityBuilder's object id ([0x04DEEF94] handle container +0xC). mode 1: keys only (our builder),
 // 2: also its builder when that is loaded here, 3: also asks the loading thread for it (UNVERIFIED live).
-struct Look { int n = -1; uint32_t keys[52] = {}; uint64_t builderId = 0; int mode = 0; };
+struct Look { int n = -1; uint32_t keys[52] = {}; uint64_t builderId = 0; int mode = 0;
+              int nw = 0; uint8_t wtype[8] = {}; uint64_t wmesh[8] = {}; };   // [Coop] PuppetWeapons: worn type -> Visual mesh id
+// [Coop] PuppetLook / PuppetWeapons: a resource by object id, through a reference of our own (taken once, kept for the
+// session; up to 32 ids). Returns the field that holds our handle container when its object is loaded with vtable `vt`,
+// else null; `ask` queues one load (sub_A2A6C0, the engine's player-load call) for an id not loaded. Game tick only.
+void* const* HeldResource(uint64_t id, uint32_t vt, bool ask, bool* asked = nullptr);
 struct LookUsed { bool keys = false, builder = false; int missed = 0; bool loadAsked = false; };
 void* Build(Fail& why, const Look* look = nullptr, LookUsed* used = nullptr);   // a body from the player's cached builder + selector
 int   OwnLook(Look* out);

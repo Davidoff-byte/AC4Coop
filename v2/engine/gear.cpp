@@ -6,6 +6,7 @@
 #include <cstdio>
 #include "../core/mem.h"
 #include "ship.h"
+#include "puppet.h"
 #include "scimitar/World.h"
 #include "scimitar/Entity.h"
 #include "Hook.h"
@@ -126,7 +127,23 @@ bool BoneOf(void* ent, uint8_t bone, HookMath::Transform& out) {
     return BoneWorld(SkeletonOf((uint32_t)(uintptr_t)ent), bone, out);
 }
 
-int Attach(void* puppet, Set& s) {
+uint32_t VisualOf(uint32_t ent) {
+    uint32_t arr = 0; uint16_t n = 0;
+    if (!ent || !mem::Read(ent + 0x60, &arr) || !arr || !mem::Read(ent + 0x66, &n) || n > 96) return 0;
+    for (uint16_t i = 0; i < n; ++i) {
+        const uint32_t c = mem::ReadOr<uint32_t>(arr + 4u * i, 0);
+        if (c && mem::ReadOr<uint32_t>(c, 0) == 0x01E7F568u) return c;
+    }
+    return 0;
+}
+
+uint64_t VisualMeshId(uint32_t ent) {
+    const uint32_t v = VisualOf(ent), hc = v ? mem::ReadOr<uint32_t>(v + 0xC, 0) : 0;
+    if (!hc) return 0;
+    return ((uint64_t)mem::ReadOr<uint32_t>(hc + 0x10, 0) << 32) | mem::ReadOr<uint32_t>(hc + 0xC, 0);
+}
+
+int Attach(void* puppet, Set& s, const uint8_t* wtypes, const uint64_t* meshes, int nMeshes) {
     World* world = World::GetCurrentWorld();
     Entity* player = world ? world->GetPlayer() : nullptr;
     const uint32_t pskel = player ? SkeletonOf((uint32_t)(uintptr_t)player) : 0;
@@ -152,8 +169,27 @@ int Attach(void* puppet, Set& s) {
             continue;
         }
         *(uint32_t*)(uintptr_t)(ch + kHierKind) = 0;   // the clone's father kind: none (no engine pull/push to the player)
-        world->AddEntity((Entity*)out);                   // deferred by the engine to the next frame
         const int wt = WeaponTypeOf(e);
+        if (meshes && wt >= 0) {   // [Coop] PuppetWeapons: the partner's mesh for this weapon type
+            uint64_t want = 0;
+            for (int m = 0; m < nMeshes; ++m) if (wtypes[m] == (uint8_t)wt) want = meshes[m];
+            const uint64_t have = VisualMeshId(e);
+            const uint32_t vis = VisualOf((uint32_t)(uintptr_t)out);
+            if (want && want != have && vis) {
+                bool asked = false;
+                void* const* f = engine::puppet::HeldResource(want, 0x02595BC8u, true, &asked);
+                if (f) {
+                    ((int(__cdecl*)(uint32_t, const void*, char))0x00A2D870)(vis + 0xC, (const void*)f, 0);
+                    ++s.meshSet;
+                    LOGI("[Gear] clone of type %d: partner mesh %016llX set (ours %016llX)\n", wt, (unsigned long long)want, (unsigned long long)have);
+                } else {
+                    ++s.meshPending;
+                    LOGI("[Gear] clone of type %d: partner mesh %016llX not loaded here%s (ours %016llX kept)\n", wt, (unsigned long long)want,
+                         asked ? ", load asked" : "", (unsigned long long)have);
+                }
+            }
+        }
+        world->AddEntity((Entity*)out);                   // deferred by the engine to the next frame
         ship::Track(out);   // [Coop] RemoveOnce: a travel's World sweep removes runtime-built clones too (entity-lifecycle.md)
         s.clone[s.n] = out; s.bone[s.n] = bone; s.local[s.n] = local; s.wtype[s.n] = (uint8_t)(wt < 0 ? 0xFF : wt);
         s.hidden[s.n] = (uint8_t)((mem::ReadOr<uint32_t>(e + 0x50, 0) >> 7) & 1); ++s.n;
@@ -274,6 +310,7 @@ int ReadWorn(Worn out[kMax]) {
         const int wt = WeaponTypeOf(e);
         if (wt < 0) continue;
         w.type = (uint8_t)wt; w.kind = (uint8_t)(kind > 255 ? 255 : kind);
+        w.mesh = VisualMeshId(e);
         LogSig(e);
         w.hidden = (uint8_t)((mem::ReadOr<uint32_t>(e + 0x50, 0) >> 7) & 1);
         ++n;
@@ -327,7 +364,7 @@ void Release(Set& s, bool engineFreed) {
         ship::Untrack(s.clone[k]);
         s.clone[k] = nullptr;
     }
-    s.n = 0;
+    s.n = 0; s.meshSet = 0; s.meshPending = 0;
 }
 
 }  // namespace v2::engine::gear
