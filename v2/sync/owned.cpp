@@ -184,6 +184,7 @@ uint64_t g_lastScanUs = 0, g_lastBindUs = 0, g_lastStatsUs = 0;
 std::atomic<uint32_t> g_reasserts{0};   // ReplicaAliasKeep: streamed actions played again on a replica body (own updates)
 std::atomic<uint32_t> g_keepGaveUp{0};  // ReplicaAliasKeep: streamed aliases left after kKeepFails tries that did not hold
 uint32_t s_how[6] = {};               // replica plan samples by interp::How (hold/lin/spl/step/ext), 3E delay A/B
+uint32_t s_deckStaleHull = 0;   // [Coop] CrewDeck: writes skipped, the plan's hull is no longer the ship's
 uint32_t s_deckTx = 0, s_deckPlans = 0, s_deckNoHull = 0, s_deckHides = 0, s_deckShowLate = 0, s_deckClaimHeld = 0;   // [Coop] CrewDeck
 uint32_t s_holdWrites = 0;              // ReplicaHold: physics writes because the scanned body was > kHoldM off its plan
 constexpr float kHoldM = 0.75f;
@@ -1241,7 +1242,15 @@ void OwnUpdate(void* human) {
             if (!engine::npc::Take(e.ent)) return;
             e.taken = true;
         }
-        if (deckHull) { HookMath::Transform dm; if (deck::ToWorld(deckHull, dlp, dlq, dm)) m = dm; }   // [Coop] CrewDeck: the hull as drawn now
+        // Live 2026-12-12 (S-crewkeep arm 1 b, guest 25180, 659.75 s): the plan still named the partner's ghost hull after the
+        // engine had removed it (629 s, ghost world-removed); ToWorld read the freed hull, npc::Drive wrote pos (nan, 1, 0)
+        // ([Guard] line) and 0.9 s later a job thread hung in the navmesh walk sub_66A270 on NaN end points (full dump
+        // hang-25180-214152, the live s6 hang's stack). The hull is resolved again here; a hull that is no longer the
+        // ship's is not read and the body is not moved.
+        if (deckHull) {
+            if (deck::Resolve(e.deckRef) != deckHull) { ++s_deckStaleHull; return; }
+            HookMath::Transform dm; if (deck::ToWorld(deckHull, dlp, dlq, dm)) m = dm; else return;   // [Coop] CrewDeck: the hull as drawn now
+        }
         engine::npc::Drive(e.ent, m, physics);
         float now[3];
         if (engine::npc::Position(e.ent, now)) memcpy(e.actual, now, sizeof(now));
@@ -1354,7 +1363,7 @@ void LogStats(uint64_t nowUs) {
     LOGI("[Stats] ownedfar owner40=%d replica40=%d aliasKeep=%u keepGaveUp=%u holdWrites=%u how hold/lin/spl/step/ext=%u/%u/%u/%u/%u deadRecv=%u\n", farOwner40, farReplica40, g_reasserts.load(std::memory_order_relaxed),
          g_keepGaveUp.load(std::memory_order_relaxed), s_holdWrites, s_how[1], s_how[2], s_how[3], s_how[4], s_how[5], engine::fight::DeadReceivers());
     if (Cfg().crewKeep) LOGI("[Stats] crewkeep held=%u built=%d quarantined=%d hidden=%u skipped=%u\n", s_keepHeld, g_builtN, g_quarN, s_quarHidden, s_quarSkipped);
-    if (Cfg().crewDeck) LOGI("[Stats] crewdeck tx=%u plans=%u noHull=%u hides=%u showLate=%u claimHeld=%u\n", s_deckTx, s_deckPlans, s_deckNoHull, s_deckHides, s_deckShowLate, s_deckClaimHeld);
+    if (Cfg().crewDeck) LOGI("[Stats] crewdeck tx=%u plans=%u noHull=%u hides=%u showLate=%u claimHeld=%u staleHull=%u\n", s_deckTx, s_deckPlans, s_deckNoHull, s_deckHides, s_deckShowLate, s_deckClaimHeld, s_deckStaleHull);
     if (Cfg().statechartGuard) LOGI("[Stats] scguard calls=%u skipped=%u\n", engine::scguard::Calls(), engine::scguard::Skipped());
     {
         const engine::fight::HitCounts hc = engine::fight::Counts(1);
