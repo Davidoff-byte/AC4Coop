@@ -236,9 +236,10 @@ struct Ghost {
     bool spHave = false; float spZ = 0, spVz = 0, spN[3] = { 0, 0, 1 }, spVn[3] = {}; uint64_t spUs = 0;
     float hull = -1.0f, maxHull = -1.0f;      // [Coop] PvpShips: the owner's hull, mirrored onto the ghost
     uintptr_t holdRec = 0; bool heldAlone = false;   // [Coop] PeerShipHold
+    int readds = 0; uint64_t readdUs = 0;            // [Coop] PeerShipReAdd
 };
 Ghost g_g[net::kMaxPeers];
-uint32_t s_holds = 0, s_holdFail = 0, s_heldAlone = 0;   // [Coop] PeerShipHold
+uint32_t s_holds = 0, s_holdFail = 0, s_heldAlone = 0, s_readds = 0;   // [Coop] PeerShipHold
 uint32_t s_engineRemoved = 0;   // [Coop] RemoveOnce: ghosts whose removal the engine queued
 uint32_t s_rx = 0, s_builds = 0, s_removes = 0, s_lost = 0, s_writes = 0, s_ext = 0, s_asks = 0, s_askFail = 0;
 uint32_t s_frames = 0, s_over = 0, s_pops = 0, s_popsGap = 0, s_framesXY = 0, s_overXY = 0;
@@ -328,7 +329,7 @@ void Drop(Ghost& g, bool remove) {
     }
     engine::ship::Untrack(g.ent);
     if (g.holdRec) { engine::ship::ReleaseRef(g.holdRec); g.holdRec = 0; }   // [Coop] PeerShipHold: after our own removal
-    g.heldAlone = false;
+    g.heldAlone = false; g.readds = 0; g.readdUs = 0;
     g.ent = nullptr; g.comp = nullptr; g.driveOff = false; g.aj = Jit{}; g.ajxy = Jit{}; g.haveW = false; g.lastWUs = 0;
     g.deckReady = false; g.deckTaken = false; g.deckTick = 0; g.ownerWrote = false;
     g.gcl = nullptr; g.gclTryUs = 0; g.ghostSail = g.ghostCapt = g.target = -1; g.haveWrote = false; g.spHave = false;
@@ -373,6 +374,15 @@ void Keep(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
     if (g.ent && g.holdRec && !g.heldAlone && engine::ship::HeldStrong(g.holdRec) == 1) {   // only ours: the engine let it go
         g.heldAlone = true; ++s_heldAlone;
         LOGI("[PeerShip] ghost of peer %u: held by our ref alone (%p, dist %.0f)\n", peer, g.ent, g.dist);
+    }
+    // [Coop] PeerShipReAdd (live s7: after a travel the engine took the fresh ghost out of the world, +0xD0 0, then let it
+    // go; PeerShipHold kept the object but it was not drawn): add it to the current world again, at most 3 times, 2 s apart
+    if (g.ent && g.holdRec && Cfg().peerShipReAdd && g.gen == tick::WorldGen() && engine::ship::WorldAdds(g.ent) == 0 &&
+        g.readds < 3 && nowUs - g.readdUs > 2000000) {
+        g.readdUs = nowUs; ++g.readds;
+        const bool ok = engine::ship::ReAdd(g.ent); if (ok) ++s_readds;
+        LOGI("[PeerShip] ghost of peer %u: not in the world (+0xD0 0, strong %u): added again %d (try %d)\n", peer,
+             engine::ship::HeldStrong(g.holdRec), ok ? 1 : 0, g.readds);
     }
     if (g.ent) return;
     uint32_t tag = 0;
@@ -734,10 +744,10 @@ void Tick(void*, uint64_t nowUs) {
         for (uint8_t peer = 0; peer < net::kMaxPeers; ++peer) if (g_g[peer].used && g_g[peer].ent) { ghost = g_g[peer].ent; gg = &g_g[peer]; }
         float dist = -1.0f;
         for (uint8_t peer = 0; peer < net::kMaxPeers; ++peer) if (g_g[peer].used && peer != net::SelfId()) dist = g_g[peer].dist;
-        LOGI("[Stats] peership tx=%u rx=%u ghost=%p asks=%u askFail=%u builds=%u removes=%u lost=%u engineRemoved=%u writes=%u ext=%u | jitter frames=%u over15=%u (%.2f%%) pops=%u | self frames=%u over15=%u (%.2f%%) | xy frames=%u over15=%u | dist=%.0f range=%u popsGap=%u | hold %u fail %u alone %u\n",
+        LOGI("[Stats] peership tx=%u rx=%u ghost=%p asks=%u askFail=%u builds=%u removes=%u lost=%u engineRemoved=%u writes=%u ext=%u | jitter frames=%u over15=%u (%.2f%%) pops=%u | self frames=%u over15=%u (%.2f%%) | xy frames=%u over15=%u | dist=%.0f range=%u popsGap=%u | hold %u fail %u alone %u readd %u\n",
              s_tx, s_rx, ghost, s_asks, s_askFail, s_builds, s_removes, s_lost, s_engineRemoved, s_writes, s_ext, s_frames, s_over,
              s_frames ? 100.0 * s_over / s_frames : 0.0, s_pops, s_selfFrames, s_selfOver,
-             s_selfFrames ? 100.0 * s_selfOver / s_selfFrames : 0.0, s_framesXY, s_overXY, dist, s_range, s_popsGap, s_holds, s_holdFail, s_heldAlone);
+             s_selfFrames ? 100.0 * s_selfOver / s_selfFrames : 0.0, s_framesXY, s_overXY, dist, s_range, s_popsGap, s_holds, s_holdFail, s_heldAlone, s_readds);
         {   // ship spec deaths under our live requests ([Coop] OwnedSpecRedirect; S-capture run 2 crash): logged when they change
             const engine::spawnlib::ShipStats ss = engine::spawnlib::GetShips();
             static uint32_t s_lastSpec = 0;

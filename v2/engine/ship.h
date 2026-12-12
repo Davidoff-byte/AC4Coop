@@ -82,6 +82,10 @@ uint32_t RemoveWatchFull();
 // [Coop] PeerShipHold: one strong ref of our own on an entity's handle record (0 = not taken); ReleaseRef gives it back
 // (the last one queues the engine's destroy, as the engine's own release does). HeldStrong: the record's strong count.
 uintptr_t HoldRef(void* ent);
+// ent+0xD0: World::AddEntity's count (sub_5A7F20 +1, 0x005A7F39; sub_5A8080 -1, 0x005A8097). Live s7 2026-12-12: a held
+// ghost read 0 (not drawn), the partner's ghost on the other copy 1.
+int       WorldAdds(void* ent);
+bool      ReAdd(void* ent);   // World::AddEntity on the current world (deferred by the engine to the next frame)
 void      ReleaseRef(uintptr_t rec);
 uint32_t  HeldStrong(uintptr_t rec);
 

@@ -421,6 +421,13 @@ uintptr_t HoldRef(void* ent) {
     _InterlockedIncrement((volatile long*)(rec + 8));
     return rec;
 }
+int WorldAdds(void* ent) { return ent ? mem::ReadOr<int>((uintptr_t)ent + 0xD0, -99) : -99; }
+bool ReAdd(void* ent) {
+    World* w = World::GetCurrentWorld();
+    if (!w || !ent) return false;
+    w->AddEntity((Entity*)ent);
+    return true;
+}
 uint32_t HeldStrong(uintptr_t rec) { return rec ? (mem::ReadOr<uint32_t>(rec + 8, 0) & 0xFFFFFFu) : 0; }
 void ReleaseRef(uintptr_t rec) {
     if (!rec) return;
