@@ -18,7 +18,13 @@ enum class Fail : uint8_t { None, NoWorld, NoPlayer, WhiteRoom, Loading, NoBuild
 const char* FailName(Fail f);
 
 bool  InstallPadGuard();                                      // init: hook GetUnusedPadID
-void* Build(Fail& why);                                       // a body from the player's cached builder + selector
+// [Coop] PuppetLook: the partner's own body choice. keys: the group-tag keys of its cached selector [0x04DEEF90];
+// builderId: its cached EntityBuilder's object id ([0x04DEEF94] handle container +0xC). mode 1: keys only (our builder),
+// 2: also its builder when that is loaded here, 3: also asks the loading thread for it (UNVERIFIED live).
+struct Look { int n = -1; uint32_t keys[52] = {}; uint64_t builderId = 0; int mode = 0; };
+struct LookUsed { bool keys = false, builder = false; int missed = 0; bool loadAsked = false; };
+void* Build(Fail& why, const Look* look = nullptr, LookUsed* used = nullptr);   // a body from the player's cached builder + selector
+int   OwnLook(Look* out);                                     // game tick: our own keys and builder id (-1: no selector yet)
 bool  AddToWorld(void* ent, const float pos[3]);              // pad-guard marker, World::AddEntity, place at pos
 void  Remove(void* ent);                                      // RemoveFighter when it is a fighter, World::RemoveEntity
 void* HumanOf(void* ent);                                     // AIEntityHelper::GetHuman 013905A0

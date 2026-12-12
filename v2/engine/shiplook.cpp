@@ -76,10 +76,17 @@ Own OwnSelection() {
 
 uintptr_t MakeSelector(const uint32_t* keys, int n, int* missed) {
     *missed = 0;
-    const uintptr_t psm = Psm(), reg = Registry();
-    if (!psm || !reg || n < 0 || n > kMaxKeys || mem::Vtable((const void*)psm) != 0x026AF650u) return 0;
+    const uintptr_t psm = Psm();
+    if (!psm || mem::Vtable((const void*)psm) != 0x026AF650u) return 0;
+    return MakeSelectorFrom(psm + kPsmSel, keys, n, missed);
+}
+
+uintptr_t MakeSelectorFrom(uintptr_t src, const uint32_t* keys, int n, int* missed) {
+    *missed = 0;
+    const uintptr_t reg = Registry();
+    if (!src || !reg || n < 0 || n > kMaxKeys) return 0;
     alignas(16) uint8_t tmp[kSelSize];
-    if (!mem::Read((const void*)(psm + kPsmSel), tmp, sizeof(tmp))) return 0;
+    if (!mem::Read((const void*)src, tmp, sizeof(tmp))) return 0;
     uintptr_t ents[kMaxKeys] = {};
     for (int i = 0; i < n; ++i) if (!(ents[i] = Lookup(reg, keys[i]))) ++*missed;
     if (*missed) return 0;   // a key unknown here: no selector (the ghost builds as before), never a partial look

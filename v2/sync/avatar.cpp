@@ -5,6 +5,7 @@
 //    applies it (engine/puppet Drive: the one writer of that body, R8). The tick spawns the body when the peer's
 //    stream is live and in our world, and removes it when the peer is gone or elsewhere (v1 despawn rules).
 #include "avatar.h"
+#include "puppetlook.h"
 #include "avatar_wire.h"
 #include "kinds.h"
 #include "peership.h"
@@ -59,6 +60,7 @@ struct Plan {                                // tick -> the puppet's own update 
 };
 
 struct Remote {
+    uint32_t              lookHash = 0; uint64_t lookAtUs = 0; bool lookFull = true; int lookTries = 0;   // [Coop] PuppetLook
     uint32_t              blendLerps = 0;   // [Coop] PuppetBlendLerp: plans whose blends were interpolated
     // [Coop] PuppetPauseIdle (tick): the last anim the peer showed standing still on foot, and the silence episode state
     engine::avatar::Anim  idleAnim{};
@@ -311,10 +313,23 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
         if (v.ent && d > kFarM) { Despawn(v, id, "far: over 800 m"); ++v.farDrops; return; }
         if (!v.ent && d > kNearM) return;
     }
+    // [Coop] PuppetLook: a body built with another look than the partner's latest (it changed outfit, or its record came
+    // after the build), or without all of it (its builder not loaded here yet: mode 3 asked for it), is built again
+    if (v.ent && Cfg().puppetLook && hostNow - v.lookAtUs >= 15000000) {
+        const uint32_t h = puppetlook::HashOf(id);
+        if (h && (h != v.lookHash || (!v.lookFull && v.lookTries < 6))) {
+            if (h == v.lookHash) ++v.lookTries; else v.lookTries = 0;
+            v.lookAtUs = hostNow;
+            Despawn(v, id, h != v.lookHash ? "look changed" : "look incomplete");
+            return;
+        }
+    }
     if (!v.ent) {
         if (!g_localWorld || hostNow - v.firstRxUs < kStableUs || hostNow < v.retryAtUs) return;
         engine::puppet::Fail why;
-        void* ent = engine::puppet::Build(why);
+        engine::puppet::Look look; engine::puppet::LookUsed used;
+        const bool haveLook = puppetlook::Get(id, &look);
+        void* ent = engine::puppet::Build(why, haveLook ? &look : nullptr, &used);
         if (!ent) {
             ++v.spawnFails; v.lastFail = why; v.retryAtUs = hostNow + kSpawnRetryUs;
             LOGW("[Avatar] puppet of peer %u: %s\n", id, engine::puppet::FailName(why));
@@ -322,6 +337,11 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
         }
         engine::puppet::AddToWorld(ent, p.pos);
         v.ent = ent; v.gen = tick::WorldGen(); v.handle = 0; ++v.spawns;
+        if (haveLook) {
+            v.lookHash = puppetlook::HashOf(id); v.lookAtUs = hostNow;
+            v.lookFull = used.keys && (look.mode < 2 || used.builder || look.builderId == 0);
+            puppetlook::NoteBuilt(id, used);
+        } else { v.lookHash = 0; v.lookFull = true; }
         v.gearTried = false; v.gearAtUs = hostNow + 2000000;
         v.drive = engine::puppet::DriveState{};
         v.human.store(engine::puppet::HumanOf(ent), std::memory_order_release);

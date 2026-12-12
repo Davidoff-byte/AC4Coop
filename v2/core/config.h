@@ -109,6 +109,7 @@ struct Config {
     int  peerShipFire;        // PeerShipFire: the partner's broadsides are fired by its ghost here, for the look (sync/shipfire)
     int  ghostNeutral;        // GhostNeutral: EnemyOf answers no for any pair with a partner's ghost (engine/faction)
     int  ghostFaction;        // GhostFaction: a partner's ghost takes our ship's faction (sync/ghostfaction)
+    int  puppetLook;          // PuppetLook: the partner's body built with its own builder id / selector keys (sync/puppetlook)
     int  travelSpread;        // TravelSpread: after a travel the guest moves its Jackdaw 80 m off the partner's if within 45 m (sync/regroup)
     int  regroupKey;          // RegroupKey: a virtual-key code; pressed on foot, you go to the partner's side (sync/regroup)
     int  travelFollow;        // TravelFollow: 1 = our fast travels go to the partner, its other world is noticed, keys take you there; 2 = + follow at once (sync/travel)

@@ -92,6 +92,7 @@
     <ClCompile Include="sync\owned.cpp" />
     <ClCompile Include="sync\ships.cpp" />
     <ClCompile Include="sync\peership.cpp" />
+    <ClCompile Include="sync\puppetlook.cpp" />
     <ClCompile Include="sync\shiplook.cpp" />
     <ClCompile Include="sync\weather.cpp" />
     <ClCompile Include="sync\notoriety.cpp" />

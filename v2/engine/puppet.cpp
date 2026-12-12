@@ -13,6 +13,9 @@
 #include "scimitar/DuplicationManager.h"
 #include "scimitar/LoadingManager.h"
 #include "scimitar/PlayerProgression.h"
+#include "scimitar/HandleManager.h"
+#include "scimitar/LoadingThread.h"
+#include "shiplook.h"
 #include "Hook.h"
 
 #include <windows.h>
@@ -96,7 +99,46 @@ int DupDepth() {
 int      LastGuardPad() { return g_lastPad.load(); }
 uint32_t GuardCalls() { return g_guardCalls.load(); }
 
-void* Build(Fail& why) {
+namespace {
+uint64_t HandleId(const void* hc) {   // a handle container's object id (+0xC lo, +0x10 hi; HandleManager.h)
+    if (!hc) return 0;
+    const uint32_t lo = mem::ReadOr<uint32_t>((uintptr_t)hc + 0xC, 0), hi = mem::ReadOr<uint32_t>((uintptr_t)hc + 0x10, 0);
+    return ((uint64_t)hi << 32) | lo;
+}
+// [Coop] PuppetLook=3: one load request per builder id, its handle slot static (it escapes into the queued task:
+// sub_A2A6C0 -> sub_A29AF0, v1 review CR-2). The engine's own player load passes stream sub_A3FB90() and sub_A3FBA0()
+// (0x012FA015 / 0x012FA016); no callback here: the loaded object appears in the container.
+constexpr int kLoadSlots = 8;
+uint64_t g_loadId[kLoadSlots] = {};
+HandleContainer* g_loadSlot[kLoadSlots] = {};
+int g_loadN = 0;
+void* LoadedBuilder(uint64_t id, bool ask, bool* asked) {
+    HandleContainer* hc = HandleManager::GetInstance()->FindContainer(id, nullptr);
+    void* b = hc ? mem::HandleObject(hc) : nullptr;
+    if (b && mem::Readable(b, 8) && mem::ReadOr<uint32_t>((uintptr_t)b, 0) == 0x01E57790u) return b;
+    if (!ask) return nullptr;
+    for (int i = 0; i < g_loadN; ++i) if (g_loadId[i] == id) return nullptr;   // asked already: wait for it
+    if (g_loadN == kLoadSlots) return nullptr;
+    HandleContainer* ref = HandleManager::GetInstance()->CreateReference(id, nullptr);   // kept: the load fills it
+    if (!ref) return nullptr;
+    const int k = g_loadN++;
+    g_loadId[k] = id; g_loadSlot[k] = ref;
+    const int c = Hook::CallCdeclMethod<int>(0xA3FBA0);
+    LoadingThread::AddLoadTask_Callback(0, LoadingThread::GetFastLoadDataStream(), c, id, (int)&g_loadSlot[k], 0, 0, 0, 0, 0);
+    if (asked) *asked = true;
+    return nullptr;
+}
+}  // namespace
+
+int OwnLook(Look* out) {
+    RowSelector* sel = PlayerProgression::GetCachedSelector();
+    if (!sel || !mem::Readable(sel, 0x24)) return out->n = -1;
+    out->n = shiplook::SelectorKeys((uintptr_t)sel, out->keys, 52);
+    out->builderId = HandleId(PlayerProgression::GetCachedBuilderHandle());
+    return out->n;
+}
+
+void* Build(Fail& why, const Look* look, LookUsed* used) {
     why = Fail::None;
     World* world = World::GetCurrentWorld();
     if (!world) { why = Fail::NoWorld; return nullptr; }
@@ -117,9 +159,22 @@ void* Build(Fail& why) {
     if (mem::ReadOr<uint32_t>((uintptr_t)builder, 0) != 0x01E57790u) { why = Fail::NoBuilder; return nullptr; }
     // BuildEntityWithSelector consumes the selector it gets, so it gets a duplicate, made inside a duplication scope as
     // the engine's own sub_12F9C90 does (A2D5A0(1,0) / Duplicate / A2F320).
-    DuplicationManager::Begin(1, 0);
-    RowSelector* dup = selector->Duplicate(0, 0);
-    DuplicationManager::End();
+    RowSelector* dup = nullptr;
+    if (look && look->mode >= 1 && look->n >= 0) {   // [Coop] PuppetLook: our selector's bytes with the partner's keys
+        int missed = 0;
+        dup = (RowSelector*)shiplook::MakeSelectorFrom((uintptr_t)selector, look->keys, look->n, &missed);
+        if (used) { used->keys = dup != nullptr; used->missed = missed; }
+    }
+    if (look && look->mode >= 2 && look->builderId && look->builderId != HandleId(PlayerProgression::GetCachedBuilderHandle())) {
+        bool asked = false;
+        if (void* b = LoadedBuilder(look->builderId, look->mode >= 3, &asked)) { builder = b; if (used) used->builder = true; }
+        if (used) used->loadAsked = asked;
+    }
+    if (!dup) {
+        DuplicationManager::Begin(1, 0);
+        dup = selector->Duplicate(0, 0);
+        DuplicationManager::End();
+    }
     if (!dup || !mem::Readable(dup, 8)) { why = Fail::DupFailed; return nullptr; }
     // [Coop] BuildLock (engine/buildlock.h, crash 0x0134E162): no engine EntityBuilder apply on another thread while ours
     // runs, else its binding context replaces ours mid-build. Busy for 20 ms: refused, retried later. (The duplicate is

@@ -23,6 +23,7 @@
 #include "sync/travel.h"
 #include "sync/rewards.h"
 #include "sync/shiplook.h"
+#include "sync/puppetlook.h"
 #include "sync/notoriety.h"
 #include "sync/pausebeat.h"
 #include "sync/status.h"
@@ -84,6 +85,7 @@ void Init() {
     if (net::Start()) {
         tick::Register("net-in", 100, [](void*, uint64_t) { net::TickDrain(); });   // every received record and event
         presence::Init();   // phase 1: the presence / beat oracle
+        puppetlook::Init(); // [Coop] PuppetLook: the partner's body wears its own outfit
         avatar::Init();     // phase 2: the avatar stream
         guards::Init();     // phase 3a-b: the host's guards on the guest, kills both ways ([Coop] Guards=1)
         owned::Init();      // phase 3B: guards owned per spawn key, moved by distance ([Coop] Guards=2)
