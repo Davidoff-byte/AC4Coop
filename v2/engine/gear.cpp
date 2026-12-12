@@ -2,6 +2,8 @@
 #include "gear.h"
 #include "../core/crash_ctx.h"
 #include "../core/log.h"
+#include "../core/config.h"
+#include <cstdio>
 #include "../core/mem.h"
 #include "ship.h"
 #include "scimitar/World.h"
@@ -179,6 +181,56 @@ namespace {
 uint32_t g_src[kMax] = {}; int g_srcN = 0; uint32_t g_srcPlayer = 0; uint64_t g_srcScanTick = 0, g_tick = 0;
 }
 
+// [Log] GearSig (krys 2026-12-13: relay the partner's sword / pistol): what tells one sword from another on a worn weapon
+// entity. Logged once per new source: its component vtables, and under its Visual (vt 0x01E7F568) every handle container
+// reached within two hops (object vtable + object id), so two runs with different swords show which ids change.
+// Read-only; the class names (Visual, LODSelector 0x01E7ECC0, MeshInstanceData 0x02596100, Mesh 0x02595BC8) are the class
+// map's; which field holds the mesh is NOT known: this is the probe for it.
+uint32_t g_sigDone[32] = {}; int g_sigN = 0;
+bool InExe(uint32_t v) { return v >= 0x00401000u && v < 0x0527E000u; }
+void SigHandles(const char* what, uint32_t obj, int depth, char* out, size_t cap, size_t& o) {
+    uint32_t d[0x30] = {};
+    if (!mem::Read((const void*)(uintptr_t)obj, d, sizeof(d))) return;
+    for (int i = 1; i < 0x30 && o + 64 < cap; ++i) {
+        const uint32_t p = d[i];
+        if (!p || (p & 3) || p < 0x10000) continue;
+        uint32_t h[5] = {};
+        if (!mem::Read((const void*)(uintptr_t)p, h, sizeof(h))) continue;
+        // a handle container: +0 object (or 0), +0xC/+0x10 a 64-bit id with a non-zero high or low part, +8 flags
+        if ((h[3] || h[4]) && (!h[0] || InExe(mem::ReadOr<uint32_t>(h[0], 0))) && h[3] != p) {
+            const uint32_t ovt = h[0] ? mem::ReadOr<uint32_t>(h[0], 0) : 0;
+            if (h[0] && !InExe(ovt)) continue;
+            o += (size_t)snprintf(out + o, cap - o, " %s+%X:hc{id %08X%08X vt %08X}", what, i * 4, h[4], h[3], ovt);
+            continue;
+        }
+        const uint32_t vt = h[0];
+        if (depth > 0 && (vt == 0x01E7ECC0u || vt == 0x02596100u || vt == 0x02595BC8u)) {
+            o += (size_t)snprintf(out + o, cap - o, " %s+%X:obj{vt %08X}", what, i * 4, vt);
+            char sub[16]; snprintf(sub, sizeof(sub), "%s.%X", what, i * 4);
+            SigHandles(sub, p, depth - 1, out, cap, o);
+        }
+    }
+}
+void LogSig(uint32_t e) {
+    if (!Cfg().logGearSig) return;
+    for (int i = 0; i < g_sigN; ++i) if (g_sigDone[i] == e) return;
+    if (g_sigN < 32) g_sigDone[g_sigN++] = e;
+    uint32_t arr = 0; uint16_t n = 0;
+    if (!mem::Read(e + 0x60, &arr) || !arr || !mem::Read(e + 0x66, &n) || n > 96) return;
+    char b[1600]; size_t o = 0; b[0] = 0;
+    const uint32_t own = mem::ReadOr<uint32_t>(e + 0xC8, 0);
+    o += (size_t)snprintf(b + o, sizeof(b) - o, "type %d self id %08X%08X comps", WeaponTypeOf(e), own ? mem::ReadOr<uint32_t>(own + 0x10, 0) : 0,
+                          own ? mem::ReadOr<uint32_t>(own + 0xC, 0) : 0);
+    uint32_t visual = 0;
+    for (uint16_t i = 0; i < n && o + 16 < sizeof(b); ++i) {
+        const uint32_t c = mem::ReadOr<uint32_t>(arr + 4u * i, 0), vt = c ? mem::ReadOr<uint32_t>(c, 0) : 0;
+        o += (size_t)snprintf(b + o, sizeof(b) - o, " %08X", vt);
+        if (vt == 0x01E7F568u) visual = c;
+    }
+    LOGI("[GearSig] %08X %s\n", e, b);
+    if (visual) { o = 0; b[0] = 0; SigHandles("V", visual, 2, b, sizeof(b), o); LOGI("[GearSig] %08X visual%s\n", e, b); }
+}
+
 int ReadWorn(Worn out[kMax]) {
     ++g_tick;
     World* world = World::GetCurrentWorld();
@@ -222,6 +274,7 @@ int ReadWorn(Worn out[kMax]) {
         const int wt = WeaponTypeOf(e);
         if (wt < 0) continue;
         w.type = (uint8_t)wt; w.kind = (uint8_t)(kind > 255 ? 255 : kind);
+        LogSig(e);
         w.hidden = (uint8_t)((mem::ReadOr<uint32_t>(e + 0x50, 0) >> 7) & 1);
         ++n;
     }
