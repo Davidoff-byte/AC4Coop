@@ -237,6 +237,7 @@ struct Ghost {
     float hull = -1.0f, maxHull = -1.0f;      // [Coop] PvpShips: the owner's hull, mirrored onto the ghost
     uintptr_t holdRec = 0; bool heldAlone = false;   // [Coop] PeerShipHold
     int readds = 0; uint64_t readdUs = 0;            // [Coop] PeerShipReAdd
+    float waterW = 0.0f; uint64_t waterWUs = 0;      // [Coop] PeerShipWater=2: 0 = the partner's own height, 1 = ours
 };
 Ghost g_g[net::kMaxPeers];
 uint32_t s_holds = 0, s_holdFail = 0, s_heldAlone = 0, s_readds = 0;   // [Coop] PeerShipHold
@@ -329,7 +330,7 @@ void Drop(Ghost& g, bool remove) {
     }
     engine::ship::Untrack(g.ent);
     if (g.holdRec) { engine::ship::ReleaseRef(g.holdRec); g.holdRec = 0; }   // [Coop] PeerShipHold: after our own removal
-    g.heldAlone = false; g.readds = 0; g.readdUs = 0;
+    g.heldAlone = false; g.readds = 0; g.readdUs = 0; g.waterW = 0.0f; g.waterWUs = 0;
     g.ent = nullptr; g.comp = nullptr; g.driveOff = false; g.aj = Jit{}; g.ajxy = Jit{}; g.haveW = false; g.lastWUs = 0;
     g.deckReady = false; g.deckTaken = false; g.deckTick = 0; g.ownerWrote = false;
     g.gcl = nullptr; g.gclTryUs = 0; g.ghostSail = g.ghostCapt = g.target = -1; g.haveWrote = false; g.spHave = false;
@@ -377,7 +378,8 @@ void Keep(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
     }
     // [Coop] PeerShipReAdd (live s7: after a travel the engine took the fresh ghost out of the world, +0xD0 0, then let it
     // go; PeerShipHold kept the object but it was not drawn): add it to the current world again, at most 3 times, 2 s apart
-    if (g.ent && g.holdRec && Cfg().peerShipReAdd && g.gen == tick::WorldGen() && engine::ship::WorldAdds(g.ent) == 0 &&
+    // live s8: a fresh build reads +0xD0 0 for a frame (AddEntity is deferred): only a ghost the engine let go of
+    if (g.ent && g.holdRec && g.heldAlone && Cfg().peerShipReAdd && g.gen == tick::WorldGen() && engine::ship::WorldAdds(g.ent) == 0 &&
         g.readds < 3 && nowUs - g.readdUs > 2000000) {
         g.readdUs = nowUs; ++g.readds;
         const bool ok = engine::ship::ReAdd(g.ent); if (ok) ++s_readds;
@@ -435,7 +437,9 @@ void* GhostGcl(Ghost& g, uint64_t nowUs) {
 // water chased a +-2.5 m mismatch), tilt = the plane normal. q answers the water query (our own ship, else the ghost).
 constexpr float kSpringW = 12.566f;   // 2 Hz: ~0.3 m lag on a 2 m, 6 s storm swell; per-frame noise / 200
 void SpringStep(float& x, float& v, float target, float dt) { const float a = kSpringW * kSpringW * (target - x) - 2.0f * kSpringW * v; v += a * dt; x += v * dt; }
-void Water(Ghost& g, void* q, HookMath::Transform& m, bool apply, uint64_t nowUs) {
+void Water(Ghost& g, void* q, HookMath::Transform& m, float w, uint64_t nowUs) {
+    const bool apply = w > 0.0f;
+    const HookMath::Transform m0 = m;
     float e0[2], e1[2], hx, hy, z0, s0, s1;
     if (m.M33 < 0.7f || !LevelFrame(m, e0, e1)) { ++s_waterSkip; return; }   // heeled far over (sinking): the partner's pose
     Extent(g.ent, &hx, &hy);
@@ -465,6 +469,17 @@ void Water(Ghost& g, void* q, HookMath::Transform& m, bool apply, uint64_t nowUs
     m.M21 = f[0]; m.M22 = f[1]; m.M23 = f[2];
     m.M31 = n[0]; m.M32 = n[1]; m.M33 = n[2];
     m.M43 = g.spZ;
+    if (w < 1.0f) {   // PeerShipWater=2 easing: between the partner's own pose (m0) and ours, rows re-orthonormalized
+        const float v = 1.0f - w;
+        float z[3] = { m.M31 * w + m0.M31 * v, m.M32 * w + m0.M32 * v, m.M33 * w + m0.M33 * v };
+        float y[3] = { m.M21 * w + m0.M21 * v, m.M22 * w + m0.M22 * v, m.M23 * w + m0.M23 * v };
+        float l = sqrtf(z[0] * z[0] + z[1] * z[1] + z[2] * z[2]); for (float& c : z) c /= l;
+        const float d = y[0] * z[0] + y[1] * z[1] + y[2] * z[2]; for (int k = 0; k < 3; ++k) y[k] -= d * z[k];
+        l = sqrtf(y[0] * y[0] + y[1] * y[1] + y[2] * y[2]); for (float& c : y) c /= l;
+        const float x[3] = { y[1] * z[2] - y[2] * z[1], y[2] * z[0] - y[0] * z[2], y[0] * z[1] - y[1] * z[0] };
+        m.M11 = x[0]; m.M12 = x[1]; m.M13 = x[2]; m.M21 = y[0]; m.M22 = y[1]; m.M23 = y[2]; m.M31 = z[0]; m.M32 = z[1]; m.M33 = z[2];
+        m.M43 = g.spZ * w + m0.M43 * v;
+    }
     ++s_waterApplied;
 }
 
@@ -561,8 +576,18 @@ void Drive(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
     HookMath::Quaternion qq; qq.x = p.quat[0]; qq.y = p.quat[1]; qq.z = p.quat[2]; qq.w = p.quat[3];
     HookMath::Transform m; HookMath::ToMatrix(&qq, &m);
     m.M41 = p.pos[0]; m.M42 = p.pos[1]; m.M43 = p.pos[2]; m.M44 = 1.0f;
-    Water(g, mine ? mine : g.ent, m, Cfg().peerShipWater != 0, nowUs);
     const FSnap* fs = FlagsAt(g, T);
+    // [Coop] PeerShipWater=2 (krys, live s10): our local sea height only while the partner is at its helm (streamed
+    // kCaptKnown | kCaptAt); off the helm the ghost keeps the partner's own height. Eased over 1 s both ways.
+    float waterW = Cfg().peerShipWater == 1 ? 1.0f : 0.0f;
+    if (Cfg().peerShipWater == 2) {
+        const bool want = fs && (fs->f & kCaptKnown) && (fs->f & kCaptAt);
+        const float dt = g.waterWUs && nowUs > g.waterWUs ? (float)(double)(nowUs - g.waterWUs) * 1e-6f : 0.0f;
+        g.waterWUs = nowUs;
+        g.waterW = want ? fminf(1.0f, g.waterW + dt) : fmaxf(0.0f, g.waterW - dt);
+        waterW = g.waterW;
+    }
+    Water(g, mine ? mine : g.ent, m, waterW, nowUs);
     // the deck pose at the same T, composed with the ghost pose (row vectors: W = Ld x G, pos = t + lp x G)
     interp::Pose d;
     bool deck = false;
