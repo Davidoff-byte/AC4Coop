@@ -117,6 +117,7 @@ struct Config {
     int  sharedRewards;       // SharedRewards: the engine's own sink drops / capture plunder for both players who hit the ship (sync/rewards)
     int  sharedRewardsWindowSec;   // SharedRewardsWindowSec: "hit the ship" = our own hit within this many s
     int  collectCoordEntity;  // CollectCoordEntity: supply drop / domino identity by their entity via the coordinator chain (engine/collect)
+    int  replicaDieOwnAction; // ReplicaDieOwnAction: with ReplicaDie=2, the alias playing at the owner's death report is its death action (sync/owned)
     int  sharedCollect;       // SharedCollect: a chest / collectible taken on one copy is taken on the partner's too, reward on both (sync/collect)
     int  puppetDelayMs, guardDelayMs, aiShipDelayMs, peerShipDelayMs;
     int  syncRadiusM, shipSyncRadiusM;

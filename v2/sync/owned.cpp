@@ -1030,7 +1030,12 @@ void OwnUpdate(void* human) {
             const uint32_t cur = engine::npc::CurrentAlias(human);
             const float r = engine::npc::CurrentRatio(human);
             if (e.lastAlias != e.dieSeen) { e.dieSeen = e.lastAlias; e.dieStableUs = now; }
-            if (!e.dieClip && e.lastAlias == e.deathFrom && el > 1500000) {   // nothing new streamed: the recorded death clip
+            // Live 2026-12-12 (krys, host log 9292): 5 of 7 corpses fell back to the clip (one death animation for all) and 2 of
+            // those never played it (current stayed the idle 5BE5AA3E, 281 replays, timeout). The alias playing at the death
+            // report was already the owner's death action (6C6401F7/F8, 6C640168/16E/224: nothing new followed). With
+            // ReplicaDieOwnAction it is used when stable 0.6 s, on the owner's channel, like a newly streamed one.
+            const bool ownAtReport = Cfg().replicaDieOwnAction && e.deathFrom != 0;
+            if (!e.dieClip && !ownAtReport && e.lastAlias == e.deathFrom && el > 1500000) {   // nothing new streamed: the recorded death clip
                 if (engine::npc::PlayAlias(human, 1818493434u, 0xFFFF, 0, 0.0f)) s_dieClip.fetch_add(1, std::memory_order_relaxed);
                 e.dieClip = true; e.dieMiss = 0;
             }
