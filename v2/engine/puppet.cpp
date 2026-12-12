@@ -1,4 +1,5 @@
 #include "puppet.h"
+#include "../core/config.h"
 #include "avatar.h"
 #include "buildlock.h"
 #include "ship.h"
@@ -131,7 +132,10 @@ void* const* Held(uint64_t id, uint32_t vt, bool ask, bool* asked) {
     }
     void* o = mem::HandleObject(g_loadSlot[k]);
     if (o && mem::Readable(o, 8) && mem::ReadOr<uint32_t>((uintptr_t)o, 0) == vt) return (void* const*)&g_loadSlot[k];
-    if (!ask || g_loadAsked[k]) return nullptr;
+    // Run s18 (2026-12-12, host dump AC4BFSP.exe.26780.dmp): our load request crashed inside sub_A2A6C0 -> sub_A29AF0 ->
+    // sub_A0646A (write fault 0x24) for a weapon mesh id; the request had never run before (s17: asks=0). No load is asked
+    // any more unless [Dev] LoadAsk=1: a resource is used only when this copy already has it loaded.
+    if (!ask || g_loadAsked[k] || !Cfg().devLoadAsk) return nullptr;
     g_loadAsked[k] = true;
     const int c = Hook::CallCdeclMethod<int>(0xA3FBA0);
     LoadingThread::AddLoadTask_Callback(0, LoadingThread::GetFastLoadDataStream(), c, id, (int)&g_loadSlot[k], 0, 0, 0, 0, 0);

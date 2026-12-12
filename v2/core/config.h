@@ -134,6 +134,7 @@ struct Config {
     int  logHire;             // Hire: the hired-group logic (GcLGroupManipulation) and dancer / brute body diffs
     int  logCtl;              // Ctl: every action controller of our player and the puppets on change (bugs 2 and 7)
     int  logPauseProbe;       // PauseProbe: '[Pause]' lines, the World pause counter (+0x8BC) on change, net thread
+    int  devLoadAsk;          // [Dev] LoadAsk: engine/puppet may queue resource loads (crashed live, s18)
     int  puppetWeapons;       // PuppetWeapons: the partner's own weapon meshes on its puppet (sync/puppetlook + engine/gear)
     int  swapHidePuppet;      // SwapHidePuppet: no partner puppet while our player is swapped (sync/avatar)
     int  swapKeepsWorld;      // SwapKeepsWorld: a new player Human in the same World is no world reload (core/tick)

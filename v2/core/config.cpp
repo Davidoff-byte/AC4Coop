@@ -200,6 +200,7 @@ Key g_keys[] = {
     I("Dev",      "PeerShipLookRebuildSec", devPeerShipLookRebuildSec, 0, "DevTools only: with PeerShipLook, a ghost wearing the partner's look is rebuilt every N s (S-appearance: the look after a rebuild)"),
     I("Dev",      "PeerShipLookTest", devPeerShipLookTest, 0, "DevTools only: with PeerShipLook, the sent key sequence is rotated by one (the same set, so the same look, another order): a ghost reading back the receiver's own selection is told apart (S-appearance)"),
     I("Dev",      "PeerShipTest",     devPeerShipTest,  0,    "DevTools only: phase 4b-E, two engine-built Jackdaws on the guest at sea (build, check, RemoveEntity, build, keep)"),
+    I("Dev",      "LoadAsk",          devLoadAsk,       0,    "2026-12-12: engine/puppet HeldResource may queue a load (sub_A2A6C0) for an id not loaded here; crashed live in run s18 (a weapon mesh id), off"),
     I("Dev",      "PuppetStress",     devPuppetStress,  0,    "DevTools only: phase 2 spawn-fault test"),
 };
 #undef I

@@ -179,7 +179,14 @@ int Attach(void* puppet, Set& s, const uint8_t* wtypes, const uint64_t* meshes, 
                 bool asked = false;
                 void* const* f = engine::puppet::HeldResource(want, 0x02595BC8u, true, &asked);
                 if (f) {
-                    ((int(__cdecl*)(uint32_t, const void*, char))0x00A2D870)(vis + 0xC, (const void*)f, 0);
+                    // Run s18 (guest dump AC4BFSP.exe.25688.dmp): the engine's handle copy sub_A2D870 faulted in its
+                    // duplication-scope record (sub_A2AA00, write 0x72). The assignment by hand: the container's count
+                    // (+8, low 24 bits, as sub_A2D870 / sub_8768E0 count it) up for ours; the old one's down, never to
+                    // zero by us (a container at 0 would need sub_A0C160, which we do not call: at worst it leaks).
+                    const uint32_t nh = (uint32_t)(uintptr_t)*f;
+                    InterlockedIncrement((volatile LONG*)(uintptr_t)(nh + 8));
+                    const uint32_t oh = (uint32_t)InterlockedExchange((volatile LONG*)(uintptr_t)(vis + 0xC), (LONG)nh);
+                    if (oh && (mem::ReadOr<uint32_t>(oh + 8, 0) & 0xFFFFFFu) > 1) InterlockedDecrement((volatile LONG*)(uintptr_t)(oh + 8));
                     ++s.meshSet;
                     LOGI("[Gear] clone of type %d: partner mesh %016llX set (ours %016llX)\n", wt, (unsigned long long)want, (unsigned long long)have);
                 } else {
