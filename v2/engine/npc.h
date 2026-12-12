@@ -71,6 +71,7 @@ bool  PlayAlias(void* human, uint32_t alias, uint16_t channel, int8_t layer, flo
 uint32_t CurrentAlias(void* human);
 float    CurrentRatio(void* human);    // layer-0 playback phase (GetCurrentActionRatio 0x00667170), -1 when unreadable
 void     Freeze(void* human);          // layer-0 time scale 0, persistence ALWAYS (0x6528B0 / 0x652A40): the pose holds
+void     SetRatio(void* human, float ratio);   // the primary layer's current action jumps to ratio (game tick)
 
 // Health and kills (phase 3b). Engine calls: CSrvNPCHealth::SetLife 019FB4C0 (hooked on the guest: the filter decides,
 // on any thread, whether a SetLife that is not ours is blocked), combat is-alive service 010EF8C0, collision filter

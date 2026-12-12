@@ -262,6 +262,13 @@ void Freeze(void* human) {
     ac->SetTimeScale(0.0f, 0, kLayerPrimary, false);
 }
 
+void SetRatio(void* human, float ratio) {   // the current action of the primary layer jumps to ratio (0-1)
+    Human* h = (Human*)human;
+    ActionComponent* ac = h ? h->GetActionComponent() : nullptr;
+    if (!ac || !mem::Readable(ac, 0x40) || !(ratio > 0.0f && ratio < 1.0f)) return;
+    ac->SetCurrentActionRatio(ratio, 0, false, false, kLayerPrimary);
+}
+
 bool PlayAlias(void* human, uint32_t alias, uint16_t channel, int8_t layer, float ratio) {
     Human* h = (Human*)human;
     ActionComponent* ac = h ? h->GetActionComponent() : nullptr;

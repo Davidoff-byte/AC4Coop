@@ -1043,8 +1043,9 @@ void OwnUpdate(void* human) {
             const bool stable = e.dieClip || now - e.dieStableUs >= 600000;
             // Live 2026-12-12 run 5 (host log 14828, 01000017): the body's own Ground state put its idle back ~60 ms after each
             // replay (273 replays, flapping 6C640162 / 5BE5AA3E), so the death action never reached 75 %. With
-            // ReplicaDieOwnAction, a replay after the 3rd starts the action at 80 % (its fallen end) and any sample showing it
-            // is held at once.
+            // ReplicaDieOwnAction, after the 3rd replay any sample showing the death action is held at once. Run 6 (host log
+            // 12992): starting the replay at 80 % made it worse (4 of 9 timed out on the idle at ratio ~0.8): the ratio lands on
+            // the current action, the idle, before the target takes over. Replays start at 0 again.
             const bool late = ownAtReport && e.dieReplays >= 3;
             const bool end = want && stable && cur == want && (r >= 0.75f || late);
             // RD run 1 (2026-12-09, host log 21416, 00000017): the owner's death action 2E694023 never became current; the body sat
@@ -1058,6 +1059,7 @@ void OwnUpdate(void* human) {
             const bool own = !end && e.dieOwn && e.dieReplays >= 10 && now - e.dieOwnUs >= 1000000;
             if (end || own || el > 10000000) {
                 e.dieAlias = own ? e.dieOwn : want;
+                if (end && late && r < 0.75f) engine::npc::SetRatio(human, 0.8f);   // caught early in the death action: its fallen end
                 engine::npc::Freeze(human);
                 if (end) s_dieFrozen.fetch_add(1, std::memory_order_relaxed); else s_dieTimeout.fetch_add(1, std::memory_order_relaxed);   // own counts as a timeout
                 LOGI("[Own] replica corpse %08X: %s, death action %08X%s, current %08X ratio %.2f after %.2f s, %d replays host %llu us\n", e.id,
@@ -1066,7 +1068,7 @@ void OwnUpdate(void* human) {
                 return;
             }
             if (want && stable && cur != want) {   // its own state took over: target the death action again after 2 updates
-                if (++e.dieMiss >= 2) { e.dieMiss = 0; ++e.dieReplays; if (engine::npc::PlayAlias(human, want, e.dieClip ? 0xFFFF : e.plan.channel, e.dieClip ? 0 : e.plan.layer, late ? 0.8f : 0.0f)) s_dieReplay.fetch_add(1, std::memory_order_relaxed); }
+                if (++e.dieMiss >= 2) { e.dieMiss = 0; ++e.dieReplays; if (engine::npc::PlayAlias(human, want, e.dieClip ? 0xFFFF : e.plan.channel, e.dieClip ? 0 : e.plan.layer, 0.0f)) s_dieReplay.fetch_add(1, std::memory_order_relaxed); }
             } else e.dieMiss = 0;
             if (e.dieClip) return;   // the clip is ours; the stream would replace it
             // else: the normal drive below (pose and the owner's actions)
