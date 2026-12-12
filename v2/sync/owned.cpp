@@ -420,8 +420,8 @@ public:
         if (s.dead && e->life.load() == 0) e->life.store(e->ent && r == own::Role::Replica ? 1 : 3);
         if (before != r && s_edges < 800) {   // a re-attach re-announces the same role: not an edge
             ++s_edges;
-            LOGI("[Own] key %016llX %s -> %s epoch %u host %llu us\n", (unsigned long long)k, RoleName(before), RoleName(r),
-                 g_tablePtr->EpochOf(k), (unsigned long long)net::HostNowUs());
+            LOGI("[Own] key %016llX %s -> %s epoch %u host %llu us | body %p arch %04X keyKind %u built %d\n", (unsigned long long)k, RoleName(before), RoleName(r),
+                 g_tablePtr->EpochOf(k), (unsigned long long)net::HostNowUs(), e->ent, e->arch, e->keyKind, e->ent && IsBuilt(e->ent) ? 1 : 0);
         }
     }
     void OnTransfer(own::Key k, uint8_t to, int why) override {
@@ -1363,6 +1363,21 @@ void LogStats(uint64_t nowUs) {
     LOGI("[Stats] ownedfar owner40=%d replica40=%d aliasKeep=%u keepGaveUp=%u holdWrites=%u how hold/lin/spl/step/ext=%u/%u/%u/%u/%u deadRecv=%u\n", farOwner40, farReplica40, g_reasserts.load(std::memory_order_relaxed),
          g_keepGaveUp.load(std::memory_order_relaxed), s_holdWrites, s_how[1], s_how[2], s_how[3], s_how[4], s_how[5], engine::fight::DeadReceivers());
     if (Cfg().crewKeep) LOGI("[Stats] crewkeep held=%u built=%d quarantined=%d hidden=%u skipped=%u\n", s_keepHeld, g_builtN, g_quarN, s_quarHidden, s_quarSkipped);
+    if (Cfg().logDeck) {   // live s7 (4 Adewales): owned bodies standing on one spot (< 0.3 m apart); who are they?
+        int shown = 0, stacked = 0;
+        for (const Entry& a : g_e) {
+            if (!a.used || a.role != own::Role::Owner || !a.ent) continue;
+            int nNear = 0;
+            for (const Entry& b : g_e) if (&b != &a && b.used && b.ent && Dist2(a.actual, b.actual) < 0.09f) ++nNear;
+            if (!nNear) continue;
+            ++stacked;
+            if (shown++ < 12)
+                LOGI("[Stack] %08X owner body %p arch %04X keyKind %u key %016llX built %d quar %d jackdaw %d deck %u age %.1f s near %d at %.2f %.2f %.2f\n", a.id, a.ent, a.arch,
+                     a.keyKind, (unsigned long long)a.key, IsBuilt(a.ent) ? 1 : 0, IsQuar(a.ent) ? 1 : 0, a.jackdawCrew ? 1 : 0, a.deckOwnKind,
+                     (double)(net::HostNowUs() - a.roleSinceUs) * 1e-6, nNear, a.actual[0], a.actual[1], a.actual[2]);
+        }
+        if (stacked) LOGI("[Stats] stack owners=%d shown=%d\n", stacked, shown);
+    }
     if (Cfg().crewDeck) LOGI("[Stats] crewdeck tx=%u plans=%u noHull=%u hides=%u showLate=%u claimHeld=%u staleHull=%u\n", s_deckTx, s_deckPlans, s_deckNoHull, s_deckHides, s_deckShowLate, s_deckClaimHeld, s_deckStaleHull);
     if (Cfg().statechartGuard) LOGI("[Stats] scguard calls=%u skipped=%u\n", engine::scguard::Calls(), engine::scguard::Skipped());
     {
