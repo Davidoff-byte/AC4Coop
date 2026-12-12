@@ -695,7 +695,12 @@ void ShipTick(uint64_t nowUs) {
     }
     if (g_sfly.active || !g_sqN || nowUs - g_lastShipFireUs < kShipGapUs) return;
     int pick = -1;
-    for (int i = 0; i < g_sqN; ++i) if (!ShipGaveUp(g_sq[i].cls, nowUs) && (pick < 0 || g_sq[i].tUs < g_sq[pick].tUs)) pick = i;
+    // the partner's Jackdaw first (S-ghostgap arm 1 c, guest 271.5 s: five AI replays queued in the settle window went
+    // first, 2 s apart, and the ghost came 30.6 s after the world entry instead of 15), then the oldest
+    for (int i = 0; i < g_sqN; ++i) {
+        if (ShipGaveUp(g_sq[i].cls, nowUs)) continue;
+        if (pick < 0 || (g_sq[i].jack && !g_sq[pick].jack) || (g_sq[i].jack == g_sq[pick].jack && g_sq[i].tUs < g_sq[pick].tUs)) pick = i;
+    }
     if (pick < 0) { ++s_sGaveUp; g_sqN = 0; return; }
     const ShipWant w = g_sq[pick];
     g_sq[pick] = g_sq[--g_sqN];
