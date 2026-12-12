@@ -138,6 +138,8 @@ int OwnLook(Look* out) {
     return out->n;
 }
 
+uint64_t OwnBuilderId() { return HandleId(PlayerProgression::GetCachedBuilderHandle()); }
+
 void* Build(Fail& why, const Look* look, LookUsed* used) {
     why = Fail::None;
     World* world = World::GetCurrentWorld();

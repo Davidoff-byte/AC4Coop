@@ -122,6 +122,27 @@ uint64_t g_lastStatsUs = 0, g_localWorld = 0, g_lastPoseLogUs = 0;
 float    g_localPos[3] = {};
 uint16_t g_localPath[6] = {};   // the local player's HumanGround path this tick (diagnostics: 163 = in a fight)
 bool     g_localHave = false;
+// [Coop] SwapHidePuppet (krys 2026-12-12, runs s11-s13: after a sword / outfit change in the captain's cabin the camera went
+// to the partner's puppet, on both copies, with or without the puppet being rebuilt): the change starts with the engine
+// replacing its cached player builder (sub_12F9C90 writes [0x04DEEF94], then loads it; the new player Human follows
+// ~0.3 s later). Our puppet is built from that same builder and selector. While a swap runs (from the builder change until
+// 4 s after it, and 3 s after the player Human was replaced) the puppet is removed and not built. UNVERIFIED that the
+// puppet is what the engine picks: the control run (Avatar=1) decides; this flag is the fix if it is.
+uint64_t g_swapBuilder = 0, g_swapHoldUntilUs = 0; uint32_t g_swapSeen = 0, g_swapHides = 0;
+bool SwapHold(uint64_t nowUs) {
+    if (!Cfg().swapHidePuppet) return false;
+    const uint64_t b = engine::puppet::OwnBuilderId();
+    if (b && g_swapBuilder && b != g_swapBuilder) {
+        g_swapHoldUntilUs = nowUs + 4000000;
+        LOGI("[Avatar] local player swap: builder %016llX -> %016llX, puppets held until the swap ends\n",
+             (unsigned long long)g_swapBuilder, (unsigned long long)b);
+    }
+    if (b) g_swapBuilder = b;
+    const uint32_t sw = tick::PlayerSwaps();
+    if (sw != g_swapSeen) { g_swapSeen = sw; if (g_swapHoldUntilUs < nowUs + 3000000) g_swapHoldUntilUs = nowUs + 3000000; }
+    return nowUs < g_swapHoldUntilUs;
+}
+bool g_swapHold = false;
 int32_t  g_localCtx = -1;
 
 void OnPose(const net::InRecord& r) {
@@ -323,6 +344,10 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
             Despawn(v, id, h != v.lookHash ? "look changed" : "look incomplete");
             return;
         }
+    }
+    if (g_swapHold) {
+        if (v.ent) { ++g_swapHides; Despawn(v, id, "local player swap (sword / outfit change)"); }
+        return;
     }
     if (!v.ent) {
         if (!g_localWorld || hostNow - v.firstRxUs < kStableUs || hostNow < v.retryAtUs) return;
@@ -553,6 +578,7 @@ void Tick(void*, uint64_t nowUs) {
     }
     if (Cfg().puppetGear >= 2 && net::LivePeers() > 0) GearSend(nowUs);
     const uint64_t hostNow = net::HostNowUs();
+    g_swapHold = SwapHold(nowUs);
     if (Cfg().avatar >= 2) for (uint8_t id = 0; id < net::kMaxPeers; ++id) TickRemote(id, g_remote[id], hostNow);
     // S-foot inputs (tools/foot_metrics.py), 10 Hz, host time: our own position, and each puppet's target and actual.
     if (net::LivePeers() > 0 && nowUs - g_lastPoseLogUs >= 100000) {

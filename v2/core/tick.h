@@ -23,6 +23,7 @@ bool     InWorld();                // the last tick saw a world with a player (l
 // player Human, and the guest's body never updated again), so a module drops every engine pointer it took in an older
 // generation without calling the engine on it. Own-update handlers do not run while out of the world.
 uint32_t WorldGen();
+uint32_t PlayerSwaps();   // [Coop] SwapKeepsWorld: player Humans replaced in the same World so far
 void*    PlayerHuman();            // the Human of the last tick (any thread; may be stale)
 uint64_t TickCount();
 

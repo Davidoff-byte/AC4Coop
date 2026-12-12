@@ -44,7 +44,7 @@ std::atomic<int>      g_fallback{0};
 void*                 g_lastValidated = nullptr;   // RunTick only (under g_inTick)
 uint64_t              g_lastValidatedUs = 0;       // RunTick only: when g_lastValidated was read
 void*                 g_worldAtIn = nullptr;       // RunTick only: the World when we entered it ([Coop] SwapKeepsWorld)
-uint32_t              g_swaps = 0;
+std::atomic<uint32_t> g_swaps{0};
 
 // Fallback frame clock. At the helm the player's update stops reaching the hook (v1 b52ce83, ctx 25). Wall time alone
 // cannot tell that from a hitch: after a 150 ms stall the first update of any Human looks like "player silent 150 ms"
@@ -99,9 +99,9 @@ void RunTick(void* human, bool fallback) {
         // world generation stays, and the tick follows the new Human.
         if (Cfg().swapKeepsWorld && ph && g_lastValidated && ph != g_lastValidated && g_inWorld.load() && g_worldAtIn &&
             engine::CurrentWorld() == g_worldAtIn) {
-            ++g_swaps;
+            g_swaps.fetch_add(1);
             LOGI("[Tick] player replaced in the same world (%p -> %p, world %p, gen %u kept; swap %u)\n", g_lastValidated, ph, g_worldAtIn,
-                 g_worldGen.load(), g_swaps);
+                 g_worldGen.load(), g_swaps.load());
             g_lastValidated = ph;
             if (ph != human) { g_inTick.store(0); return; }   // the new Human's own update runs the tick
             now = 1;
@@ -229,6 +229,7 @@ bool Post(CmdFn fn, const void* args, uint32_t size) {
 
 bool     InWorld() { return g_inWorld.load() != 0; }
 uint32_t WorldGen() { return g_worldGen.load(std::memory_order_acquire); }
+uint32_t PlayerSwaps() { return g_swaps.load(); }
 void*    PlayerHuman() { return g_player.load(); }
 uint64_t TickCount() { return g_ticks.load(); }
 

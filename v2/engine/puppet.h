@@ -24,7 +24,8 @@ bool  InstallPadGuard();                                      // init: hook GetU
 struct Look { int n = -1; uint32_t keys[52] = {}; uint64_t builderId = 0; int mode = 0; };
 struct LookUsed { bool keys = false, builder = false; int missed = 0; bool loadAsked = false; };
 void* Build(Fail& why, const Look* look = nullptr, LookUsed* used = nullptr);   // a body from the player's cached builder + selector
-int   OwnLook(Look* out);                                     // game tick: our own keys and builder id (-1: no selector yet)
+int   OwnLook(Look* out);
+uint64_t OwnBuilderId();                                     // the cached player builder's object id (0: none); pure reads                                     // game tick: our own keys and builder id (-1: no selector yet)
 bool  AddToWorld(void* ent, const float pos[3]);              // pad-guard marker, World::AddEntity, place at pos
 void  Remove(void* ent);                                      // RemoveFighter when it is a fighter, World::RemoveEntity
 void* HumanOf(void* ent);                                     // AIEntityHelper::GetHuman 013905A0
