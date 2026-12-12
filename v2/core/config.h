@@ -84,6 +84,7 @@ struct Config {
     int  shipSails;           // ShipSails: the host's AI ships' sail state on their bound hulls (and the ghost) through the nav apply detour
     int  peerShipSails;       // PeerShipSails: with PeerShip, the partner's SailState goes to its ghost through the engine setter
     int  peerShipRangeM;      // PeerShipRangeM: the ghost is kept within this distance of our ship, built within 150 m less
+    int  peerShipHold;        // PeerShipHold: one strong handle ref of ours on the ghost while we keep it
     int  peerShipKeepFar;     // PeerShipKeepFar: the engine's request unspawn (sub_79B920 mode 4) is refused for the ghost
     int  navalMaxMirror;      // NavalMaxMirror: the guest's bound AI hulls take the host's max hull (engine/pvp SetMaxHullEngine)
     int  propCacheGuard;      // PropCacheGuard: crash 0x00539D6E guard (engine/naval)

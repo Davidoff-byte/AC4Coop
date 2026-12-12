@@ -408,6 +408,26 @@ bool RemoveRequested(void* ent) {
 uint32_t RemoveWatchHits() { return g_wHits.load(std::memory_order_relaxed); }
 uint32_t RemoveWatchFull() { return g_wFull.load(std::memory_order_relaxed); }
 
+// [Coop] PeerShipHold. Entity +0xC8 = its own HandleContainer record (dtor sub_526D90 drops the weak count there,
+// 0x00526F48). Record: +0 object, +4 weak count, +8 flags | strong count (low 24 bits). The engine's strong release is
+// `lock xadd [rec+8], -1`; low 24 bits 0 -> sub_A0C160(ecx = 0x04DD5FA0, rec) (0x0040E72D..0x0040E745), which queues the
+// destroy; its flush sub_A0B150 un-queues a record whose strong count is back above 0 (entity-lifecycle.md F5).
+uintptr_t HoldRef(void* ent) {
+    if (!ent) return 0;
+    const uintptr_t rec = mem::ReadOr<uintptr_t>((uintptr_t)ent + 0xC8, 0);
+    if (!rec || !mem::Readable((const void*)rec, 0x14) || mem::ReadOr<uintptr_t>(rec, 0) != (uintptr_t)ent) return 0;
+    const uint32_t f = mem::ReadOr<uint32_t>(rec + 8, 0);
+    if ((f & 0xFFFFFFu) == 0 || (f & 0x1000000u)) return 0;   // already at 0 / destroy queued: not revived
+    _InterlockedIncrement((volatile long*)(rec + 8));
+    return rec;
+}
+uint32_t HeldStrong(uintptr_t rec) { return rec ? (mem::ReadOr<uint32_t>(rec + 8, 0) & 0xFFFFFFu) : 0; }
+void ReleaseRef(uintptr_t rec) {
+    if (!rec) return;
+    const long v = _InterlockedExchangeAdd((volatile long*)(rec + 8), -1) - 1;
+    if ((v & 0xFFFFFF) == 0) ((void(__thiscall*)(uintptr_t, uintptr_t))0x00A0C160)(0x04DD5FA0u, rec);
+}
+
 
 void* AboardShip() {
     Human* h = (Human*)LocalPlayerHuman();

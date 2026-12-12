@@ -79,6 +79,11 @@ void  Untrack(void* ent);
 bool  RemoveRequested(void* ent);
 uint32_t RemoveWatchHits();
 uint32_t RemoveWatchFull();
+// [Coop] PeerShipHold: one strong ref of our own on an entity's handle record (0 = not taken); ReleaseRef gives it back
+// (the last one queues the engine's destroy, as the engine's own release does). HeldStrong: the record's strong count.
+uintptr_t HoldRef(void* ent);
+void      ReleaseRef(uintptr_t rec);
+uint32_t  HeldStrong(uintptr_t rec);
 
 // ---- phase 4b-2: the partner aboard (sync/peership; docs/v2/design/phase4-sea.md) ----------------------------------
 // The ship the local player stands on: Human m_IsOnShipEntity only (PlayerShip() also takes m_Data.m_Vehicle).
