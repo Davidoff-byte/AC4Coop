@@ -1041,7 +1041,12 @@ void OwnUpdate(void* human) {
             }
             const uint32_t want = e.dieClip ? 1818493434u : e.lastAlias;
             const bool stable = e.dieClip || now - e.dieStableUs >= 600000;
-            const bool end = want && stable && cur == want && r >= 0.75f;
+            // Live 2026-12-12 run 5 (host log 14828, 01000017): the body's own Ground state put its idle back ~60 ms after each
+            // replay (273 replays, flapping 6C640162 / 5BE5AA3E), so the death action never reached 75 %. With
+            // ReplicaDieOwnAction, a replay after the 3rd starts the action at 80 % (its fallen end) and any sample showing it
+            // is held at once.
+            const bool late = ownAtReport && e.dieReplays >= 3;
+            const bool end = want && stable && cur == want && (r >= 0.75f || late);
             // RD run 1 (2026-12-09, host log 21416, 00000017): the owner's death action 2E694023 never became current; the body sat
             // at the end of its own action 6C6401FA (ratio 1.00, the death action two other replicas held on) and took 104 replays
             // until the 10 s timeout. A body at the end of one other action (ratio >= 0.99, same alias for 1 s; samples showing
@@ -1061,7 +1066,7 @@ void OwnUpdate(void* human) {
                 return;
             }
             if (want && stable && cur != want) {   // its own state took over: target the death action again after 2 updates
-                if (++e.dieMiss >= 2) { e.dieMiss = 0; ++e.dieReplays; if (engine::npc::PlayAlias(human, want, e.dieClip ? 0xFFFF : e.plan.channel, e.dieClip ? 0 : e.plan.layer, 0.0f)) s_dieReplay.fetch_add(1, std::memory_order_relaxed); }
+                if (++e.dieMiss >= 2) { e.dieMiss = 0; ++e.dieReplays; if (engine::npc::PlayAlias(human, want, e.dieClip ? 0xFFFF : e.plan.channel, e.dieClip ? 0 : e.plan.layer, late ? 0.8f : 0.0f)) s_dieReplay.fetch_add(1, std::memory_order_relaxed); }
             } else e.dieMiss = 0;
             if (e.dieClip) return;   // the clip is ours; the stream would replace it
             // else: the normal drive below (pose and the owner's actions)
