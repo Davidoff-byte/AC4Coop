@@ -79,6 +79,7 @@ PeerShipLook=1
 PeerShipFire=1
 GhostNeutral=1
 GhostFaction=0
+TravelSpread=0
 TravelFollow=2
 WalkPartnerShip=1
 ShipRemoveByRequest=0

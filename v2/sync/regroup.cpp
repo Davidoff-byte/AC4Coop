@@ -30,6 +30,11 @@ int      g_lastPeer = -1;   // N players (n-players.md s3): the partner the last
 std::atomic<int> g_testReq{0};
 uint64_t g_lastUs = 0, g_lastStatsUs = 0;
 uint32_t s_press = 0, s_done = 0, s_refused = 0, s_shipDone = 0;
+// [Coop] TravelSpread: after a travel both Jackdaws arrive on the same naval point, hull in hull (live s7-s9: crew dragged
+// off, floating). The guest moves its own ship kShipSideM off the partner's ghost once per world, if within kSpreadM.
+constexpr float    kSpreadM = 45.0f;
+constexpr uint64_t kSpreadWindowUs = 40000000;
+uint32_t g_spreadGen = 0, s_spreads = 0; uint64_t g_spreadUntilUs = 0; bool g_spreadDone = false;
 
 bool GameHasFocus() {
     HWND fg = GetForegroundWindow();
@@ -93,6 +98,33 @@ void GoShip(void* mine) {
          after.M43, gm.M41, gm.M42, gm.M43, dist, (unsigned long long)net::HostNowUs());
 }
 
+void Spread(uint64_t nowUs) {
+    const uint32_t gen = tick::WorldGen();
+    if (gen != g_spreadGen) { g_spreadGen = gen; g_spreadUntilUs = nowUs + kSpreadWindowUs; g_spreadDone = false; }
+    if (g_spreadDone || nowUs > g_spreadUntilUs) return;
+    void* mine = AtHelm();   // the travel puts us at the wheel; S-regroup-sea: a move at the wheel keeps wheel and player
+    int peer = -1;
+    void* ghost = mine ? FirstGhost(&peer) : nullptr;
+    if (!ghost) return;
+    HookMath::Transform gm, om;
+    if (!engine::ship::EntityMatrix(ghost, &gm) || !engine::ship::EntityMatrix(mine, &om)) return;
+    const float dist = hypotf(gm.M41 - om.M41, gm.M42 - om.M42);
+    g_spreadDone = true;   // one look per world: a ghost seen apart is never chased later
+    if (dist >= kSpreadM) { LOGI("[Regroup] travel spread not needed: peer %d's ship %.1f m away host %llu us\n", peer, dist, (unsigned long long)net::HostNowUs()); return; }
+    float rx = gm.M11, ry = gm.M12;
+    const float rl = hypotf(rx, ry);
+    if (rl < 0.1f) return;
+    rx /= rl; ry /= rl;
+    HookMath::Transform m = om;   // our own rotation and height, moved beside the ghost
+    m.M41 = gm.M41 + rx * kShipSideM; m.M42 = gm.M42 + ry * kShipSideM;
+    engine::ship::Drive(mine, m, true);
+    HookMath::Transform after;
+    engine::ship::EntityMatrix(mine, &after);
+    ++s_spreads;
+    LOGI("[Regroup] travel spread: our ship was %.1f m from peer %d's, moved from (%.2f, %.2f) to (%.2f, %.2f) (read %.2f, %.2f) host %llu us\n",
+         dist, peer, om.M41, om.M42, m.M41, m.M42, after.M41, after.M42, (unsigned long long)net::HostNowUs());
+}
+
 void Go() {
     ++s_press;
     // [Coop] TravelFollow >= 1 and the partner in another world: the regroup is a fast travel to it (sync/travel)
@@ -145,6 +177,7 @@ void Go() {
 }
 
 void Tick(void*, uint64_t nowUs) {
+    if (Cfg().travelSpread && !net::IsHost()) Spread(nowUs);
     const int key = Cfg().regroupKey;
     const bool down = key > 0 && key < 256 && GameHasFocus() && (GetAsyncKeyState(key) & 0x8000) != 0;
     const bool edge = down && !g_down;
@@ -166,8 +199,8 @@ void Tick(void*, uint64_t nowUs) {
             void* ghost = FirstGhost(&peer);
             void* gcl = engine::ship::Logic(ship);
             const bool haveO = engine::ship::EntityMatrix(ship, &om), haveG = ghost && engine::ship::EntityMatrix(ghost, &gm);
-            LOGI("[Stats] regroupsea shipDone=%u captain=%d ship=(%.2f, %.2f, %.2f) ghost=(%.2f, %.2f, %.2f) haveGhost=%d dist=%.1f host %llu us\n",
-                 s_shipDone, gcl ? engine::ship::CaptainAtWheel(gcl) : -1, haveO ? om.M41 : 0.0f, haveO ? om.M42 : 0.0f, haveO ? om.M43 : 0.0f,
+            LOGI("[Stats] regroupsea shipDone=%u spreads=%u captain=%d ship=(%.2f, %.2f, %.2f) ghost=(%.2f, %.2f, %.2f) haveGhost=%d dist=%.1f host %llu us\n",
+                 s_shipDone, s_spreads, gcl ? engine::ship::CaptainAtWheel(gcl) : -1, haveO ? om.M41 : 0.0f, haveO ? om.M42 : 0.0f, haveO ? om.M43 : 0.0f,
                  haveG ? gm.M41 : 0.0f, haveG ? gm.M42 : 0.0f, haveG ? gm.M43 : 0.0f, haveG ? 1 : 0,
                  haveO && haveG ? hypotf(gm.M41 - om.M41, gm.M42 - om.M42) : -1.0f, (unsigned long long)net::HostNowUs());
         }
@@ -177,7 +210,7 @@ void Tick(void*, uint64_t nowUs) {
 }  // namespace
 
 void Init() {
-    if (Cfg().regroupKey <= 0) return;
+    if (Cfg().regroupKey <= 0 && !Cfg().travelSpread) return;
     tick::Register("regroup", 305, &Tick);   // after avatar (300): this tick's capture and samples
     g_on = true;
     LOGI("[Regroup] on: key %d (on foot: go to the partner's side)\n", Cfg().regroupKey);
