@@ -1889,10 +1889,12 @@ void CrowdTick(uint64_t nowUs) {
         if (known || s_lines >= 6000) continue;
         ++s_lines;
         const float d = sqrtf(Dist2(g[i].pos, me));
-        LOGI("[Crowd] body %p kind %u role %u%s class %04X type %d hp %u/%u dead %u stage %u alias %08X netId %08X%s %.1f m at (%.1f, %.1f, %.1f) host %llu us\n",
+        uint64_t sk = 0; uint8_t skKind = 0xFF;
+        const bool haveSk = engine::spawnkey::Of(g[i].ent, &sk, &skKind);
+        LOGI("[Crowd] body %p kind %u role %u%s class %04X type %d hp %u/%u dead %u stage %u alias %08X netId %08X%s %.1f m at (%.1f, %.1f, %.1f) objId %016llX spawnKey %016llX kind %d host %llu us\n",
              g[i].ent, g[i].kind, g[i].role, engine::npc::IsFighterRole(g[i].role) ? " (fighter)" : "", g[i].arch, ft, g[i].hp, g[i].maxHp, g[i].dead,
              g[i].stage, g[i].alias, id, id ? (own ? " ours" : " replica") : "", d, g[i].pos[0], g[i].pos[1], g[i].pos[2],
-             (unsigned long long)net::HostNowUs());
+             (unsigned long long)g[i].objId, (unsigned long long)sk, haveSk ? (int)skKind : -1, (unsigned long long)net::HostNowUs());
     }
     // bodies Scan skips (no AI health service): class tag and +0x9C only
     static engine::npc::Body b[96];
