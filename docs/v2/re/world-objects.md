@@ -350,3 +350,12 @@ post the same event on the nearest BreakableComponent owner within 0.5 m on the 
   the fleet battle mini-game's UI script (handler `sub_15379A0` -> slot pick `sub_10A8D60(3)` -> `sub_156AD50`, event
   0x026D42E0), not the Jackdaw's stern weapon. Next leads for R3: `NavalMineComponent` (0x026F1B88), `MineDropPatterns`
   (0x026B3520), `DropNavalMineOperatorData` (0x02707420); `SSrvMines` (0x026D7CEC) has no xref (rule 2: not yet a negative).
+- R3 mines (2026-12-12, static SP): NavalMineComponent (vt 0x026F4640, size 0x2C0) is built only by its class factory
+  `sub_17B3AE0` (vt slot 0) -> ctor `sub_17AB8F0`: a mine is an entity carrying this component, built from data. Slot 31
+  `sub_17C8CA0` is its update: three timers (+0x228/+0x230 armed by +0x238 -> `sub_17C73D0`, the detonation: 446 lines,
+  posts an event via `sub_649FE0`; +0x248 by +0x258 -> `sub_178EFF0`, which deactivates two sibling components and the
+  entity, `sub_714080(.., 0)`; +0x268 by +0x278 -> flags a sibling +0x91). Slot 7 `sub_17975F0` releases handles (dtor
+  side). The drop path (who builds the mine entity behind the Jackdaw) is NOT found yet; `MineDropPatterns` and
+  `DropNavalMineOperatorData` strings have no xrefs (data-driven names, rule 2: not a negative). Design lead: relay the
+  drop (pose + time) and build the partner's mine from the same template on the receiving copy, or relay the detonation's
+  damage only (PvpShips-style). UNVERIFIED which the mine's damage path needs.
