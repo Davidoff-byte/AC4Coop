@@ -2,6 +2,7 @@
 #include "clock.h"
 #include "hooks.h"
 #include "log.h"
+#include "config.h"
 #include "../engine/world.h"
 
 #include <windows.h>
@@ -42,6 +43,8 @@ std::atomic<uint64_t> g_lastResolveUs{0};
 std::atomic<int>      g_fallback{0};
 void*                 g_lastValidated = nullptr;   // RunTick only (under g_inTick)
 uint64_t              g_lastValidatedUs = 0;       // RunTick only: when g_lastValidated was read
+void*                 g_worldAtIn = nullptr;       // RunTick only: the World when we entered it ([Coop] SwapKeepsWorld)
+uint32_t              g_swaps = 0;
 
 // Fallback frame clock. At the helm the player's update stops reaching the hook (v1 b52ce83, ctx 25). Wall time alone
 // cannot tell that from a hitch: after a 150 ms stall the first update of any Human looks like "player silent 150 ms"
@@ -88,11 +91,27 @@ void RunTick(void* human, bool fallback) {
         if (fallbackOnset && t0 - g_lastValidatedUs < 500000 && !g_inWorld.load()) now = 0;
         g_lastValidatedUs = t0;
         if (ph != g_lastValidated) LOGI("[Tick] validate: player %p (was %p), updating human %p\n", ph, g_lastValidated, human);
+        // [Coop] SwapKeepsWorld (krys 2026-12-12: changing sword / outfit in the captain's cabin left the camera off the
+        // player and the world white, both copies, two runs): the game replaces the player's Human in the SAME World for an
+        // equipment change (logs s11/s12: player human changed, World pointer and naval manager unchanged). Counting that as
+        // a world reload made every module forget its bodies and rebuild the partner's puppet ~2 s later, while the swap was
+        // still in progress. With the flag on, a new player Human in the same World is a player swap, not a reload: the
+        // world generation stays, and the tick follows the new Human.
+        if (Cfg().swapKeepsWorld && ph && g_lastValidated && ph != g_lastValidated && g_inWorld.load() && g_worldAtIn &&
+            engine::CurrentWorld() == g_worldAtIn) {
+            ++g_swaps;
+            LOGI("[Tick] player replaced in the same world (%p -> %p, world %p, gen %u kept; swap %u)\n", g_lastValidated, ph, g_worldAtIn,
+                 g_worldGen.load(), g_swaps);
+            g_lastValidated = ph;
+            if (ph != human) { g_inTick.store(0); return; }   // the new Human's own update runs the tick
+            now = 1;
+        }
         g_lastValidated = ph;
         if (now != g_inWorld.load()) {
             if (!now) g_inWorld.store(0);   // own updates stop first
             const uint32_t gen = now ? g_worldGen.load() : g_worldGen.fetch_add(1) + 1;
             LOGI("[Tick] %s world (player human %p, world gen %u)\n", now ? "in" : "left", ph, gen);
+            g_worldAtIn = now ? engine::CurrentWorld() : nullptr;
         }
         g_inWorld.store(now);
         if (!ph || ph != human) { g_inTick.store(0); return; }

@@ -134,6 +134,7 @@ struct Config {
     int  logHire;             // Hire: the hired-group logic (GcLGroupManipulation) and dancer / brute body diffs
     int  logCtl;              // Ctl: every action controller of our player and the puppets on change (bugs 2 and 7)
     int  logPauseProbe;       // PauseProbe: '[Pause]' lines, the World pause counter (+0x8BC) on change, net thread
+    int  swapKeepsWorld;      // SwapKeepsWorld: a new player Human in the same World is no world reload (core/tick)
     int  logGearSig;          // GearSig: '[GearSig]' lines, what tells worn weapons apart (engine/gear; read-only)
     int  logCollectProbe;     // CollectProbe: '[Collect]' lines (observe-only hooks 0x00A00FD0 / 0x019DB360, heap census)
     int  logHitFx;            // HitFx: the FX check's '[FX]' lines (observe-only hooks at 0x01260540 and 0x0182C0F0)

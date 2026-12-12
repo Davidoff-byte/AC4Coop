@@ -36,6 +36,7 @@ AssassinPairExact=1
 PauseBeat=1
 PlayerStatus=1
 MissionObserve=1
+SwapKeepsWorld=0
 SaveFollow=1
 SaveFollowWaitSec=120
 HitFx=1
