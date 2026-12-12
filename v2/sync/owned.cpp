@@ -94,6 +94,7 @@ struct Entry {
     interp::Buffer deckBuf;                   // [Coop] CrewDeck: the owner's ship-local poses (deck::Ref deckRef)
     deck::Ref   deckRef{};
     bool        deckHidden = false;           // [Coop] CrewDeck: hidden here while its ship is not (yet) on this copy
+    bool        jackdawCrew = false;          // [Coop] CrewKeep: seen standing on a player's Jackdaw (either role)
     uint64_t    deckShipUs = 0;
     uint8_t     deckOwnKind = 0; uint64_t deckOwnUs = 0;   // owner: the ship kind it stood on at the last Stream (host us)               // while hidden: when its ship turned up (it is shown once on that deck, <= 10 s)
     guardwire::Rx last{};
@@ -276,6 +277,46 @@ bool SafeHide(Entry& e, int hidden) {
     return true;
 }
 
+// [Coop] CrewKeep: bodies our spawn library built for a replica (AttachBuilt). Such a body is never allocated as ours:
+// once no replica holds it (its NetId ended, the build was orphaned, the body was released) it is hidden and left out
+// of the scan, so it neither stands about nor walks to our own crew spots (live 2026-12-12 s6: 7 Adewales).
+struct Built { void* ent; uint32_t handle; };
+constexpr int kBuiltMax = 256;
+Built    g_built[kBuiltMax];
+int      g_builtN = 0;
+void*    g_quar[kBuiltMax];
+int      g_quarN = 0;
+uint32_t s_keepHeld = 0, s_quarHidden = 0, s_quarSkipped = 0;
+void NoteBuilt(void* ent) {
+    if (!Cfg().crewKeep || !ent) return;
+    for (int i = 0; i < g_builtN; ++i) if (g_built[i].ent == ent) return;
+    if (g_builtN == kBuiltMax) { memmove(g_built, g_built + 1, sizeof(Built) * (kBuiltMax - 1)); --g_builtN; }
+    g_built[g_builtN++] = Built{ ent, engine::npc::HandleOf(ent) };
+}
+bool IsBuilt(void* ent) {
+    for (int i = 0; i < g_builtN; ++i)
+        if (g_built[i].ent == ent) return engine::npc::StillIs(g_built[i].handle, ent);   // a freed address reused by the engine is not ours
+    return false;
+}
+bool IsQuar(void* ent) { for (int i = 0; i < g_quarN; ++i) if (g_quar[i] == ent) return true; return false; }
+void Quarantine(void* ent) {   // same checks as SafeHide
+    if (!ent || IsQuar(ent) || g_quarN == kBuiltMax) return;
+    const uint32_t h = engine::npc::HandleOf(ent);
+    if (!engine::npc::StillIs(h, ent)) return;
+    const uintptr_t w = mem::ReadOr<uintptr_t>((uintptr_t)ent + 0x5C, 0), rec = mem::ReadOr<uintptr_t>((uintptr_t)ent + 0x68, 0);
+    if (w && rec && !(rec & 3) && mem::Readable((const void*)rec, 0xC)) {
+        CrashCtx::Crumb("quarantine hide", (uint32_t)(uintptr_t)ent, 1);
+        ((Entity*)ent)->SetIsHidden(1);
+        ++s_quarHidden;
+    }
+    g_quar[g_quarN++] = ent;
+}
+void PruneQuar() {   // freed by the engine: forget (their addresses get reused)
+    int n = 0;
+    for (int i = 0; i < g_quarN; ++i) if (IsBuilt(g_quar[i])) g_quar[n++] = g_quar[i];
+    g_quarN = n;
+}
+
 void Reset(Entry& e) {
     if (e.deckHidden) SafeHide(e, 0);   // [Coop] CrewDeck: never leave a body hidden
     if (e.used && e.role != own::Role::Unowned && s_edges < 800) {   // the NetId ends here: close its timeline
@@ -285,7 +326,7 @@ void Reset(Entry& e) {
     }
     e.used = false; e.id = 0; e.alloc = 0; e.key = 0; e.keyKind = 0xFF; e.arch = 0; e.ftype = -1; e.hireRole = 0; e.annSpot = false; e.dropAtUs = 0; e.haveDesc = false; e.ent = nullptr;
     e.handle = e.svc = 0; e.lastSeenUs = e.lastRxUs = e.createdUs = 0; e.loaded = false; e.pairedBy = 0;
-    e.role = own::Role::Unowned; e.haveSnap = false; e.reportedHp = 0xFFFF; e.buf.Clear(); e.haveRx = false; e.deckBuf.Clear(); e.deckRef = deck::Ref{}; e.deckHidden = false; e.deckShipUs = 0; e.deckOwnKind = 0; e.deckOwnUs = 0;
+    e.role = own::Role::Unowned; e.haveSnap = false; e.reportedHp = 0xFFFF; e.buf.Clear(); e.haveRx = false; e.deckBuf.Clear(); e.deckRef = deck::Ref{}; e.deckHidden = false; e.deckShipUs = 0; e.deckOwnKind = 0; e.deckOwnUs = 0; e.jackdawCrew = false;
     e.human.store(nullptr); e.want.store(0); e.life.store(0); e.lost.store(0); e.taken = false; e.lastAlias = 0;
     e.dyingUpdates = 0; e.applies = 0; e.noBodyUs = 0; e.unloadAtUs = 0; e.lastBodyHostUs = 0;
     e.engagedUs = 0; e.engagedBy = 0; e.seedPending = false; e.guardFocus.store(nullptr); e.fightSeed.store(0); e.seedResult.store(0);
@@ -390,6 +431,12 @@ public:
     }
     // R-own-4 latch: our player fought it within kLatchUs (our hit, our focus, its focus on us), or (OwnNear, 3D) its
     // detection started on our player within kLatchUs: every claim is refused while it holds.
+    bool KeepOwner(own::Key k) override {   // [Coop] CrewKeep: a player's Jackdaw crew stays with its owner (who forgets it)
+        const Entry* e = ById((uint32_t)k);
+        if (!Cfg().crewKeep || !e || !e->jackdawCrew) return false;
+        ++s_keepHeld;
+        return true;
+    }
     bool HoldEngaged(own::Key k) override {
         Entry* e = ById((uint32_t)k);
         if (!e) return false;
@@ -592,6 +639,16 @@ void Scan(uint64_t nowUs) {
     for (uint8_t p = 0; p < net::kMaxPeers; ++p) if (p != g_self && net::PeerLive(p) && avatar::PeerPos(p, centers[nc])) ++nc;
     if (Cfg().hiredSync) RefreshSpots(nowUs);
     g_nScan = nc ? engine::npc::Scan(centers, nc, (float)Cfg().syncRadiusM, true, g_scan, kMax, Cfg().hiredSync != 0) : 0;
+    if (Cfg().crewKeep) {   // [Coop] CrewKeep: a built body no replica holds is not ours to see
+        PruneQuar();
+        int n = 0;
+        for (int i = 0; i < g_nScan; ++i) {
+            void* ent = g_scan[i].ent;
+            if (IsQuar(ent) || (!ByEnt(ent) && IsBuilt(ent))) { Quarantine(ent); ++s_quarSkipped; continue; }
+            g_scan[n++] = g_scan[i];
+        }
+        g_nScan = n;
+    }
     // loose list: keep those still seen, add the new ones
     Loose keep[kMax]; int nk = 0;
     for (int i = 0; i < g_nScan; ++i) {
@@ -837,6 +894,7 @@ void Stream() {   // owner: every owned body seen by this scan
         guardwire::Deck d; deck::Ref ref;
         if (Cfg().crewDeck && deck::Find(e.snap.pos, e.snap.quat, ref, d.lpos, d.lquat)) {
             d.kind = ref.kind; d.id = ref.id; ++s_deckTx; e.deckOwnKind = ref.kind; e.deckOwnUs = net::HostNowUs();
+            if (ref.kind == deck::kJackdaw) e.jackdawCrew = true;
         }
         guardwire::Encode(e.snap, r, d.kind ? &d : nullptr);
         if (!net::AddRecord(w, r)) {
@@ -863,6 +921,7 @@ void OnGuard(const net::InRecord& r) {
     e->buf.Push((int64_t)r.stampUs, p);
     if (x.deck.kind) {   // [Coop] CrewDeck: on a ship on the owner's copy
         if (x.deck.kind != e->deckRef.kind || x.deck.id != e->deckRef.id) { e->deckBuf.Clear(); e->deckRef.kind = x.deck.kind; e->deckRef.id = x.deck.id; }
+        if (x.deck.kind == deck::kJackdaw) e->jackdawCrew = true;
         interp::Pose lp; memcpy(lp.pos, x.deck.lpos, sizeof(lp.pos)); memcpy(lp.quat, x.deck.lquat, sizeof(lp.quat));
         e->deckBuf.Push((int64_t)r.stampUs, lp);
     } else if (e->deckRef.kind) { e->deckBuf.Clear(); e->deckRef = deck::Ref{}; }
@@ -1294,6 +1353,7 @@ void LogStats(uint64_t nowUs) {
              s_detectLatched, s_detectNoEntry, s_detectDropped);
     LOGI("[Stats] ownedfar owner40=%d replica40=%d aliasKeep=%u keepGaveUp=%u holdWrites=%u how hold/lin/spl/step/ext=%u/%u/%u/%u/%u deadRecv=%u\n", farOwner40, farReplica40, g_reasserts.load(std::memory_order_relaxed),
          g_keepGaveUp.load(std::memory_order_relaxed), s_holdWrites, s_how[1], s_how[2], s_how[3], s_how[4], s_how[5], engine::fight::DeadReceivers());
+    if (Cfg().crewKeep) LOGI("[Stats] crewkeep held=%u built=%d quarantined=%d hidden=%u skipped=%u\n", s_keepHeld, g_builtN, g_quarN, s_quarHidden, s_quarSkipped);
     if (Cfg().crewDeck) LOGI("[Stats] crewdeck tx=%u plans=%u noHull=%u hides=%u showLate=%u claimHeld=%u\n", s_deckTx, s_deckPlans, s_deckNoHull, s_deckHides, s_deckShowLate, s_deckClaimHeld);
     if (Cfg().statechartGuard) LOGI("[Stats] scguard calls=%u skipped=%u\n", engine::scguard::Calls(), engine::scguard::Skipped());
     {
@@ -1472,7 +1532,8 @@ void AttachBuilt() {
         }
         if (why) {
             ++s_spawnOrphans;
-            if (s_edges < 800) { ++s_edges; LOGI("[Own] replica build for %08X orphaned (%s): body %p stays the engine's\n", tag, why, ent); }
+            if (s_edges < 800) { ++s_edges; LOGI("[Own] replica build for %08X orphaned (%s): body %p %s\n", tag, why, ent, Cfg().crewKeep && !ByEnt(ent) ? "hidden (CrewKeep)" : "stays the engine's"); }
+            if (Cfg().crewKeep && !ByEnt(ent)) { NoteBuilt(ent); Quarantine(ent); }
             continue;
         }
         // crash 0x006F5F88 (S-appearance run 2, 2026-12-06, host: owned::Tick -> AttachBuilt -> Attach -> HealthService ->
@@ -1487,6 +1548,7 @@ void AttachBuilt() {
         g.ent = ent; g.arch = engine::npc::ArchOf(ent);
         if (!engine::npc::Position(ent, g.pos)) { ++s_spawnOrphans; continue; }
         Attach(*e, g, 5);
+        NoteBuilt(ent);
         e->noBodyUs = 0;
         ++s_spawnAttached;
         if (s_edges < 800) { ++s_edges; LOGI("[Own] replica built for %08X: body %p (class %04X, wanted %04X; type %d, wanted %d) at (%.1f, %.1f, %.1f)\n", tag, ent, g.arch, e->arch, Cfg().fighterType ? engine::npc::FighterType(ent) : -1, (int)e->ftype, g.pos[0], g.pos[1], g.pos[2]); }

@@ -64,7 +64,7 @@ void Table::Unloaded(Key k) {
     Vec3 where; bool have = game_.Position(k, where);
     if (!have && r.haveLastPos) { where = r.lastPos; have = true; }
     r.loaded = false;
-    if (r.owner != self_ || !have) return;
+    if (r.owner != self_ || !have || game_.KeepOwner(k)) return;   // KeepOwner: a player's Jackdaw crew stays (its owner forgets it)
     uint8_t best = kNone; float bestD = 0;
     for (uint8_t p = 0; p < net::kMaxPeers; ++p) {
         Vec3 pp;
@@ -273,6 +273,7 @@ void Table::OnClaim(uint8_t from, Key k, uint32_t ep, Why why, bool hasPos, cons
     }
     Rec& r = it->second;
     Vec3 at;
+    if (game_.KeepOwner(k)) { ++st_.claimsHeld; ++st_.claimsRefused; return; }   // a player's Jackdaw crew: each copy has its own
     if (!r.loaded || !game_.Position(k, at)) { game_.OnTransfer(k, from, 0); Transfer(k, r, from); return; }   // cannot simulate it: whoever asks
     if (game_.HoldEngaged(k)) { ++st_.claimsHeld; ++st_.claimsRefused; return; } // R-own-4 latch: our player fights it
     if (why == Why::Engage) { game_.OnTransfer(k, from, 1); Transfer(k, r, from); return; }   // R-own-4: to the engaged player

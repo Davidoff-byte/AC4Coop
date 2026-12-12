@@ -70,6 +70,7 @@ StatechartGuard=1
 RemoveOnce=1
 SpawnGapMs=200
 ReplicaDie=0
+CrewKeep=0
 ReplicaDieOwnAction=0
 HiredSync=1
 PartnerMarker=1

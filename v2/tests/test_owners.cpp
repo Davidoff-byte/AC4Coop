@@ -25,6 +25,7 @@ struct FakeGame : own::Game {
     uint8_t self = 0;
     std::map<Key, Ent> ents;
     std::map<Key, bool> hold;   // HoldEngaged answers
+    std::map<Key, bool> keep;   // KeepOwner answers
     bool Position(Key k, Vec3& out) override {
         auto it = ents.find(k);
         if (it == ents.end() || !it->second.loaded) return false;
@@ -36,6 +37,7 @@ struct FakeGame : own::Game {
     void ShowLife(Key k, int32_t life) override { ents[k].life = life; }
     void OnDeath(Key k) override { ++ents[k].deaths; }
     bool HoldEngaged(Key k) override { auto it = hold.find(k); return it != hold.end() && it->second; }
+    bool KeepOwner(Key k) override { auto it = keep.find(k); return it != keep.end() && it->second; }
 };
 
 struct Msg { uint8_t from, to; net::Event e; uint64_t at; };
@@ -334,6 +336,27 @@ TEST(owners_reload_hands_over) {
     int replicas = 0; for (Key k = 1; k <= 6; ++k) replicas += s.t[0]->RoleOf(k) == Role::Replica;
     CHECK(replicas == 6);                                    // the guest's player is inside 50 m: it keeps them all
     CHECK(s.t[0]->StateOf(3).dead && s.games[0]->ents[3].deaths == 1);   // death once, and it stays dead
+    CHECK(s.doubleOwners == 0);
+}
+
+// [Coop] CrewKeep (live 2026-12-12 s6): a player's Jackdaw crew never changes owner, neither when its owner unloads it
+// nor on a claim while it is not loaded there; the rest of the same set still hands over (control).
+TEST(owners_keep_owner) {
+    Sim s(2);
+    s.ConnectAll();
+    s.Move(0, 5); s.Move(1, 30); s.Run(200);
+    for (Key k = 1; k <= 6; ++k) s.Load(0, k, Vec3{ (float)k, 0, 0 });
+    s.Run(200);
+    for (Key k = 1; k <= 6; ++k) s.Load(1, k, Vec3{ (float)k, 0, 0 });
+    s.Run(500);
+    for (Key k = 1; k <= 3; ++k) s.games[0]->keep[k] = true;
+    for (Key k = 1; k <= 6; ++k) s.Unload(0, k);
+    s.Run(3000);
+    int kept = 0, moved = 0;
+    for (Key k = 1; k <= 3; ++k) kept += s.t[0]->OwnerOf(k) == 0 && s.t[1]->OwnerOf(k) == 0;
+    for (Key k = 4; k <= 6; ++k) moved += s.t[1]->OwnerOf(k) == 1 && s.t[1]->RoleOf(k) == Role::Owner;
+    CHECK(kept == 3);
+    CHECK(moved == 6 - 3);
     CHECK(s.doubleOwners == 0);
 }
 
