@@ -13,8 +13,8 @@ save has not unlocked (rope dart, blowpipe) with their effects. The Jackdaw's lo
 | outfit | done: `PuppetLook=3` (s17 worked; journal lesson 149) |
 | ship: sails, figurehead, wheel, upgrade parts | done: `PeerShipLook=1` default (ghost-appearance.md; S-appearance run 4 PASS). Not done: a test with two different ships. Both copies run one save, so this waits for own saves (D1). The ship item types (`sub_15D6340`: 0x33 subtypes 0-19) have no hull colour type. Nothing else needs relaying. |
 | sword / pistols: who wears what | step 1 built: `PuppetWeaponItems` (this doc). It only measures. |
-| sword / pistols on the puppet | step 2: needs the item -> weapon template table; the way to it is still unfound (below) |
-| rope dart / blowpipe | RE notes and a plan only (below) |
+| sword / pistols on the puppet | step 2 built: `PuppetWeaponTemplates` (default 0). The table is found at run time by a read-only walk of the handle table (below). Not run live. |
+| rope dart / blowpipe | shown on the puppet by step 2 when the partner wears one and its template is loaded here; their use (throw, hit, sleep/berserk) is not relayed |
 
 ## Weapon identity (PROVEN)
 
@@ -39,7 +39,10 @@ save has not unlocked (rope dart, blowpipe) with their effects. The Jackdaw's lo
   InventoryItemSettingsEntities (pointer array, u16 count +0x12), +0x14 PlayerWeaponsInventoryItemSettingsEntities
   (u16 count +0x1A), +0x1C QuestItemsTotalAmounts.
 - EconomicSystemSettings (vt `0x02729190`, class info `0x02AAC0D4`, id `0xC2F2E93E`, size 0x108, ctor `sub_1C3C940`,
-  clone `sub_1C2F2E0`): repository pointer +0x3C, initial repository +0x9C. The PS3 symbols name
+  clone `sub_1C2F2E0`). **Correction 2026-12-13 (second pass):** the repository is EMBEDDED at ESS+0x3C, not pointed
+  to. ESS vtable slot 7 `sub_1C15400` calls `(ESS+0x3C)->vt[7]`, which is the repository's slot 7 `sub_1B13010`. Slot 14
+  `sub_1C1CDD0` runs the repository post-serialization `sub_1B099D0(ESS+0x3C)`. A second repository (the initial one)
+  sits at +0x60. So: entities at ESS+0x48 (u16 count +0x4E), player weapons at ESS+0x50 (count +0x56). The PS3 symbols name
   `EconomicSystemSettings::GetInventoryItemSettingsRepository`. It is inlined on PC.
 - **How the game reaches the EconomicSystemSettings instance: NOT FOUND.** Method and coverage:
   - xrefs to the vtable: ctor + one data ref only.
@@ -76,12 +79,37 @@ save has not unlocked (rope dart, blowpipe) with their effects. The Jackdaw's lo
   3. Whether the partner's item object is loaded on a copy that does not wear it (`loaded here`). Step 2 can only use
      items that are.
 
-## Step 2 (not built): the partner's own sword on the puppet
+## Step 2: `[Coop] PuppetWeaponTemplates` (built, default 0; needs PuppetGear, PuppetLook, PuppetWeaponItems)
 
-When the template table is found: find the InventoryItemSettingsEntity whose +0 id is the partner's item (array +0x14,
-then +0xC). If its HandleEntity object is loaded here, instantiate it with `sub_527BA0` (as SmokeBomb_Spawn
-`0x01462DB0` does with its template). Attach it the way `engine/gear` Attach already attaches clones (father kind 0,
-our own Drive). Otherwise keep today's clone of our own weapon. No load requests (s18 crash).
+- **Finding the table at run time** (`engine/itemtable`). No static path names the ESS instance, so I find it in the
+  engine's own handle table.
+  - HandleManager static `0x04DD5FA0`: page descriptors at +0x98 (12 bytes each: entries, count, free head), u16 page
+    count at +0x9E.
+  - Entries are 20 bytes: object, soft, flags, u64 id (`sub_A0BBF0` inserts, `sub_A08810` inits a page; a free entry
+    has object 0 and flag 0x4000000). A loaded entry has bit 31 set in its flags.
+  - The walk reads 16,000 entries per game tick, in blocks of 512, with SEH-guarded reads. It looks for an object
+    whose vtable is 0x02729190 and that has the repository vtable 0x0271CF3C at +0x3C.
+  - On a hit it logs `[ItemTable] EconomicSystemSettings ... id ...` and takes one reference of our own by id
+    (HeldResource; never a load). With no hit it logs that and walks again after ~30 s.
+  - UNVERIFIED live that ESS is registered in the handle table at all; `[Stats] itemtable state=` shows it.
+- **Lookup:** `TemplateOf(item)` searches the PlayerWeapons array, then the entities array, for the entry whose +0
+  container id is the item. It returns HandleEntity's object if loaded, else RefEntity's, else null. It never loads
+  anything (s18 crash).
+- **On the puppet** (sync/avatar -> engine/gear Attach). A partner weapon whose item differs from ours, and whose
+  template is loaded here, is instantiated from that template (`sub_527BA0`, as SmokeBomb_Spawn `0x01462DB0` does with
+  its template). It keeps our weapon's bone and local for that type (same holster). Otherwise today's clone of our own
+  weapon stays.
+- **Partner-only types** (a rope dart or blowpipe the partner has and we do not): the template is instantiated hidden
+  and not driven. It is posed and shown only when the partner's worn stream (PuppetGear=2, Apply) gives that type's
+  bone and local.
+- **Re-attach:** with this flag a new set of partner items changes `puppetlook::HashOf`, so the avatar rebuilds the
+  partner's body, and with it the weapon clones (the existing look-rebuild path, at most every 15 s).
+- Log lines:
+  - `[Gear] peer P type T item X: template loaded here | in the item table, entity not loaded here | not in the item table`
+  - `[Gear] clone of type T from the partner's template`
+  - `[Gear] partner-only weapon type T: clone ... (hidden until ...)`
+- UNVERIFIED: that a template's instance behaves like a worn weapon's clone (hierarchy at +8, father kind 0, our
+  Drive), and how often a template is loaded on a copy that does not own the weapon (step 1's `loaded here`).
 The PuppetWeapons mesh swap (Visual +0xC) did not change what was drawn (s-run 2026-12-12). Do not repeat it.
 
 ## Rope dart / blowpipe (RE notes; nothing built)
@@ -101,6 +129,17 @@ The PuppetWeapons mesh swap (Visual +0xC) did not change what was drawn (s-run 2
 - Use relay: throw, projectile, hit, and the sleep/berserk reaction on an NPC. The smoke bomb relay (`engine/smoke`,
   the reaction table slot `0x026DDB8C`) is the model. The effect on an NPC needs the NPC owner (host-authoritative NPC
   sync). Not designed further tonight.
+
+## Live test for step 2 (after step 1)
+
+Flags on both: `PuppetGear=2 PuppetLook=3 PuppetWeaponItems=1 PuppetWeaponTemplates=1`, plus the run flags.
+1. Within ~60 s of load, each log has `[ItemTable] EconomicSystemSettings ... entities N, player weapons M` with N,
+   M > 0. FAIL: `handle table walked ... no EconomicSystemSettings`. Also watch for frame hitches during the walk.
+2. Host changes its sword. PASS: after the guest rebuilds the host's puppet (<= 15 s), the guest's log has `[Gear]
+   peer .. type .. item ..: template loaded here` and `[Gear] clone of type .. from the partner's template`, and on
+   screen the host's puppet carries the host's new sword (not the guest's).
+   If it says `entity not loaded here`, that is not a failure of the code: the template was not loaded on the guest.
+3. No crash context; the puppet's weapons still follow its hands through draw and sheath (PuppetGear=2).
 
 ## Live test for step 1 (two windows; the coordinator runs it)
 

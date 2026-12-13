@@ -159,7 +159,7 @@ uint64_t VisualMeshId(uint32_t ent) {
     return ((uint64_t)mem::ReadOr<uint32_t>(hc + 0x10, 0) << 32) | mem::ReadOr<uint32_t>(hc + 0xC, 0);
 }
 
-int Attach(void* puppet, Set& s, const uint8_t* wtypes, const uint64_t* meshes, int nMeshes) {
+int Attach(void* puppet, Set& s, const uint8_t* wtypes, const uint64_t* meshes, int nMeshes, void* const* templates) {
     World* world = World::GetCurrentWorld();
     Entity* player = world ? world->GetPlayer() : nullptr;
     const uint32_t pskel = player ? SkeletonOf((uint32_t)(uintptr_t)player) : 0;
@@ -176,9 +176,15 @@ int Attach(void* puppet, Set& s, const uint8_t* wtypes, const uint64_t* meshes, 
         // self-check (the oracle for the math): local x bone must land on the weapon's own global matrix
         float err = -1.0f, alt = -1.0f;
         if (BoneWorld(pskel, bone, bw)) { err = Dist(HookMath::Multiply(local, bw), global); alt = Dist(HookMath::Multiply(bw, local), global); }
-        CrashCtx::Crumb("gear clone", e, bone);
+        // [Coop] PuppetWeaponTemplates: the partner's own weapon of this type, from the game's item table (engine/itemtable),
+        // when its template entity is loaded here; it keeps our source's bone and local (the same holster for the type).
+        const int wt0 = WeaponTypeOf(e);
+        void* tpl = nullptr;
+        if (templates && wt0 >= 0)
+            for (int m = 0; m < nMeshes; ++m) if (wtypes[m] == (uint8_t)wt0 && templates[m]) tpl = templates[m];
+        CrashCtx::Crumb(tpl ? "gear template" : "gear clone", tpl ? (uint32_t)(uintptr_t)tpl : e, bone);
         void* out = nullptr;
-        Hook::CallClassMethod<int, void*, void**>(0x00527BA0, (void*)(uintptr_t)e, &out);
+        Hook::CallClassMethod<int, void*, void**>(0x00527BA0, tpl ? tpl : (void*)(uintptr_t)e, &out);
         uint32_t ch = 0;
         if (!out || !mem::Read((uintptr_t)out + 0x8, &ch) || !ch) {
             LOGW("[Gear] source %08X (bone %u): the instantiate gave no entity\n", e, bone);
@@ -186,7 +192,8 @@ int Attach(void* puppet, Set& s, const uint8_t* wtypes, const uint64_t* meshes, 
         }
         *(uint32_t*)(uintptr_t)(ch + kHierKind) = 0;   // the clone's father kind: none (no engine pull/push to the player)
         const int wt = WeaponTypeOf(e);
-        if (meshes && wt >= 0) {   // [Coop] PuppetWeapons: the partner's mesh for this weapon type
+        if (tpl) { ++s.tplSet; LOGI("[Gear] clone of type %d from the partner's template %p\n", wt, tpl); }
+        if (!tpl && meshes && wt >= 0) {   // [Coop] PuppetWeapons: the partner's mesh for this weapon type
             uint64_t want = 0;
             for (int m = 0; m < nMeshes; ++m) if (wtypes[m] == (uint8_t)wt) want = meshes[m];
             const uint64_t have = VisualMeshId(e);
@@ -215,8 +222,30 @@ int Attach(void* puppet, Set& s, const uint8_t* wtypes, const uint64_t* meshes, 
         world->AddEntity((Entity*)out);                   // deferred by the engine to the next frame
         ship::Track(out);   // [Coop] RemoveOnce: a travel's World sweep removes runtime-built clones too (entity-lifecycle.md)
         s.clone[s.n] = out; s.bone[s.n] = bone; s.local[s.n] = local; s.wtype[s.n] = (uint8_t)(wt < 0 ? 0xFF : wt);
-        s.hidden[s.n] = (uint8_t)((mem::ReadOr<uint32_t>(e + 0x50, 0) >> 7) & 1); ++s.n;
+        s.hidden[s.n] = (uint8_t)((mem::ReadOr<uint32_t>(e + 0x50, 0) >> 7) & 1); s.unposed[s.n] = 0; ++s.n;
         LOGI("[Gear] source %08X bone %u -> clone %p (weapon type %d); self-check local x bone %.3f m (bone x local %.3f m)\n", e, bone, out, wt, err, alt);
+    }
+    // [Coop] PuppetWeaponTemplates: a partner weapon type we do not wear (a rope dart, a blowpipe the partner has unlocked):
+    // its template is instantiated too, but has no bone or local of ours; it stays unposed (not driven, so it sits where the
+    // instantiate left it, hidden) until the partner's worn stream (PuppetGear=2, Apply) gives its bone and local.
+    for (int m = 0; templates && m < nMeshes && s.n < kMax; ++m) {
+        if (!templates[m]) continue;
+        bool have = false;
+        for (int k = 0; k < s.n; ++k) have = have || s.wtype[k] == wtypes[m];
+        if (have) continue;
+        CrashCtx::Crumb("gear template only", (uint32_t)(uintptr_t)templates[m], wtypes[m]);
+        void* out = nullptr;
+        Hook::CallClassMethod<int, void*, void**>(0x00527BA0, templates[m], &out);
+        uint32_t ch = 0;
+        if (!out || !mem::Read((uintptr_t)out + 0x8, &ch) || !ch) { LOGW("[Gear] template %p (type %u): no entity\n", templates[m], wtypes[m]); continue; }
+        *(uint32_t*)(uintptr_t)(ch + kHierKind) = 0;
+        ((Entity*)out)->SetIsHidden(1);
+        world->AddEntity((Entity*)out);
+        ship::Track(out);
+        s.clone[s.n] = out; s.bone[s.n] = 0; s.local[s.n] = HookMath::Transform{}; s.wtype[s.n] = wtypes[m];
+        s.hidden[s.n] = 1; s.unposed[s.n] = 1; ++s.n; ++s.tplSet;
+        LOGI("[Gear] partner-only weapon type %u: clone %p from template %p (hidden until the partner's worn stream poses it)\n",
+             wtypes[m], out, templates[m]);
     }
     return s.n;
 }
@@ -226,6 +255,7 @@ int Drive(void* puppet, const Set& s) {
     int w = 0;
     for (int k = 0; k < s.n; ++k) {
         if (!s.clone[k] || ship::RemoveRequested(s.clone[k])) continue;   // RemoveOnce: removal queued, no more writes
+        if (s.unposed[k]) continue;   // PuppetWeaponTemplates: no bone yet
         HookMath::Transform bw;
         if (!BoneWorld(skel, s.bone[k], bw)) continue;
         HookMath::Transform g = HookMath::Multiply(s.local[k], bw);
@@ -370,8 +400,8 @@ int Apply(Set& s, const Worn* w, int n) {
         for (int k = 0; k < s.n; ++k) {
             if (!s.clone[k] || s.wtype[k] != w[i].type) continue;
             ++matched;
-            if (w[i].kind == 2) { s.bone[k] = w[i].bone; s.local[k] = w[i].local; }
-            if (w[i].hidden != s.hidden[k]) {
+            if (w[i].kind == 2) { s.bone[k] = w[i].bone; s.local[k] = w[i].local; s.unposed[k] = 0; }
+            if (w[i].hidden != s.hidden[k] && !s.unposed[k]) {   // an unposed template clone stays hidden
                 CrashCtx::Crumb("gear hide", (uint32_t)(uintptr_t)s.clone[k], w[i].hidden);
                 ((Entity*)s.clone[k])->SetIsHidden(w[i].hidden ? 1 : 0);
                 s.hidden[k] = w[i].hidden;
@@ -388,7 +418,7 @@ void Release(Set& s, bool engineFreed) {
         ship::Untrack(s.clone[k]);
         s.clone[k] = nullptr;
     }
-    s.n = 0; s.meshSet = 0; s.meshPending = 0;
+    s.n = 0; s.meshSet = 0; s.meshPending = 0; s.tplSet = 0;
 }
 
 }  // namespace v2::engine::gear

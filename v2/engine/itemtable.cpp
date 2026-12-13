@@ -1,0 +1,126 @@
+// engine/itemtable (itemtable.h): pure reads of the handle table and the repository; one reference of our own.
+#include "itemtable.h"
+#include "puppet.h"
+#include "../core/log.h"
+#include "../core/mem.h"
+
+#include <initializer_list>
+
+namespace v2::engine::itemtable {
+namespace {
+
+constexpr uintptr_t kHandleMgr = 0x04DD5FA0;     // HandleManager static (scimitar/HandleManager.h)
+constexpr uint32_t  kEssVt = 0x02729190, kRepoVt = 0x0271CF3C;
+constexpr uint32_t  kPerTick = 16000;            // entries read per Find() call
+constexpr int       kChunk = 512;                // entries per block read
+
+int      g_state = 0;                            // 0 walking, 1 found, 2 walked without a hit
+uint32_t g_page = 0, g_index = 0, g_walked = 0, g_pages = 0, g_idleTicks = 0;
+uint64_t g_essId = 0;
+
+uint64_t IdOf(uint32_t hc) {
+    return hc ? ((uint64_t)mem::ReadOr<uint32_t>(hc + 0x10, 0) << 32) | mem::ReadOr<uint32_t>(hc + 0xC, 0) : 0;
+}
+
+// The ESS object through our own reference, its vtable and embedded repository vtable checked; 0 when gone.
+uint32_t Ess() {
+    if (!g_essId) return 0;
+    void* const* f = puppet::HeldResource(g_essId, kEssVt, false);
+    const uint32_t o = f ? (uint32_t)(uintptr_t)mem::HandleObject(*f) : 0;
+    return o && mem::ReadOr<uint32_t>(o + 0x3C, 0) == kRepoVt ? o : 0;
+}
+
+#pragma pack(push, 1)
+struct Entry { uint32_t obj, soft, flags; uint64_t id; };
+#pragma pack(pop)
+static_assert(sizeof(Entry) == 20, "the engine's handle table entry is 20 bytes (sub_A0BBF0)");
+
+void Walk() {
+    uint32_t pages = 0; uint16_t np = 0;
+    if (!mem::Read(kHandleMgr + 0x98, &pages) || !pages || !mem::Read(kHandleMgr + 0x9E, &np) || np > 4096) return;
+    g_pages = np;
+    uint32_t budget = kPerTick;
+    while (budget && g_page < np) {
+        uint32_t desc[3] = {};
+        if (!mem::Read((const void*)(uintptr_t)(pages + 12u * g_page), desc, sizeof(desc)) || !desc[0] || desc[1] > 0x100000) {
+            ++g_page; g_index = 0; continue;
+        }
+        if (g_index >= desc[1]) { ++g_page; g_index = 0; continue; }
+        Entry buf[kChunk];
+        const uint32_t n = desc[1] - g_index < (uint32_t)kChunk ? desc[1] - g_index : (uint32_t)kChunk;
+        if (!mem::Read((const void*)(uintptr_t)(desc[0] + 20u * g_index), buf, 20u * n)) { ++g_page; g_index = 0; continue; }
+        for (uint32_t i = 0; i < n; ++i) {
+            const Entry& e = buf[i];
+            if (!e.obj || !(e.flags & 0x80000000u)) continue;
+            if (mem::ReadOr<uint32_t>(e.obj, 0) != kEssVt || mem::ReadOr<uint32_t>(e.obj + 0x3C, 0) != kRepoVt) continue;
+            g_essId = e.id; g_state = 1;
+            (void)puppet::HeldResource(g_essId, kEssVt, false);   // our reference; usable from the next tick
+            LOGI("[ItemTable] EconomicSystemSettings %08X id %016llX (page %u entry %u, %u entries walked); entities %u, player weapons %u\n",
+                 e.obj, (unsigned long long)e.id, g_page, g_index + i, g_walked + i,
+                 mem::ReadOr<uint16_t>(e.obj + 0x4E, 0), mem::ReadOr<uint16_t>(e.obj + 0x56, 0));
+            return;
+        }
+        g_index += n; g_walked += n; budget = budget > n ? budget - n : 0;
+    }
+    if (g_page >= np) {
+        g_state = 2;
+        LOGI("[ItemTable] handle table walked (%u pages, %u entries): no EconomicSystemSettings (vt %08X with repository vt %08X at +0x3C)\n",
+             np, g_walked, kEssVt, kRepoVt);
+    }
+}
+
+// The entity of an InventoryItemSettingsEntity: HandleEntity (+8) when loaded, else RefEntity (+4).
+void* EntityOf(uint32_t ise) {
+    for (uint32_t off : {8u, 4u}) {
+        const uint32_t hc = mem::ReadOr<uint32_t>(ise + off, 0);
+        if (void* o = hc ? mem::HandleObject((const void*)(uintptr_t)hc) : nullptr) return o;
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+bool Find() {
+    if (g_state == 1) {
+        if (Ess()) return true;
+        if (++g_idleTicks < 30) return false;            // the reference is usable from the next tick
+        LOGW("[ItemTable] EconomicSystemSettings %016llX no longer readable: walking again\n", (unsigned long long)g_essId);
+        g_state = 0; g_essId = 0;
+    }
+    if (g_state == 2) {
+        if (++g_idleTicks < 900) return false;           // ~30 s at 30 Hz, then once more (a world load may add it)
+        g_state = 0;
+    }
+    if (g_state == 0 && g_page == 0 && g_index == 0) g_walked = 0;
+    g_idleTicks = 0;
+    Walk();
+    if (g_state != 0) { g_page = 0; g_index = 0; }
+    return false;
+}
+
+void* TemplateOf(uint64_t itemId, bool* inTable) {
+    if (inTable) *inTable = false;
+    const uint32_t ess = itemId ? Ess() : 0;
+    if (!ess) return nullptr;
+    // PlayerWeapons first (+0x50 / +0x56), then every entity (+0x48 / +0x4E)
+    for (uint32_t arrOff : {0x50u, 0x48u}) {
+        const uint32_t arr = mem::ReadOr<uint32_t>(ess + arrOff, 0);
+        const uint16_t n = mem::ReadOr<uint16_t>(ess + arrOff + 6, 0);
+        if (!arr || n > 4096) continue;
+        for (uint16_t i = 0; i < n; ++i) {
+            const uint32_t ise = mem::ReadOr<uint32_t>(arr + 4u * i, 0);
+            if (!ise || IdOf(mem::ReadOr<uint32_t>(ise, 0)) != itemId) continue;
+            if (inTable) *inTable = true;
+            return EntityOf(ise);
+        }
+    }
+    return nullptr;
+}
+
+Stats Get() {
+    const uint32_t ess = g_state == 1 ? Ess() : 0;
+    return { g_state, g_walked, g_pages, ess ? mem::ReadOr<uint16_t>(ess + 0x4E, 0) : 0u,
+             ess ? mem::ReadOr<uint16_t>(ess + 0x56, 0) : 0u, g_essId };
+}
+
+}  // namespace v2::engine::itemtable

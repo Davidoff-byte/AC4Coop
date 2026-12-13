@@ -20,4 +20,7 @@ void     Init();
 bool     Get(uint8_t peer, engine::puppet::Look* out);   // false: no record from that peer (or the module is off)
 uint32_t HashOf(uint8_t peer);                           // 0: none
 void     NoteBuilt(uint8_t peer, const engine::puppet::LookUsed& u);   // stats and the log line of a build
+// [Coop] PuppetWeaponItems: the partner's worn weapons (WeaponType, ItemSettings id), n <= 8; 0 when none received
+int      Items(uint8_t peer, uint8_t types[8], uint64_t items[8]);
+uint64_t OwnItem(uint8_t type);                          // our worn weapon's item id of that type (0: none)
 }

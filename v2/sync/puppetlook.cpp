@@ -1,6 +1,7 @@
 // sync/puppetlook (puppetlook.h).
 #include "puppetlook.h"
 #include "../engine/gear.h"
+#include "../engine/itemtable.h"
 #include "kinds.h"
 #include "../core/config.h"
 #include "../core/log.h"
@@ -198,6 +199,7 @@ void Tick(void*, uint64_t nowUs) {
         } else g_own.n = -1;
     }
     Send(nowUs);
+    if (Cfg().puppetWeaponTemplates) (void)engine::itemtable::Find();
     if (Cfg().puppetWeaponItems) {
         SendItems(nowUs);
         for (uint8_t i = 0; i < net::kMaxPeers; ++i) CompareItems(i);
@@ -209,6 +211,11 @@ void Tick(void*, uint64_t nowUs) {
         if (Cfg().puppetWeaponItems)
             LOGI("[Stats] gearitem self n=%d tx=%u rx=%u same=%u diff=%u loaded=%u notloaded=%u\n", g_ownNi, s_itemTx, s_itemRx, s_itemSame,
                  s_itemDiff, s_itemLoaded, s_itemNotLoaded);
+        if (Cfg().puppetWeaponTemplates) {
+            const engine::itemtable::Stats t = engine::itemtable::Get();
+            LOGI("[Stats] itemtable state=%d walked=%u pages=%u entities=%u weapons=%u ess=%016llX\n", t.state, t.walked, t.pages, t.entities,
+                 t.weapons, (unsigned long long)t.essId);
+        }
     }
 }
 
@@ -222,7 +229,24 @@ bool Get(uint8_t peer, engine::puppet::Look* out) {
     return true;
 }
 
-uint32_t HashOf(uint8_t peer) { return Cfg().puppetLook && peer < net::kMaxPeers && g_p[peer].have ? g_p[peer].hash : 0u; }
+uint32_t HashOf(uint8_t peer) {
+    if (!Cfg().puppetLook || peer >= net::kMaxPeers || !g_p[peer].have) return 0u;
+    // [Coop] PuppetWeaponTemplates: a new set of partner weapons rebuilds its body (and so its weapon clones)
+    const uint32_t h = g_p[peer].hash ^ (Cfg().puppetWeaponTemplates && g_p[peer].itemState ? g_p[peer].itemHash * 0x9E3779B1u : 0u);
+    return h ? h : 1u;
+}
+
+int Items(uint8_t peer, uint8_t types[8], uint64_t items[8]) {
+    if (!Cfg().puppetLook || !Cfg().puppetWeaponItems || peer >= net::kMaxPeers || !g_p[peer].itemState) return 0;
+    const Peer& p = g_p[peer];
+    memcpy(types, p.itype, 8); memcpy(items, p.item, 8 * sizeof(uint64_t));
+    return p.ni;
+}
+
+uint64_t OwnItem(uint8_t type) {
+    for (int k = 0; k < g_ownNi; ++k) if (g_ownIType[k] == type) return g_ownItem[k];
+    return 0;
+}
 
 void NoteBuilt(uint8_t peer, const engine::puppet::LookUsed& u) {
     ++s_builds; if (u.keys) ++s_keys; if (u.builder) ++s_builders; if (u.missed) ++s_missed; if (u.loadAsked) ++s_asks;
