@@ -190,6 +190,17 @@ __declspec(naked) void HumanUpdateDetour() {
 
 bool Install() {
     for (uint32_t i = 0; i < kCmds; ++i) g_cmd[i].seq.store(i, std::memory_order_relaxed);
+    // Another mod already jumps out of this site (Kamzik123's AC4BFCommunityPatches Cheats module patches the same
+    // 6 bytes, cp::Patch::Jump at 0x16FAACD): name the module, since the expected-bytes check below then refuses ours.
+    const uint8_t* site = (const uint8_t*)kHumanUpdateVa;
+    if (site[0] == 0xE9) {
+        const uintptr_t dest = kHumanUpdateVa + 5 + *(const int32_t*)(site + 1);
+        HMODULE m = nullptr; char path[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)dest, &m) && m)
+            GetModuleFileNameA(m, path, sizeof path);
+        LOGE("[tick] Human update 0x016FAACD is already patched by another mod (jmp %08X in %s) - the co-op tick cannot install. "
+             "If that is AC4BFCommunityPatches, set Cheats.dll=False under [Modules] in CommunityPatches\\CommunityPatches.ini\n", (unsigned)dest, path);
+    }
     return hooks::JmpDetour("tick", "HumanUpdate", kHumanUpdateVa, kHumanUpdateBytes, sizeof(kHumanUpdateBytes),
                             (void*)&HumanUpdateDetour, &g_resume);
 }

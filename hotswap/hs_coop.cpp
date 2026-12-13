@@ -117,6 +117,12 @@ void Init() {
         LOGW("[Hotswap] the standalone AC4Hotswap.asi is loaded too - the built-in panel stays off (remove that file)\n");
         return;
     }
+    // Kamzik123's AC4BFCommunityPatches: its core loads modules\*.dll; the Cheats module patches the Human update 0x016FAACD
+    // (the co-op tick's site; tick.cpp names it if it got there first) and its "Override outfit" writes the same narrative
+    // player builder as our Characters tab (ActionSetPlayerEntityBuilder mode 0).
+    if (GetModuleHandleA("CommunityPatches.dll"))
+        LOGW("[Hotswap] AC4BFCommunityPatches is loaded%s - its Cheats module and the co-op tick both patch 0x016FAACD, and its "
+             "outfit override writes the same player builder as the Characters tab\n", GetModuleHandleA("Cheats.dll") ? " with its Cheats module" : "");
     // per process: two copies run from one install share the log directory (live 2026-12-13: the guest truncated the host's log)
     _snprintf_s(g_logLeaf, _TRUNCATE, "AC4Hotswap.%lu.log", GetCurrentProcessId());
     g_log = Paths::LogPath(g_logLeaf);

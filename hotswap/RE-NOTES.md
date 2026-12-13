@@ -173,3 +173,25 @@ were resolved with the AC4Tweaker dictionary.
   (2) Restore, (3) Blackbeard's id from the probe. FAIL signals: no `[Chars]` line, exception line, crash, or a player
   that does not respond to input.
 - Names go to `<asi dir>\AC4Hotswap.characters.ini [Characters] Name=<hex id>` (the panel's Save button).
+
+### Kamzik123's AC4BFCommunityPatches compared (2026-12-13)
+
+Source: https://github.com/Kamzik123/AC4BFCommunityPatches @ 083a777, cloned read-only to `D:\AC4-RE\refs\AC4BFCommunityPatches`.
+The repo has **no license file**. krys has the author's permission to use it (owner message, 2026-12-13). Credit stays in the code comments and the README.
+
+| | Kamzik Cheats "Override outfit" | our outfit-item route (hs_game) | our route 3 (hs_chars Wear) |
+|---|---|---|---|
+| entry | builds an `ActionSetPlayerEntityBuilder` (ObjectBlockAllocator `0x00A201A0`), calls `sub_11C2BE0` (mode 0) | inventory add of an outfit item (cat 0x26) → listener `sub_12F3140` | `sub_130B400(PPM, &worldHandle, slot)` directly |
+| slot written | action +0x2C (byte 44) = 0 → `sub_130B400` = the world's narrative builder (WorldSpawnedCharacterInfo +0xC) | PPM+0xB4 OverridePlayerEntityBuilder | the narrative builder (same as Kamzik) |
+| list check | **yes**: `sub_11C2BE0` calls `sub_11B76C0` only if `sub_12DD710` (a PlayerAttributesBuilder row); IDA-verified 2026-12-13 | applied by `sub_12E7BC0` only if base row has CanBuilderBeOverriden and the override has a row | **none** (`sub_130B400` and `sub_12F9C90`'s narrative branch check no list) |
+| rebuild | action +0x2D = 1 → `sub_12F2D30(world, (1 & 2) != 0 = 0, 0)` | `sub_12F2D30(world, 1, info+36)` | `sub_12F2D30(world, 1, 0)` |
+| world handle | action +0x2E = 1 → its +0x28 WorldHandle | n/a | `sub_A0BDE0(0x4DD5FA0, 0, 0, world)`, released after the call as `sub_11B76C0` does |
+| load | `LoadingThread::LoadFile`: refuses ids that no mounted forge holds (`sub_A07C30([0x04DD9268], [0x027F6CE0], id) == -1`), else `CreateReference` + `sub_A2A6C0` | engine | `puppet::HeldResource`; **now** the same forge check first (adopted) |
+
+- IDA (AC4BFSP.exe only): `sub_11B76C0` at 0x11B77D2..D8: `push slot; lea ecx,[ebp-4]; push ecx; mov ecx, PPM; call sub_130B400`. So route 3's thiscall(PPM, &worldHandle, slot) is the game's own order.
+- The 35 ids are all player outfit builders (they have to pass `sub_12DD710` there, live-proven by the mod's users, not by us). None is Blackbeard, Adéwalé, Anne or Mary.
+  "Walpole" 30976163456 is a different id from "Walpole 1-3" (41248197853/65/59). UNVERIFIED whether it is the character's own body or Edward in Walpole's robes.
+- Adopted: (1) the forge-presence check before any load ask. The engine's loader crashes on an id with no source; a typed or saved hex id could have hit that. (2) the 35 ids as a "Player builders" list in the Characters tab, and as `[Dev] CharacterWear=<name>`.
+  (3) detection: tick.cpp names the module that already jumps out of 0x016FAACD (Kamzik's Cheats does), and hs_coop logs when CommunityPatches.dll is loaded.
+- Not adopted: going through the ActionSetPlayerEntityBuilder object. It adds the list check, which the NPC character ids would fail. Route 3 writes the same slot without the check.
+- Coexistence (UNVERIFIED, not run): both projects ship a `dinput8.dll` loader, so one install cannot hold both unchanged. If both are loaded, whichever patches 0x016FAACD second fails its expected-bytes check. Kamzik's core logs "expected ..., skipped"; our tick refuses, and the co-op is then off.
