@@ -79,5 +79,7 @@ int  Apply(Set& s, const Worn* w, int n);
 void Release(Set& s, bool engineFreed);
 // The world-space matrix of `bone` of the SkeletonComponent of `ent`; false when unreadable.
 bool BoneOf(void* ent, uint8_t bone, HookMath::Transform& out);
+// The WeaponType of an entity's WeaponComponent (vt 0x027106A8, +0x30), -1 when none. Pure reads.
+int  WeaponTypeOfEntity(void* ent);
 
 }  // namespace v2::engine::gear

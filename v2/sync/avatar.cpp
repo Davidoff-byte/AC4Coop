@@ -397,7 +397,7 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
             // [Coop] PuppetWeaponTemplates: per partner weapon type, its own template entity when its item differs from ours
             // and the game's item table has it loaded here (engine/itemtable; never a load request)
             uint8_t ty[8] = {}; uint64_t it[8] = {}, me[8] = {}; void* tp[8] = {}; int nt = 0, found = 0;
-            if (Cfg().puppetWeaponTemplates && (nt = puppetlook::Items(id, ty, it)) > 0) {
+            if (Cfg().puppetWeaponTemplates && puppetlook::OwnItemsKnown() && (nt = puppetlook::Items(id, ty, it)) > 0) {
                 for (int k = 0; k < nt; ++k) {
                     if (meshes) for (int j = 0; j < lk.nw; ++j) if (lk.wtype[j] == ty[k]) me[k] = lk.wmesh[j];
                     if (!it[k] || it[k] == puppetlook::OwnItem(ty[k])) continue;

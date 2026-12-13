@@ -421,4 +421,6 @@ void Release(Set& s, bool engineFreed) {
     s.n = 0; s.meshSet = 0; s.meshPending = 0; s.tplSet = 0;
 }
 
+int WeaponTypeOfEntity(void* ent) { return WeaponTypeOf((uint32_t)(uintptr_t)ent); }
+
 }  // namespace v2::engine::gear

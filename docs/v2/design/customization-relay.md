@@ -130,6 +130,23 @@ The PuppetWeapons mesh swap (Visual +0xC) did not change what was drawn (s-run 2
   the reaction table slot `0x026DDB8C`) is the model. The effect on an NPC needs the NPC owner (host-authoritative NPC
   sync). Not designed further tonight.
 
+## Fixes after the first unattended run (b82061b, 2026-12-13)
+
+- The guest compared the partner's items at 150 s, but its own ids arrived only at 199 s. It logged `same 0` against
+  `ours 0` and never compared again. Now:
+  - before our first own read, a compare logs `same unknown` (counted as `unknown=`);
+  - a change of our own set re-runs the compare for every peer;
+  - PuppetWeaponTemplates acts only once our own set is known, and our own set is part of the rebuild hash.
+- **Unattended weapon change** (`[Dev] FakeWeaponItemAt=N`, `FakeWeaponType=7`). N s after our first worn-weapon read,
+  the item id we SEND for that type is replaced by another PlayerWeapons item of that type whose template is loaded
+  here. It is logged as `[GearItem] FAKE: ...`. Our own player does not change, and no engine call is made.
+  - The game's own inventory path was not used. `sub_17F11E0` (add) goes through an interface call (`sub_19DB2C0`,
+    service `[0x04E2705C]`), and its argument meanings are not proven.
+  - Equipping a different owned sword is a selection, not an add/remove, and its writer was not traced.
+  - Calling unproven engine paths at a set time on an unattended rig risks a crash the run cannot diagnose.
+  - So the fake covers the receiver side: detect, look up, instantiate. Step 1 already showed the sender's read of the
+    real ids.
+
 ## Live test for step 2 (after step 1)
 
 Flags on both: `PuppetGear=2 PuppetLook=3 PuppetWeaponItems=1 PuppetWeaponTemplates=1`, plus the run flags.
@@ -140,6 +157,15 @@ Flags on both: `PuppetGear=2 PuppetLook=3 PuppetWeaponItems=1 PuppetWeaponTempla
    screen the host's puppet carries the host's new sword (not the guest's).
    If it says `entity not loaded here`, that is not a failure of the code: the template was not loaded on the guest.
 3. No crash context; the puppet's weapons still follow its hands through draw and sheath (PuppetGear=2).
+
+Unattended variant of test 2 (no human): on the host only, `[Dev] FakeWeaponItemAt=60 FakeWeaponType=7`.
+- PASS, host log: `[GearItem] FAKE: type 7 item A sent as B`.
+- PASS, guest log within ~2 s: `[GearItem] partner .. type 7 item B ours A same 0`.
+- PASS, guest log within ~15 s: `[Gear] peer .. type 7 item B: template loaded here` and `clone of type 7 from the
+  partner's template`. A screenshot of the host's puppet on the guest shows a different sword than the guest's own.
+- Not a failure of this step: `FAKE: no other loaded weapon of type 7`, which means no second sword is loaded in the
+  save. Try `FakeWeaponType=14` or `26`.
+- Control: types 8, 14, 26 and 30 stay `same 1`.
 
 ## Live test for step 1 (two windows; the coordinator runs it)
 

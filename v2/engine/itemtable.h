@@ -25,6 +25,9 @@ bool Find();
 // object when loaded, else RefEntity's; nullptr when the item has no entry or its entity is not loaded here. *inTable:
 // whether the item has an entry at all. Never asks for a load.
 void* TemplateOf(uint64_t itemId, bool* inTable = nullptr);
+// [Dev] FakeWeaponItemAt (the test rig's unattended weapon change): an item of the PlayerWeapons array, other than
+// `exclude`, whose entity is loaded here and is a weapon of `type`; 0 when none. Pure reads.
+uint64_t OtherLoadedWeapon(int type, uint64_t exclude);
 struct Stats { int state; uint32_t walked, pages, entities, weapons; uint64_t essId; };
 Stats Get();
 
