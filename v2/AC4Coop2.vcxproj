@@ -144,6 +144,7 @@
     <ClCompile Include="engine\spawnkey.cpp" />
     <ClCompile Include="engine\spawnlib.cpp" />
     <ClCompile Include="engine\shiplook.cpp" />
+    <ClCompile Include="engine\shipstate.cpp" />
     <ClCompile Include="engine\avatar.cpp" />
     <ClCompile Include="engine\buildlock.cpp" />
     <ClCompile Include="engine\puppet.cpp" />
