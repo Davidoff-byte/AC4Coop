@@ -87,7 +87,7 @@ $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $rep
 $rigLog = "$Out`_rig.log"
 $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'sea_ai_rig.ps1')`"", '-Repo', "`"$repo`"", '-GuestFirst', "$([int]$GuestFirst.IsPresent)") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru
 $set = @('Coop.AiShips=1', "Coop.GuestShipTraffic=$([int]$Traffic.IsPresent)", "Coop.ShipReplay=$([int](-not $NoReplay -and -not $Traffic))", "Coop.BuildLock=$([int](-not $NoBuildLock))", 'Pilot.KeepFocus=1')
-$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set $set
+$link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set ($set + $Extra)
 if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force }
 $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
