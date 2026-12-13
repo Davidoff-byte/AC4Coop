@@ -202,6 +202,22 @@ int PlayerWeaponEntries(ToolEntry* out, int cap) {
     return k;
 }
 
+uint64_t OtherUnloadedWeapon(uint64_t exclude) {
+    const uint32_t ess = Ess();
+    if (!ess) return 0;
+    const uint32_t arr = mem::ReadOr<uint32_t>(ess + 0x50, 0);
+    const uint16_t n = mem::ReadOr<uint16_t>(ess + 0x56, 0);
+    if (!arr || n > 4096) return 0;
+    for (uint16_t i = 0; i < n; ++i) {
+        const uint32_t ise = mem::ReadOr<uint32_t>(arr + 4u * i, 0);
+        const uint64_t id = ise ? IdOf(mem::ReadOr<uint32_t>(ise, 0)) : 0;
+        if (!id || id == exclude || EntityOf(ise)) continue;
+        const bool al = mem::ReadOr<uint8_t>(ise + 0xC, 0) != 0;
+        if (IdOf(mem::ReadOr<uint32_t>(ise + (al ? 4u : 8u), 0))) return id;   // has an entity id the game's build would load
+    }
+    return 0;
+}
+
 Stats Get() {
     const uint32_t ess = g_state == 1 ? Ess() : 0;
     return { g_state, g_walked, g_pages, ess ? mem::ReadOr<uint16_t>(ess + 0x4E, 0) : 0u,

@@ -149,6 +149,7 @@ struct Config {
     int  logPauseProbe;       // PauseProbe: '[Pause]' lines, the World pause counter (+0x8BC) on change, net thread
     int  devFakeWeaponItemAt; // [Dev] FakeWeaponItemAt: s after our first item read to send a fake sword item (0 off)
     int  devFakeWeaponType;
+    int  devFakeWeaponAnyItem; // [Dev] FakeWeaponAnyItem: fall back to any unloaded PlayerWeapons item for the fake
     int  devToolUnlock;       // [Dev] ToolUnlock: 1 list the tool progression entries, 2 also set Available (sync/darts)   // [Dev] FakeWeaponType: the WeaponType it replaces
     int  devLoadAsk;          // [Dev] LoadAsk: engine/puppet may queue resource loads (crashed live, s18)
     int  puppetWeapons;       // PuppetWeapons: the partner's own weapon meshes on its puppet (sync/puppetlook + engine/gear)

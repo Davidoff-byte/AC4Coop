@@ -195,6 +195,13 @@ void Tick(void*, uint64_t nowUs) {
                     for (int k = 0; k < ni; ++k) {
                         if (it[k] != (uint8_t)Cfg().devFakeWeaponType) continue;
                         if (!g_fakeItem) g_fakeItem = engine::itemtable::OtherLoadedWeapon(it[k], id[k]);
+                        if (!g_fakeItem && Cfg().devFakeWeaponAnyItem) {   // any other PlayerWeapons item not loaded here (its type unknown)
+                            g_fakeItem = engine::itemtable::OtherUnloadedWeapon(id[k]);
+                            if (g_fakeItem && !(g_fakeLogged & 4)) {
+                                g_fakeLogged |= 4;
+                                LOGI("[GearItem] FAKE: FakeWeaponAnyItem: item %016llX, its entity not loaded here (WeaponType unknown)\n", (unsigned long long)g_fakeItem);
+                            }
+                        }
                         if (g_fakeItem) {
                             if (!(g_fakeLogged & 1)) LOGI("[GearItem] FAKE: type %u item %016llX sent as %016llX (our player is unchanged)\n",
                                                           it[k], (unsigned long long)id[k], (unsigned long long)g_fakeItem);

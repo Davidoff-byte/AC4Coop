@@ -286,6 +286,24 @@ Per lesson 150 and the coordinator's rule, it gets built and enabled only for a 
 adds `the game's build would load entity X (AlwaysLoaded a, sub_12FA080), not asked`. An unattended run collects the
 ids the attended run would load. The `[ItemTable]` line shows `from [0x04E3C820]` when the global is used.
 
+### `[Dev] FakeWeaponAnyItem` (test rig)
+
+The Havana test save loads only the default sword and pistols, so `FakeWeaponItemAt` found no other loaded weapon of
+type 7 or 14 (integrator run). With `FakeWeaponAnyItem=1`, the sender falls back to any other PlayerWeapons item whose
+entity is not loaded here but has an entity id (`itemtable::OtherUnloadedWeapon`). Its WeaponType is unknown, because
+the type is read from a loaded entity. It is sent in the FakeWeaponType slot. Both sides stay read-only; the receiver
+loads nothing.
+
+Flags. Both copies: `PuppetGear=2 PuppetLook=3 PuppetWeaponItems=1 PuppetWeaponTemplates=1`, plus the run flags. Host
+only: `[Dev] FakeWeaponItemAt=60 FakeWeaponType=7 FakeWeaponAnyItem=1`.
+- Host PASS: `[GearItem] FAKE: FakeWeaponAnyItem: item B, its entity not loaded here (WeaponType unknown)`, then
+  `[GearItem] FAKE: type 7 item A sent as B`.
+- Guest PASS, within about 2 s: `[GearItem] partner .. type 7 item B ours A same 0`.
+- Guest PASS, at the next attach: `[Gear] peer .. type 7 item B: in the item table, entity not loaded here (our own
+  kept); the game's build would load entity Y (AlwaysLoaded a, sub_12FA080), not asked`. The puppet keeps the clone of
+  our own sword.
+- Control: types 8, 14, 26 and 30 stay `same 1`. No crash, nothing loaded, no `[Gear] .. template loaded here` for B.
+
 ## Live test for step 2 (after step 1)
 
 Flags on both: `PuppetGear=2 PuppetLook=3 PuppetWeaponItems=1 PuppetWeaponTemplates=1`, plus the run flags.
