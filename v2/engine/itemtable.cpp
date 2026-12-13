@@ -172,6 +172,31 @@ uint64_t LoadIdOf(uint64_t itemId, bool* alwaysLoaded) {
     return 0;
 }
 
+int AllItems(ListItem* out, int cap, int* total) {
+    if (total) *total = 0;
+    const uint32_t ess = Ess();
+    if (!ess || !out || cap <= 0) return 0;
+    const uint32_t arr = mem::ReadOr<uint32_t>(ess + 0x40, 0);
+    const uint16_t n = mem::ReadOr<uint16_t>(ess + 0x46, 0);
+    if (!arr || n > 8192) return 0;
+    if (total) *total = n;
+    int k = 0;
+    for (uint16_t i = 0; i < n && k < cap; ++i) {
+        const uint32_t hc = mem::ReadOr<uint32_t>(arr + 4u * i, 0);
+        if (!hc) continue;
+        ListItem& t = out[k++];
+        t.id = IdOf(hc);
+        const uintptr_t so = (uintptr_t)mem::HandleObject((const void*)(uintptr_t)hc);
+        t.loaded = so != 0;
+        t.category = so ? mem::ReadOr<uint32_t>(so + 0x18, 0) : 0;
+        t.subCategory = so ? mem::ReadOr<uint32_t>(so + 0x1C, 0) : 0;
+        t.itemName = so ? mem::ReadOr<uint32_t>(so + 0x28, 0) : 0;
+        t.locked = so ? mem::ReadOr<uint8_t>(so + 0x38, 0) : 0;
+        t.initialLocked = so ? mem::ReadOr<uint8_t>(so + 0x3D, 0) : 0;
+    }
+    return k;
+}
+
 int PlayerWeaponEntries(ToolEntry* out, int cap, ProgressionStats* ps) {
     const uint32_t ess = Ess();
     if (!ess || !out || cap <= 0) return 0;

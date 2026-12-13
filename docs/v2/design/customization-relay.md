@@ -291,6 +291,23 @@ Every entry, the worn weapons too, showed "progression 0, available 0".
   `engine::rewards::Count` / `Max` with the group's Category, the same engine calls S-rewards ran; `?` means refused.
   A tool group with max > 0 and count 0 is a candidate for a Grant. Nothing is granted.
 
+### ToolUnlock run on 01c5a1f (integrator, bc8de58, one copy, 2026-12-13)
+
+- **Summary:** 86 PlayerWeapons entries, 80 unloaded, 25 locked, progression entries 0. The progression list count is
+  26 (hotswap: ship parts and categories 58-63), so "no entry = available" holds. The category list is empty.
+- **Category 2 is every weapon.** Subcategory = WeaponType (7, 8, 14, 26, 30, 31, 9 machete). Category 35 has 2 entries
+  of one item, initialLocked; category 32 has 1, initialLocked. These are candidates for the blowpipe and the rope dart,
+  by elimination only.
+- **Settings Locked does not block use:** the worn type-31 item reads locked 1.
+- **FAIL:** Count and Max were refused for every category (`?0`). The step that refused is not known; `01c5a1f` did not
+  log it. S-rewards ran Count at sea. On foot, the owner lookup `sub_12E7CE0` walks [0x04DEEDDC] `+0x2F4` (48-byte
+  entries, each with a list of objects whose vt+0x24 matches the cell) and may find nothing. UNVERIFIED.
+- **Now:**
+  - each group line ends with `(steps c/m)`: 0 ok, 1 no player cell (`sub_12C20A0`), 2 no owner entity
+    (`sub_12E7CE0`), 3 no inventory handle (`*(*(ent+0xE8)+0x1C)`), 4 the inventory call returned 3;
+  - ToolUnlock also lists the whole InventoryItemList (ESS+0x40, u16 count +0x46): one `[ToolUnlock] list cat X sub Y`
+    line per group, with item and name ids, so the darts (consumables, not in PlayerWeapons) can be found.
+
 ### Test for ToolUnlock (unattended, one copy is enough)
 
 `[Dev] ToolUnlock=1`, plus `PuppetWeaponTemplates=1` (the item table).
@@ -303,7 +320,10 @@ Every entry, the worn weapons too, showed "progression 0, available 0".
    - A group with no loaded member, holding about 1 + 3 entries, is the blowpipe and its darts by elimination; 1 entry,
      the rope dart. That is unverified until a person sees it.
 3. Record which entries have `locked 1`. If the tools are exactly the locked ones, Locked is the next thing to trace.
-4. PASS: each group line ends with `inventory count C max M` (no `?`). The sword and pistol groups show count >= 1. Record the counts of the groups with no loaded member.
+4. Each group line ends with `inventory count C max M (steps c/m)`. Record the step numbers. PASS: no `?` and steps 0/0.
+5. PASS: `[ToolUnlock] InventoryItemList (ESS+0x40): N items, N read, G groups` with N > 86, and the `list cat` lines.
+   Record the groups other than category 2 with their counts: the darts should be one group with a count (unless the
+   save has none). (old 4:) The sword and pistol groups show count >= 1. Record the counts of the groups with no loaded member.
 
 ## Loading the partner's weapon template (designed; no load call enabled)
 

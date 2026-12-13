@@ -72,13 +72,39 @@ void ToolUnlockTick() {
         // The inventory count of this category (sub_19DB9B0 via engine/rewards, live-proven for 1 and 56): the inventory type is
         // the settings' Category (sub_1B0E010 tests settings+0x18 == 51 / 56; ActionSavePirates grants type 56 = crew).
         uint32_t have = 0, max = 0;
-        const bool hc = engine::rewards::Count(e[i].category, &have), hm = engine::rewards::Max(e[i].category, &max);
-        LOGI("[ToolUnlock] group cat %u sub %u: %d entries, %d loaded (types%s), %d locked | inventory count %s%u max %s%u\n", e[i].category,
-             e[i].subCategory, cnt, ld, o ? types : " none", lk, hc ? "" : "?", have, hm ? "" : "?", max);
+        const bool hc = engine::rewards::Count(e[i].category, &have);
+        const int sc = engine::rewards::LastQueryStep();
+        const bool hm = engine::rewards::Max(e[i].category, &max);
+        const int sm = engine::rewards::LastQueryStep();
+        LOGI("[ToolUnlock] group cat %u sub %u: %d entries, %d loaded (types%s), %d locked | inventory count %s%u max %s%u (steps %d/%d)\n",
+             e[i].category, e[i].subCategory, cnt, ld, o ? types : " none", lk, hc ? "" : "?", have, hm ? "" : "?", max, sc, sm);
     }
     LOGI("[ToolUnlock] %d PlayerWeapons entries: unloaded %d, settings not loaded %d, locked %d, progression entries %d | progression list "
          "mgr %08X +0x218 %08X count %u, category list +0x20C %08X count %u\n", n, unloaded, noSettings, locked, entries, ps.mgr, ps.list,
          ps.count, ps.catList, ps.catCount);
+    // every item (InventoryItemList), grouped by (category, subcategory), with a few item ids and name ids per group
+    static engine::itemtable::ListItem all[2048];
+    int total = 0;
+    const int na = engine::itemtable::AllItems(all, 2048, &total);
+    static bool adone[2048];
+    for (int i = 0; i < na; ++i) adone[i] = false;
+    int groups = 0;
+    for (int i = 0; i < na; ++i) {
+        if (adone[i]) continue;
+        int cnt = 0, lk = 0, il = 0, nl = 0; char ex[160] = ""; int o = 0;
+        for (int j = i; j < na; ++j) {
+            if (adone[j] || all[j].category != all[i].category || all[j].subCategory != all[i].subCategory || all[j].loaded != all[i].loaded) continue;
+            adone[j] = true; ++cnt; if (all[j].locked) ++lk; if (all[j].initialLocked) ++il; if (!all[j].loaded) ++nl;
+            if (cnt <= 4 && o < 150) o += sprintf_s(ex + o, sizeof(ex) - o, " %llX/%08X", (unsigned long long)all[j].id, all[j].itemName);
+        }
+        ++groups;
+        uint32_t have = 0;
+        const bool hc = all[i].loaded && engine::rewards::Count(all[i].category, &have);
+        LOGI("[ToolUnlock] list cat %u sub %u%s: %d items, %d locked, %d initialLocked | count %s%u (step %d) | e.g.%s\n", all[i].category,
+             all[i].subCategory, all[i].loaded ? "" : " (settings NOT loaded)", cnt, lk, il, hc ? "" : "?", have,
+             all[i].loaded ? engine::rewards::LastQueryStep() : -1, ex);
+    }
+    LOGI("[ToolUnlock] InventoryItemList (ESS+0x40): %d items, %d read, %d groups\n", total, na, groups);
     if (g_unlock >= 2 && !g_unlockDone) {
         g_unlockDone = true;
         LOGW("[ToolUnlock] 2: no write any more (no progression entry = available by default, sub_116CC80); logged as 1\n");

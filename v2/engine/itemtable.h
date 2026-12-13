@@ -55,6 +55,11 @@ struct ToolEntry {
     bool settingsLoaded; uint32_t category, subCategory, itemName; uint8_t locked, initialLocked, storeInInventory;
     int catAvail;                                     // category entry's available (+0x18), -1 = no entry (counts as 1)
 };
+// The repository's InventoryItemList (ESS+0x40 = repository +4, records 0x02A7F9B0: an array of
+// Handle<InventoryItemSettings>, u16 count at +0x46): every item, not only the player weapons. Pure reads.
+struct ListItem { uint64_t id; bool loaded; uint32_t category, subCategory, itemName; uint8_t locked, initialLocked; };
+int AllItems(ListItem* out, int cap, int* total = nullptr);
+
 struct ProgressionStats { uint32_t mgr, list; uint16_t count; uint32_t catList; uint16_t catCount; };
 int PlayerWeaponEntries(ToolEntry* out, int cap, ProgressionStats* ps = nullptr);   // pure reads; 0 before Find()
 
