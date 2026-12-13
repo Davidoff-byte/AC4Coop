@@ -137,7 +137,12 @@ void Init() {
     for (const DevGive& d : g_dev)
         if (d.atS > 0 && d.query[0]) LOGI("[Dev] %s armed: '%s' at %d s after the first in-world tick%s\n", d.tag, d.query, d.atS,
                                           d.op == hs::Op::AddRebuild ? " (+ rebuild)" : "");
-    hs_chars::Init(v2::Cfg().hotswapCharProbe != 0, v2::Cfg().hotswapCharSwap != 0);
+    {
+        hsenv::DevCfg dev;
+        dev.controlAt = v2::Cfg().devCharControlAt; dev.wearAt = v2::Cfg().devCharWearAt;
+        dev.wear = v2::Cfg().devCharWear; dev.restoreAt = v2::Cfg().devCharRestoreAt;
+        hs_chars::Init(v2::Cfg().hotswapCharProbe != 0, v2::Cfg().hotswapCharSwap != 0, dev);
+    }
     Hotswap_SetExtraTab("Characters", &hs_chars::Panel);
     v2::tick::Register("hotswap", 990, &HotswapTick);   // last in the tick: a player rebuild cannot pull the Human from under a module
     Overlay_Start();                                    // its own thread: waits for d3d11, then hooks Present

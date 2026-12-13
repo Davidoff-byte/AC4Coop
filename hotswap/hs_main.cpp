@@ -7,6 +7,9 @@
 #include <string>
 #include "hs_panel.h"
 #include "hs_game.h"
+#include "hs_chars.h"
+
+char g_hsDir[MAX_PATH];   // hs_env_sa.cpp: the plugin folder, no trailing slash
 
 namespace {
 char g_dir[MAX_PATH], g_ini[MAX_PATH], g_log[MAX_PATH];
@@ -78,7 +81,19 @@ DWORD WINAPI CmdThread(LPVOID) {
     }
 }
 
+void CharsTick(uint64_t nowUs) { hs_chars::Tick(nowUs); }
+char g_devWear[64], g_devRestore[32];
+
 DWORD WINAPI Boot(LPVOID) {
+    // Characters tab ([Hotswap] CharacterProbe / CharacterSwap, [Dev] Character* as in the co-op ini)
+    hsenv::DevCfg dev;
+    dev.controlAt = GetPrivateProfileIntA("Dev", "CharacterControlAt", 0, g_ini);
+    dev.wearAt = GetPrivateProfileIntA("Dev", "CharacterWearAt", 0, g_ini);
+    GetPrivateProfileStringA("Dev", "CharacterWear", "", g_devWear, sizeof g_devWear, g_ini); dev.wear = g_devWear;
+    GetPrivateProfileStringA("Dev", "CharacterRestoreAt", "", g_devRestore, sizeof g_devRestore, g_ini); dev.restoreAt = g_devRestore;
+    hs_chars::Init(GetPrivateProfileIntA("Hotswap", "CharacterProbe", 0, g_ini) != 0, GetPrivateProfileIntA("Hotswap", "CharacterSwap", 0, g_ini) != 0, dev);
+    Hotswap_SetExtraTab("Characters", &hs_chars::Panel);
+    hs::SetTickHook(&CharsTick);
     Hotswap_Init(g_ini);
     Overlay_Start();
     if (GetPrivateProfileIntA("Hotswap", "CmdFile", 0, g_ini)) { hs::LogLine("test bridge on: plugins\\AC4Hotswap.cmd"); CreateThread(nullptr, 0, CmdThread, nullptr, 0, nullptr); }
@@ -101,6 +116,8 @@ BOOL APIENTRY DllMain(HMODULE m, DWORD reason, LPVOID) {
     DisableThreadLibraryCalls(m);
     GetModuleFileNameA(m, g_dir, MAX_PATH);
     if (char* s = strrchr(g_dir, '\\')) s[1] = 0;
+    strncpy_s(g_hsDir, g_dir, _TRUNCATE);
+    if (size_t n = strlen(g_hsDir)) if (g_hsDir[n - 1] == '\\') g_hsDir[n - 1] = 0;
     sprintf_s(g_ini, "%sAC4Hotswap.ini", g_dir);
     sprintf_s(g_log, "%sAC4Hotswap.log", g_dir);
     InitializeCriticalSection(&g_logCs);
