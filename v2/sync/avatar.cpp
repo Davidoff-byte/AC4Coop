@@ -18,6 +18,7 @@
 #include "../engine/buildlock.h"
 #include "../engine/fight.h"
 #include "../engine/gear.h"
+#include "../engine/itemtable.h"
 #include "../engine/npc.h"
 #include "../engine/puppet.h"
 #include "../engine/ship.h"
@@ -393,7 +394,22 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
         if (!v.gearTried && hostNow >= v.gearAtUs) {
             engine::puppet::Look lk;
             const bool meshes = Cfg().puppetWeapons && puppetlook::Get(id, &lk) && lk.nw > 0;
-            const int n = engine::gear::Attach(v.ent, v.gear, meshes ? lk.wtype : nullptr, meshes ? lk.wmesh : nullptr, meshes ? lk.nw : 0);
+            // [Coop] PuppetWeaponTemplates: per partner weapon type, its own template entity when its item differs from ours
+            // and the game's item table has it loaded here (engine/itemtable; never a load request)
+            uint8_t ty[8] = {}; uint64_t it[8] = {}, me[8] = {}; void* tp[8] = {}; int nt = 0, found = 0;
+            if (Cfg().puppetWeaponTemplates && (nt = puppetlook::Items(id, ty, it)) > 0) {
+                for (int k = 0; k < nt; ++k) {
+                    if (meshes) for (int j = 0; j < lk.nw; ++j) if (lk.wtype[j] == ty[k]) me[k] = lk.wmesh[j];
+                    if (!it[k] || it[k] == puppetlook::OwnItem(ty[k])) continue;
+                    bool inTable = false;
+                    tp[k] = engine::itemtable::TemplateOf(it[k], &inTable);
+                    if (tp[k]) ++found;
+                    LOGI("[Gear] peer %u type %u item %016llX: %s\n", id, ty[k], (unsigned long long)it[k],
+                         tp[k] ? "template loaded here" : inTable ? "in the item table, entity not loaded here (our own kept)" : "not in the item table (our own kept)");
+                }
+            }
+            const int n = nt > 0 ? engine::gear::Attach(v.ent, v.gear, ty, me, nt, found ? tp : nullptr)
+                                 : engine::gear::Attach(v.ent, v.gear, meshes ? lk.wtype : nullptr, meshes ? lk.wmesh : nullptr, meshes ? lk.nw : 0);
             if (n >= 0 && v.gear.meshPending) v.lookFull = false;   // rebuilt later (the look-incomplete path) once the mesh loaded
             if (n >= 0) { v.gearTried = true; v.wornNew = v.wornN > 0; LOGI("[Gear] puppet of peer %u: %d clone(s)\n", id, n); }
             else v.gearAtUs = hostNow + 1000000;

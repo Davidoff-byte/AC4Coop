@@ -1,0 +1,31 @@
+#pragma once
+// Engine layer: the game's item -> entity table ([Coop] PuppetWeaponTemplates; docs/v2/design/customization-relay.md).
+// IDA on AC4BFSP.exe, 2026-12-13 (every address read there):
+//  - EconomicSystemSettings (vt 0x02729190, class info 0x02AAC0D4, id 0xC2F2E93E, size 0x108) EMBEDS its
+//    InventoryItemSettingsRepository at +0x3C (the repository's vtable 0x0271CF3C sits at ESS+0x3C: ESS slot 7
+//    sub_1C15400 calls (ESS+0x3C)->vt[7] = sub_1B13010; slot 14 sub_1C1CDD0 runs sub_1B099D0(ESS+0x3C)), and the initial
+//    repository at +0x60.
+//  - Repository (size 0x24): +0x0C InventoryItemSettingsEntities (pointer array, u16 count +0x12), +0x14
+//    PlayerWeaponsInventoryItemSettingsEntities (pointer array, u16 count +0x1A). So ESS+0x48 / +0x4E and +0x50 / +0x56.
+//  - InventoryItemSettingsEntity (id 0x630FC49A, 0x10 bytes, no vtable): +0 Handle<InventoryItemSettings> (container
+//    pointer), +4 Reference<Entity> RefEntity, +8 Handle<Entity> HandleEntity, +0xC bool AlwaysLoaded.
+//  - Nothing in the exe names the ESS instance (no code xref to its class info, no immediate of its id; METHOD in the
+//    design doc). It is found by walking the engine's handle table, read only: HandleManager 0x04DD5FA0 +0x98 page
+//    descriptors {entries, count, free head} (12 bytes, u16 count +0x9E), 20-byte entries {object, soft, flags, id u64}
+//    (sub_A0BBF0 insert, sub_A08810 page init: free entries carry flag 0x4000000 and object 0); a loaded entry has bit 31
+//    of +8 (the engine's handle rule). UNVERIFIED live that ESS is registered there: the walk logs what it finds.
+// Game tick only. Pure reads, plus one CreateReference (0xA0BE50, engine/puppet HeldResource) on the found id.
+#include <cstdint>
+
+namespace v2::engine::itemtable {
+
+// Tick: advances the walk (a bounded number of entries per call) until the table is found; true once it is.
+bool Find();
+// The template entity for an item id (an InventoryItemSettings object id, e.g. WeaponComponent+0x38): HandleEntity's
+// object when loaded, else RefEntity's; nullptr when the item has no entry or its entity is not loaded here. *inTable:
+// whether the item has an entry at all. Never asks for a load.
+void* TemplateOf(uint64_t itemId, bool* inTable = nullptr);
+struct Stats { int state; uint32_t walked, pages, entities, weapons; uint64_t essId; };
+Stats Get();
+
+}  // namespace v2::engine::itemtable

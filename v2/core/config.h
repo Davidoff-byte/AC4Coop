@@ -149,6 +149,7 @@ struct Config {
     int  logPauseProbe;       // PauseProbe: '[Pause]' lines, the World pause counter (+0x8BC) on change, net thread
     int  devLoadAsk;          // [Dev] LoadAsk: engine/puppet may queue resource loads (crashed live, s18)
     int  puppetWeapons;       // PuppetWeapons: the partner's own weapon meshes on its puppet (sync/puppetlook + engine/gear)
+    int  puppetWeaponTemplates; // PuppetWeaponTemplates: the partner's own weapon on its puppet from the item table (engine/itemtable)
     int  puppetWeaponItems;   // PuppetWeaponItems: the partner's worn weapon item ids, logged against ours (sync/puppetlook)
     int  swapHidePuppet;      // SwapHidePuppet: no partner puppet while our player is swapped (sync/avatar)
     int  swapKeepsWorld;      // SwapKeepsWorld: a new player Human in the same World is no world reload (core/tick)
