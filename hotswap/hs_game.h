@@ -54,4 +54,9 @@ void LogLine(const char* fmt, ...);
 
 const char* CategoryName(int cat);
 
+// The latest Equip/give or Remove the game thread ran (any thread): seq counts them; called = an owner resolved and the
+// game call was made; ok = it returned without an exception. player = the entity the owner resolved to.
+struct AddResult { unsigned seq = 0; bool called = false, ok = false; uint32_t player = 0; char label[200] = {}; };
+AddResult LastAdd();
+
 }  // namespace hs
