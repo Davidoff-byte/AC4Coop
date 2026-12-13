@@ -331,7 +331,8 @@ constexpr uint64_t kCivAnyUs = 3000000;        // a host civilian unpaired this 
 constexpr uint64_t kCivHideGraceUs = 3000000;  // a loose guest civilian is hidden after this long unpaired in the shared area
 constexpr float    kCivShowMarginM = 15.0f;
 constexpr float    kCivKeepMarginM = 10.0f;    // host: a civilian NetId is removed past CivRadiusM + this from every remote player
-bool CivOn() { return Cfg().civilianRelay != 0 && Cfg().guards == 2; }
+bool CivOn() { return (Cfg().civilianRelay != 0 || Cfg().animalRelay != 0) && Cfg().guards == 2; }   // the lane (civilians and / or animals)
+bool Relayed(int role) { return Cfg().guards == 2 && civ::IsRelayedRole(role, Cfg().civilianRelay != 0, Cfg().animalRelay != 0); }
 int  CivCount() { int n = 0; for (const Entry& e : g_e) if (e.used && e.civRole && e.alloc == g_self) ++n; return n; }
 float    g_remote[net::kMaxPeers][3]; int g_nRemote = 0;   // remote players' positions at the last scan
 uint32_t g_scanNo = 0;
@@ -695,8 +696,8 @@ void Scan(uint64_t nowUs) {
     g_nScan = nc ? engine::npc::Scan(centers, nc, (float)Cfg().syncRadiusM, true, g_scan, kMax, Cfg().hiredSync != 0) : 0;
     if (CivOn() && nc && g_nScan < kMax) {   // [Coop] CivilianRelay: civilians after the fighters, so a crowd never crowds out a guard
         static engine::npc::Guard s_civScan[kMax];
-        const int n = engine::npc::Scan(centers, nc, (float)Cfg().civRadiusM + kCivShowMarginM, true, s_civScan, kMax, false, true);
-        for (int i = 0; i < n && g_nScan < kMax; ++i) if (civ::IsCivilianRole(s_civScan[i].role)) g_scan[g_nScan++] = s_civScan[i];
+        const int n = engine::npc::Scan(centers, nc, (float)Cfg().civRadiusM + kCivShowMarginM, true, s_civScan, kMax, false, Cfg().civilianRelay != 0, Cfg().animalRelay != 0);
+        for (int i = 0; i < n && g_nScan < kMax; ++i) if (Relayed(s_civScan[i].role)) g_scan[g_nScan++] = s_civScan[i];
     }
     if (Cfg().crewKeep) {   // [Coop] CrewKeep: a built body no replica holds is not ours to see
         PruneQuar();
@@ -796,12 +797,12 @@ void Pair(uint64_t nowUs) {
                 if (tier == 9) continue;
             } else {
                 if (e.civRole) {   // [Coop] CivilianRelay: one of our civilians, same class first, any civilian after 3 s
-                    const int ct = civ::PairTier(e.arch, g->arch, g->role, d, kPosPairM, net::HostNowUs() - e.createdUs >= kCivAnyUs);
+                    const int ct = civ::PairTier(e.civRole, e.arch, g->arch, g->role, d, kPosPairM, net::HostNowUs() - e.createdUs >= kCivAnyUs);
                     if (ct == 9) continue;
                     if (ct < bestTier || (ct == bestTier && d < bestD)) { bestTier = ct; bestD = d; best = j; }
                     continue;
                 }
-                if (CivOn() && civ::IsCivilianRole(g->role)) continue;   // a guard NetId never takes a civilian body
+                if (Relayed(g->role)) continue;   // a guard NetId never takes a civilian or animal body
                 if (e.hireRole) {   // HiredSync: a body of the same kind still at that spot here
                     if (g->role != e.hireRole || d > kPosPairM * kPosPairM) continue;
                     const engine::coord::Member* sp = Home(g->ent, kAwayM);
@@ -903,7 +904,7 @@ void Pair(uint64_t nowUs) {
         }
         if (Cfg().hiredSync && g && IsHireRole(g->role) && (Home(g->ent, kAwayM) || ReleasedAway(g->ent) || (haveMyPos && Dist2(g->pos, myPos) > kLeashM * kLeashM))) { ++j; continue; }   // at its spot: each copy's own
         uint8_t civRole = 0;
-        if (CivOn() && g && civ::IsCivilianRole(g->role)) {   // [Coop] CivilianRelay: only the host names civilians, near a remote player
+        if (g && Relayed(g->role)) {   // [Coop] CivilianRelay: only the host names civilians, near a remote player
             if (g_self != 0 || !civ::HostAllocates(g->pos, g_remote, g_nRemote, (float)Cfg().civRadiusM, CivCount(), Cfg().civMax)) { ++j; continue; }
             civRole = g->role;
         }
@@ -1532,6 +1533,7 @@ void CombatTick() {
     for (Entry& e : g_e) {
         if (!e.used || !e.ent || !Cfg().ownCombat) continue;
         if (myEnt && e.role == own::Role::Owner && e.guardFocus.load(std::memory_order_acquire) == myEnt) Engaged(e, 3);
+        if (e.seedPending && e.civRole) e.seedPending = false;   // CivilianRelay: no fight seeding on civilians / animals
         if (e.seedPending && e.role == own::Role::Owner && myEnt) {
             e.seedPending = false;
             e.fmStarted = false;
@@ -2176,7 +2178,7 @@ void CivTick(uint64_t nowUs) {
     if (!Cfg().civHideSurplus || !hostKnown) return;
     for (int j = 0; j < g_nLoose; ++j) {
         const engine::npc::Guard* g = ScanRow(g_loose[j].ent);
-        if (!g || g->dead || !civ::IsCivilianRole(g->role) || CivIsHidden(g->ent) || g_civHiddenN >= kCivHiddenMax) continue;
+        if (!g || g->dead || !Relayed(g->role) || CivIsHidden(g->ent) || g_civHiddenN >= kCivHiddenMax) continue;
         if (!civ::GuestHides(nowUs - g_loose[j].firstUs, kCivHideGraceUs, true, civ::Dist2(g->pos, host), r)) continue;
         const uint32_t h = engine::npc::HandleOf(g->ent);
         if (!CivSetHidden(g->ent, h, 1)) { ++s_civHideFail; continue; }
@@ -2189,13 +2191,14 @@ void CivStats(uint64_t nowUs) {
     static uint64_t s_last = 0;
     if (nowUs - s_last < kStatsUs) return;
     s_last = nowUs;
-    int ours = 0, theirs = 0, driven = 0, noBody = 0;
+    int ours = 0, theirs = 0, driven = 0, noBody = 0, animals = 0;
     for (const Entry& e : g_e) {
         if (!e.used || !e.civRole) continue;
+        if (civ::IsAnimalRole(e.civRole)) ++animals;
         if (e.alloc == g_self) ++ours; else { ++theirs; if (!e.ent) ++noBody; else if (e.taken) ++driven; }
     }
-    LOGI("[Stats] civ ours=%d theirs=%d driven=%d noBody=%d hidden=%d alloc=%u far=%u pairSame=%u pairAny=%u tx=%u held=%u hides=%u shows=%u hideFail=%u ~%u B/s\n",
-         ours, theirs, driven, noBody, g_civHiddenN, s_civAlloc, s_civFar, s_civPairSame, s_civPairAny, s_civTx, s_civHeld, s_civHides, s_civShows,
+    LOGI("[Stats] civ ours=%d theirs=%d (animals %d) driven=%d noBody=%d hidden=%d alloc=%u far=%u pairSame=%u pairAny=%u tx=%u held=%u hides=%u shows=%u hideFail=%u ~%u B/s\n",
+         ours, theirs, animals, driven, noBody, g_civHiddenN, s_civAlloc, s_civFar, s_civPairSame, s_civPairAny, s_civTx, s_civHeld, s_civHides, s_civShows,
          s_civHideFail, civ::BytesPerSecond(ours, 10));
 }
 
@@ -2308,6 +2311,13 @@ void Init() {
         net::OnEventType(wire::kAssassin, &OnAssassin);
         if (Cfg().assassinPair) avatar::SetPuppetHook(&PairPuppetHook);
     }
+    if (Cfg().animalRelay) {   // [Coop] AnimalRelay: BhvAnimal bodies and AnimalActor updates
+        engine::npc::SetAnimalBodies(true);
+        if (tick::InstallAnimalUpdate()) LOGI("[Own] AnimalRelay on: AnimalActor updates run the replica drive (0x0272CB28)\n");
+        else LOGE("[Own] AnimalRelay: AnimalActor update slot refused (0x0272CB28 differs): animal replicas are not driven\n");
+    }
+    if (CivOn()) LOGI("[Own] CivilianRelay %d AnimalRelay %d: CivRadiusM %d, CivMax %d, CivHideSurplus %d\n", Cfg().civilianRelay, Cfg().animalRelay,
+                      Cfg().civRadiusM, Cfg().civMax, Cfg().civHideSurplus);
     tick::Register("owned", 250, &Tick);
     tick::RegisterOwnUpdate("owned-body", &OwnUpdate);
     LOGI("[Own] on (claim 50 m, release 57 m, SyncRadiusM %d, GuardDelayMs %d, near %s)\n", Cfg().syncRadiusM, Cfg().guardDelayMs,

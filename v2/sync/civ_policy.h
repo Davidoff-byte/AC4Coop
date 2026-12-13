@@ -21,6 +21,19 @@ inline bool IsCivilianRole(int role) {
     }
 }
 
+// [Coop] AnimalRelay: role 19 (Animal). Their bodies carry BhvAnimal (vt 0x02687168), not BhvGenericNPC; see the design note.
+inline bool IsAnimalRole(int role) { return role == 19; }
+
+// The roles this relay carries with the two flags.
+inline bool IsRelayedRole(int role, bool civilians, bool animals) {
+    return (civilians && IsCivilianRole(role)) || (animals && IsAnimalRole(role));
+}
+
+// Same lane: a civilian NetId takes a civilian body, an animal NetId an animal body, never across.
+inline bool SameLane(int a, int b) {
+    return (IsCivilianRole(a) && IsCivilianRole(b)) || (IsAnimalRole(a) && IsAnimalRole(b));
+}
+
 inline float Dist2(const float a[3], const float b[3]) {
     const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
     return dx * dx + dy * dy + dz * dz;
@@ -43,10 +56,10 @@ inline bool HostKeeps(const float pos[3], const float (*remote)[3], int nRemote,
     return Near(pos, remote, nRemote, keepM);
 }
 
-// Guest: which of its own loose bodies may carry a host civilian NetId. 2 = same class tag within pairM of the host's
-// stream; 4 = any civilian within pairM, once anyClassOk (the host's NetId has waited); 9 = no.
-inline int PairTier(uint16_t wantArch, uint16_t bodyArch, int bodyRole, float d2, float pairM, bool anyClassOk) {
-    if (!IsCivilianRole(bodyRole) || d2 > pairM * pairM) return 9;
+// Guest: which of its own loose bodies may carry a host NetId of role wantRole. 2 = same class tag within pairM of the
+// host's stream; 4 = any body of the same lane within pairM, once anyClassOk (the host's NetId has waited); 9 = no.
+inline int PairTier(int wantRole, uint16_t wantArch, uint16_t bodyArch, int bodyRole, float d2, float pairM, bool anyClassOk) {
+    if (!SameLane(wantRole, bodyRole) || d2 > pairM * pairM) return 9;
     if (bodyArch && bodyArch == wantArch) return 2;
     return anyClassOk ? 4 : 9;
 }
@@ -65,10 +78,10 @@ inline bool GuestShows(bool hostKnown, float d2Host, float radiusM, float showMa
 // Civilians stream at half the guard rate: every second 20 Hz scan (10 Hz).
 inline bool StreamThisScan(bool civ, uint32_t scanNo) { return !civ || (scanNo & 1u) == 0; }
 
-// Byte 26 of kGuardSpawned in Guards=2 mode: the civilian role (0 = not a civilian). Older builds stop at byte 25 and
+// Byte 26 of kGuardSpawned in Guards=2 mode: the civilian / animal role (0 = neither). Older builds stop at byte 25 and
 // read none of it; a newer build reads 0 from an older announce.
-inline uint8_t AnnounceByte(uint8_t civRole) { return IsCivilianRole(civRole) ? civRole : 0; }
-inline uint8_t ParseAnnounceByte(uint8_t len, uint8_t b) { return len >= 26 && IsCivilianRole(b) ? b : 0; }
+inline uint8_t AnnounceByte(uint8_t civRole) { return IsCivilianRole(civRole) || IsAnimalRole(civRole) ? civRole : 0; }
+inline uint8_t ParseAnnounceByte(uint8_t len, uint8_t b) { return len >= 26 && (IsCivilianRole(b) || IsAnimalRole(b)) ? b : 0; }
 
 // Bandwidth: one kGuard record is 43 B of payload + the record header (net::AddRecord, codec.cpp:42: netId 4, kind 1, mask 2, len 1).
 inline uint32_t BytesPerSecond(int civs, int hz) { return (uint32_t)(civs < 0 ? 0 : civs) * (43u + 8u) * (uint32_t)(hz < 0 ? 0 : hz); }

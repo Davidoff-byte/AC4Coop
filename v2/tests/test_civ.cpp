@@ -49,19 +49,19 @@ TEST(civ_host_keep_has_hysteresis) {
 
 TEST(civ_pair_tiers) {
     // same class within 40 m: tier 2 at once
-    CHECK(civ::PairTier(0x1234, 0x1234, 2, 39.0f * 39.0f, 40.0f, false) == 2);
+    CHECK(civ::PairTier(2, 0x1234, 0x1234, 2, 39.0f * 39.0f, 40.0f, false) == 2);
     // another class: only once the NetId waited
-    CHECK(civ::PairTier(0x1234, 0x5678, 2, 10.0f, 40.0f, false) == 9);
-    CHECK(civ::PairTier(0x1234, 0x5678, 2, 10.0f, 40.0f, true) == 4);
+    CHECK(civ::PairTier(2, 0x1234, 0x5678, 2, 10.0f, 40.0f, false) == 9);
+    CHECK(civ::PairTier(2, 0x1234, 0x5678, 2, 10.0f, 40.0f, true) == 4);
     // too far, or not a civilian body, never
-    CHECK(civ::PairTier(0x1234, 0x1234, 2, 41.0f * 41.0f, 40.0f, true) == 9);
-    CHECK(civ::PairTier(0x1234, 0x1234, 1, 1.0f, 40.0f, true) == 9);    // a guard body
-    CHECK(civ::PairTier(0x1234, 0x1234, 4, 1.0f, 40.0f, true) == 9);    // a courtesan (HiredSync's)
+    CHECK(civ::PairTier(2, 0x1234, 0x1234, 2, 41.0f * 41.0f, 40.0f, true) == 9);
+    CHECK(civ::PairTier(2, 0x1234, 0x1234, 1, 1.0f, 40.0f, true) == 9);    // a guard body
+    CHECK(civ::PairTier(2, 0x1234, 0x1234, 4, 1.0f, 40.0f, true) == 9);    // a courtesan (HiredSync's)
     // an unknown class tag (0) on the body matches nothing by class
-    CHECK(civ::PairTier(0, 0, 2, 1.0f, 40.0f, false) == 9);
-    CHECK(civ::PairTier(0, 0, 2, 1.0f, 40.0f, true) == 4);
+    CHECK(civ::PairTier(2, 0, 0, 2, 1.0f, 40.0f, false) == 9);
+    CHECK(civ::PairTier(2, 0, 0, 2, 1.0f, 40.0f, true) == 4);
     // same class always ranks above any civilian
-    CHECK(civ::PairTier(7, 7, 2, 30.0f * 30.0f, 40.0f, true) < civ::PairTier(7, 8, 2, 1.0f, 40.0f, true));
+    CHECK(civ::PairTier(2, 7, 7, 2, 30.0f * 30.0f, 40.0f, true) < civ::PairTier(2, 7, 8, 2, 1.0f, 40.0f, true));
 }
 
 TEST(civ_guest_hide_and_show) {
@@ -82,11 +82,24 @@ TEST(civ_stream_rate_and_wire) {
     int civSent = 0, guardSent = 0;
     for (uint32_t s = 0; s < 20; ++s) { civSent += civ::StreamThisScan(true, s); guardSent += civ::StreamThisScan(false, s); }
     CHECK(civSent == 10 && guardSent == 20);   // 10 Hz vs 20 Hz over one second of 20 Hz scans
-    CHECK(civ::AnnounceByte(2) == 2 && civ::AnnounceByte(1) == 0 && civ::AnnounceByte(19) == 0);
+    CHECK(civ::AnnounceByte(2) == 2 && civ::AnnounceByte(1) == 0 && civ::AnnounceByte(19) == 19 && civ::AnnounceByte(11) == 0);
     CHECK(civ::ParseAnnounceByte(26, 2) == 2);
     CHECK(civ::ParseAnnounceByte(25, 2) == 0);    // an older build's 25-byte announce carries no civilian byte
     CHECK(civ::ParseAnnounceByte(26, 1) == 0);    // a non-civilian role on the wire is not a civilian
     CHECK(civ::BytesPerSecond(32, 10) == 32u * 51u * 10u);
     CHECK(civ::BytesPerSecond(32, 10) <= 20000u);   // the CivMax default stays under 20 KB/s
     CHECK(civ::BytesPerSecond(-1, 10) == 0);
+}
+
+TEST(civ_animal_lane) {
+    CHECK(civ::IsAnimalRole(19) && !civ::IsAnimalRole(2) && !civ::IsAnimalRole(11) && !civ::IsAnimalRole(24));
+    CHECK(civ::IsRelayedRole(2, true, false) && !civ::IsRelayedRole(19, true, false));
+    CHECK(civ::IsRelayedRole(19, false, true) && !civ::IsRelayedRole(2, false, true));
+    CHECK(!civ::IsRelayedRole(1, true, true) && !civ::IsRelayedRole(4, true, true));
+    // lanes never cross, not even after the wait
+    CHECK(civ::PairTier(19, 7, 7, 2, 1.0f, 40.0f, true) == 9);     // an animal NetId, a civilian body
+    CHECK(civ::PairTier(2, 7, 7, 19, 1.0f, 40.0f, true) == 9);     // a civilian NetId, an animal body
+    CHECK(civ::PairTier(19, 7, 7, 19, 1.0f, 40.0f, false) == 2);
+    CHECK(civ::PairTier(19, 7, 8, 19, 1.0f, 40.0f, true) == 4);
+    CHECK(civ::ParseAnnounceByte(26, 19) == 19 && civ::ParseAnnounceByte(25, 19) == 0);
 }

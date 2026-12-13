@@ -1,6 +1,7 @@
 #include "../core/finite.h"
 #include "npc.h"
 #include "../sync/civ_policy.h"
+#include <atomic>
 #include "../core/mem.h"
 #include "scimitar/World.h"
 #include "scimitar/Entity.h"
@@ -18,6 +19,11 @@ namespace {
 
 constexpr uint32_t kVtSkeleton = 0x01E41E58;     // v1 7957
 constexpr uint32_t kVtBhvGenericNpc = 0x026E34D8;  // v1 7958: excludes BhvAssassin (player, puppet)
+// [Coop] AnimalRelay: BhvAnimal (class map: vt 0x02687168, size 0x110). IDA 2026-12-13: its object init 0x00FC94C0 and
+// BhvGenericNPC's 0x016A1620 both run the same base init sub_49CF90 (vt 0x01E46778) and then set their own vtable, so it
+// sits in the entity's component array the same way. Accepted as the behaviour component only with SetAnimalBodies(true).
+constexpr uint32_t kVtBhvAnimal = 0x02687168;
+std::atomic<int> g_animalBodies{0};
 constexpr uint32_t kVtNpcHealth = 0x02712F60;    // CSrvNPCHealth, v1 15202
 constexpr uint32_t kVtPlayerHealth = 0x0269BBF8; // CSrvPlayerHealth (v1 src/phase1.cpp PdrPlayerLife; slot 16 0x0115ACC0, IDA)
 constexpr int      kLayerPrimary = 0;
@@ -34,7 +40,7 @@ bool Components(uint32_t e, bool& skel, uint32_t& bhv) {
     for (int k = 0; k < n; ++k) {
         const uint32_t vt = comps[k] ? mem::ReadOr<uint32_t>(comps[k], 0) : 0;
         if (vt == kVtSkeleton) skel = true;
-        if (vt == kVtBhvGenericNpc) bhv = comps[k];
+        if (vt == kVtBhvGenericNpc || (vt == kVtBhvAnimal && g_animalBodies.load(std::memory_order_relaxed))) bhv = comps[k];
     }
     return true;
 }
@@ -122,7 +128,9 @@ bool AwarenessOf(void* ent, Aware& out) {   // pure reads; v1 ops/tools/guardwat
 bool Position(void* ent, float out[3]) { return ent && mem::Read(&((Entity*)ent)->m_GlobalMatrix.M41, out, 12); }
 bool Facing(void* ent, float out[2]) { return ent && mem::Read(&((Entity*)ent)->m_GlobalMatrix.M21, out, 8); }
 
-int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap, bool courtesans, bool civilians) {
+void SetAnimalBodies(bool on) { g_animalBodies.store(on ? 1 : 0); }
+
+int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap, bool courtesans, bool civilians, bool animals) {
     World* world = World::GetCurrentWorld();
     if (!world || cap <= 0) return 0;
     Entity* player = world->GetPlayer();
@@ -147,11 +155,12 @@ int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnl
         uint32_t kr = 0;
         if (!mem::Read(e + 0x9C, &kr)) continue;
         const int kind = (int)(kr & 7u), role = (int)((kr >> 3) & 0x3Fu);
-        if (fightersOnly && !((kind == 2 || kind == 3) && (IsFighterRole(role) || (courtesans && role == 4) || (civilians && civ::IsCivilianRole(role))))) continue;
+        const bool animal = animals && civ::IsAnimalRole(role);   // any kind: an animal's kind is not measured
+        if (fightersOnly && !animal && !((kind == 2 || kind == 3) && (IsFighterRole(role) || (courtesans && role == 4) || (civilians && civ::IsCivilianRole(role))))) continue;
         const uint32_t ai = (uint32_t)(uintptr_t)AIEntityHelper::GetEntityAI((Entity*)(uintptr_t)e);
         if (!ai || !mem::Readable((void*)(uintptr_t)ai, 0xC0)) continue;
         const uint32_t hp = HealthOf(ai);
-        if (!hp) continue;
+        if (!hp && !animal) continue;   // AnimalRelay: an animal may have no CSrvNPCHealth (UNVERIFIED); then hp reads 0
         Guard& g = out[n];
         memset(&g, 0, sizeof(g));
         g.ent = (void*)(uintptr_t)e;
@@ -161,8 +170,8 @@ int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnl
         g.pos[0] = m.M41; g.pos[1] = m.M42; g.pos[2] = m.M43;
         HookMath::Quaternion q; HookMath::FromMatrix(&m, &q);
         g.quat[0] = q.x; g.quat[1] = q.y; g.quat[2] = q.z; g.quat[3] = q.w;
-        mem::Read(hp + 0x5C, &g.hp); mem::Read(hp + 0x5E, &g.maxHp);
-        const bool flagsDead = (mem::ReadOr<uint32_t>(hp + 0x60, 0) & 0x01000000u) != 0;
+        if (hp) { mem::Read(hp + 0x5C, &g.hp); mem::Read(hp + 0x5E, &g.maxHp); }
+        const bool flagsDead = hp && (mem::ReadOr<uint32_t>(hp + 0x60, 0) & 0x01000000u) != 0;
         const bool alive = ((bool(__cdecl*)(int))0x0133F550)((int)e);   // v1 EngineIsAlive (6591-6594)
         g.dead = (flagsDead || !alive) ? 1 : 0;
         Human* h = AIEntityHelper::GetHuman((Entity*)(uintptr_t)e);

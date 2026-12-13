@@ -26,5 +26,10 @@ uint32_t WorldGen();
 uint32_t PlayerSwaps();   // [Coop] SwapKeepsWorld: player Humans replaced in the same World so far
 void*    PlayerHuman();            // the Human of the last tick (any thread; may be stale)
 uint64_t TickCount();
+// [Coop] AnimalRelay: also offer AnimalActor updates to the own-update handlers (the handler gets the AnimalActor, the
+// object AIEntityHelper::GetHuman returns for an animal: UNVERIFIED live). AnimalActor (vt 0x0272CAF0) slot 14 at
+// 0x0272CB28 = sub_1C9B7D0, its update: IDA 2026-12-13, sub_1C9B7D0 and the Human update sub_16FA7D0 (the hook site above)
+// are the only two code callers of the base update sub_52DF80. Init only; a vtable slot swap (HookManager PointerSlot).
+bool InstallAnimalUpdate();
 
 }  // namespace v2::tick
