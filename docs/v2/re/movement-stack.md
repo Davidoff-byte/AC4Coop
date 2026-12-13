@@ -77,6 +77,39 @@ fights the game while setting DestHeading/DestSpeedRatio does not.
 
 Getter used everywhere: `sub_1D54FD0(x)` = `(x+0xC)->+0xC` (FSM -> scope, built on demand), ~100+ callers.
 
+### 1c. What drives a body that is not the player: measured, not static [P, v1 runs 2026-11-15]
+
+Source: v1 `src/phase1.cpp:1951-1975, 2640-2684` and `src/puppet_stim.cpp:248-310` on this branch; evidence
+`docs/evidence/native-replica-2026-11-15.md` and `docs/design/native-replica.md` (AC4Coop-combat3e line, solo-tested).
+
+| Drive path tried on the co-op puppet | Run | Own movement |
+|---|---|---|
+| HumanGroundData +0x20/+0x98 field writes | 17580 | 0.0 m (49 of 63 ground windows) |
+| The puppet's own IHumanGround slots 1/0 (FSM present at HumanGround+0xA0) | 19364 | 0.0 m |
+| `CSrvNavigation::NavigateToPosition` (svc slot 49, `0x01793650`) | 26108, 25508, ... v9 28064 | 86-118 % of the peer path; v9 oracle 4/4, p95 0.60 m |
+
+- A probe on SetSpeedRatio saw 256 of 256 calls from the player and none from ~50 NPCs. So NPCs do not use the
+  IHumanGround slots; their locomotion comes from the navigation service.
+- Service: `svc = *(*(entity+0xE8)+0x94)`, vt `0x026F4B70`. It must be started once (`sub_A011D0`, thiscall ecx=svc) when
+  `u16 svc+0xA == 0 && svc+0x88 == 0`, and its location updated per frame (`sub_179CDF0`, slot 45).
+- NavigateToPosition is thiscall with 12 args, `retn 30h`: (Vec4* pos, NavigationSpeed, bool, bool, float, bool, Vec4* dir,
+  Entity*, float, NavigationContextID, float, float). The template comes from the engine caller `0x01282FD0`:
+  `(pos, 4, 0, 1, 0.5f, 0, &dir, nullptr, 0.985f, -1, 4.5f, 1.0f)`. NavigationSpeed: 1 Stop, 2 Slowest, 3 Slow,
+  4 Regular, 5 RegularFast, 6 Fast, 7 VeryFast, 8 Fastest.
+- Crash guards, both measured: skip the call while `[[svc+0x84]+0xC]+0xC8` is null (run 7432), or while
+  `[[svc+0x84]+4]+0x40` is null (run 33576).
+- Correction: a snap above 3 m, plus a blend toward the peer capped at 150 cm/s (400 at run starts). This is AC4 MP's
+  STEERING_BLENDED.
+
+Reconciling with §1a/§1a2 (static): the chart does read DestHeading and DestSpeedRatio. Why writes to them did not move
+the puppet is [U]. Leading reading, not tested: an NPC's chart takes its move order from the nav service, so our values
+are ignored or overwritten. Static check left open: writers of HumanGroundData+0x98 found outside slot 1 by encoding
+family (`movss [r+98h]` 139 SP hits, `fstp` 67, `mov r32` 661, `mov imm` 132; the 23 in the HumanGround range that were
+read are resets or state constants: `sub_1D2ECA0`, `sub_1D438B0` = 0, `sub_1CE0EC0` = 1.0, `sub_1DF5FE0` heading copy).
+
+**SDK consequence:** remote humans are driven through the nav service (measured). The IHumanGround seam drives only a
+body whose own controller calls it (the local player, measured by the Pilot, `docs/evidence/pilot-intent-2026-11-15.md`).
+
 ### 1b. Job edge direction (from entity-component-tick T1) [V, partial]
 
 Node vt `0x01E50B20` / `0x01E50D84` slot 1 = `sub_A10280` -> `sub_A0B7A0(node+0x18, other)`: appends `other` to the
@@ -88,7 +121,31 @@ which reads as "this node, then `other`" (naming only, [U]).
 | Step | Question | Method |
 |---|---|---|
 | M1 | Who reads HumanGroundData+0x20/+0x98 each frame, and in which job | xrefs to the two fields' writers' struct; the Ground FSM update |
-| M2 | How steering (NavigationSteeringUpdate) feeds the same direction/speed for NPCs | decompile `sub_6221D0` down to the IHumanGround call |
+| M2 | How NPC steering reaches the body | answered by measurement (§1c): NPCs use the nav service, not IHumanGround. Open [U]: the nav-to-chart link inside the engine. Note: `sub_6221D0` at node+0xD4 is a release/swap routine (calls this+0x18 vt+100/+76, returns it to pool `dword_2AC40F0`), not the steering body; the job's delegates at +0x90/+0xA0 are `sub_6632C0`/`sub_70E800` (both `sub_54F3B0`) |
 | M3 | What turns direction+speed into motion: anim-driven root motion vs CharacterController velocity | follow the Ground state update to BipedComponent / CharacterController |
 | M4 | Context switches a remote needs (ground, air, climb, fight, dead) and their entry calls | AIActor context API above, per context id |
 | M5 | MP: the same functions in `AC4BFMP.exe` | strings and job names, as in the spawner doc |
+
+## 3. Phase 3: the SDK module (built, not run in game)
+
+`v2/engine/movesdk.{h,cpp}` with the entry table `movesdk_sigs.h` and the matcher `sigscan.h`.
+
+| API | Engine entry | Basis |
+|---|---|---|
+| `NavService(entity)` | `*(*(entity+0xE8)+0x94)`, vt `0x026F4B70` | v1 runs (§1c) |
+| `NavStart(svc)` | `0x00A011D0` when u16 +0xA == 0 and +0x88 == 0 | v1 PuppetNavService, v2 `NavTick` |
+| `NavLocate(svc)` | slot 45 `0x0179CDF0`, guard [[[svc+0x84]+4]+0x40] | v1 run 33576 |
+| `NavigateTo(svc, pos, Speed, dir)` | slot 49 `0x01793650`, retn 30h, both guards | v1 runs 26108..28064 |
+| `GroundInterface(human)` / `GroundIntent(ihg, dir, ratio)` | `*(Human+0x720)+0x10`, slots 1 then 0 | Pilot run (player only) |
+
+- **Gate** (`Gate()`, init thread, after `tick::Install`): for each entry the IDA signature (operands wildcarded) must
+  match at its VA, and the 4 marked unique must have exactly one hit in the executable sections; 4 vtable slots must
+  hold their entries. Any failure turns the whole SDK off (`kNotReady`). The signatures verify; they do not relocate.
+- **Offline oracle**: `py tools\movesdk_sigs_check.py` parses the same header and checks it against the reference exe.
+  2026-12-13: VERDICT OK (5 entries, 4 slots). Negative control: one byte changed in NavStart's pattern plus a slot
+  pointed at the wrong entry gives FAIL on exactly those 2 rows, rc 1.
+- **Unit tests**: `test_sigscan.cpp` (parser, unique/ambiguous/end-of-buffer, every SDK pattern parses). 151 tests,
+  0 failed.
+- `puppet::NavTick` now calls the SDK (one place for these addresses, R7). The old inline code had the same start rule
+  and guard.
+- Not run in the game yet. The `[MoveSDK]` gate lines are the first thing to read in the next live log.
