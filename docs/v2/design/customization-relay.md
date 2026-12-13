@@ -368,7 +368,7 @@ back to the clone, because the partner's sword is not loaded here. Read in IDA (
 - **Also found:** the ESS instance is the global [0x04E3C820]. `engine/itemtable` now reads it there first (vtable and
   repository vtable checked) and walks the handle table only as a fallback.
 
-**Design (`PuppetWeaponLoad`, not built):**
+**Design (`PuppetWeaponLoad`; built 2026-12-13, default 0, see below):**
 1. When the partner's item is in the table but its entity is not loaded here, take the entity id the game's build would
    load (`itemtable::LoadIdOf`, as `sub_1B04B30`).
 2. Take our own reference to it (engine/puppet Held, never released).
@@ -478,3 +478,62 @@ Recipe (unattended, one copy, a restored save copy):
 4. Capture: one game-window frame about 10 s after the press with the weapon or tool selector open (hold the selector
    input), or the inventory screen, if the rig can. Otherwise a plain frame on foot.
 5. Repeat in a fresh run with ToolGrantCat=32.
+
+## 2026-12-13: co-op focus (krys: "focus on the coop stuff"); ToolGrant parked at 5f85ee2
+
+### `[Coop] PuppetWeaponLoad` (built, default 0)
+
+- **The game's ask, read again** at `sub_12FA080` `0x012FA3D7..0x012FA3F5`:
+  `sub_A2A6C0(0, sub_A3FB90(), sub_A3FBA0(), idLo, idHi, &off_27F3F90, sub_12CBEB0, entry, 0, 1, 0)`.
+  `off_27F3F90` is a slot that holds the null container `0x04DD5F8C`, so the game takes the handle through the callback.
+- **Ours** (`engine/puppet AskWeaponEntity`): the same call with our own reference slot in place of `&off_27F3F90`, as
+  the builder ask did (s17), no callback and no context, then the same `0, 1, 0`.
+  - The first call only takes our reference (never released).
+  - A later call asks, once per id ever, at most every 5 s and 8 per session.
+  - Then it reports `waiting` until the object is in our slot.
+- **avatar:** the gear is attached again every 5 s, 12 times at most, while a partner template is asked for or
+  loading. When the object arrives, it is used as the template only when its vtable equals that of our own loaded
+  template of the same type. Otherwise it is logged and not used.
+- **Risk:** run s18 crashed inside `sub_A2A6C0` for a mesh id (lesson 150). This asks for an entity id the game itself
+  asks for. UNVERIFIED live.
+
+### `[Dev] PeerShipLookDropLast` (host only, test rig)
+
+- PeerShipLook was never shown with a visibly different ship, because both copies run one save. With N > 0 the host
+  sends its look without its last N group-tag keys.
+- The selector lists the base tags first, then each owned upgrade's GroupTags. So the guest builds the host's ghost
+  without the host's newest N upgrades.
+- The host's own ship and the save are unchanged. The `[Look] keys dropped` line names the dropped keys. Which part each
+  one selects is UNVERIFIED.
+
+### Combined co-op recipe (two copies, restored save copies, crash capture on)
+
+Both copies: PuppetGear=2, PuppetLook=3, PuppetWeaponItems=1, PuppetWeaponTemplates=1, PuppetWeaponLoad=1,
+PeerShip / PeerShipLook=1 (defaults), plus the run flags (CoordGate=1 SaveFollow=0 SwapKeepsWorld=1 SwapHidePuppet=1).
+
+Host only: [Dev] FakeWeaponItemAt=60, FakeWeaponType=7, FakeWeaponAnyItem=1, PeerShipLookDropLast=4.
+
+A. Outfit (PuppetLook=3, already live-proven)
+   - PASS: `[Avatar] puppet of peer .. spawned` on each copy, and the partner's outfit on its puppet.
+   - Frame: each copy's view of the partner's puppet, on foot, within 5 m.
+B. Partner's sword (PuppetWeaponLoad)
+   - Host PASS: `[GearItem] FAKE: FakeWeaponAnyItem: item B ...` and `FAKE: type 7 item A sent as B`.
+   - Guest PASS, in order:
+     - `[WeaponLoad] peer .. type 7 item B entity E (AlwaysLoaded a): reference taken`;
+     - `[WeaponLoad] peer ..: re-attach 1`, then `... : load requested (sub_A2A6C0 ...)`;
+     - then `waiting`, or `arrived in our slot P (vt V; our own template vt W): template attach`;
+     - and `[Gear] clone of type 7 from the partner's template P`.
+   - FAIL: a crash (send the dump and the last `[WeaponLoad]` / crumb `weapon entity ask` lines), or `waiting` through all
+     12 re-attaches.
+   - Note: `not used (vtable differs ...)` is a result, not a crash. Record V and W.
+   - Frame: the guest's view of the host's puppet with the sword drawn (or holstered), close-up, after `template
+     attach`; plus one before it as the control.
+C. Jackdaw look (PeerShipLookDropLast)
+   - Host PASS: `[Look] PeerShipLookDropLast 4: sending 13 of our 17 keys`, the `[Look] keys dropped` line, and
+     `[Look] send ... test 104`.
+   - Guest PASS:
+     - `[Look] partner .. n 13 hash H`, then `[Look] rebuild peer ..`;
+     - `[Look] ghost readback peer .. n 13 (or 14) ... partner H ... match 1 ownMatch 0`.
+   - FAIL: `selector ... refused`, `match 0`, or a crash.
+   - Frames: at sea, the guest's view of the host's Jackdaw (side-on, sails up, within 100 m), plus the guest's own
+     Jackdaw from the same angle. The difference is in the parts of the 4 dropped keys.

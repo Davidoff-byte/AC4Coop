@@ -97,6 +97,7 @@ struct Remote {
     engine::gear::Set    gear;                // [Coop] PuppetGear: the local player's worn weapons cloned onto ent (tick only)
     uint64_t             gearAtUs = 0;        // when to try the clone (2 s after the spawn, its skeleton posed)
     bool                 gearTried = false;
+    uint64_t             wloadRetryUs = 0; int wloadTries = 0;   // [Coop] PuppetWeaponLoad: re-attach while a template loads
     uint32_t             gearDrives = 0, gearMisses = 0;
     engine::gear::Worn   worn[engine::gear::kMax];   // [Coop] PuppetGear=2: the peer's last worn state (kAvatarGear)
     int                  wornN = 0;
@@ -391,6 +392,11 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     // [Coop] PuppetGear (bug 7 remainder): the local player's worn weapons, cloned once, ride the puppet's bones. The bone
     // pose read here is the one the engine finished last frame (one frame behind the body, like every tick read).
     if (Cfg().puppetGear && v.ent) {
+        if (v.gearTried && v.wloadRetryUs && hostNow >= v.wloadRetryUs) {   // [Coop] PuppetWeaponLoad: attach again (ask / pick up)
+            v.wloadRetryUs = 0; ++v.wloadTries;
+            LOGI("[WeaponLoad] peer %u: re-attach %d (a partner weapon template was asked for or is loading)\n", id, v.wloadTries);
+            engine::gear::Release(v.gear, false); v.gearTried = false; v.gearAtUs = hostNow;
+        }
         if (!v.gearTried && hostNow >= v.gearAtUs) {
             engine::puppet::Look lk;
             const bool meshes = Cfg().puppetWeapons && puppetlook::Get(id, &lk) && lk.nw > 0;
@@ -407,7 +413,26 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
                     bool al = false;
                     const uint64_t lid = !tp[k] && inTable ? engine::itemtable::LoadIdOf(it[k], &al) : 0;
                     char tail[96] = "";
-                    if (lid) sprintf_s(tail, sizeof(tail), "; the game's build would load entity %016llX (AlwaysLoaded %d, sub_12FA080), not asked", (unsigned long long)lid, al ? 1 : 0);
+                    if (lid && Cfg().puppetWeaponLoad) {   // ask the loading thread for it, as sub_12FA080 does; used at a later attach
+                        const engine::puppet::WeaponLoad wl = engine::puppet::AskWeaponEntity(lid, hostNow);
+                        if (wl.state == engine::puppet::WeaponLoad::Loaded) {
+                            // our slot has it; the item table's own handle may be another container (UNVERIFIED): use the
+                            // object only when its vtable is that of our own loaded template of this type
+                            bool ot = false;
+                            void* own = engine::itemtable::TemplateOf(puppetlook::OwnItem(ty[k]), &ot);
+                            const uint32_t ovt = own ? mem::ReadOr<uint32_t>((uintptr_t)own, 0) : 0;
+                            if (ovt && ovt == wl.vt) { tp[k] = wl.obj; ++found; }
+                            LOGI("[WeaponLoad] peer %u type %u item %016llX entity %016llX: arrived in our slot %p (vt %08X; our own template vt %08X): %s\n",
+                                 id, ty[k], (unsigned long long)it[k], (unsigned long long)lid, wl.obj, wl.vt, ovt,
+                                 tp[k] ? "template attach" : "not used (vtable differs or no own template)");
+                        } else {
+                            LOGI("[WeaponLoad] peer %u type %u item %016llX entity %016llX (AlwaysLoaded %d): %s%s\n", id, ty[k],
+                                 (unsigned long long)it[k], (unsigned long long)lid, al ? 1 : 0, engine::puppet::WeaponLoadName(wl.state),
+                                 wl.state == engine::puppet::WeaponLoad::Asked ? " (sub_A2A6C0, the args of sub_12FA080 0x012FA3D7; our slot, no callback)" : "");
+                            if (wl.state != engine::puppet::WeaponLoad::NoSlot && v.wloadTries < 12) v.wloadRetryUs = hostNow + 5000000;
+                        }
+                    }
+                    if (lid && !Cfg().puppetWeaponLoad) sprintf_s(tail, sizeof(tail), "; the game's build would load entity %016llX (AlwaysLoaded %d, sub_12FA080), not asked", (unsigned long long)lid, al ? 1 : 0);
                     LOGI("[Gear] peer %u type %u item %016llX: %s%s\n", id, ty[k], (unsigned long long)it[k],
                          tp[k] ? "template loaded here" : inTable ? "in the item table, entity not loaded here (our own kept)" : "not in the item table (our own kept)", tail);
                 }
