@@ -255,7 +255,12 @@ the five owners' vt[11]/[12]/[14] and the remove chain (SP). COVERED: those func
 the command drain after `sub_5A8080` not read. NAMES: none used -> a pool inside the entity release (`sub_5A89A0` drain) is
 UNPROVEN either way.
 
-All deciders reach the drain only through `sub_79B920(req, mode)` [P npc-spawning F3]. Read so far: CrowdHerder (age
+All deciders reach the drain only through `sub_79B920(req, mode)` [P npc-spawning F3]. Civ thread findings [P, static unless marked]: per-body test `0x019644E0` always keeps a body inside the inner
+radius and keeps it between inner and outer only while on screen; keep test `0x0194E9B0` (keep list herder+0xA0,
+count +0xA6, add `0x01958390`, or AI `entity+0xE8 -> +0x1C` vt[15] true; default `0x0169EB60` returns false); six
+removal callers skip the keep test (`0x0195F450`, `0x0195F400`, `0x01972010`, `0x0196F200`, `0x01969830`,
+`0x019699B0`); removing a crowd body directly crashes in the PickpocketBump family (`0x009F9444`); the 60 m outer edge
+is live-confirmed. Read so far: CrowdHerder (age
 `sub_1C65DF0 > 1000 * cfg+0x48` plus density grid; keep list herder+0xA0; skips bodies whose AI vt[15] says keep), Spawner
 mode 2, Notoriety release list. All 16 call sites of `sub_79B920` (SP `xrefs_to`, code xrefs; 16 found, 3 outside a function) [V]:
 
@@ -312,7 +317,7 @@ Never remove a pipeline body with `World::RemoveEntity` directly (3/3 crash rule
 | # | Gap | Cheapest static next step |
 |---|---|---|
 | G4 | The **conditions** behind each decider in §7 (who calls `sub_72DED0`, `sub_7E0810`, `sub_FE6B90`, `sub_6BD2F0`; the 3 no-function sites); coordinator and Spawner radii | follow each caller one level up; define functions at the 3 sites |
-| G5 | Animals: which source submits them (census saw 19 non-human SpawnNPCParams adds). Closed so far [V]: there is **no animal client**; the 6 clients are per strategy (§4b), so animals go through the same pipeline. HuntingManager (class 0x1B8, vt `0x026AF530`) only **listens**: its dtor `sub_12F8AD0` tears down an AnimalSpawnedEvent listener at +0x110 (vt `0x026ACADC`, id getter `sub_12B4860` = `0x73734A7C`) and an AnimalUnspawnedEvent listener at +0x120 (`0x026ACAE8`, `sub_12B4870` = `0xADA1A545`). The AnimalUnspawnedEvent object ctor at `0x0153F6B0` (no function boundary) has **0** direct callers (rel32 E8/E9 scan of SP .text) and its type is registered by `sub_164F950` into the event registry `dword_2AC1FBC` | find who sends `0xADA1A545` / `0x73734A7C` through the registry; check whether animal specs carry a coordinator or Spawner owner |
+| G5 | Animals, what is left: which spawn source submits animal specs, and whether AnimalActor (ctor `0x01C79050`, one factory caller, from the civ thread [P]) is built by the pipeline's EntityBuilder. Closed [V]: there is **no animal client** (the 6 clients are per strategy, §4b). AnimalAI (vt `0x026DC598`) slot 8 `sub_1650D50` and slot 9 `sub_1650E30` post AnimalSpawnedEvent / AnimalUnspawnedEvent when the body's +0x9C role bits are `(&7)==2 && (&0x1F8)==0x98` (role 19): the event is taken from a pool (`sub_164F8B0` / `sub_164F950`, tracked in `dword_2AC1FBC`), gets the entity handle at +8 (spawned also gets the position, unspawned gets `(flags>>9)&0x3F` at +0xC) and is dispatched with `sub_649F80(event, dword_4DEEDD0+0xC4)`. HuntingManager (vt `0x026AF530`) only listens (listeners at +0x110/+0x120, torn down in `sub_12F8AD0`). Civ thread [P, live]: the animal entity is at `*(actor+0x108)+4`, animals carry CSrvNPCHealth, `GetHuman 0x013905A0` returns null for them | find who calls AnimalAI slot 8 and the factory caller of `0x01C79050` |
 | G6 | Pooling, rest: what the remove-command drain `sub_5A89A0` does with the body after `sub_5A8080` (§7 has the client and owner side) | decompile the drain's remove case to the entity dtor |
 | G7 | MP addresses below the jobs: submit, unspawn, client set ctor, type service (§2c has the jobs and the manager pass) | from MP `sub_C0D24F`: `sub_C04F8B` -> set vtable -> clients; the type service via its 3-family switch |
 | G8 | CrowdHerder settings at World+0x904. Known [V]: a pointer, zeroed in the World ctor `sub_662F00` (0x663157); the herder caches it at herder+0x11C on first use; the getters fall back to 15.0 / 60.0 only when it is null. World is reflected (desc `0x027A2710`), so the pointer is likely set from data (unverified). 29 `mov [reg+0x904], reg` sites exist in SP, none yet tied to World | read World's property table for offset 0x904; then the class and the shipped values |
