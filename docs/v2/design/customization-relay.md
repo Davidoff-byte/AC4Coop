@@ -695,3 +695,39 @@ Change (no new flag; PuppetLook=3 behaviour):
 - **Now:** engine/gear `SetMesh(vis, container)` calls 0x0087D470, unit 0087D470, for both partner-mesh paths. We do no
   counting of our own: the container stays held by the template, or by our HeldResource reference.
   - Still behind PuppetWeaponMeshSwap=0. UNVERIFIED live.
+
+## Where we stopped (2026-12-13 15:30Z, paused by krys until the engine SDK is built)
+
+Branch `feature/customization-relay`, last code commit 986ee77. Everything is pushed to fork, and nothing is merged into rewrite/v2.
+
+**Proven live**
+- Outfit relay is fast. The coordinator reports about 2 s on 9469138; before, it was 32-47 s on the 15 s rebuild gap. I
+  have not read that run's logs myself.
+- Crash fixes:
+  - PropCacheGuard on 0x013F8850 (4417f89): crash 0x00539D6E not seen again.
+  - Look-incomplete loop fixed.
+  - LoadIdOf fallback.
+- Jackdaw look relay: readback match 1 / ownMatch 0 both ways (PeerShipLookDropLast run). The partner's ship is not yet
+  seen on screen.
+- Guest sword mesh lookup: the template mesh is found and set, 5 clones (c697c62 logs).
+
+**Built, not verified on screen**
+- PuppetWeaponMeshSwap=1 (986ee77). The partner's sword is set on the clone through the game's Visual::SetMesh
+  0x0087D470, which rebuilds the render object. The draw and no-crash checks are pending.
+- e42b8ad: our worn-weapon change holds the puppets 3 s (F11 give).
+  - Crash 008AF868 is analysed: a use-after-free from the old hand set. The fix is not yet run.
+- [Dev] ShowPartnerAt (fcfa4c4): 4 placements of 10 s each, to find which matrix row is our forward axis. Not run yet.
+
+**Parked**
+- ToolGrant (5f85ee2; ToolGrantKey/Cat/At): Count/Max is refused on foot (sub_12E7CE0 returns 0). The rope dart / blowpipe
+  unlock is not done.
+- Dart effects apply: not started.
+- Kamzik's AC4BFCommunityPatches lead (permission given). Use it to cross-check outfit swap ids, the attach-slot record
+  and the refcount functions against our addresses. Verify each in IDA and credit Kamzik in CREDITS.md.
+
+**Next steps when resumed**
+1. Live: PuppetWeaponMeshSwap=1, ShowPartnerAt=60, F11 sword give on both copies. PASS: the "mesh .. set" line, a frame
+   showing the partner's sword, and no crash.
+2. Fix the [Show] placement to the axis that the frame names.
+3. A camera path to view the partner's Jackdaw, so the ship look is seen on screen.
+4. Character skins (Adéwalé, Blackbeard, Walpole ...) for the F11 panel. krys asked for them; not started here.
