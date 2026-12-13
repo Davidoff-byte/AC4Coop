@@ -36,3 +36,16 @@ You can wear any outfit and give any weapon, tool or ship part without a shop or
 ## Adding it to AC4Main / co-op later
 - **AC4Main:** leave out `hs_overlay.cpp`, and call `Hotswap_Init(ini)` once at startup. In the host overlay, call `Hotswap_Key / Hotswap_Shown / Hotswap_Toggle / Hotswap_Panel` the same way as the F9 combat panel (see `D:\AC4-MAIN\tools\sync.ps1`).
 - **Co-op:** the game-thread pump is a jmp at `0x016FAACD`, the same site as the co-op v2 tick. If anything has already patched that site, the plugin turns its actions off and writes that to the log; it never chains. In a co-op build, call the `hs::` actions from the co-op tick instead.
+
+## Agent test bridge (off by default)
+If you set `[Hotswap] CmdFile=1` (or run `launch_hotswap_copy.ps1 -TestBridge`), the plugin reads `plugins\AC4Hotswap.cmd` every 250 ms. It runs each line and then deletes the file. Every command goes through the same game-thread queue as the panel buttons.
+
+Commands:
+- `refresh`
+- `dump`: writes `plugins\AC4Hotswap.items.txt`
+- `open` / `close`: open or close the panel
+- `add <data-hex | name text> [n]`
+- `remove <...> [n]`
+- `unlock <data-hex>`
+
+The results are written to `AC4Hotswap.log`.
