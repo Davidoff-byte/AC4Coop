@@ -191,6 +191,7 @@ void Tick(void*, uint64_t nowUs) {
                 if (ni > 0 && !g_ownRead) { g_ownRead = true; g_ownFirstUs = nowUs; }
                 // [Dev] FakeWeaponItemAt: the test rig's weapon change, in what we send only
                 if (Cfg().devFakeWeaponItemAt > 0 && Cfg().puppetWeaponTemplates && g_ownRead &&
+                    (Cfg().devFakeRole == 0 || (Cfg().devFakeRole == 1) == net::IsHost()) &&
                     nowUs - g_ownFirstUs >= (uint64_t)Cfg().devFakeWeaponItemAt * 1000000ull) {
                     for (int k = 0; k < ni; ++k) {
                         if (it[k] != (uint8_t)Cfg().devFakeWeaponType) continue;

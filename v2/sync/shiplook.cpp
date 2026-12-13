@@ -113,7 +113,7 @@ void Send(uint64_t nowUs) {
     // every owned ship upgrade (engine/shiplook.h; sub_1307850), so the partner's ghost of our Jackdaw is built without our
     // newest N upgrades: a ship that differs from the receiver's own when both copies run one save (S-appearance never
     // showed a visibly different ship). Our own Jackdaw is unchanged; nothing is written to the save.
-    if (const int d = Cfg().devPeerShipLookDropLast; d > 0 && n - d >= 1) {
+    if (const int d = Cfg().devPeerShipLookDropLast; d > 0 && n - d >= 1 && (Cfg().devFakeRole == 0 || (Cfg().devFakeRole == 1) == net::IsHost())) {
         static bool logged = false;
         if (!logged) { logged = true; LOGW("[Look] PeerShipLookDropLast %d: sending %d of our %d keys (dropped:)\n", d, n - d, n); LogKeys("dropped", keys + (n - d), d); }
         n -= d;

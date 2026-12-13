@@ -180,6 +180,7 @@ struct Config {
     int  devRewardGuestHitSec;      // RewardGuestHitSec: DevTools, the guest's Jackdaw hits one bound hull (a real engine event) every N s
     int  devPeerShipLookAfterSec;   // PeerShipLookAfterSec: DevTools, the look waits N s after a peer's first ghost (S-appearance control)
     int  devPeerShipLookRebuildSec; // PeerShipLookRebuildSec: DevTools, a ghost wearing the look is rebuilt every N s
+    int  devFakeRole;         // [Dev] FakeRole: which copy runs the test-rig fakes (0 both, 1 host, 2 guest)
     int  devPeerShipLookDropLast; // PeerShipLookDropLast: send our Jackdaw look without our last N group tags (sync/shiplook)
     int  devPeerShipLookTest; // PeerShipLookTest: DevTools, the sent key sequence is rotated by one (same set, another order)
     int  devPeerShipTest;     // PeerShipTest: phase 4b-E first-build test on the guest (dev/peership_test)
