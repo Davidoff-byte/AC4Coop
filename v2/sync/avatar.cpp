@@ -22,6 +22,7 @@
 #include "../engine/npc.h"
 #include "../engine/puppet.h"
 #include "../engine/ship.h"
+#include "../engine/world.h"
 #include "../net/net.h"
 
 #include <atomic>
@@ -386,6 +387,27 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     // in the plan, the own update writes that ghost first (S-sea-aboard run 1: the host's body lagged its ghost a frame).
     void* ghost = nullptr; HookMath::Transform gm; uint64_t planUs = 0;
     if (peership::DeckPlan(id, &m, &ghost, &gm, &planUs)) { p.pos[0] = m.M41; p.pos[1] = m.M42; p.pos[2] = m.M43; }
+    // [Dev] ShowPartnerAt / ShowPartnerSecs (test rig: the rig's frames show only this copy's own camera): from N s after the
+    // puppet's first spawn, for S s, the partner's puppet stands 3 m in front of our player, facing us, so a frame of our own
+    // view shows its outfit and weapons. Only the puppet's pose here; nothing sent. Not aboard a ghost.
+    if (const int at = Cfg().devShowPartnerAt; at > 0 && !ghost && v.ent) {
+        static uint64_t firstUs[net::kMaxPeers] = {}; static bool logged[net::kMaxPeers][2] = {};
+        if (!firstUs[id]) firstUs[id] = hostNow;
+        const uint64_t from = firstUs[id] + (uint64_t)at * 1000000ull, to = from + (uint64_t)(Cfg().devShowPartnerSecs > 0 ? Cfg().devShowPartnerSecs : 20) * 1000000ull;
+        HookMath::Transform me;
+        void* self = engine::LocalPlayerEntity();
+        if (hostNow >= from && hostNow < to && self && mem::Read((uintptr_t)self + 0x10, &me)) {
+            const float fx = me.M21, fy = me.M22, fl = sqrtf(fx * fx + fy * fy);
+            if (fl > 0.1f) {
+                m = me;
+                m.M11 = -me.M11; m.M12 = -me.M12; m.M21 = -me.M21; m.M22 = -me.M22;   // turned 180 degrees about up: facing us
+                m.M41 = me.M41 + 3.0f * fx / fl; m.M42 = me.M42 + 3.0f * fy / fl; m.M43 = me.M43;
+                p.pos[0] = m.M41; p.pos[1] = m.M42; p.pos[2] = m.M43;
+                if (!logged[id][0]) { logged[id][0] = true; LOGI("[Show] partner %u's puppet in front of us (3 m, facing us) for %d s host %llu us\n", id,
+                                                                  Cfg().devShowPartnerSecs > 0 ? Cfg().devShowPartnerSecs : 20, (unsigned long long)net::HostNowUs()); }
+            }
+        } else if (hostNow >= to && !logged[id][1]) { logged[id][1] = true; LOGI("[Show] partner %u's puppet back at its own pose\n", id); }
+    }
     static const engine::avatar::Anim kNone{};
     v.target[0] = p.pos[0]; v.target[1] = p.pos[1]; v.target[2] = p.pos[2];
     v.facing[0] = m.M21; v.facing[1] = m.M22; v.aboard = ghost != nullptr;

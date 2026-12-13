@@ -182,9 +182,12 @@ int Attach(void* puppet, Set& s, const uint8_t* wtypes, const uint64_t* meshes, 
         void* tpl = nullptr;
         if (templates && wt0 >= 0)
             for (int m = 0; m < nMeshes; ++m) if (wtypes[m] == (uint8_t)wt0 && templates[m]) tpl = templates[m];
-        CrashCtx::Crumb(tpl ? "gear template" : "gear clone", tpl ? (uint32_t)(uintptr_t)tpl : e, bone);
+        // 4417f89 S-sea-ai (both copies): sub_527BA0 on an item-table template (vt 0x02710484) gives an object with no +8
+        // hierarchy component (a template never added to a world), so the clone is always made from our worn source, and
+        // the template's loaded mesh replaces the clone's (below); a template without one leaves our clone as it is.
+        CrashCtx::Crumb("gear clone", e, bone);
         void* out = nullptr;
-        Hook::CallClassMethod<int, void*, void**>(0x00527BA0, tpl ? tpl : (void*)(uintptr_t)e, &out);
+        Hook::CallClassMethod<int, void*, void**>(0x00527BA0, (void*)(uintptr_t)e, &out);
         uint32_t ch = 0;
         if (!out || !mem::Read((uintptr_t)out + 0x8, &ch) || !ch) {
             LOGW("[Gear] source %08X (bone %u): the instantiate gave no entity\n", e, bone);
@@ -192,8 +195,26 @@ int Attach(void* puppet, Set& s, const uint8_t* wtypes, const uint64_t* meshes, 
         }
         *(uint32_t*)(uintptr_t)(ch + kHierKind) = 0;   // the clone's father kind: none (no engine pull/push to the player)
         const int wt = WeaponTypeOf(e);
-        if (tpl) { ++s.tplSet; LOGI("[Gear] clone of type %d from the partner's template %p\n", wt, tpl); }
-        if (!tpl && meshes && wt >= 0) {   // [Coop] PuppetWeapons: the partner's mesh for this weapon type
+        bool tplMesh = false;
+        if (tpl) {   // the partner's template's visual mesh, a container the template holds loaded
+            const uint32_t tv = VisualOf((uint32_t)(uintptr_t)tpl), vis = VisualOf((uint32_t)(uintptr_t)out);
+            const uint32_t nh = tv ? mem::ReadOr<uint32_t>(tv + 0xC, 0) : 0;
+            const bool loaded = nh && (mem::ReadOr<uint32_t>(nh + 8, 0) & 0x80000000u) && mem::ReadOr<uint32_t>(nh, 0);
+            const uint64_t want = VisualMeshId((uint32_t)(uintptr_t)tpl), have = VisualMeshId(e);
+            if (loaded && vis && want != have) {
+                // the hand assignment of the PuppetWeapons mesh path (run s18: not through sub_A2D870)
+                InterlockedIncrement((volatile LONG*)(uintptr_t)(nh + 8));
+                const uint32_t oh = (uint32_t)InterlockedExchange((volatile LONG*)(uintptr_t)(vis + 0xC), (LONG)nh);
+                if (oh && (mem::ReadOr<uint32_t>(oh + 8, 0) & 0xFFFFFFu) > 1) InterlockedDecrement((volatile LONG*)(uintptr_t)(oh + 8));
+                ++s.tplSet; tplMesh = true;
+                LOGI("[Gear] clone of type %d: the partner's template %p mesh %016llX set (ours %016llX)\n", wt, tpl, (unsigned long long)want,
+                     (unsigned long long)have);
+            } else {
+                LOGI("[Gear] clone of type %d: the partner's template %p mesh %016llX %s (ours %016llX kept)\n", wt, tpl, (unsigned long long)want,
+                     !tv ? "none (no visual)" : !loaded ? "not loaded" : !vis ? "unset (our clone has no visual)" : "is ours", (unsigned long long)have);
+            }
+        }
+        if (!tplMesh && meshes && wt >= 0) {   // [Coop] PuppetWeapons: the partner's mesh for this weapon type
             uint64_t want = 0;
             for (int m = 0; m < nMeshes; ++m) if (wtypes[m] == (uint8_t)wt) want = meshes[m];
             const uint64_t have = VisualMeshId(e);
@@ -233,6 +254,10 @@ int Attach(void* puppet, Set& s, const uint8_t* wtypes, const uint64_t* meshes, 
         bool have = false;
         for (int k = 0; k < s.n; ++k) have = have || s.wtype[k] == wtypes[m];
         if (have) continue;
+        // 4417f89: a template's instantiate has no +8 hierarchy (the type-7 template gave 'no entity' on both copies), and
+        // the object it returned was left unfreed; not instantiated any more (a partner-only type needs another source)
+        LOGI("[Gear] partner-only weapon type %u (template %p): not instantiated (a template clone has no hierarchy)\n", wtypes[m], templates[m]);
+        continue;
         CrashCtx::Crumb("gear template only", (uint32_t)(uintptr_t)templates[m], wtypes[m]);
         void* out = nullptr;
         Hook::CallClassMethod<int, void*, void**>(0x00527BA0, templates[m], &out);
