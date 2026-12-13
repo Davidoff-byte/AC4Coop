@@ -231,15 +231,55 @@ The game code is read in IDA (AC4BFSP.exe); none of it has been seen live.
   filter (`engine/avatar` CaptureLocal, `sync/avatar_wire`), so blowpipe and rope dart actions are sent. Whether the
   puppet's graph plays them is runtime-only; `keyRejects` and the `blocked` lines show it.
 
+### Correction after the integrator's arm 0 (2026-12-13)
+
+**What the run showed:** 86 PlayerWeapons entries: 6 loaded (types 7, 8, 14, 26, 30, 31) and 80 with no loaded entity.
+Every entry, the worn weapons too, showed "progression 0, available 0".
+
+**Re-read in IDA:**
+- The game's readers do not use the read-only find `sub_13B0AA0`. `sub_1B09E40` (IsAvailable) and `sub_1B09EB0` /
+  `sub_124E090` (IsNew) use `sub_116CC80`.
+  - `sub_116CC80` returns a static default InventoryItemData when an item has no entry.
+  - That default holds `word 257` at +0x10 (New 1, Available 1).
+  - So **no entry means available**. "available 0" was our own default for a missing entry, not the game's.
+  - The list layout and the match key were right; the list most likely just holds no entries for those items. The new
+    line logs the list's count to prove it.
+- **IsAvailable** `sub_1B09E40(settingsHandle)` requires both:
+  - the category entry's +0x18. That list is [0x04DEEDDC] `+0x208` (array `+0x20C`, u16 count `+0x212`), matched on
+    `+8/+0xC` == settings `+0x18/+0x1C` by `sub_1B3EB40`; no entry counts as 1;
+  - the progression entry's +0x11 (no entry counts as 1).
+- **So Available is not what keeps the blowpipe from a new player.** ToolUnlock no longer writes; 2 now behaves like 1.
+- **InventoryItemSettings** (class info `0x02A5CDE4`, id `0xC69075AB`, size 0x40). The reflection records are at
+  `0x02A5CC18..`, with the field offset = byte at record+0x12 / 4 and names from the AC4Tweaker dictionary:
+  - +8 ULCMode, +0xC DefaultPrice, +0x10 ResourcePrice;
+  - +0x14 Categorization: InventoryItemCategorization, vt `0x0270FB08`, records `0x02A5CE10..`, with +4 Category
+    (enum InventoryItemCategory) and +8 SubCategory, i.e. settings +0x18 / +0x1C;
+  - +0x20 Rank, +0x24 InitialDefaultPrice, +0x28 ItemName (UIString), +0x30 ItemDescription;
+  - +0x38 **Locked**, +0x39 IsEconomicQuestItem, +0x3A Rechargeable, +0x3B Sellable, +0x3C StoreInInventory,
+    +0x3D InitialLocked.
+- **UNVERIFIED:** what keeps the tools unusable. Candidates are settings Locked (+0x38; its readers are not traced yet)
+  and the tool simply not being in the player's inventory (the add path `sub_19DB2C0` is unproven).
+
+**Built:**
+- `ToolUnlock=1` logs one line per entry: entity, type, whether the settings object is loaded, category, subcategory,
+  ItemName id, Locked / InitialLocked / StoreInInventory, the progression entry (or "none (default)") and the category
+  entry.
+- It adds one line per (category, subcategory) group with the WeaponTypes of its loaded members, so the unloaded tools
+  can be told apart by group.
+- A summary line gives the progression list's pointer and count, and the category list's.
+
 ### Test for ToolUnlock (unattended, one copy is enough)
 
-`[Dev] ToolUnlock=1` on a test save, plus `PuppetWeaponTemplates=1` (the item table walk).
-1. PASS: a `[ToolUnlock] N PlayerWeapons entries: ...` summary with N > 0 and one line per entry.
-   - Record the tool lines (type 18-21, 25) with their available value, and how many entries are unloaded (type -1).
-2. Then `ToolUnlock=2`. PASS: `[ToolUnlock] type T item ..: Available 0 -> 1`, or "set Available on 0" when the
-   tools are already available or not loaded.
-3. Needs a person: open the weapon selector and see whether the blowpipe and rope dart can be picked. That is the
-   UNVERIFIED step above. If they can't, Available is not the whole unlock and the inventory add has to be traced next.
+`[Dev] ToolUnlock=1`, plus `PuppetWeaponTemplates=1` (the item table).
+1. PASS: `[ToolUnlock] 86 PlayerWeapons entries: unloaded .., settings not loaded .., locked .., progression entries ..
+   | progression list mgr .. count C, category list .. count D`.
+   - C = 0 confirms the "no entry = available" reading. C > 0 with progression entries 0 means the match key is wrong:
+     report it.
+2. PASS: `[ToolUnlock] group cat X sub Y: N entries, L loaded (types ...), K locked` lines.
+   - The group that holds loaded types 7/8 is the swords; 14/26/30/31 are the pistols.
+   - A group with no loaded member, holding about 1 + 3 entries, is the blowpipe and its darts by elimination; 1 entry,
+     the rope dart. That is unverified until a person sees it.
+3. Record which entries have `locked 1`. If the tools are exactly the locked ones, Locked is the next thing to trace.
 
 ## Loading the partner's weapon template (designed; no load call enabled)
 
