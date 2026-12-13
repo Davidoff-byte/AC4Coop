@@ -34,6 +34,7 @@
 #include "../engine/coord.h"
 #include "../engine/npc.h"
 #include "../engine/crowdload.h"
+#include "../engine/crowdkeep.h"
 #include "../engine/coordgate.h"
 #include "../engine/assassin.h"
 #include "../engine/spawnkey.h"
@@ -2194,6 +2195,7 @@ void HireTick(uint64_t nowUs) {
 
 // [Coop] CivilianRelay, every bind period (250 ms): the host drops civilians that left the shared area; the guest hides
 // its own civilians no host NetId took, inside the shared area, and shows them again outside it.
+int g_civNoBody40 = 0;   // [Coop] CivKeepPaired stats: host civilians within 40 m of us with no body here (last CivTick)
 void CivTick(uint64_t nowUs) {
     if (g_self == 0) {
         for (Entry& e : g_e) {
@@ -2213,6 +2215,17 @@ void CivTick(uint64_t nowUs) {
     const bool meKnown = avatar::LocalPos(me);
     int theirs = 0;
     for (const Entry& e : g_e) if (e.used && e.civRole && e.alloc != g_self) ++theirs;
+    {   // [Coop] CivKeepPaired: the paired replica bodies (kept from the crowd's despawn; counted by the observer either way)
+        static void* s_paired[kMax];
+        int np = 0, nb40 = 0;
+        for (const Entry& e : g_e) {
+            if (!e.used || !e.civRole || e.alloc == g_self) continue;
+            if (e.ent && e.gen == tick::WorldGen()) { if (np < kMax) s_paired[np++] = e.ent; }
+            else if (meKnown && e.haveRx && civ::Dist2(e.last.pos, me) < 40.0f * 40.0f) ++nb40;
+        }
+        engine::crowdkeep::SetPaired(s_paired, np, tick::WorldGen());
+        g_civNoBody40 = nb40;
+    }
     const bool atCap = theirs >= Cfg().civMax;   // the host is at CivMax: our spare bodies are its unnamed ones
     int n = 0;   // shown again, or freed by the engine (its address may be reused)
     for (int i = 0; i < g_civHiddenN; ++i) {
@@ -2312,6 +2325,11 @@ void CivStats(uint64_t nowUs) {
         s_lastTx = s_civTx;
         float me[3]; int lane = 0;
         const float ext = avatar::LocalPos(me) ? engine::npc::LaneExtent(Cfg().civilianRelay != 0, Cfg().animalRelay != 0, me, &lane) : -1.0f;
+        if (g_self != 0) {
+            const engine::crowdkeep::Stats k = engine::crowdkeep::Get();
+            LOGI("[Stats] civ keep: CivKeepPaired %d crowd despawns %u, of paired bodies %u; kept %u (now %u) noSeam %u restored %u restoreSkipped %u vtCopies %u; noBody within 40 m %d\n",
+                 Cfg().civKeepPaired, k.despawns, k.lostPaired, k.kept, k.keptNow, k.noSeam, k.restored, k.restoreSkipped, k.vtCopies, g_civNoBody40);
+        }
         if (Cfg().civLoadRadiusM > 0 || Cfg().civLoadKeepM > 0) {
             float p50, p95; int fn; FrameStats(p50, p95, fn);
             const engine::crowdload::Seen sn = engine::crowdload::Last();
@@ -2440,6 +2458,7 @@ void Init() {
         net::OnEventType(wire::kAssassin, &OnAssassin);
         if (Cfg().assassinPair) avatar::SetPuppetHook(&PairPuppetHook);
     }
+    if (CivOn()) engine::crowdkeep::Install(Cfg().civKeepPaired != 0);   // [Coop] CivKeepPaired + the crowd-despawn observer
     if (Cfg().civLoadRadiusM > 0 || Cfg().civLoadKeepM > 0)   // [Coop] CivLoadRadiusM / CivLoadKeepM: the crowd's own radii
         engine::crowdload::Install((float)Cfg().civLoadRadiusM, (float)Cfg().civLoadKeepM);
     if (Cfg().animalRelay) {   // [Coop] AnimalRelay: BhvAnimal bodies and AnimalActor updates

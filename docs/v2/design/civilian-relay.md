@@ -269,6 +269,41 @@ Order I propose:
 3. Measure the noBody count near the player with that on.
 4. Only if it stays above about 2 within 40 m, do the private crowd owner and open the civ lane to `ReplicaSpawn` behind `CivReplicaSpawn=0`.
 
+### Addendum 6: CivKeepPaired (2026-12-13)
+
+IDA SP (session on my IDB copy; AC4BFMP not checked, the mod runs on SP):
+
+- **Despawn:** `0x0195F160` (herder, record) unspawns one member with mode 4 when its request is in state 4 or 5.
+  - The entity is the record's handle at +4.
+  - It has 10 callers: `0x0195F400`, `0x0195F450`, `0x019644E0`, `0x01969830`, `0x019699B0`, `0x0196F200` (x2), `0x0196FDE0`, `0x01972010`, `0x01972150`.
+- **Keep test:** `0x0194E9B0`(herder, record) returns true if the record's handle is in the keep list, or if the AI (`0x006F5F70`: entity+0xE8 -> +0x1C) returns true from vt[15] (+0x3C).
+  - Keep list: herder+0xA0 (pointer), +0xA4 (capacity), +0xA6 (u16 count).
+  - It is called by the radius test `0x019644E0` and by the relocations `0x0196EE20` and `0x019704A0`.
+  - The age/density pass `0x01972150` inlines the same test at `0x01972213`-`0x01972264`.
+  - A kept member is skipped, and the pass moves on to the next one, so blocking our bodies doesn't stop the crowd spawning.
+- **Keep list add:** `0x01958390` (locks herder+0xB8, appends a refcounted handle). No remove was found in the herder range.
+  - METHOD: byte scan for `movzx r,[r+0A6h]` (`0F B7 ?? A6 00 00 00`) and `mov [r+0A6h],r16` (`66 89 ?? A6 00 00 00`) over the whole SP image.
+  - COVERED: the hits in 0x0194xxxx-0x0197xxxx: the check `0x0194E9B0`, the add `0x01958390`, the pass `0x01972150` and the destructor `0x01978FD0`.
+  - NOT COVERED: `lea` + displacement-free encodings, and generic array helpers outside the range. The remove is UNPROVEN, not absent.
+- **vt[15]** is `0x0169EB60` (`32 C0 C3`, xor al,al; ret, no stack args) on AbstractEntityAI `0x01E72108`, AbstractCharacterAI `0x01E69D88` and CharacterAI `0x026D3CD8`.
+  - `0x0169EB60` is a shared return-false (50+ callers), so it can't be hooked globally.
+
+Choice: per-body vtable redirect, not the keep list. The keep list has no proven remove, and its entries hold a reference that pins the body.
+- For each paired replica body on the guest, its AI object's vptr is swapped (compare-and-swap) to a copy of its vtable (160 slots, one copy per original vtable) whose slot 15 returns true.
+- Only when the original slot 15 is exactly `0x0169EB60`; otherwise it counts `noSeam`.
+- When the pairing ends, or the body or AI changes, the vptr is swapped back (CAS, only if readable and still our copy).
+- On a world load the records are dropped, because the bodies are gone.
+- Observer: a function hook on `0x0195F160` (prologue `55 8B EC 51 53 8B 5D 08`) counts every crowd despawn, and those that hit a paired body. It is on whenever CivilianRelay or AnimalRelay is on, so the count exists with `CivKeepPaired` on and off.
+
+Not covered by the keep (these callers of `0x0195F160` don't consult the keep test): `0x0195F450` (the +0xB0 list, entity component byte +43 == 0), `0x0195F400` (an event), `0x01972010` (clear an area), `0x0196F200`, `0x01969830`, `0x019699B0`. The observer still counts them.
+
+Risks (UNVERIFIED live):
+- vt[15] may mean more than "keep" to other callers of the same AI object.
+- Code that compares a vptr directly would see our copy (virtual GetClass is unaffected, since all other slots are forwarded).
+- Kept bodies never age out, so the guest's crowd holds them until the host releases the NetId.
+
+Stats line (guest, every 5 s): `[Stats] civ keep: CivKeepPaired N crowd despawns D, of paired bodies L; kept K (now k) noSeam S restored R restoreSkipped X vtCopies V; noBody within 40 m B`.
+
 ## UNVERIFIED
 
 1. What the herder spawns on land for the guest once allowed, and whether the guest crowd is near the boot-save spawn.
