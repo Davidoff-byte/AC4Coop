@@ -120,6 +120,10 @@ int Hotswap_Key() { return g_key; }
 bool Hotswap_Shown() { return g_shown; }
 void Hotswap_Toggle() { g_shown = !g_shown; }
 
+static const char* g_extraLabel = nullptr;
+static void (*g_extraDraw)() = nullptr;
+void Hotswap_SetExtraTab(const char* label, void (*draw)()) { g_extraLabel = label; g_extraDraw = label ? draw : nullptr; }
+
 void Hotswap_Init(const char* ini) {
     g_key = GetPrivateProfileIntA("Hotswap", "Key", VK_F11, ini);
     g_count = GetPrivateProfileIntA("Hotswap", "Count", 1, ini);
@@ -158,6 +162,7 @@ void Hotswap_Panel() {
     if (ImGui::BeginTabBar("cats")) {
         for (int t = 0; t < (int)(sizeof kTabs / sizeof kTabs[0]); ++t)
             if (ImGui::BeginTabItem(kTabs[t].label)) { g_tab = t; ItemTable(kTabs[t].cat); ImGui::EndTabItem(); }
+        if (g_extraDraw && ImGui::BeginTabItem(g_extraLabel)) { g_extraDraw(); ImGui::EndTabItem(); }
         ImGui::EndTabBar();
     }
 

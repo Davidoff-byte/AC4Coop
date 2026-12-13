@@ -6,6 +6,7 @@
 #include "hs_game.h"
 #include "hs_panel.h"
 #include "hs_match.h"
+#include "hs_chars.h"
 #include <vector>
 #include "../v2/core/tick.h"
 #include "../v2/core/paths.h"
@@ -93,6 +94,7 @@ void HotswapTick(void*, uint64_t nowUs) {
     if (!g_firstUs) g_firstUs = nowUs;
     DevStep(g_dev[0], nowUs);
     DevStep(g_dev[1], nowUs);
+    hs_chars::Tick(nowUs);
 }
 char g_logLeaf[64];
 }  // namespace
@@ -129,6 +131,8 @@ void Init() {
     for (const DevGive& d : g_dev)
         if (d.atS > 0 && d.query[0]) LOGI("[Dev] %s armed: '%s' at %d s after the first in-world tick%s\n", d.tag, d.query, d.atS,
                                           d.op == hs::Op::AddRebuild ? " (+ rebuild)" : "");
+    hs_chars::Init(v2::Cfg().hotswapCharProbe != 0, v2::Cfg().hotswapCharSwap != 0);
+    Hotswap_SetExtraTab("Characters", &hs_chars::Panel);
     v2::tick::Register("hotswap", 990, &HotswapTick);   // last in the tick: a player rebuild cannot pull the Human from under a module
     Overlay_Start();                                    // its own thread: waits for d3d11, then hooks Present
     LOGI("[Hotswap] on: key %d, actions from the co-op tick, panel from its own Present hook; log %s\n", Hotswap_Key(), g_log);

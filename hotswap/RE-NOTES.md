@@ -113,3 +113,63 @@ Static, after the run (reflection dumps of the class infos):
 - **Ezio's swords + Rebuild:** add accepted and the rebuild ran with no crash. Not checked whether he holds them.
 - The fallback owner (the spawned-info slot) was never needed.
 - Save restored, hashes equal.
+
+## Character skins (Adéwalé, Blackbeard, Anne Bonny, Mary Read, tribal assassin, Walpole): static study 2026-12-13
+IDA on `D:\AC4-RE\ida-hotswap\AC4BFSP.exe.i64`. **AC4BFMP.exe not checked.** Field names come from the reflection
+descriptors (entry: +4 name hash, +8 type hash, +0xE type, +0x10 u32 whose high half >> 2 is the offset), and the hashes
+were resolved with the AC4Tweaker dictionary.
+
+### How the game picks the player's builder: `sub_12F9C90` (the rebuild step), proven statically
+1. Base builder: `WorldSpawnedCharacterInfo(world) +0xC NarrativePlayerEntityBuilder` (found with `sub_12D5A70`), when
+   its object id (container +0xC/+0x10) is non-zero. Otherwise the caller's default.
+2. Override, done by `sub_12E7BC0` (this = PPM): `PPM +0xB4 OverridePlayerEntityBuilder` (hash 0x9EBD765B, Handle<EntityBuilder>)
+   replaces the base only when both of these hold:
+   - the base builder's row in `PPM +0xB8 PlayerAttributesBuilder[]` has `+0xAC CanBuilderBeOverriden` set. The array's
+     class info is 0x02AAD568 (CharacterAttributesBuilder subclass, 0xC0 bytes, with Age/Chest/Cape/Boots/... Selectors).
+     Rows are matched by builder object id in `sub_12DD5E0`.
+   - the override builder has a row of its own in that list.
+3. The chosen builder is loaded by object id through the engine's async loader `sub_A2A6C0` (callback `sub_12CBE70`).
+   It is cached in `[0x04DEEF94]` (the builder that co-op `puppet::OwnBuilderId` reads).
+
+### The three routes
+| Route | Code | Verdict |
+|---|---|---|
+| Outfit (what F11 uses now) | `sub_12F3140` writes PPM+0xB4 from the OutfitItemEntityBuilderMapping row | Works only for builders that have a PlayerAttributesBuilder row. An NPC builder put in +0xB4 is ignored by `sub_12E7BC0` (Edward is kept). Not usable for NPC skins without fabricating a row. |
+| Mission action `ActionSetPlayerEntityBuilder` | vt 0x0269EC50 slot 22 `0x11CBCB0`: mode 0 `sub_11C2BE0`, mode 1 (reset) `sub_11C2C50`, both through `sub_11B76C0` | `sub_11C2BE0` first requires the builder to have a list row (`sub_12DD710`). It then writes either PPM+0xB4 (action byte +44) or the narrative slot (`sub_130B400`, which locks PPM+0x498 and writes WorldSpawnedCharacterInfo+0xC), and calls `sub_12F2D30(world, flags & 2, 0)`. |
+| Narrative slot written directly | `sub_130B400(PPM, &worldHandle, &builderHandle)` then `sub_12F2D30` | Neither `sub_130B400` nor `sub_12F9C90`'s narrative branch checks the list. **Any** EntityBuilder id would be loaded (by the engine's own loader) and the player built from it. **UNVERIFIED** (runtime only): whether a builder made for an NPC gives a player Human the game can drive. Reset = the same call with the null handle (`0x04DD5F8C`), as mode 1 does. |
+
+### Where the characters' builders are: NOT FOUND
+- The exe has no data names for them.
+- The dictionary only has `BlackBeardController` (0x41E5CCD3) and `AC2CHARACTERVOICE_Historical{Blackbeard,Adewale,Walpole}`.
+- The builders are forge data. Two ways to get them: a forge file list (AnvilToolkit resources, none on disk), or a live read
+  of a loaded NPC's builder (the Entity -> EntityBuilder link is not mapped yet).
+
+### Wearable now, no new code (outfit map, 33 rows, dump of 2026-12-13)
+- Named outfits: Mayan outfit (the nearest to a "tribal assassin"), Stede Bonnet's attire, Captain Morgan's redingote,
+  Captain Drake's outfit, Haytham Kenway's overcoat, Templar armor, Edward the Legend, Altaïr, Ezio.
+- The Assassin robes Edward starts in ("Edward Kenway's Robes") are the robes Edward took from Walpole in the story.
+- 12 rows have no resolved name: sub 0 (x6), sub 14 (x1) and sub 21-25. Each has a builder. Wearing each one is how to
+  find out what it is.
+
+### Live test needed before a Characters tab (rule 9: the runtime-only fact named, PASS/FAIL first)
+- Fact: does `sub_130B400` + `sub_12F2D30` with an NPC's EntityBuilder id give a working player?
+- PASS: within 5 s, a new player Human; it walks, climbs and fights for 60 s; no crash; the reset (null handle) brings
+  Edward back.
+- FAIL: no Human, a T-pose or no control, or a crash.
+- Control: the same calls with Edward's own builder id (`[0x04DEEF94]`): it must rebuild Edward unchanged.
+- Needs first: one NPC builder id (for example Blackbeard while he is loaded in a Nassau scene).
+
+### Characters tab (co-op build, 2026-12-13) — what is built, what is unverified
+
+- Probe (`[Hotswap] CharacterProbe=1`): pass-through hook at `0x005FAC00` (bytes `55 8B EC 56 8B 75 0C` read from the exe,
+  `ret 8` at `0x005FAC5B`, so `__fastcall(this, edx, Entity** out, selector)` matches). Return address `0x0046D928` is the byte
+  after `call eax` (`FF D0` at `0x0046D926`) in `sub_46D8E0`, where selector = params+0x3C and the builder handle is
+  params+0x4C; id = u64 at that container +0xC, kept only when the handle's object is the `this` builder. Other callers
+  (our puppet build, other paths) are recorded without an id.
+- Wear (`CharacterSwap=1`): `HeldResource(id, 0x01E57790, ask)` → refuse unless loaded and the object's vtable is
+  EntityBuilder → `sub_130B400(PPM, &worldHandle, slot)` → release the world handle the engine way → `sub_12F2D30(world, 1, 0)`.
+  Restore Edward = the same with the null container `0x04DD5F8C`. Control = Wear(`OwnBuilderId()`).
+- UNVERIFIED live: every part. The test order is (1) Control on Edward's own id (expect: a rebuild, Edward unchanged),
+  (2) Restore, (3) Blackbeard's id from the probe. FAIL signals: no `[Chars]` line, exception line, crash, or a player
+  that does not respond to input.
+- Names go to `<asi dir>\AC4Hotswap.characters.ini [Characters] Name=<hex id>` (the panel's Save button).
