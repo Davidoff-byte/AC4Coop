@@ -1,6 +1,7 @@
 // engine/itemtable (itemtable.h): pure reads of the handle table and the repository; one reference of our own.
 #include "itemtable.h"
 #include "puppet.h"
+#include "gear.h"
 #include "../core/log.h"
 #include "../core/mem.h"
 
@@ -115,6 +116,22 @@ void* TemplateOf(uint64_t itemId, bool* inTable) {
         }
     }
     return nullptr;
+}
+
+uint64_t OtherLoadedWeapon(int type, uint64_t exclude) {
+    const uint32_t ess = Ess();
+    if (!ess) return 0;
+    const uint32_t arr = mem::ReadOr<uint32_t>(ess + 0x50, 0);
+    const uint16_t n = mem::ReadOr<uint16_t>(ess + 0x56, 0);
+    if (!arr || n > 4096) return 0;
+    for (uint16_t i = 0; i < n; ++i) {
+        const uint32_t ise = mem::ReadOr<uint32_t>(arr + 4u * i, 0);
+        const uint64_t id = ise ? IdOf(mem::ReadOr<uint32_t>(ise, 0)) : 0;
+        if (!id || id == exclude) continue;
+        void* ent = EntityOf(ise);
+        if (ent && gear::WeaponTypeOfEntity(ent) == type) return id;
+    }
+    return 0;
 }
 
 Stats Get() {

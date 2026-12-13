@@ -33,7 +33,9 @@ uint32_t s_tx = 0, s_rx = 0, s_builds = 0, s_keys = 0, s_builders = 0, s_missed 
 constexpr uint8_t kFmtItems = 2;
 int g_ownNi = 0; uint8_t g_ownIType[8] = {}; uint64_t g_ownItem[8] = {}; uint32_t g_ownItemHash = 0, g_sentItemHash = 0;
 uint64_t g_lastItemSendUs = 0;
-uint32_t s_itemTx = 0, s_itemRx = 0, s_itemSame = 0, s_itemDiff = 0, s_itemLoaded = 0, s_itemNotLoaded = 0;
+uint32_t s_itemTx = 0, s_itemRx = 0, s_itemSame = 0, s_itemDiff = 0, s_itemUnknown = 0, s_itemLoaded = 0, s_itemNotLoaded = 0;
+bool g_ownRead = false;             // our worn weapons were read at least once (n > 0)
+uint64_t g_ownFirstUs = 0, g_fakeItem = 0; int g_fakeLogged = 0;
 
 uint32_t HashItems(int n, const uint8_t* t, const uint64_t* id) {
     uint32_t h = 0x811C9DC5u;
@@ -76,11 +78,14 @@ void CompareItems(uint8_t peer) {
         void* const* f = p.item[k] ? engine::puppet::HeldResource(p.item[k], 0, false) : nullptr;
         const void* o = f ? mem::HandleObject(*f) : nullptr;
         const uint32_t vt = o ? mem::ReadOr<uint32_t>((uintptr_t)o, 0) : 0;
+        // ours 0 with no own read yet = unknown, not different (integrator run 2026-12-13: the guest compared at 150 s,
+        // its own ids came at 199 s, and "same 0" stayed). A change of our own set re-runs this compare (Tick).
         const bool same = ours && ours == p.item[k];
-        if (same) ++s_itemSame; else ++s_itemDiff;
+        if (!g_ownRead) ++s_itemUnknown; else if (same) ++s_itemSame; else ++s_itemDiff;
         if (o) ++s_itemLoaded; else ++s_itemNotLoaded;
-        LOGI("[GearItem] partner %u type %u item %016llX ours %016llX same %d loaded here %d vt %08X host %llu us\n", peer, p.itype[k],
-             (unsigned long long)p.item[k], (unsigned long long)ours, same ? 1 : 0, o ? 1 : 0, vt, (unsigned long long)net::HostNowUs());
+        LOGI("[GearItem] partner %u type %u item %016llX ours %016llX same %s loaded here %d vt %08X host %llu us\n", peer, p.itype[k],
+             (unsigned long long)p.item[k], (unsigned long long)ours, !g_ownRead ? "unknown" : same ? "1" : "0", o ? 1 : 0, vt,
+             (unsigned long long)net::HostNowUs());
     }
 }
 
@@ -183,10 +188,30 @@ void Tick(void*, uint64_t nowUs) {
                 for (int t = 0; t < 256 && ni < 8; ++t)
                     for (int i = 0; i < nw && ni < 8; ++i)
                         if (w[i].type == t && w[i].item) { it[ni] = (uint8_t)t; id[ni] = w[i].item; ++ni; }
+                if (ni > 0 && !g_ownRead) { g_ownRead = true; g_ownFirstUs = nowUs; }
+                // [Dev] FakeWeaponItemAt: the test rig's weapon change, in what we send only
+                if (Cfg().devFakeWeaponItemAt > 0 && Cfg().puppetWeaponTemplates && g_ownRead &&
+                    nowUs - g_ownFirstUs >= (uint64_t)Cfg().devFakeWeaponItemAt * 1000000ull) {
+                    for (int k = 0; k < ni; ++k) {
+                        if (it[k] != (uint8_t)Cfg().devFakeWeaponType) continue;
+                        if (!g_fakeItem) g_fakeItem = engine::itemtable::OtherLoadedWeapon(it[k], id[k]);
+                        if (g_fakeItem) {
+                            if (!(g_fakeLogged & 1)) LOGI("[GearItem] FAKE: type %u item %016llX sent as %016llX (our player is unchanged)\n",
+                                                          it[k], (unsigned long long)id[k], (unsigned long long)g_fakeItem);
+                            g_fakeLogged |= 1;
+                            id[k] = g_fakeItem;
+                        } else if (!(g_fakeLogged & 2)) {
+                            g_fakeLogged |= 2;
+                            LOGW("[GearItem] FAKE: no other loaded weapon of type %u in the item table (yet)\n", it[k]);
+                        }
+                    }
+                }
                 const uint32_t ih = HashItems(ni, it, id);
-                if (ih != g_ownItemHash)
+                if (ih != g_ownItemHash) {
                     for (int k = 0; k < ni; ++k)
                         LOGI("[GearItem] self type %u item %016llX\n", it[k], (unsigned long long)id[k]);
+                    for (uint8_t q = 0; q < net::kMaxPeers; ++q) if (g_p[q].itemState == 2) g_p[q].itemState = 3;   // re-compare
+                }
                 g_ownNi = ni; memcpy(g_ownIType, it, sizeof(it)); memcpy(g_ownItem, id, sizeof(id)); g_ownItemHash = ih;
             }
             const uint32_t h = HashLook(o.keys, o.n, o.builderId, o.nw, o.wtype, o.wmesh);
@@ -209,8 +234,8 @@ void Tick(void*, uint64_t nowUs) {
         LOGI("[Stats] puppetlook mode=%d self n=%d hash=%08X tx=%u rx=%u builds=%u keys=%u builders=%u missed=%u asks=%u\n", Cfg().puppetLook,
              g_own.n, g_ownHash, s_tx, s_rx, s_builds, s_keys, s_builders, s_missed, s_asks);
         if (Cfg().puppetWeaponItems)
-            LOGI("[Stats] gearitem self n=%d tx=%u rx=%u same=%u diff=%u loaded=%u notloaded=%u\n", g_ownNi, s_itemTx, s_itemRx, s_itemSame,
-                 s_itemDiff, s_itemLoaded, s_itemNotLoaded);
+            LOGI("[Stats] gearitem self n=%d tx=%u rx=%u same=%u diff=%u unknown=%u loaded=%u notloaded=%u fake=%016llX\n", g_ownNi, s_itemTx,
+                 s_itemRx, s_itemSame, s_itemDiff, s_itemUnknown, s_itemLoaded, s_itemNotLoaded, (unsigned long long)g_fakeItem);
         if (Cfg().puppetWeaponTemplates) {
             const engine::itemtable::Stats t = engine::itemtable::Get();
             LOGI("[Stats] itemtable state=%d walked=%u pages=%u entities=%u weapons=%u ess=%016llX\n", t.state, t.walked, t.pages, t.entities,
@@ -232,7 +257,9 @@ bool Get(uint8_t peer, engine::puppet::Look* out) {
 uint32_t HashOf(uint8_t peer) {
     if (!Cfg().puppetLook || peer >= net::kMaxPeers || !g_p[peer].have) return 0u;
     // [Coop] PuppetWeaponTemplates: a new set of partner weapons rebuilds its body (and so its weapon clones)
-    const uint32_t h = g_p[peer].hash ^ (Cfg().puppetWeaponTemplates && g_p[peer].itemState ? g_p[peer].itemHash * 0x9E3779B1u : 0u);
+    // (only once our own set is known: an unknown "ours" must not pick templates; our own set changing re-decides too)
+    const uint32_t h = g_p[peer].hash ^ (Cfg().puppetWeaponTemplates && g_p[peer].itemState && g_ownRead
+                                         ? (g_p[peer].itemHash ^ g_ownItemHash) * 0x9E3779B1u : 0u);
     return h ? h : 1u;
 }
 
@@ -242,6 +269,8 @@ int Items(uint8_t peer, uint8_t types[8], uint64_t items[8]) {
     memcpy(types, p.itype, 8); memcpy(items, p.item, 8 * sizeof(uint64_t));
     return p.ni;
 }
+
+bool OwnItemsKnown() { return g_ownRead; }
 
 uint64_t OwnItem(uint8_t type) {
     for (int k = 0; k < g_ownNi; ++k) if (g_ownIType[k] == type) return g_ownItem[k];
