@@ -125,6 +125,7 @@ struct Config {
     int  crewDeckDrawn;       // CrewDeckDrawn: CrewDeck uses only a partner ghost that is in the world, and the ship the engine says a body stands on (sync/deck)
     int  crewKeep;            // CrewKeep: a player's Jackdaw crew never changes owner; bodies we built are never adopted (sync/owned)
     int  replicaDieOwnAction; // ReplicaDieOwnAction: with ReplicaDie=2, the alias playing at the owner's death report is its death action (sync/owned)
+    int  replicaDieHold;      // ReplicaDieHold: with ReplicaDie=2, engine action requests on a dead replica are refused (engine/npc DeadHold)
     int  sharedCollect;       // SharedCollect: a chest / collectible taken on one copy is taken on the partner's too, reward on both (sync/collect)
     int  puppetDelayMs, guardDelayMs, aiShipDelayMs, peerShipDelayMs;
     int  syncRadiusM, shipSyncRadiusM;

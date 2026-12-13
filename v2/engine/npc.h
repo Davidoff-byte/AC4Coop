@@ -96,4 +96,17 @@ bool     Kill(void* ent, bool playClip);                   // v1 KillGuardEntity
 // On the body's own update. 1 = Die ran, 0 = Die returned 0, -1 no interface (not Ground), -2 CanDie refused, -3 no Human.
 int      Die(void* ent);
 
+// [Coop] ReplicaDieHold (dead guards standing, 2026-12-13; docs/v2/evidence/dead-guards-2026-12-13.md). A taken body
+// (BhvGenericNPC off) still runs its Human update (sub_16FA7D0), whose Ground chart re-requests the idle 0x5BE5AA3E
+// through ActionComponent::SetTargetAction 0x006625D0. Every engine action request funnels through 0x0065DCB0 (alias;
+// callers 0x00662210 / 0x006623B0 / 0x006625D0 / 0x00666B30 / 0x006B0090) or 0x0065DC80 (action object; caller 0x01419AC0):
+// both hooked; a request on a held ActionComponent that is not ours (g_ourActionCall) is refused (returns 0, the same as
+// the engine's own "alias not resolved" path). Not covered: 0x006695F0 -> 0x00669220 -> 0x006B0090 (script binding).
+bool     InstallActionHold();                                 // init only
+bool     HoldDead(void* ent, uint32_t handle, uintptr_t* acOut);   // owner thread; false: no Human / action component / table full
+void     UnholdAc(uintptr_t ac);                              // by the ActionComponent HoldDead gave (the body may be freed)
+struct HoldStats { uint32_t holds, blocked, stale, full; };
+HoldStats HoldCounters();
+bool     HoldBlocked(uintptr_t ac, uint32_t& count, uint32_t& lastAlias);   // engine requests refused on this body so far
+
 }  // namespace v2::engine::npc

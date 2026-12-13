@@ -2,6 +2,9 @@
 
 #include "Component.h"
 
+// > 0 while one of our own SetTargetAction calls runs on this thread (DeadHold, engine/npc.cpp: our requests always pass).
+extern thread_local int g_ourActionCall;
+
 // Animation/action driver of a human. Everything below acts on the per-(channel, layer) controller,
 // reached through 0x666BB0 (returns 0 when there is no controller for that pair).
 class ActionComponent : Component

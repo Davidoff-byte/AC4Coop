@@ -285,6 +285,8 @@ bool PlayAlias(void* human, uint32_t alias, uint16_t channel, int8_t layer, floa
 
 // ---- health, kills, damage (phase 3b) ------------------------------------------------------------------------------
 #include "../core/hooks.h"
+#include "deadhold.h"
+#include <atomic>
 
 namespace v2::engine::npc {
 namespace {
@@ -344,6 +346,64 @@ int Die(void* entv) {
     if (!i99) return -1;
     if (!(((uint8_t(__thiscall*)(void*, int))0x01D281B0)(i99, 0))) return -2;
     return ((uint8_t(__thiscall*)(void*, int, int))0x01D7A930)(i99, 0, 0) ? 1 : 0;
+}
+
+// ---- DeadHold (ReplicaDieHold) ---------------------------------------------------------------------------------------
+namespace {
+deadhold::Table<64> g_hold;
+std::atomic<uint32_t> g_holdAdds{0}, g_holdBlocked{0}, g_holdStale{0}, g_holdFull{0};
+bool HoldValid(uintptr_t ent, uint32_t handle) { return StillIs(handle, (void*)ent); }
+bool HoldRefuses(void* ac, uint32_t alias) {
+    const deadhold::Verdict v = g_hold.Decide((uintptr_t)ac, alias, g_ourActionCall > 0, &HoldValid);
+    if (v == deadhold::Verdict::Block) { g_holdBlocked.fetch_add(1, std::memory_order_relaxed); return true; }
+    if (v == deadhold::Verdict::Stale) g_holdStale.fetch_add(1, std::memory_order_relaxed);
+    return false;
+}
+// 0x0065DCB0: __thiscall(ac, alias, flags, params, channel, layer, a7), retn 18h (IDA SP 2026-12-13)
+typedef int(__fastcall* ReqAlias_t)(void* ac, void* edx, int alias, int a3, int a4, int a5, int a6, int a7);
+ReqAlias_t g_origReqAlias = nullptr;
+int __fastcall MyReqAlias(void* ac, void* edx, int alias, int a3, int a4, int a5, int a6, int a7) {
+    if (HoldRefuses(ac, (uint32_t)alias)) return 0;
+    return g_origReqAlias(ac, edx, alias, a3, a4, a5, a6, a7);
+}
+// 0x0065DC80: __thiscall(ac, action, flags, params, channel, layer) -> sub_658CA0(..., 0), retn 14h; alias = action +8
+typedef int(__fastcall* ReqAction_t)(void* ac, void* edx, void* action, int a3, int a4, int a5, int a6);
+ReqAction_t g_origReqAction = nullptr;
+int __fastcall MyReqAction(void* ac, void* edx, void* action, int a3, int a4, int a5, int a6) {
+    if (g_hold.Count() && HoldRefuses(ac, AliasOf((uint32_t)(uintptr_t)action))) return 0;
+    return g_origReqAction(ac, edx, action, a3, a4, a5, a6);
+}
+void* ActionOf(void* ent) {
+    Human* h = ent ? AIEntityHelper::GetHuman((Entity*)ent) : nullptr;
+    ActionComponent* ac = h && mem::Readable(h, 0x120) ? h->GetActionComponent() : nullptr;
+    return ac && mem::Readable(ac, 0x40) ? (void*)ac : nullptr;
+}
+}  // namespace
+
+bool InstallActionHold() {
+    static int s_done = -1;
+    if (s_done >= 0) return s_done == 1;
+    static const uint8_t kAlias[6]  = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x0C };   // push ebp; mov ebp,esp; sub esp,0Ch
+    static const uint8_t kAction[6] = { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x18 };   // push ebp; mov ebp,esp; mov eax,[ebp+18h]
+    const bool a = hooks::FunctionHook("npc", "ActionRequestAlias", 0x0065DCB0, kAlias, sizeof(kAlias), (void*)&MyReqAlias, (void**)&g_origReqAlias);
+    const bool b = a && hooks::FunctionHook("npc", "ActionRequestObject", 0x0065DC80, kAction, sizeof(kAction), (void*)&MyReqAction, (void**)&g_origReqAction);
+    s_done = (a && b) ? 1 : 0;
+    return s_done == 1;
+}
+bool HoldDead(void* ent, uint32_t handle, uintptr_t* acOut) {
+    void* ac = ActionOf(ent);
+    if (acOut) *acOut = 0;
+    if (!ac) return false;
+    if (!g_hold.Add((uintptr_t)ac, (uintptr_t)ent, handle)) { g_holdFull.fetch_add(1, std::memory_order_relaxed); return false; }
+    g_holdAdds.fetch_add(1, std::memory_order_relaxed);
+    if (acOut) *acOut = (uintptr_t)ac;
+    return true;
+}
+void UnholdAc(uintptr_t ac) { g_hold.Remove(ac); }
+HoldStats HoldCounters() { return HoldStats{ g_holdAdds.load(), g_holdBlocked.load(), g_holdStale.load(), g_holdFull.load() }; }
+bool HoldBlocked(uintptr_t ac, uint32_t& count, uint32_t& lastAlias) {
+    count = 0; lastAlias = 0;
+    return ac && g_hold.Blocked(ac, count, lastAlias);
 }
 
 bool Kill(void* entv, bool playClip) {
