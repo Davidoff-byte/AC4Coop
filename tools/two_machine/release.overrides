@@ -95,6 +95,7 @@ CrewKeep=0
 CrewDeckDrawn=0
 ReplicaDieOwnAction=0
 ReplicaDieHold=0
+ReplicaDieContext=0
 HiredSync=1
 PartnerMarker=1
 PeerShipLook=1
