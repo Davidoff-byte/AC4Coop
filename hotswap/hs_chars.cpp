@@ -55,6 +55,13 @@ constexpr uintptr_t kGetWorld       = 0x0054D4D0;
 constexpr uintptr_t kWorldPlayer    = 0x0070E810;
 constexpr uintptr_t kSetNarrative   = 0x0130B400;   // thiscall(PPM, HC** world, HC** builder)
 constexpr uintptr_t kRespawnPlayer  = 0x012F2D30;   // stdcall(World*, char, int)
+// Forge presence (credit: Kamzik123, AC4BFCommunityPatches sdk LoadingThread::IsFileInMountedForges): the load ask
+// sub_A2A6C0 does not check that a mounted forge holds the id and crashes on a missing source, so ask only when
+// sub_A07C30([0x04DD9268], stream, id) != -1. IDA: sub_A07C30 is thiscall(this, stream, id lo, id hi), returns -1 when no
+// forge entry matches; the stream getter sub_A3FB90 only returns [0x027F6CE0].
+constexpr uintptr_t kDataAccess     = 0x04DD9268;
+constexpr uintptr_t kFindSource     = 0x00A07C30;
+constexpr uintptr_t kFastLoadStream = 0x027F6CE0;
 
 // ---------------------------------------------------------------- capture ring (any thread)
 struct Built { void* ent; void* builder; uint64_t id; uint32_t paramsVt; };
@@ -154,6 +161,34 @@ bool CallRespawn(uint32_t world) {
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// Player builder ids from Kamzik123's AC4BFCommunityPatches (Cheats module "Override outfit", used with the author's
+// permission, 2026-12-13). Its swap is the game's ActionSetPlayerEntityBuilder mode 0 (sub_11C2BE0, list-checked by
+// sub_12DD710), so these are builders with a PlayerAttributesBuilder row; here they are worn through the same narrative
+// slot without that check. No NPC character (Blackbeard, Adewale, Anne, Mary) is in it; "Walpole" (30976163456) is a
+// different id from "Walpole 1-3": UNVERIFIED whether it is the character's own body.
+struct KnownBuilder { uint64_t id; const char* name; };
+const KnownBuilder kKamzik[] = {
+    {11821907168ull, "Default"}, {45806627405ull, "Altair"}, {40580630672ull, "Captain Drake"}, {40580630700ull, "Captain Morgan"},
+    {41248197769ull, "Cloak 1"}, {41248197847ull, "Cloak 2"}, {41248197841ull, "Cloak 3"}, {45806627570ull, "Connor"},
+    {45806627434ull, "Ezio"}, {35417784240ull, "Flash Back 1"}, {40082293678ull, "Flash Back 2"}, {32235282346ull, "Foreigner"},
+    {40580630679ull, "Haytham"}, {40580630686ull, "Hunter"}, {38189378033ull, "Legend"}, {33792577160ull, "Marooned"},
+    {40580630714ull, "Mayan 1st Civilization"}, {40580630721ull, "Poacher"}, {41248197817ull, "Regular 1"},
+    {41248197835ull, "Regular 2"}, {41248197829ull, "Regular 3"}, {41248197823ull, "Regular 4"}, {40580630707ull, "Shark Hunter"},
+    {31435962304ull, "Simple Sailor"}, {40580630658ull, "Stealth"}, {40580630665ull, "Stede Bonnet"}, {26085355659ull, "Swim"},
+    {40580630643ull, "Templar Armor"}, {30976163456ull, "Walpole"}, {41248197853ull, "Walpole 1"}, {41248197865ull, "Walpole 2"},
+    {41248197859ull, "Walpole 3"}, {40580630693ull, "Whaler"}, {28590678566ull, "Present Day"}, {29595990948ull, "Aveline"},
+};
+
+// 1 in a mounted forge, 0 not, -1 could not ask
+int InForges(uint64_t id) {
+    const uint32_t da = mem::ReadOr<uint32_t>(kDataAccess, 0u);
+    if (!da) return -1;
+    const uint32_t stream = mem::ReadOr<uint32_t>(kFastLoadStream, 0u);
+    __try {
+        return ((int(__thiscall*)(uint32_t, uint32_t, uint32_t, uint32_t))kFindSource)(da, stream, (uint32_t)id, (uint32_t)(id >> 32)) != -1 ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+
 // 1 = written and the rebuild asked, 0 = the builder is not loaded yet (asked; try again), -1 = refused / failed.
 int DoWear(uint64_t id, const char* label, bool restore) {
     const uint32_t ppm = mem::ReadOr<uint32_t>(kPpmGlobal, 0u);
@@ -165,7 +200,16 @@ int DoWear(uint64_t id, const char* label, bool restore) {
     void* const* slot = (void* const*)&s_null;
     if (!restore) {
         bool asked = false;
-        slot = v2::engine::puppet::HeldResource(id, kEntityBuilderVt, true, &asked);
+        slot = v2::engine::puppet::HeldResource(id, kEntityBuilderVt, false);   // loaded already: no load ask needed
+        if (!slot) {
+            const int f = InForges(id);
+            if (f != 1) {
+                Status("%s: id %016llX is %s - no load asked (the engine's loader crashes on a missing source)", label,
+                       (unsigned long long)id, f == 0 ? "in no mounted forge" : "not checkable (no data access yet)");
+                return -1;
+            }
+            slot = v2::engine::puppet::HeldResource(id, kEntityBuilderVt, true, &asked);
+        }
         void* obj = slot ? mem::HandleObject(*slot) : nullptr;
         if (!slot || !obj) {
             Status("%s: builder %016llX not loaded yet%s - press Wear again in a few seconds", label, (unsigned long long)id,
@@ -234,6 +278,12 @@ bool ResolveWear(const char* q, uint64_t* id, char* label, size_t cap) {
                 return true;
             }
     }
+    for (const KnownBuilder& k : kKamzik)
+        if (!_stricmp(k.name, q)) {
+            *id = k.id;
+            _snprintf_s(label, cap, _TRUNCATE, "%s (Kamzik list) id %016llX", k.name, (unsigned long long)k.id);
+            return true;
+        }
     char* end = nullptr;
     const uint64_t v = _strtoui64(q[0] == '0' && (q[1] == 'x' || q[1] == 'X') ? q + 2 : q, &end, 16);
     if (v && end && !*end) {
@@ -417,6 +467,17 @@ void Panel() {
         if (ImGui::SmallButton("Wear")) post(Act::Wear, saved[i].id, saved[i].name.c_str());
         ImGui::EndDisabled();
         ImGui::PopID();
+    }
+
+    if (ImGui::CollapsingHeader("Player builders (list by Kamzik123, AC4BFCommunityPatches)")) {
+        for (size_t i = 0; i < sizeof kKamzik / sizeof kKamzik[0]; ++i) {
+            ImGui::PushID((int)i + 2000);
+            ImGui::Text("%-24s %016llX", kKamzik[i].name, (unsigned long long)kKamzik[i].id);
+            ImGui::SameLine(); ImGui::BeginDisabled(!g_swap);
+            if (ImGui::SmallButton("Wear")) post(Act::Wear, kKamzik[i].id, kKamzik[i].name);
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        }
     }
 
     ImGui::SeparatorText("Nearby built NPCs (probe)");

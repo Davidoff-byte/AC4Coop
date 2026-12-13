@@ -73,3 +73,10 @@ Next, when this is resumed:
 - Test sails and figurehead while on the ship.
 
 Details: `RE-NOTES.md`.
+
+## Characters tab (co-op build) and credits
+
+The co-op build's F11 panel has a **Characters** tab. `[Hotswap] CharacterProbe=1` lists the model (EntityBuilder) ids of NPCs built near you. `CharacterSwap=1` enables Wear / Restore Edward / Control. Both are off by default, and the tab is **untested live** (see RE-NOTES.md).
+
+Credits: the "Player builders" id list and the forge-presence check before a load come from **Kamzik123**'s
+[AC4BFCommunityPatches](https://github.com/Kamzik123/AC4BFCommunityPatches) (Cheats module, sdk `LoadingThread`), used with the author's permission. Kamzik123 also made AnvilToolkit and AC4Tweaker.
