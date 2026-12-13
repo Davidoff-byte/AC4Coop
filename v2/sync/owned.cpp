@@ -893,7 +893,7 @@ void Stream() {   // owner: every owned body seen by this scan
         if (!e.used || !e.ent || !e.haveSnap || e.role != own::Role::Owner || e.lastSeenUs != g_lastScanUs) continue;
         net::Record r; r.netId = e.id;
         guardwire::Deck d; deck::Ref ref;
-        if (Cfg().crewDeck && deck::Find(e.snap.pos, e.snap.quat, ref, d.lpos, d.lquat)) {
+        if (Cfg().crewDeck && deck::FindFor(e.ent, e.snap.pos, e.snap.quat, ref, d.lpos, d.lquat)) {   // [Coop] CrewDeckDrawn: the engine's ship first
             d.kind = ref.kind; d.id = ref.id; ++s_deckTx; e.deckOwnKind = ref.kind; e.deckOwnUs = net::HostNowUs();
             if (ref.kind == deck::kJackdaw) e.jackdawCrew = true;
         }
@@ -1379,6 +1379,7 @@ void LogStats(uint64_t nowUs) {
         if (stacked) LOGI("[Stats] stack owners=%d shown=%d\n", stacked, shown);
     }
     if (Cfg().crewDeck) LOGI("[Stats] crewdeck tx=%u plans=%u noHull=%u hides=%u showLate=%u claimHeld=%u staleHull=%u\n", s_deckTx, s_deckPlans, s_deckNoHull, s_deckHides, s_deckShowLate, s_deckClaimHeld, s_deckStaleHull);
+    if (Cfg().crewDeck && Cfg().crewDeckDrawn) { const deck::DrawnStats ds = deck::Stats(); LOGI("[Stats] crewdeckdrawn undrawn=%u engPick=%u engOverride=%u\n", ds.undrawn, ds.engPick, ds.engOverride); }
     if (Cfg().statechartGuard) LOGI("[Stats] scguard calls=%u skipped=%u\n", engine::scguard::Calls(), engine::scguard::Skipped());
     {
         const engine::fight::HitCounts hc = engine::fight::Counts(1);
