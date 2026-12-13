@@ -54,7 +54,7 @@ void RunCmd(char* line) {
             fprintf(f, "ok=%d version=%u ppm=%08X player=%08X outfit=%d items=%u skipped=%d why=%s\n", s.ok, s.version, s.ppm, s.player,
                     s.currentOutfit, (unsigned)s.items.size(), s.skipped, s.why);
             for (const auto& it : s.items)
-                fprintf(f, "%08X\tcat=%d\tsub=%d\tlocked=%d\tavail=%d\tmodel=%d\tid=%llX\tline=%d\t%s\n", it.data, it.cat, it.sub, it.locked,
+                fprintf(f, "%08X\t%s\tcat=%d\tsub=%d\tlocked=%d\tavail=%d\tmodel=%d\tid=%llX\tline=%d\t%s\n", it.data, it.src, it.cat, it.sub, it.locked,
                         it.available, it.hasBuilder, (unsigned long long)it.objId, it.nameId, it.name.c_str());
             fclose(f);
         }

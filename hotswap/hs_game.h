@@ -8,7 +8,9 @@
 namespace hs {
 
 struct Item {
-    uint32_t data = 0;       // InventoryItemData* (PlayerProgressionManager +0x214 repository entry)
+    uint32_t data = 0;       // row key = address of a game-owned Handle slot that points at the settings (see `src`)
+    uint32_t repo = 0;       // InventoryItemData* when the item has a PPM +0x214 repository row, else 0
+    const char* src = "";    // which game list the slot came from
     uint32_t settings = 0;   // InventoryItemSettings*
     uint64_t objId = 0;      // the settings' object id (its handle container +0xC / +0x10)
     int cat = -1, sub = -1;  // Categorization: Category (+0x18), SubCategory (+0x1C)

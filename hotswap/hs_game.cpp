@@ -138,6 +138,38 @@ std::string GameText(int id) {
 }
 
 // ---------------------------------------------------------------- game-thread work
+// Item rows come from every list of InventoryItemSettings handles the PlayerProgressionManager reflects (class info
+// 0x02919EA0 / ProgressionCharacterData 0x0296DEC8). Each row keeps the ADDRESS of a game-owned Handle slot, because the
+// inventory add/remove take `HandleContainer**` (sub_17F11E0 / sub_17F1440 read *slot). The full catalogue
+// (EconomicSystemSettings +0x3C InventoryItemSettingsRepository +0x4 InventoryItemList) is not reached yet.
+struct Lists { const char* name; uint32_t off; };
+const Lists kPpmHandleLists[] = {
+    {"InitialGained", 0xE8}, {"Pending", 0x78}, {"ShipCabin", 0xDC}, {"UncollectedOnMap", 0x200}};
+
+void AddRow(Snapshot& s, std::vector<uint32_t>& seen, const std::vector<uint32_t>& mapped, uint32_t slot, uint32_t repo, const char* src) {
+    const uint32_t hc = RdOr<uint32_t>(slot, 0);
+    const uint32_t st = HcObject(hc);
+    if (!st || RdOr<uint32_t>(st, 0) != kItemSettingsVt) { ++s.skipped; return; }
+    for (uint32_t x : seen) if (x == st) return;
+    seen.push_back(st);
+    Item it;
+    it.data = slot; it.repo = repo; it.settings = st; it.src = src;
+    it.objId = ((uint64_t)RdOr<uint32_t>(hc + 0x10, 0) << 32) | RdOr<uint32_t>(hc + 0xC, 0);
+    it.cat = RdOr<int>(st + 0x18, -1);
+    it.sub = RdOr<int>(st + 0x1C, -1);
+    it.nameId = RdOr<int>(st + 0x28, -1);
+    it.locked = RdOr<uint8_t>(st + 0x38, 0) != 0;
+    it.available = repo ? RdOr<uint8_t>(repo + 0x11, 0) != 0 : !it.locked;
+    for (uint32_t m : mapped) if (m == st) { it.hasBuilder = true; break; }
+    it.name = GameText(it.nameId);
+    s.items.push_back(std::move(it));
+}
+void AddHandleArray(Snapshot& s, std::vector<uint32_t>& seen, const std::vector<uint32_t>& mapped, uint32_t arrayAt, const char* src) {
+    uint32_t d = 0; uint16_t n = 0;
+    if (!SmallArray(arrayAt, d, n) || n > 8000) return;
+    for (uint16_t i = 0; i < n; ++i) AddRow(s, seen, mapped, d + 4u * i, 0, src);
+}
+
 void DoRefresh() {
     Snapshot s;
     s.ppm = RdOr<uint32_t>(kPpmGlobal, 0);
@@ -146,87 +178,96 @@ void DoRefresh() {
     } else {
         s.currentOutfit = RdOr<int>(s.ppm + kPpmCurOutfit, -1);
         s.player = CallGetPlayer();
-        // outfit -> builder mapping (to flag the outfits the swap can build)
-        std::vector<uint32_t> mapped;
+        std::vector<uint32_t> mapped, seen;
         uint32_t md = 0; uint16_t mn = 0;
         if (SmallArray(s.ppm + kPpmOutfitMap, md, mn) && mn < 4096)
             for (uint16_t i = 0; i < mn; ++i) {
                 uint32_t row = RdOr<uint32_t>(md + 4u * i, 0);
                 if (row) mapped.push_back(HcObject(RdOr<uint32_t>(row, 0)));
             }
+        // 1. repository rows (have Available flags)
         uint32_t d = 0; uint16_t n = 0;
-        if (!SmallArray(s.ppm + kPpmItemRepo + 4, d, n) || n > 20000) {
-            _snprintf_s(s.why, _TRUNCATE, "item repository unreadable (data %08X n %u)", d, n);
-        } else {
+        if (SmallArray(s.ppm + kPpmItemRepo + 4, d, n) && n < 20000)
             for (uint16_t i = 0; i < n; ++i) {
-                Item it;
-                it.data = RdOr<uint32_t>(d + 4u * i, 0);
-                if (!it.data) continue;
-                const uint32_t hc = RdOr<uint32_t>(it.data + 4, 0);
-                it.settings = HcObject(hc);
-                if (!it.settings || RdOr<uint32_t>(it.settings, 0) != kItemSettingsVt) { ++s.skipped; continue; }
-                it.objId = ((uint64_t)RdOr<uint32_t>(hc + 0x10, 0) << 32) | RdOr<uint32_t>(hc + 0xC, 0);
-                it.cat = RdOr<int>(it.settings + 0x18, -1);
-                it.sub = RdOr<int>(it.settings + 0x1C, -1);
-                it.nameId = RdOr<int>(it.settings + 0x28, -1);
-                it.locked = RdOr<uint8_t>(it.settings + 0x38, 0) != 0;
-                it.available = RdOr<uint8_t>(it.data + 0x11, 0) != 0;
-                for (uint32_t m : mapped) if (m == it.settings) { it.hasBuilder = true; break; }
-                it.name = GameText(it.nameId);
-                s.items.push_back(std::move(it));
+                const uint32_t row = RdOr<uint32_t>(d + 4u * i, 0);
+                if (row) AddRow(s, seen, mapped, row + 4, row, "repository");
             }
-            s.ok = true;
+        // 2. outfits: OutfitItemEntityBuilderMapping rows {+0 Handle OutfitItem, +4 Handle builder}
+        for (uint16_t i = 0; i < mn; ++i) {
+            const uint32_t row = RdOr<uint32_t>(md + 4u * i, 0);
+            if (row) AddRow(s, seen, mapped, row, 0, "outfit map");
         }
+        // 3. per character: ProgressionCharacterData (+0x23C) GainedInventoryItems +0x20, LockedInventoryItems +0x28
+        uint32_t cd = 0; uint16_t cn = 0;
+        if (SmallArray(s.ppm + 0x23C, cd, cn) && cn < 64)
+            for (uint16_t i = 0; i < cn; ++i) {
+                const uint32_t c = RdOr<uint32_t>(cd + 4u * i, 0);
+                if (!c) continue;
+                AddHandleArray(s, seen, mapped, c + 0x20, "char gained");
+                AddHandleArray(s, seen, mapped, c + 0x28, "char locked");
+            }
+        // 4. other PPM handle lists
+        for (const auto& l : kPpmHandleLists) AddHandleArray(s, seen, mapped, s.ppm + l.off, l.name);
+        s.ok = true;
     }
     std::lock_guard<std::mutex> l(g_mx);
     s.version = g_snap.version + 1;
     g_snap = std::move(s);
 }
 
-// Find a repository row again on the game thread (the snapshot may be stale: never trust a pointer blindly).
-bool StillValid(uint32_t data, uint32_t& settings) {
-    const uint32_t ppm = RdOr<uint32_t>(kPpmGlobal, 0);
-    uint32_t d = 0; uint16_t n = 0;
-    if (!ppm || RdOr<uint32_t>(ppm, 0) != kPpmVt || !SmallArray(ppm + kPpmItemRepo + 4, d, n)) return false;
-    for (uint16_t i = 0; i < n; ++i)
-        if (RdOr<uint32_t>(d + 4u * i, 0) == data) {
-            settings = HcObject(RdOr<uint32_t>(data + 4, 0));
-            return settings && RdOr<uint32_t>(settings, 0) == kItemSettingsVt;
+// Re-check a row's slot on the game thread (the snapshot may be stale): it must still hold a handle to the same settings.
+bool StillValid(uint32_t slot, uint32_t& settings) {
+    uint32_t expect = 0;
+    {
+        std::lock_guard<std::mutex> l(g_mx);
+        for (const auto& it : g_snap.items) if (it.data == slot) { expect = it.settings; break; }
+    }
+    settings = HcObject(RdOr<uint32_t>(slot, 0));
+    return expect && settings == expect && RdOr<uint32_t>(settings, 0) == kItemSettingsVt;
+}
+
+// The inventory owner: the ProgressionCharacter handle of the player's SpawnedProgressionCharacterInfo
+// (PPM +0x2F4 WorldSpawnedCharacterInfos, 48-byte rows, +4 SmallArray<SpawnedProgressionCharacterInfo*>; info +4 Handle
+// ProgressionCharacter, +8 CurrentSpawnedEntity). Accepted only if the game's own lookup sub_12E7CE0(PPM, slot) - the
+// first thing sub_17F11E0 does - returns the player.
+uint32_t FindOwnerSlot(uint32_t ppm, uint32_t player) {
+    uint32_t wd = 0; uint16_t wn = 0;
+    if (!SmallArray(ppm + 0x2F4, wd, wn) || wn > 64) return 0;
+    for (uint16_t w = 0; w < wn; ++w) {
+        uint32_t ld = 0; uint16_t ln = 0;
+        if (!SmallArray(wd + 48u * w + 4, ld, ln) || ln > 64) continue;
+        for (uint16_t i = 0; i < ln; ++i) {
+            const uint32_t info = RdOr<uint32_t>(ld + 4u * i, 0);
+            if (!info) continue;
+            uint32_t* slot = (uint32_t*)(uintptr_t)(info + 4);
+            if (CallFindCharEntity(ppm, slot) == player) return info + 4;
         }
-    return false;
+    }
+    return 0;
 }
 
 const char* ItemLabel(uint32_t data, uint32_t settings, char* buf, size_t cap) {
     std::string nm = GameText(RdOr<int>(settings + 0x28, -1));
-    _snprintf_s(buf, cap, _TRUNCATE, "%s (cat %d sub %d, data %08X)", nm.empty() ? "?" : nm.c_str(),
+    _snprintf_s(buf, cap, _TRUNCATE, "%s (cat %d sub %d, slot %08X)", nm.empty() ? "?" : nm.c_str(),
                 RdOr<int>(settings + 0x18, -1), RdOr<int>(settings + 0x1C, -1), data);
     return buf;
 }
 
-// Add / remove through the game's own inventory requests (the calls the game makes: sub_1B0AB50 for ship parts, the
-// inventory action sub_1032270). The owner is passed as a pointer to a HandleContainer* of the player entity, made with
-// the engine's own handle maker and released the engine's way afterwards.
-void DoInventory(bool add, uint32_t data, int count) {
+// Add / remove through the game's own inventory requests, with the item slot and owner slot the game itself passes
+// (HandleContainer** both; see sub_1B1A810 -> sub_1B0AB50 -> sub_17F11E0 / sub_17F1440).
+void DoInventory(bool add, uint32_t slot, int count) {
     char lbl[256];
     uint32_t settings = 0;
     const char* what = add ? "Equip" : "Remove";
-    if (!StillValid(data, settings)) { LogLine("%s: item %08X is no longer in the repository - press Refresh", what, data); return; }
+    if (!StillValid(slot, settings)) { LogLine("%s: row %08X changed - press Refresh", what, slot); return; }
     const uint32_t player = CallGetPlayer();
     if (!player) { LogLine("%s: no player entity (load a save first)", what); return; }
-    uint32_t hc = CallMakeHandle(player);
-    if (!hc) { LogLine("%s: could not make a player handle", what); return; }
-    ItemLabel(data, settings, lbl, sizeof lbl);
-    // The owner must resolve to the player through the same lookup the add does (sub_12E7CE0); otherwise the add would
-    // take its other branch (sub_1031940 / sub_1B19C80) - so refuse instead.
     const uint32_t ppm = RdOr<uint32_t>(kPpmGlobal, 0);
-    const uint32_t found = CallFindCharEntity(ppm, &hc);
-    bool ok = false;
-    if (found != player) LogLine("%s: owner lookup sub_12E7CE0(player handle) = %08X, player %08X - not called", what, found, player);
-    else ok = CallInventory(add, data + 4, &hc, count);
-    // release our reference (sub_1032270's idiom: dec +4; free when it hits 0 and the low 24 bits of +8 are 0)
-    if (InterlockedDecrement((volatile LONG*)(uintptr_t)(hc + 4)) == 0 && (RdOr<uint32_t>(hc + 8, 1) & 0xFFFFFF) == 0)
-        CallFreeHandle(hc);
-    if (found == player) LogLine("%s x%d %s (player %08X)%s", add ? "Equip/give" : "Remove", count, lbl, player, ok ? "" : "  -> EXCEPTION in the game call");
+    const uint32_t owner = FindOwnerSlot(ppm, player);
+    ItemLabel(slot, settings, lbl, sizeof lbl);
+    if (!owner) { LogLine("%s: no SpawnedProgressionCharacterInfo resolves to player %08X - not called", what, player); return; }
+    const bool ok = CallInventory(add, slot, (uint32_t*)(uintptr_t)owner, count);
+    LogLine("%s x%d %s (owner slot %08X -> player %08X)%s", add ? "Equip/give" : "Remove", count, lbl, owner, player, ok ? "" : "  -> EXCEPTION in the game call");
 }
 
 // Unlock: the item's own runtime flags (InventoryItemSettings.Locked +0x38 = 0, InventoryItemData.Available +0x11 = 1)
@@ -238,10 +279,14 @@ void DoUnlock(uint32_t onlyData) {
     if (!ppm || RdOr<uint32_t>(ppm, 0) != kPpmVt || !SmallArray(ppm + kPpmItemRepo + 4, d, n)) { LogLine("Unlock: manager not ready"); return; }
     for (uint16_t i = 0; i < n; ++i) {
         const uint32_t data = RdOr<uint32_t>(d + 4u * i, 0);
-        if (!data || (onlyData && data != onlyData)) continue;
+        if (!data || (onlyData && data + 4 != onlyData)) continue;
         const uint32_t st = HcObject(RdOr<uint32_t>(data + 4, 0));
         if (!st || RdOr<uint32_t>(st, 0) != kItemSettingsVt) continue;
         if (Wr8(st + 0x38, 0) && Wr8(data + 0x11, 1)) ++items;
+    }
+    if (onlyData && !items) {   // not a repository row: clear the settings' Locked flag only
+        uint32_t st = 0;
+        if (StillValid(onlyData, st) && Wr8(st + 0x38, 0)) ++items;
     }
     if (!onlyData) {
         uint32_t cd = 0; uint16_t cn = 0;

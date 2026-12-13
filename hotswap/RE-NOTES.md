@@ -68,3 +68,28 @@ Before you start: run `launch_hotswap_copy.ps1` (it refuses if any AC4 process i
 | L4 | Ship tab: sail / figurehead | PASS: the Jackdaw's look changes (may need a ship respawn). Note the result. |
 | L5 | Unlock everything, then open a shop | PASS: the items show as unlocked or buyable. |
 | L6 | Panel closed | PASS: the game gets input and nothing is drawn. |
+
+## Live run 2026-12-13 15:38-15:40 (own copy, build 8819ecc) and the fixes after it
+- L1:
+  - The panel opens and the names resolve. PASS (see `docs/live-20261213-panel.png`).
+  - The PPM +0x218 repository has only **26 rows**: 6 ship parts plus 20 unnamed rows in categories 58-63. It has no outfits and no weapons.
+- L4: `sub_12E7CE0(PPM, &handleOf(player))` returned 0, so the plugin refused (nothing was called).
+- L3b: `sub_12F2D30(world 2E28D8C0, 1, FD0B7588)` ran. player+0x5C == current world (**proven live**). After the call the player object was new (3DBC96F0 -> 3D931410), which points to a real respawn. Edward's look did not change, because nothing new had been added.
+
+Static, after the run (reflection dumps of the class infos):
+- **The owner is the ProgressionCharacter handle, not the entity.**
+  - `WorldSpawnedCharacterInfo` (0x2919F60, 0x30 bytes): +0 Handle World, +4 SmallArray<SpawnedProgressionCharacterInfo*>, +0xC Handle NarrativePlayerEntityBuilder.
+  - `SpawnedProgressionCharacterInfo` (0x2919FC0): +4 Handle ProgressionCharacter, +8 CurrentSpawnedEntity.
+  - `sub_12E7CE0` walks these rows and returns the entity at info+8. `ProgressionCharacterData` +0x40 is the ProgressionCharacterSelector, whose +0 is Handle ProgressionCharacter; `sub_17F1860` and `sub_12FA080` compare against it.
+  - The plugin now passes `&info->ProgressionCharacter` (info+4), and only for the info where `sub_12E7CE0` returns the player.
+- **Item list widened.** It now takes every reflected list of InventoryItemSettings handles:
+  - the repository
+  - OutfitItemEntityBuilderMapping (+0x16C)
+  - each ProgressionCharacterData (+0x23C): GainedInventoryItems +0x20, LockedInventoryItems +0x28
+  - PPM InitialGained +0xE8, Pending +0x78, ShipCabin +0xDC, UncollectedOnMap +0x200
+
+  Each row keeps the address of a game-owned handle slot, which is what add/remove take.
+- **Full catalogue: not reached yet.**
+  - Lead: `EconomicSystemSettings` (class info 0x2AAC0C8, vtable 0x02729190, constructor 0x1C3F820, a MandatoryUniverseComponent) +0x3C `InventoryItemSettingsRepository` (0x2A7FA30).
+  - That repository has +0x4 InventoryItemList (SmallArray<Reference>), +0x14 PlayerWeaponsInventoryItemSettingsEntities, and +0x9C InitialInventoryItemSettingsRepository.
+  - I have not found how the game gets at the instance. The class id 0xC2F2E93E appears nowhere in the code as an immediate.

@@ -80,7 +80,7 @@ void ItemTable(int cat) {
             ImGui::TableNextColumn();
             if (it.name.empty()) ImGui::TextDisabled("(no name, line %d)", it.nameId);
             else ImGui::TextUnformatted(it.name.c_str());
-            if (g_showIds) { ImGui::SameLine(); ImGui::TextDisabled("%08X id %llX", it.data, (unsigned long long)it.objId); }
+            if (g_showIds) { ImGui::SameLine(); ImGui::TextDisabled("%08X %s id %llX", it.data, it.src, (unsigned long long)it.objId); }
             ImGui::TableNextColumn();
             const char* cn = hs::CategoryName(it.cat);
             const char* sn = SubName(it.cat, it.sub);
