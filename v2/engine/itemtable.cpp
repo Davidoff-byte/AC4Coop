@@ -134,6 +134,36 @@ uint64_t OtherLoadedWeapon(int type, uint64_t exclude) {
     return 0;
 }
 
+int PlayerWeaponEntries(ToolEntry* out, int cap) {
+    const uint32_t ess = Ess();
+    if (!ess || !out || cap <= 0) return 0;
+    const uint32_t arr = mem::ReadOr<uint32_t>(ess + 0x50, 0);
+    const uint16_t n = mem::ReadOr<uint16_t>(ess + 0x56, 0);
+    if (!arr || n > 4096) return 0;
+    const uint32_t mgr = mem::ReadOr<uint32_t>(0x04DEEDDCu, 0);
+    const uint32_t darr = mgr ? mem::ReadOr<uint32_t>(mgr + 0x218, 0) : 0;   // sub_13B0AA0: this = mgr + 0x214, array this + 4
+    const uint16_t dn = mgr ? mem::ReadOr<uint16_t>(mgr + 0x21E, 0) : 0;     // u16 count at this + 10
+    int k = 0;
+    for (uint16_t i = 0; i < n && k < cap; ++i) {
+        const uint32_t ise = mem::ReadOr<uint32_t>(arr + 4u * i, 0);
+        if (!ise) continue;
+        ToolEntry& t = out[k++];
+        t.settings = mem::ReadOr<uint32_t>(ise, 0);
+        t.id = t.settings ? IdOf(t.settings) : 0;
+        t.ent = EntityOf(ise);
+        t.type = t.ent ? gear::WeaponTypeOfEntity(t.ent) : -1;
+        t.data = 0; t.isNew = 0; t.available = 0;
+        if (darr && dn < 8192 && t.settings) {
+            for (uint16_t j = 0; j < dn; ++j) {
+                const uint32_t d = mem::ReadOr<uint32_t>(darr + 4u * j, 0);
+                if (d && mem::ReadOr<uint32_t>(d + 4, 0) == t.settings) { t.data = d; break; }
+            }
+        }
+        if (t.data) { t.isNew = mem::ReadOr<uint8_t>(t.data + 0x10, 0); t.available = mem::ReadOr<uint8_t>(t.data + 0x11, 0); }
+    }
+    return k;
+}
+
 Stats Get() {
     const uint32_t ess = g_state == 1 ? Ess() : 0;
     return { g_state, g_walked, g_pages, ess ? mem::ReadOr<uint16_t>(ess + 0x4E, 0) : 0u,

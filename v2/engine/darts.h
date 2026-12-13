@@ -19,6 +19,13 @@ namespace v2::engine::darts {
 enum Kind : uint8_t { kBerserk = 1, kSleep = 2 };
 struct Hit { uint8_t kind; uint8_t applied; void* body; void* source; void* params; uint64_t us; };
 
+// PoisonDartEvent (vt 0x026F39B8, 0x10 bytes) is built only by the class factory (registration 0x029F8808 -> placement
+// ctor sub_1797D50, cdecl(void* mem), `5E 5D C3`; prologue `55 8B EC 56 8B 75 08 8B CE` before a relative call). An
+// observe-only hook counts the builds and keeps the return address of the last one (the factory or its caller: the
+// poster is the lead for the projectile spawn, UNVERIFIED).
+struct EventStats { uint32_t poisonDart; uintptr_t lastCaller; };
+EventStats Events();
+
 bool InstallWatch();                    // init thread: both observe-only hooks (either may be refused: prologue differs)
 int  Drain(Hit* out, int cap);          // tick: the applies since the last drain, oldest first
 

@@ -196,6 +196,51 @@ Flags on both: `Guards=2 GuardKeyBind=1 DartObserve=1`, plus the run flags.
    - If `source` is not our player, `[ctx+8]` is not the shooter; note what it is (`params`, `source` pointers).
 3. Control: smoke bombs and melee log no `[Dart]` lines. No crash on either copy.
 
+## Unlocking the tools for the dart test: `[Dev] ToolUnlock` (built, default 0)
+
+The game code is read in IDA (AC4BFSP.exe); none of it has been seen live.
+
+- **The game's own unlock** is ActionSetInventoryItemSettingsAvailable (vt `0x02694BE8`).
+  - Its apply, slot 22 `sub_10A84C0`, finds or creates the progression entry with
+    `sub_116CB60([0x04DEEDDC] + 0x214, &settingsHandle)`.
+  - It keeps the old values (undo is slot 23 `sub_10A8520`), then writes `+0x11 Available` and `+8/+0xC`. It may also
+    call `sub_447E70(2,2,0)`.
+- **The progression entry** is InventoryItemData (vt `0x0269B930`, size 0x14).
+  - `+4` holds the Handle<InventoryItemSettings> container pointer. That is the same pointer as
+    InventoryItemSettingsEntity `+0`, so an item-table entry maps to its progression entry by pointer equality.
+  - `+0x10` is New (`sub_19C4960` sets it; a buy clears it in `sub_1B0E010`).
+  - `+0x11` is Available.
+- **The read-only lookup** is `sub_13B0AA0` (array at this+4, u16 count at this+10).
+- **Readers of Available:**
+  - `sub_19DC9A0` returns it for an object whose `+0xC` is the settings handle.
+  - `sub_198E310` hides the entity of every entry whose Available is 0.
+  - `sub_1484E50` restores Available/New from a saved list, so the value is saved.
+- **UNVERIFIED:** that Available alone lets the player select and use the blowpipe or rope dart. The weapon selector's
+  check was not traced. The item may also need to be in the player's inventory (the add path through `sub_19DB2C0` is
+  not proven).
+- **Built:** `ToolUnlock=1` logs every PlayerWeapons entry: item id, whether its entity is loaded, its WeaponType and its
+  progression entry (New, Available).
+  - `ToolUnlock=2` also sets Available on the existing progression entries of WeaponType 18-21 (blowpipe and its darts)
+    and 25 (rope dart), once.
+  - It checks the entry's vtable first. It creates nothing: `sub_116CB60` is not called.
+  - A tool whose entity is not loaded is not recognised (its type is unknown). The list shows those as type -1.
+  - This is saved progression state if the game saves: test saves only.
+- **Projectile:** DartObserve also counts PoisonDartEvent builds through an observe-only hook on its placement ctor
+  `sub_1797D50`, and logs the return address of the last build. That caller is the lead for the dart's spawn.
+- **Animations:** the avatar relay sends the current action alias (layer 0 and the layer-1 overlay) with no weapon
+  filter (`engine/avatar` CaptureLocal, `sync/avatar_wire`), so blowpipe and rope dart actions are sent. Whether the
+  puppet's graph plays them is runtime-only; `keyRejects` and the `blocked` lines show it.
+
+### Test for ToolUnlock (unattended, one copy is enough)
+
+`[Dev] ToolUnlock=1` on a test save, plus `PuppetWeaponTemplates=1` (the item table walk).
+1. PASS: a `[ToolUnlock] N PlayerWeapons entries: ...` summary with N > 0 and one line per entry.
+   - Record the tool lines (type 18-21, 25) with their available value, and how many entries are unloaded (type -1).
+2. Then `ToolUnlock=2`. PASS: `[ToolUnlock] type T item ..: Available 0 -> 1`, or "set Available on 0" when the
+   tools are already available or not loaded.
+3. Needs a person: open the weapon selector and see whether the blowpipe and rope dart can be picked. That is the
+   UNVERIFIED step above. If they can't, Available is not the whole unlock and the inventory add has to be traced next.
+
 ## Live test for step 2 (after step 1)
 
 Flags on both: `PuppetGear=2 PuppetLook=3 PuppetWeaponItems=1 PuppetWeaponTemplates=1`, plus the run flags.
