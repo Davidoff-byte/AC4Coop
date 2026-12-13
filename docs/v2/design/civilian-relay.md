@@ -64,6 +64,20 @@ Logs:
 
 Arm 0 (CivHideSurplus=0) must read CONTROL OK (X False). `civ_judge.py --selftest` runs the judge on synthetic logs: one passing set, then each check broken in turn. Result: SELFTEST PASS.
 
+### Results and amendment 1 (2026-12-13)
+
+Integrator, build c7a162e (contains 77fd097):
+- Arm 1 PASS and arm 1 -Animals PASS (host 11 civilians, P1 coverage 1.0, P2 p95 0.008 m, X extras 0).
+- Arm 0 read CONTROL BLIND: X was True with hiding off.
+
+Reading: coverage 1.0 at 11 NetIds means every guest crowd body near the host carried a NetId, so there was no surplus for X to see.
+
+Amendment 1 (registered before its first run):
+- Both arms run with `Coop.CivMax=6`, below the crowd at the spawn.
+- Arm 1 adds check **H**: the median of the guest's hidden count after warm-up is >= 1, so X cannot pass on an empty area.
+- Thresholds are unchanged.
+- If arm 0 is still blind at CivMax=6, CivHideSurplus stays unproven at this spot. The next rig would be a denser spot (market) chosen before the run.
+
 ## UNVERIFIED
 
 1. What the herder spawns on land for the guest once allowed, and whether the guest crowd is near the boot-save spawn.
