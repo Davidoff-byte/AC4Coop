@@ -213,6 +213,97 @@ Risks (UNVERIFIED live):
 - Mission zones that lower the radius keep their limit.
 - No removal path changes, so the PickpocketBump removal family is not touched beyond more despawns at a larger distance.
 
+### Addendum 5: the game's own crowd handover and spawn path (2026-12-13, design only, no runtime change)
+
+Source: `docs/v2/re/spawner-system.md` on `feat/movement-sdk` (20b30f0), sections 5, 7 and 7b ([V] there = read in SP IDA by that thread; I re-read none of it). Our facts below cite this branch's code.
+
+**Q1. Could the guest take matched civilians through the crowd handover (CrowdAcquisition) instead of the OwnUpdate takeover?**
+
+What the handover is:
+- `sub_12AD3E0` (the CrowdAcquisition client, strategy 5) finds a live crowd member with `sub_196E380`.
+- `sub_194EA20(herderReq)` then ends the herder's request with **mode 1**, so the body stays, and zeroes two AI fields (+0xE8 -> +0x54 / +0x5C).
+- It then stores the pair (new request, body) at client+0x70.
+- Only mode 4 removes a body (`sub_5BF290` branches on req+0x2C).
+
+What it would fix:
+- Our replica today is still a herder member on the guest. The guest's herder can despawn it under its own rules: age > 1000*cfg+0x48, the density grid, or past the outer radius when off screen (`sub_19644E0`).
+- Each such despawn loses the pairing and re-pairs. The `[Stats] civ` noBody count and the re-pair churn are the symptom.
+- Once handed over, a body is out of every herder rule.
+
+Why not now (risks):
+1. **No removal path of our own.** After mode 1 the body has no herder request. The only safe removal is `sub_79C6C0(req, owner, 0)` + `sub_79B920(req, 4)` on a request that owns the body. `World::RemoveEntity` directly is the 3/3 crash rule.
+   - So we would also have to build the second half: a request of our own, with spawnlib's `PrivateOwner`-style owner interface, paired with the body.
+   - Pairing a body with a request is what CrowdAcquisition does inside client+0x70, and its layout is not read. Getting it wrong leaks a body or crashes on world unload (the fast-travel-crash family).
+2. **Density goes up.** `sub_1969D10` decrements the herder's land count (+0x114) when a record leaves. The herder then spawns replacements while our handed-over bodies stay, so the guest's crowd grows by the number of relayed civilians. That means memory and pool pressure (the PickpocketBump removal family).
+3. **AI.** The two zeroed AI fields mean the body stops behaving as a crowd member. Fine for a replica, since OwnUpdate drives it. But a handover is one-way: the body can't go back to the herder when the host's NetId leaves, so we'd have to remove it (risk 1).
+4. **Thread.** The pipeline calls are game tick only. Our scan and pair already run there, so this one is not a blocker.
+
+Lower-risk alternative (recommended next step): keep the herder's ownership and only suppress its despawn of paired bodies. The spawner map lists three seams:
+- the herder's keep list herder+0xA0;
+- the AI vt[15] "keep" answer the herder already respects;
+- a detour of `sub_79B920`, filtered to our bodies (npc-spawning §Suppression).
+
+Suppression needs no new removal path: when the host's NetId goes, we drop the keep and the herder removes the body itself, with mode 4. It needs one SP read (who reads herder+0xA0 and the AI vt[15] slot) before a flag (`CivKeepPaired=0`). `CivLoadKeepM` (9623a6c) is a coarse form of the same thing: it keeps every member within N m.
+
+**Q2. Could the host make the guest spawn a body for an unmatched civilian (the noBody case)?**
+
+There are two engine paths:
+- (a) Our own spawnlib replay: `Want(arch, key, tag)` replays a learned engine spec through `sub_569560` -> `0x0079C6C0` -> `0x0079B8D0`. Guards already use it (`[Coop] ReplicaSpawn`, owned.cpp, after a 2 s noBody within 40 m).
+  - The civ lane is excluded there today by `!e.civRole`.
+- (b) The map's section 5 sequence: clone a live entity's params, wrap them in a type-2 SpawningSpecification, place it, submit with our own owner.
+
+Risks:
+1. **Owner.** Crowd specs are submitted by the CrowdHerder, owner vt `0x02708E80`, the same owner object spawnlib treats as the naval owner. Path (a) keeps the real owner, so the herder would adopt a replayed civilian as a member (agent record, land count) and could despawn it again. That is UNVERIFIED either way.
+   - spawnlib already needed a private owner for ships for exactly this reason (v1 AV `0x1C27B25` / `0x1425954`). Civilians would need the same before (a) is safe.
+2. **Library coverage.** spawnlib learns only specs whose params are NPC / Character (`0x026FD610` / `0x026FD4F0`). Whether crowd specs pass that filter, and whether the civ `arch` we announce matches spawnlib's class key, is not checked. Path (b) needs a live body of the archetype on the guest, the same condition under which we would usually already have something to pair.
+3. **Rate and memory.** Each build takes 31-32 ms (v1 T8), and spawnlib allows 1 submit per 1.5 s and 16 queued. At CivMax 96 that is far too slow to fill a dock, so this covers a few near civilians (the 40 m zone), not the crowd. Every extra body is outside the herder's count: density and pool risk as in Q1.2.
+4. **Removal.** A body we built is removed through its own request with mode 4. spawnlib already has that for guards, so this is the safe half.
+
+Verdict: no runtime change now. Neither path is a clear low-risk win.
+- Q1 needs a removal path and a pairing layout that nobody has read.
+- Q2 needs a private crowd owner, like the ship one.
+
+Order I propose:
+1. Get the integrator's load-range and S-civ live results (pending).
+2. One SP read of the herder keep list / AI vt[15], then `CivKeepPaired=0` (suppression).
+3. Measure the noBody count near the player with that on.
+4. Only if it stays above about 2 within 40 m, do the private crowd owner and open the civ lane to `ReplicaSpawn` behind `CivReplicaSpawn=0`.
+
+### Addendum 6: CivKeepPaired (2026-12-13)
+
+IDA SP (session on my IDB copy; AC4BFMP not checked, the mod runs on SP):
+
+- **Despawn:** `0x0195F160` (herder, record) unspawns one member with mode 4 when its request is in state 4 or 5.
+  - The entity is the record's handle at +4.
+  - It has 10 callers: `0x0195F400`, `0x0195F450`, `0x019644E0`, `0x01969830`, `0x019699B0`, `0x0196F200` (x2), `0x0196FDE0`, `0x01972010`, `0x01972150`.
+- **Keep test:** `0x0194E9B0`(herder, record) returns true if the record's handle is in the keep list, or if the AI (`0x006F5F70`: entity+0xE8 -> +0x1C) returns true from vt[15] (+0x3C).
+  - Keep list: herder+0xA0 (pointer), +0xA4 (capacity), +0xA6 (u16 count).
+  - It is called by the radius test `0x019644E0` and by the relocations `0x0196EE20` and `0x019704A0`.
+  - The age/density pass `0x01972150` inlines the same test at `0x01972213`-`0x01972264`.
+  - A kept member is skipped, and the pass moves on to the next one, so blocking our bodies doesn't stop the crowd spawning.
+- **Keep list add:** `0x01958390` (locks herder+0xB8, appends a refcounted handle). No remove was found in the herder range.
+  - METHOD: byte scan for `movzx r,[r+0A6h]` (`0F B7 ?? A6 00 00 00`) and `mov [r+0A6h],r16` (`66 89 ?? A6 00 00 00`) over the whole SP image.
+  - COVERED: the hits in 0x0194xxxx-0x0197xxxx: the check `0x0194E9B0`, the add `0x01958390`, the pass `0x01972150` and the destructor `0x01978FD0`.
+  - NOT COVERED: `lea` + displacement-free encodings, and generic array helpers outside the range. The remove is UNPROVEN, not absent.
+- **vt[15]** is `0x0169EB60` (`32 C0 C3`, xor al,al; ret, no stack args) on AbstractEntityAI `0x01E72108`, AbstractCharacterAI `0x01E69D88` and CharacterAI `0x026D3CD8`.
+  - `0x0169EB60` is a shared return-false (50+ callers), so it can't be hooked globally.
+
+Choice: per-body vtable redirect, not the keep list. The keep list has no proven remove, and its entries hold a reference that pins the body.
+- For each paired replica body on the guest, its AI object's vptr is swapped (compare-and-swap) to a copy of its vtable (160 slots, one copy per original vtable) whose slot 15 returns true.
+- Only when the original slot 15 is exactly `0x0169EB60`; otherwise it counts `noSeam`.
+- When the pairing ends, or the body or AI changes, the vptr is swapped back (CAS, only if readable and still our copy).
+- On a world load the records are dropped, because the bodies are gone.
+- Observer: a function hook on `0x0195F160` (prologue `55 8B EC 51 53 8B 5D 08`) counts every crowd despawn, and those that hit a paired body. It is on whenever CivilianRelay or AnimalRelay is on, so the count exists with `CivKeepPaired` on and off.
+
+Not covered by the keep (these callers of `0x0195F160` don't consult the keep test): `0x0195F450` (the +0xB0 list, entity component byte +43 == 0), `0x0195F400` (an event), `0x01972010` (clear an area), `0x0196F200`, `0x01969830`, `0x019699B0`. The observer still counts them.
+
+Risks (UNVERIFIED live):
+- vt[15] may mean more than "keep" to other callers of the same AI object.
+- Code that compares a vptr directly would see our copy (virtual GetClass is unaffected, since all other slots are forwarded).
+- Kept bodies never age out, so the guest's crowd holds them until the host releases the NetId.
+
+Stats line (guest, every 5 s): `[Stats] civ keep: CivKeepPaired N crowd despawns D, of paired bodies L; kept K (now k) noSeam S restored R restoreSkipped X vtCopies V; noBody within 40 m B`.
+
 ## UNVERIFIED
 
 1. What the herder spawns on land for the guest once allowed, and whether the guest crowd is near the boot-save spawn.
