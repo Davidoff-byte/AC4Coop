@@ -643,3 +643,28 @@ Change (no new flag; PuppetLook=3 behaviour):
 - New line: `[PLook] peer N: rebuild X s after the look arrived, builder ready / not loaded yet (10 s waited)`.
 - Expected: record + builder load (unmeasured; one load) + at most 2 s. UNVERIFIED live.
 - Crash safety unchanged: the builder is used only through our own reference (s16), and SwapHidePuppet is untouched.
+
+### Guest crash 008AF868 (krys live 2026-12-13, guest log 14292, dump AC4BFSP.exe.14292.dmp)
+
+- **Where it faulted:** eip 0x008AF868 in sub_8AF860, a walk of a draw item's command list (entries {u32 kind, u16 size
+  +4, u16 offset +6}, called from sub_85AEA0 0x0085AF37).
+  - The draw item is at 0x33749590, and its list pointer (+0x14) holds 0x000B000A. The dump bytes there are an
+    ascending u16 run 0004 0005 ... 0033: the item's memory was freed and reused. This is a use-after-free.
+- **What was being drawn:** the faulting frame's stack holds (0x421AC048, 0x4092D137) and its draw record (edi 210E8530)
+  holds 0x41.
+  - These match the type-8 clone 0785D4C0: its +0x50 position is (421AC048, C2905325, 4092D137), and its source
+    bone is 65 = 0x41.
+  - That clone had the partner template's mesh set by hand at 385.2 s (`clone of type 8 ... mesh 7F1ED55E8 set
+    (ours 9CCB97871)`).
+- **Timing:** the crash came 22 s later. No player swap and no builder change was logged after 385.2 s.
+- **Cause, UNVERIFIED:** our hand set of the clone's Visual +0xC container. Unknown: whether the clone holds its own
+  count on the old container. Our InterlockedDecrement on that old container (Ezio's sword) could drop its count to
+  what the game then frees on a weapon change, while the clone's draw data still uses it.
+- **Fix:**
+  1. `PuppetWeaponMeshSwap` (default 0) gates the template mesh set.
+  2. The old container is no longer counted down by us, in either hand-set path (a leak at worst).
+  3. Our worn weapons' (type, mesh) set is read every 0.1 s. A change holds the puppets 3 s like a player swap, so
+     their clones are made again from the new weapons. New line: `[Avatar] our worn weapons changed (N now),
+     puppets held 3 s`. An F11 weapon give changes weapons with no player swap.
+- **look incomplete:** guest 85/100 s and 261/276 s, host 90/105 s. That is two per new partner outfit: the old slow
+  path (reference, then load ask, then built), not a regression. 9469138 replaces it.
