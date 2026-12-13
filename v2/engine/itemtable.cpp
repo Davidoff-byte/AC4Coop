@@ -197,6 +197,19 @@ int AllItems(ListItem* out, int cap, int* total) {
     return k;
 }
 
+const uint32_t* ListSlot(uint64_t id) {
+    const uint32_t ess = Ess();
+    if (!ess || !id) return nullptr;
+    const uint32_t arr = mem::ReadOr<uint32_t>(ess + 0x40, 0);
+    const uint16_t n = mem::ReadOr<uint16_t>(ess + 0x46, 0);
+    if (!arr || n > 8192) return nullptr;
+    for (uint16_t i = 0; i < n; ++i) {
+        const uint32_t hc = mem::ReadOr<uint32_t>(arr + 4u * i, 0);
+        if (hc && IdOf(hc) == id) return (const uint32_t*)(uintptr_t)(arr + 4u * i);
+    }
+    return nullptr;
+}
+
 int PlayerWeaponEntries(ToolEntry* out, int cap, ProgressionStats* ps) {
     const uint32_t ess = Ess();
     if (!ess || !out || cap <= 0) return 0;

@@ -308,6 +308,22 @@ Every entry, the worn weapons too, showed "progression 0, available 0".
   - ToolUnlock also lists the whole InventoryItemList (ESS+0x40, u16 count +0x46): one `[ToolUnlock] list cat X sub Y`
     line per group, with item and name ids, so the darts (consumables, not in PlayerWeapons) can be found.
 
+### ToolGrant: add the tool candidates by item (person-attended; built, default off)
+
+- **The game's add by item:** `sub_17F11E0(&settingsSlot, &cell, count, a4, a5, a6)`, cdecl, plain `retn` at `0x17F126B`.
+  - It looks up the owner with `sub_12E7CE0(*0x04DEEDDC, cell)`, then calls `sub_19DB2C0(slot, ...)` on that owner's
+    inventory. With no owner, it falls back to a ship path (`sub_1031940` -> `sub_1B19C80`).
+  - `sub_1B0AB50` calls it as `(slot, cell, 1, 1, 0, 1)`, but only after `sub_17F1030(slot, cell)` (has item) returned 0.
+    `sub_17F1600` calls it for a reward list's by-item entries.
+  - The slot is a pointer to a `Handle<InventoryItemSettings>` slot, as in InventoryItemList (`ESS+0x40` + 4 i).
+- **Live (hotswap thread, 2026-12-13):** with the cell from `sub_12C20A0` as owner, this path added an outfit, and the
+  worn outfit changed. Swords and sails were accepted with no crash, not yet seen.
+- **Built:** `[Dev] ToolGrantKey` (a virtual key, default 0) and `[Dev] ToolGrantCat` (default 35; 2 is refused).
+  - Each press goes over every loaded InventoryItemList item of that Category that our inventory does not hold
+    (`sub_17F1030`). It adds each one once, as `sub_1B0AB50` does, and at most once per item id per session (16 cap).
+  - Log: `[ToolGrant] item .. have B -> add .. -> have A`, then a press summary.
+  - It runs only on a key press, never on a timer.
+
 ### Test for ToolUnlock (unattended, one copy is enough)
 
 `[Dev] ToolUnlock=1`, plus `PuppetWeaponTemplates=1` (the item table).
@@ -421,3 +437,16 @@ SwapKeepsWorld=1 SwapHidePuppet=1`). Same save on both.
    id. Write down `loaded here`.
 3. Control: guest changes nothing. Its own `self` ids are unchanged through step 2.
 4. No crash context in either log; `[Stats] gearitem` shows `rx > 0` on both.
+
+### Test for ToolGrant (person-attended, one copy, a backed-up save)
+
+1. Back up the save. Set `ToolGrantKey=121` (F10) and `ToolGrantCat=35`, with ToolUnlock=1 and PuppetWeaponTemplates=1.
+   Load, stand on foot, focus the game.
+2. Control: before the press, open the weapon selector or inventory and note whether a blowpipe or rope dart is there.
+3. Press F10 once.
+   - PASS: `[ToolGrant] item ... have 0 -> add ... called -> have 1` for each item, plus `[ToolGrant] press 1: category 35, N
+     items`. The game keeps running.
+4. Look at the selector and inventory again. Note what appeared: a blowpipe or rope dart, an equip button, ammo.
+5. Press F10 again. PASS: every item reads `granted already this session`.
+6. Repeat with `ToolGrantCat=32` in a fresh run.
+7. FAIL: a crash, `have 0` after the add, or nothing new in the selector. Send the log either way.
