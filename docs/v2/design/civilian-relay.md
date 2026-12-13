@@ -1,0 +1,84 @@
+# Civilian and animal relay ([Coop] CivilianRelay / AnimalRelay)
+
+2026-12-13, branch `feature/civ-animal-sync`. Status: **builds, unit-tested, not live-tested.** Both flags default to 0.
+With both at 0 the code paths are skipped, apart from the new `civ` announce byte, which reads 0.
+
+## A. The guard relay this extends (sync/owned.cpp, Guards=2)
+
+- **Scan** (20 Hz, `engine::npc::Scan`). Fighter roles {1,3,5,6,15,16,17,23,25,28} of `entity+0x9C` (role = `>>3 & 0x3F`; names from `sub_1406C70`).
+- **Announce** (`kGuardSpawned`): arch u16, pos, spawn key u64, kind, ftype, hire byte, and now the civ byte (offset 26).
+- **Pair** (250 ms). Pass 1 matches by spawn key. Pass 2 matches by class tag plus position (40 m). Then merge, allocation after a grace, and a replica spawn through spawnlib when no body pairs.
+- **Stream**: `kGuard` records, 43 B payload plus an 8 B record header (codec.cpp:42; the mask field is u16).
+- **Drive**: replicas are taken (behaviour off) and driven inside the body's own update, from the Human update hook at 0x016FAACD.
+- **Damage**: LifeFilter turns a hit on a replica into a damage request to the owner.
+- **Ownership** (sync/owners.h): KeepOwner, HoldEngaged, claim and release distances. HiredSync (roles 4/5) was the template for this lane.
+
+## B. IDA survey (AC4BFSP.exe; my copy `D:\AC4-RE\ida-civ`)
+
+- **CrowdHerder** (owner vt 0x02708E80) spawns both the land crowd and sea traffic. `sub_1978B50` submits through `sub_79B8D0`; the per-spawn spec comes from `sub_1978790` with `req+0x31 = 1`, so the request owns the spec and frees it. Counters: herder+0x124 (land), +0x128 (naval).
+- **Existing finding, not new code**: the guest declines every CrowdHerder spawn while a peer is live in world (ships.cpp g_declineOn, spawnkey DetSubmit, DeclineShipsOnly=0 by default). So today's guest most likely has no herder land crowd at all (UNVERIFIED live). With CivilianRelay=1 and Guards=2, DetSubmit now lets land specs through (`!ShipSpec`), as DeclineShipsOnly=1 does, so the guest has bodies to pair.
+- **Civilian roles relayed**: 2 Civilian, 7-9 CityEvent*, 10 Orator, 12 Nurse, 14, 18 Lite, 22 Drunk, 26 Dealer, 27 Newspaper Boy. Excluded: 4/5 (HiredSync), 11/24 (horses), 19 (animals, a separate lane).
+- **Animals** carry BhvAnimal (vt 0x02687168, size 0x110), not BhvGenericNPC (vt 0x026E34D8). Both object inits (0x00FC94C0, 0x016A1620) call the same base init `sub_49CF90`.
+- **AnimalActor** (vt 0x0272CAF0, size 0x410) has a sub-vtable at +0x10C, as Human does. The Human update `sub_16FA7D0` has one data xref (0x026EBBE8), so the guard drive hook never runs for animals.
+- **Animal update**: AnimalActor slot 14 (0x0272CB28) holds `sub_1C9B7D0`. It and the Human update are the only two code callers of the base `sub_52DF80`, so `sub_1C9B7D0` is AnimalActor's update. AnimalRelay swaps that pointer slot for a thunk that runs the same own-update handlers and then the original.
+- **Safety of the shared calls**: is-alive 0x0133F550 and `Human::GetActionComponent` 0x005FC110 do only generic component lookups with null checks. GetHuman 0x013905A0 = GetEntityAI -> `sub_7026E0` -> vt[18](0) - 0x10C.
+- **R6 caution**: removing a civilian runs the PickpocketBump statechart teardown (crash family at 0x009F9444, docs/v2/re/r6-statechart.md). This lane therefore **never removes a guest civilian**: surplus bodies are hidden (Entity::SetIsHidden with the SafeHide checks) and shown again later.
+- **Not found**: the animal spawn function (HuntingManager vt 0x026AF530 and AnimalAI vt 0x026DC598 are leads only). METHOD: vtable xrefs from BhvAnimal/AnimalActor ctors in AC4BFSP only. COVERED: the two object inits and their callers one level up. NAMES: none. -> UNPROVEN; AC4BFMP not checked.
+
+## C. Design
+
+- **Pair and drive, don't spawn.** The guest's own crowd bodies are paired to host NetIds. No civilian replica is built: herder specs are request-owned and transient, and a declined spec never learns its class, so there is no archetype to rebuild from.
+  - Pairing (`civ::PairTier`): tier 2 for the same class tag within 40 m; tier 4 for any body of the same lane after 3 s (`kCivAnyUs`). Guard NetIds never take a civilian body, and the other way round.
+- **Host owns for good.** Only the host (`g_self==0`) allocates civilian NetIds, and only for bodies within CivRadiusM (40) of a remote player, at most CivMax (32). KeepOwner holds them; there is no hand-over.
+  - The host removes a NetId past CivRadiusM+10 from every remote player (hysteresis, `civ::HostKeeps`). When a NetId drops on the guest, its body is released to its own AI first (dropAtUs path).
+- **Hiding surplus.** The guest hides its loose relayed bodies (no NetId after 3 s) inside CivRadiusM of the host's player. It shows them again past +15 m, when the lane is off, when the link is down, and on a world reload.
+- **Rate**: civilians stream at 10 Hz (guards 20 Hz). 32 x 51 B x 10 = 16 KB/s at the cap.
+- **Two scans**: fighters first, then a civilian/animal pass that appends, so civilians can never crowd guards out of the 192-row scan.
+- **Animals**: the same lane, keyed by role 19. BhvAnimal is accepted as the behaviour component, health is optional, and the drive comes through the AnimalActor update thunk.
+
+## D. Flags (v2/AC4Coop.ini, [Coop] unless noted)
+
+| key | default | meaning |
+|---|---|---|
+| CivilianRelay | 0 | the civilian lane (needs Guards=2) |
+| AnimalRelay | 0 | the animal lane (needs Guards=2; installs the AnimalActor update thunk) |
+| CivRadiusM | 40 | the shared area |
+| CivMax | 32 | most civilian/animal NetIds at once |
+| CivHideSurplus | 1 | hide the guest's spare civilians in the shared area |
+| [Log] CivCensus | 0 | the 5 Hz [CivC] census for the judge |
+
+Logs:
+- `[Civ] ... paired` and `[Civ] ours ...` (both capped at 400 lines).
+- `[Stats] civ ours= theirs= (animals) driven= noBody= hidden= alloc= far= pairSame= pairAny= tx= held= hides= shows= hideFail= ~B/s` every 5 s.
+
+## s6. Oracle (pre-registered 2026-12-13, before any run)
+
+`tools/scenarios/S-civ.ps1` runs S-link from the Havana boot save. `tools/civ_judge.py` reads the [CivC] census:
+- **V**: host `ours` max >= 5, else INVALID.
+- **P1**: coverage >= 0.90.
+- **P2**: replica position vs the owner at t - 150 ms, p95 <= 0.5 m.
+- **X**: guest loose visible civilians within 30 m of the host, median 0 and p95 <= 2.
+- **D**: no replica alive more than 1.5 s after the host's death.
+- **C**: 0 crash contexts.
+- **L**: S-link PASS.
+
+Arm 0 (CivHideSurplus=0) must read CONTROL OK (X False). `civ_judge.py --selftest` runs the judge on synthetic logs: one passing set, then each check broken in turn. Result: SELFTEST PASS.
+
+## UNVERIFIED
+
+1. What the herder spawns on land for the guest once allowed, and whether the guest crowd is near the boot-save spawn.
+2. Whether a hidden civilian's AI keeps bumping or reacting (SetIsHidden on a crowd NPC).
+3. Animals:
+   - that GetHuman on an animal yields its AnimalActor with +4 = entity;
+   - whether animals have a health service (if not, hits on them stay local);
+   - that `sub_1C9B7D0` runs every frame for every animal.
+4. Mission/AssassinPair interplay with civilians that are taken: not examined.
+5. The existing guard `[Stats]` counts (owner40 etc.) include civ entries when the lane is on. Guard judges should be run with the lane off until the counts are split.
+6. Whether 10 Hz is smooth enough for walking civilians (P2 decides).
+
+## Next steps
+
+1. Live S-civ arm 1 and arm 0, then `-Animals`.
+2. Replica-spawn civilians from a herder spec captured on the host, so the guest no longer depends on its own crowd.
+3. Find the animal spawn source (HuntingManager) and check AC4BFMP.
+4. Mission NPCs.
