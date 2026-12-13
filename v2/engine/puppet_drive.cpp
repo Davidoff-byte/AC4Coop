@@ -268,6 +268,8 @@ void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim&
         ActionComponent* lac = lph ? lph->GetActionComponent() : nullptr;
         if (lac && mem::Readable(lac, 0x40)) { ac->ActivateCharacterActionSet((char*)lac + 0x18); st.casDone = true; }
     }
+    { unsigned char m0 = 0; st.curAlias = AliasOf((uint32_t)(uintptr_t)ac->GetCurrentAction(&m0, 0, kLayerPrimary));
+      st.curRatio = ac->GetCurrentActionRatio(0, kLayerPrimary); }
     DriveState::Match& mb = st.match[ctx >= 0 && ctx < 32 ? ctx : 31];
     if (st.lastAlias && !st.stale) {   // did the engine keep last frame's target until now?
         unsigned char mir0 = 0;

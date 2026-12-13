@@ -92,6 +92,10 @@ struct DriveState {
     // [Coop] NavReplica (movement SDK phase 4 PoC, docs/v2/design/nav-replica.md): on the ground (ctx 4) the body walks
     // itself through engine/movesdk NavigateTo; set by the owner before Drive.
     bool     navReplica = false;
+    // What the puppet's primary layer plays at the start of this Drive (read on its own update, for [Pose] pup cur= / cr=:
+    // tools/anim_identity.py compares them with the owner's [Pose] self alias / ratio).
+    uint32_t curAlias = 0;
+    float    curRatio = -1.0f;
     struct NavRep {
         bool     on = false;          // the nav drive owned the last frame
         float    lastT[3] = {};       // the peer target of the last frame (velocity estimate)

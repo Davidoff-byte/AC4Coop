@@ -68,4 +68,6 @@ and 154 tests have 0 failures.
 - The partner's body is animated from the peer's action stream (the copy drive, behaviour off), never by its own
   locomotion choice. NavReplica stays at 0.
 - The new bar for on-foot animation identity: alias "kept" >= 98 % on every on-foot context with >= 50 scored frames
-  (foot_metrics), up from S-foot's 92 %. This is the next work item. Today's copy drive sits at 92-97 % (v1 carry=2).
+  (foot_metrics), up from S-foot's 92 %. Correction: the copy drive already measured kept 100.0 % / 98.9 % on foot in S-foot
+  2026-11-28 (docs/v2/evidence/foot-2026-11-28.md); the 92-97 % I first quoted was v1's. "Kept" does not prove identity, so
+  `tools/anim_identity.py` (I1 same action >= 98 %, I2 phase p95 <= 0.10) is the bar now; scenario `S-anim`.
