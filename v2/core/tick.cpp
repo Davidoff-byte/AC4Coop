@@ -201,9 +201,11 @@ constexpr uintptr_t kAnimalUpdateSlot = 0x0272CB28;   // AnimalActor vt 0x0272CA
 constexpr uintptr_t kAnimalUpdateFn   = 0x01C9B7D0;
 void* g_animalOrig = nullptr;
 std::atomic<uint32_t> g_animalCalls{0};
+OwnUpdateFn g_animalPre = nullptr;   // AnimalRelay: runs first in every AnimalActor update (owned.cpp binds actors to entries)
 void __cdecl OnAnimalUpdate(void* actor) {
     g_animalCalls.fetch_add(1, std::memory_order_relaxed);   // every AnimalActor update anywhere in the world (diagnostic)
     if (!actor || !g_ready.load(std::memory_order_acquire) || !g_inWorld.load(std::memory_order_acquire)) return;
+    if (g_animalPre) g_animalPre(actor);
     for (int i = 0; i < g_ownN; ++i) g_own[i].fn(actor);
 }
 __declspec(naked) void AnimalUpdateThunk() {   // thiscall: ecx = the AnimalActor; every register and the stack kept
@@ -220,6 +222,7 @@ __declspec(naked) void AnimalUpdateThunk() {   // thiscall: ecx = the AnimalActo
 }
 }  // namespace
 
+void SetAnimalPre(OwnUpdateFn fn) { g_animalPre = fn; }
 uint32_t AnimalUpdates() { return g_animalCalls.load(std::memory_order_relaxed); }
 
 bool InstallAnimalUpdate() {

@@ -113,6 +113,38 @@ Amendment 2 (registered before its first run):
 - **Rig**: `tools/scenarios/animal_rig.ps1` teleports both players beside the nearest role-19 entity from the host's line. It does not when z < 1.0 (sea); "NONE" then means INVALID.
 - **Judge**: `civ_judge.py --animals` swaps V for **VA**: the host named >= 2 animals, else INVALID. H is not applied in this mode.
 
+### Results and amendment 3 (2026-12-13)
+
+Integrator run civ-animals2 (build 44258b1, `-Animals`, arm 1). Logs: `local/live-2026-12-13/civ-animals2`, host 9460, guest 22040.
+- animal_rig teleported both players beside the one role-19 entity in the host's world, at (47.5, -69.9, 3.7).
+- Host: `role19=1 inRange=4039 ... named=4039`.
+- Host named it `00000024` (role 19, class 01A4).
+- The guest paired it: same class, 0.0 m.
+- But all 1110 guest census samples read `taken 0`. The guest's `driven=5` of 6.
+- The animal never moved; its owner path was 0.0 m.
+- No `[Civ] animal` service line appeared, and that line fires for any named animal without CSrvNPCHealth. So this animal has **CSrvNPCHealth**, and hits on it take the normal LifeFilter path.
+
+Cause, partly by reading the code; the live part is UNVERIFIED:
+- `taken` is only set inside OwnUpdate.
+- OwnUpdate only runs for an entry whose `e.human` equals the pointer the update passes. For an animal that pointer is the AnimalActor (ecx of slot 14, vt at +0).
+- `e.human` is `npc::HumanOf` = GetHuman 0x013905A0. Its chain: AI+0x20, IsKindOf AbstractEntityAI (0x006FCC10, class from 0x007CC350), +0x84, +0x24, vt[18](0) - 0x10C.
+- The run shows that chain does not give the AnimalActor, or gives null.
+
+Fix:
+- `AnimalBind` runs first in every AnimalActor update (`tick::SetAnimalPre`).
+- It reads two candidate entities from the actor, both guarded:
+  - `*(actor+4)`, the Human convention (Human::GetActionComponent 0x005FC110);
+  - `*(*(actor+0x108)+4)`, the read the AnimalActor update `sub_1C9B7D0` uses itself.
+- When a candidate equals a paired replica animal's body, the actor is bound to that entry, with one `[Civ] animal <id> actor <p> bound to body <p> via ...; GetHuman gave <p>` line.
+- Host-owned entries are never bound.
+- The census id line now ends `upd N hum 0|1`: own-update calls, and whether `e.human` is set.
+
+Judge (amendment 3):
+- With `--animals`, VA is >= 1 animal NetId, and P1 and P2 count animal NetIds only.
+- Justification: the checks are per NetId, and one animal sampled at 5 Hz gives > 1000 samples. Telling several animals of one class apart stays untested.
+- An `animal <id>: owner path` line marks a static animal (P2 cannot see a drive error on it).
+- On civ-animals2 the amended judge reads **FAIL** (P1 0/967, animal never taken), which is the true result.
+
 ## UNVERIFIED
 
 1. What the herder spawns on land for the guest once allowed, and whether the guest crowd is near the boot-save spawn.
