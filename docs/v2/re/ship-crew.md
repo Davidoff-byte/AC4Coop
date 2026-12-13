@@ -238,3 +238,39 @@ same run with the fix off must FAIL on the first bar.
 5. Map crew roles to charts: which crew use the station chart `sub_1422350` (entity fathering) vs plain deck idling
    (physics carry); then L5 with a read of `entity+0x10` vs `sub_6BC3A0(entity+8)` on one gunner.
 6. Owning class of `sub_12DAC40` (L6) and whether it is the crew placer for a spawned ship.
+
+## Addendum 2026-12-13: floating crew after fast travel (`[Coop] CrewDeckDrawn`, default 0)
+
+Static + saved logs only (no live run). Code at fork/rewrite/v2 88e0c70; IDA `D:\AC4-RE\ida\AC4BFSP.exe.i64`, read-only.
+
+**Cause 1 (evidence in a log).** `deck::Resolve` / `deck::Candidates` take a partner's ghost from `peership::GhostEntity`,
+which checks the object is a live ship of this World, not that it is in the world. Live s7 guest
+(`local/live-2026-12-12/s7/phase1_log_21332.txt`, asi 58a38487, b409b5c): the host's Jackdaw ghost was built at 249.422 s
+and at 249.453 s was "held by our ref alone (27101E80, dist 42)" (PeerShipHold kept it after the engine let go; 12-12
+read +0xD0 = 0, not drawn). From 249 s to ~460 s the guest's census logs `[Deck] .. replica on 2 00000000` at up to ~2500
+lines / 20 s (~25 bodies at 5 Hz): CrewDeck kept placing the host's crew on that undrawn hull, i.e. on an invisible deck.
+- ent+0xD0 [V]: `sub_5A7F20` (World::AddEntity's queue step) `lock xadd [ent+0xD0], 1` at 0x005A7F39; `sub_5A8080`
+  (removal queue step) `lock xadd [ent+0xD0], -1` at 0x005A8097.
+- Fix (a): a partner ghost is a deck only while `+0xD0 > 0` and no removal of it was queued (RemoveOnce watch,
+  `engine::ship::RemoveRequested`). Otherwise `Resolve` returns null, so the existing no-hull path hides its replicas
+  until it is drawn again (PeerShipReAdd, or a rebuild), and `Find` names no body as standing on it. Our own Jackdaw
+  and AI hulls are gated only by RemoveRequested (their +0xD0 was not measured).
+
+**Cause 2 (code reading, not shown in a log).** After a travel both Jackdaws arrive hull in hull (the reason for
+TravelSpread). `deck::Find` names the ship whose box centre is nearest in x/y, so an owner's crew member standing on its
+own ship can be named on the other one and placed on that ship's copy on the partner's screen. s7 guest also logs
+`replica on 2 00000001` (host-owned bodies placed on the guest's own Jackdaw), which this would produce; it is also what
+legitimately host-owned guest crew would produce, so the log does not decide it.
+- Human+0xB30 [V]: Human::SetOnShip `sub_16B04F0` writes word +0xB2C = 0x0101 (+0xB2D m_IsOnShip), +0xB2E = flag and
+  +0xB30 = the ship's handle record (`ship+0xC8`; record +0 = object). Caller per F1: HumanGround ground step
+  `sub_1D45570`.
+- Fix (b): an owner's body (`deck::FindFor`, used by `owned.cpp` Stream) is named on the ship +0xB30 resolves to, when
+  that ship is a candidate whose box holds the body; else the nearest box as before. UNVERIFIED: that +0xB30 / +0xB2D are
+  cleared when a body leaves a ship (the box test bounds a stale value).
+
+Not addressed here: TravelSpread's 80 m move carries our own crew only through the physics carry (`sub_74EF20`, L4
+above: one frame of jump/dt velocity, UNVERIFIED); PeerShipWater changes only the ghost's height, and CrewDeck composes
+with the hull as drawn at the write, so it moves the crew with it (code reading).
+
+Counters: `[Stats] crewdeckdrawn undrawn=<hull reads refused> engPick=<finds by +0xB30> engOverride=<of those, not the
+nearest box>`.
