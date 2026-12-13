@@ -172,7 +172,7 @@ uint64_t LoadIdOf(uint64_t itemId, bool* alwaysLoaded) {
     return 0;
 }
 
-int PlayerWeaponEntries(ToolEntry* out, int cap) {
+int PlayerWeaponEntries(ToolEntry* out, int cap, ProgressionStats* ps) {
     const uint32_t ess = Ess();
     if (!ess || !out || cap <= 0) return 0;
     const uint32_t arr = mem::ReadOr<uint32_t>(ess + 0x50, 0);
@@ -181,6 +181,9 @@ int PlayerWeaponEntries(ToolEntry* out, int cap) {
     const uint32_t mgr = mem::ReadOr<uint32_t>(0x04DEEDDCu, 0);
     const uint32_t darr = mgr ? mem::ReadOr<uint32_t>(mgr + 0x218, 0) : 0;   // sub_13B0AA0: this = mgr + 0x214, array this + 4
     const uint16_t dn = mgr ? mem::ReadOr<uint16_t>(mgr + 0x21E, 0) : 0;     // u16 count at this + 10
+    const uint32_t carr = mgr ? mem::ReadOr<uint32_t>(mgr + 0x20C, 0) : 0;   // sub_1B3EB40: this = mgr + 0x208 (0x01B09E7B)
+    const uint16_t cn = mgr ? mem::ReadOr<uint16_t>(mgr + 0x212, 0) : 0;
+    if (ps) { ps->mgr = mgr; ps->list = darr; ps->count = dn; ps->catList = carr; ps->catCount = cn; }
     int k = 0;
     for (uint16_t i = 0; i < n && k < cap; ++i) {
         const uint32_t ise = mem::ReadOr<uint32_t>(arr + 4u * i, 0);
@@ -198,6 +201,24 @@ int PlayerWeaponEntries(ToolEntry* out, int cap) {
             }
         }
         if (t.data) { t.isNew = mem::ReadOr<uint8_t>(t.data + 0x10, 0); t.available = mem::ReadOr<uint8_t>(t.data + 0x11, 0); }
+        else { t.isNew = 1; t.available = 1; }   // sub_116CC80's default
+        const uintptr_t so = t.settings ? (uintptr_t)mem::HandleObject((const void*)(uintptr_t)t.settings) : 0;
+        t.settingsLoaded = so != 0;
+        t.category = so ? mem::ReadOr<uint32_t>(so + 0x18, 0) : 0;
+        t.subCategory = so ? mem::ReadOr<uint32_t>(so + 0x1C, 0) : 0;
+        t.itemName = so ? mem::ReadOr<uint32_t>(so + 0x28, 0) : 0;
+        t.locked = so ? mem::ReadOr<uint8_t>(so + 0x38, 0) : 0;
+        t.storeInInventory = so ? mem::ReadOr<uint8_t>(so + 0x3C, 0) : 0;
+        t.initialLocked = so ? mem::ReadOr<uint8_t>(so + 0x3D, 0) : 0;
+        t.catAvail = -1;
+        if (so && carr && cn < 4096) {
+            for (uint16_t j = 0; j < cn; ++j) {
+                const uint32_t c = mem::ReadOr<uint32_t>(carr + 4u * j, 0);
+                if (c && mem::ReadOr<uint32_t>(c + 8, 0) == t.category && mem::ReadOr<uint32_t>(c + 0xC, 0) == t.subCategory) {
+                    t.catAvail = mem::ReadOr<uint8_t>(c + 0x18, 0); break;
+                }
+            }
+        }
     }
     return k;
 }

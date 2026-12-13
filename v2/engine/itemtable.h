@@ -39,8 +39,24 @@ uint64_t OtherLoadedWeapon(int type, uint64_t exclude);
 // Pure reads; nothing is loaded (docs/v2/design/customization-relay.md "Loading the partner's weapon template").
 uint64_t LoadIdOf(uint64_t itemId, bool* alwaysLoaded = nullptr);
 
-struct ToolEntry { uint64_t id; uint32_t settings; void* ent; int type; uint32_t data; uint8_t isNew, available; };
-int PlayerWeaponEntries(ToolEntry* out, int cap);   // pure reads; 0 before Find()
+// CORRECTION 2026-12-13 (integrator arm 0: no entry found for any of 86 items): the readers use sub_116CC80, which returns
+// a static default InventoryItemData with New = 1, Available = 1 (word 257 at +0x10) when an item has no entry. So no entry
+// means AVAILABLE; only an item the game explicitly changed has one. IsAvailable sub_1B09E40(settingsHandle) = the
+// category entry's +0x18 (list [0x04DEEDDC] +0x208: array +0x20C, u16 count +0x212, matched on +8/+0xC == settings
+// +0x18/+0x1C; sub_1B3EB40, no entry = 1) && the progression entry's +0x11 (no entry = 1).
+// InventoryItemSettings (class info 0x02A5CDE4, id 0xC69075AB, size 0x40; records 0x02A5CC18.., offset = byte at
+// record+0x12 / 4, names from the AC4Tweaker dictionary): +8 ULCMode, +0xC DefaultPrice, +0x10 ResourcePrice,
+// +0x14 Categorization (InventoryItemCategorization, vt 0x0270FB08: +0x18 Category (enum InventoryItemCategory),
+// +0x1C SubCategory u32), +0x20 Rank, +0x24 InitialDefaultPrice, +0x28 ItemName (UIString), +0x30 ItemDescription,
+// +0x38 Locked, +0x39 IsEconomicQuestItem, +0x3A Rechargeable, +0x3B Sellable, +0x3C StoreInInventory, +0x3D InitialLocked.
+struct ToolEntry {
+    uint64_t id; uint32_t settings; void* ent; int type;
+    uint32_t data; uint8_t isNew, available;          // data 0: no entry, the reader's default (new 1, available 1)
+    bool settingsLoaded; uint32_t category, subCategory, itemName; uint8_t locked, initialLocked, storeInInventory;
+    int catAvail;                                     // category entry's available (+0x18), -1 = no entry (counts as 1)
+};
+struct ProgressionStats { uint32_t mgr, list; uint16_t count; uint32_t catList; uint16_t catCount; };
+int PlayerWeaponEntries(ToolEntry* out, int cap, ProgressionStats* ps = nullptr);   // pure reads; 0 before Find()
 
 // [Dev] FakeWeaponAnyItem: an item of the PlayerWeapons array, other than `exclude`, that has an entity handle but whose
 // entity is not loaded here (so its WeaponType is unknown); 0 when none. Pure reads.

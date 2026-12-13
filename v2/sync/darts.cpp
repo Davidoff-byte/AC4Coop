@@ -11,6 +11,8 @@
 #include "../engine/world.h"
 #include "../net/net.h"
 
+#include <cstdio>
+
 namespace v2::darts {
 namespace {
 
@@ -26,42 +28,56 @@ uint32_t g_unlockSig = 0, g_lastPoison = 0;
 
 bool IsTool(int t) { return t == 18 || t == 19 || t == 20 || t == 21 || t == 25; }   // Blowpipe, its 3 darts, RopeDart (Enums.h)
 
-// [Dev] ToolUnlock: 1 = log every PlayerWeapons entry with its progression state (whenever the list changes); 2 = also
-// set Available (+0x11) on the existing progression entries of the blowpipe / darts / rope dart, once, as the game's
-// ActionSetInventoryItemSettingsAvailable apply does (sub_10A84C0); entries with no progression data are not created.
+// [Dev] ToolUnlock (a measurement since 2026-12-13 arm 0): logs every PlayerWeapons entry with its settings (category,
+// subcategory, ItemName id, Locked / InitialLocked / StoreInInventory), its progression entry (none = the reader's default,
+// available) and its category entry, whenever the list changes, plus one line per (category, subcategory) with the loaded
+// WeaponTypes in it, so the unloaded tools can be told apart. No write: Available is not the lock (itemtable.h).
 void ToolUnlockTick() {
     if (!engine::itemtable::Find() || !engine::LocalPlayerEntity()) return;
-    engine::itemtable::ToolEntry e[160];
-    const int n = engine::itemtable::PlayerWeaponEntries(e, 160);
+    static engine::itemtable::ToolEntry e[160];
+    engine::itemtable::ProgressionStats ps{};
+    const int n = engine::itemtable::PlayerWeaponEntries(e, 160, &ps);
     if (n <= 0) return;
     uint32_t sig = 2166136261u;
-    for (int i = 0; i < n; ++i) { sig = (sig ^ (uint32_t)e[i].id) * 16777619u; sig = (sig ^ (uint32_t)(e[i].type + 1)) * 16777619u; sig = (sig ^ e[i].available) * 16777619u; }
-    if (sig != g_unlockSig) {
-        g_unlockSig = sig;
-        int tools = 0, noData = 0;
-        for (int i = 0; i < n; ++i) {
-            if (IsTool(e[i].type)) ++tools;
-            if (!e[i].data) ++noData;
-            LOGI("[ToolUnlock] entry %d item %016llX entity %p type %d progression %08X new %u available %u%s\n", i, (unsigned long long)e[i].id,
-                 e[i].ent, e[i].type, e[i].data, e[i].isNew, e[i].available, IsTool(e[i].type) ? " (tool)" : "");
-        }
-        LOGI("[ToolUnlock] %d PlayerWeapons entries: tools %d (by loaded entity), no progression entry %d, unloaded %d\n", n, tools, noData,
-             [&] { int u = 0; for (int i = 0; i < n; ++i) if (!e[i].ent) ++u; return u; }());
-    }
-    if (g_unlock < 2 || g_unlockDone) return;
-    g_unlockDone = true;
-    int set = 0;
     for (int i = 0; i < n; ++i) {
-        if (!IsTool(e[i].type)) continue;
-        if (!e[i].data) { LOGW("[ToolUnlock] type %d item %016llX: no progression entry; not created (sub_116CB60 not called)\n", e[i].type, (unsigned long long)e[i].id); continue; }
-        if (e[i].available) continue;
-        if (mem::Vtable((void*)(uintptr_t)e[i].data) != 0x0269B930u) { LOGW("[ToolUnlock] progression %08X is not an InventoryItemData (vt 0x0269B930): skipped\n", e[i].data); continue; }
-        *(volatile uint8_t*)(uintptr_t)(e[i].data + 0x11) = 1;   // as sub_10A84C0: data + 0x11 = the action's Available
-        ++set;
-        LOGI("[ToolUnlock] type %d item %016llX: Available 0 -> %u (progression %08X)\n", e[i].type, (unsigned long long)e[i].id,
-             mem::ReadOr<uint8_t>(e[i].data + 0x11, 0), e[i].data);
+        sig = (sig ^ (uint32_t)e[i].id) * 16777619u; sig = (sig ^ (uint32_t)(e[i].type + 1)) * 16777619u;
+        sig = (sig ^ (e[i].available | e[i].locked << 1 | (e[i].catAvail + 1) << 2)) * 16777619u;
     }
-    LOGI("[ToolUnlock] set Available on %d tool entr%s (this is saved progression state if the game saves)\n", set, set == 1 ? "y" : "ies");
+    if (sig == g_unlockSig) return;
+    g_unlockSig = sig;
+    int unloaded = 0, noSettings = 0, locked = 0, entries = 0;
+    for (int i = 0; i < n; ++i) {
+        const auto& t = e[i];
+        if (!t.ent) ++unloaded;
+        if (!t.settingsLoaded) ++noSettings;
+        if (t.locked) ++locked;
+        if (t.data) ++entries;
+        LOGI("[ToolUnlock] entry %d item %016llX entity %p type %d | settings %s cat %u sub %u name %08X locked %u initialLocked %u store %u"
+             " | progression %s new %u available %u | category entry %d%s\n",
+             i, (unsigned long long)t.id, t.ent, t.type, t.settingsLoaded ? "loaded" : "NOT loaded", t.category, t.subCategory, t.itemName,
+             t.locked, t.initialLocked, t.storeInInventory, t.data ? "entry" : "none (default)", t.isNew, t.available, t.catAvail,
+             IsTool(t.type) ? " (tool)" : "");
+    }
+    // one line per (category, subcategory): how many entries, how many loaded, their WeaponTypes
+    bool done[160] = {};
+    for (int i = 0; i < n; ++i) {
+        if (done[i]) continue;
+        int cnt = 0, ld = 0, lk = 0; char types[96] = ""; int o = 0;
+        for (int j = i; j < n; ++j) {
+            if (done[j] || e[j].category != e[i].category || e[j].subCategory != e[i].subCategory) continue;
+            done[j] = true; ++cnt; if (e[j].locked) ++lk;
+            if (e[j].ent) { ++ld; if (o < 88) o += sprintf_s(types + o, sizeof(types) - o, " %d", e[j].type); }
+        }
+        LOGI("[ToolUnlock] group cat %u sub %u: %d entries, %d loaded (types%s), %d locked\n", e[i].category, e[i].subCategory, cnt, ld,
+             o ? types : " none", lk);
+    }
+    LOGI("[ToolUnlock] %d PlayerWeapons entries: unloaded %d, settings not loaded %d, locked %d, progression entries %d | progression list "
+         "mgr %08X +0x218 %08X count %u, category list +0x20C %08X count %u\n", n, unloaded, noSettings, locked, entries, ps.mgr, ps.list,
+         ps.count, ps.catList, ps.catCount);
+    if (g_unlock >= 2 && !g_unlockDone) {
+        g_unlockDone = true;
+        LOGW("[ToolUnlock] 2: no write any more (no progression entry = available by default, sub_116CC80); logged as 1\n");
+    }
 }
 
 const char* KindName(uint8_t k) { return k == engine::darts::kBerserk ? "berserk" : k == engine::darts::kSleep ? "sleep" : "?"; }
@@ -138,7 +154,7 @@ void Init() {
     if (g_observe) net::OnEventType(wire::kDartHit, &OnHit);
     tick::Register("darts", 266, &Tick);
     if (g_observe) LOGI("[Dart] observe on: berserk / sleep reactions are logged; ours on a synced guard go to every peer (nothing is applied)\n");
-    if (g_unlock) LOGI("[ToolUnlock] %d: %s\n", g_unlock, g_unlock >= 2 ? "list + set Available on the tool entries once" : "list only");
+    if (g_unlock) LOGI("[ToolUnlock] %d: list only (settings, progression, category; no write)\n", g_unlock);
 }
 
 }  // namespace v2::darts
