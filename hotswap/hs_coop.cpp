@@ -8,6 +8,7 @@
 #include "../v2/core/tick.h"
 #include "../v2/core/paths.h"
 #include "../v2/core/log.h"
+#include "../v2/core/config.h"
 
 namespace {
 CRITICAL_SECTION g_logCs;
@@ -30,7 +31,7 @@ void HsFileLog(const char* line) {
 namespace hs_coop {
 void Init() {
     const char* ini = Paths::Ini();
-    if (!GetPrivateProfileIntA("Hotswap", "Enabled", 1, ini)) { LOGI("[Hotswap] off ([Hotswap] Enabled=0)\n"); return; }
+    if (!v2::Cfg().hotswapEnabled) { LOGI("[Hotswap] off ([Hotswap] Enabled=0)\n"); return; }
     if (GetModuleHandleA("AC4Hotswap.asi")) {   // the standalone plugin is also loaded: two panels, two Present hooks
         LOGW("[Hotswap] the standalone AC4Hotswap.asi is loaded too - the built-in panel stays off (remove that file)\n");
         return;
