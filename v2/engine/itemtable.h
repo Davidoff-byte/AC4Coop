@@ -28,6 +28,15 @@ void* TemplateOf(uint64_t itemId, bool* inTable = nullptr);
 // [Dev] FakeWeaponItemAt (the test rig's unattended weapon change): an item of the PlayerWeapons array, other than
 // `exclude`, whose entity is loaded here and is a weapon of `type`; 0 when none. Pure reads.
 uint64_t OtherLoadedWeapon(int type, uint64_t exclude);
+// [Dev] ToolUnlock: one PlayerWeapons entry and its progression state. The progression repository is the manager at
+// [0x04DEEDDC] +0x214 (array +0x218, u16 count +0x21E): sub_13B0AA0 (read-only find) / sub_116CB60 (find or create) match
+// an InventoryItemData (vt 0x0269B930, 0x14 bytes) by its +4 == the Handle<InventoryItemSettings> container pointer (the
+// InventoryItemSettingsEntity's +0). Data +0x10 New (ActionSetInventoryItemSettingsNew sub_19C4960, cleared on buy by
+// sub_1B0E010), +0x11 Available (ActionSetInventoryItemSettingsAvailable vt 0x02694BE8 slot 22 sub_10A84C0 writes it;
+// sub_19DC9A0 reads it; sub_198E310 hides an entry's entity while it is 0).
+struct ToolEntry { uint64_t id; uint32_t settings; void* ent; int type; uint32_t data; uint8_t isNew, available; };
+int PlayerWeaponEntries(ToolEntry* out, int cap);   // pure reads; 0 before Find()
+
 struct Stats { int state; uint32_t walked, pages, entities, weapons; uint64_t essId; };
 Stats Get();
 

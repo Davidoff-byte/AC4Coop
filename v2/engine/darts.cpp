@@ -5,6 +5,7 @@
 #include "../core/mem.h"
 
 #include <atomic>
+#include <intrin.h>
 
 namespace v2::engine::darts {
 namespace {
@@ -40,7 +41,20 @@ char __fastcall MySleep(void* self, void* edx, int body, int ctx) {
     return r;
 }
 
+typedef void*(__cdecl* Ctor_t)(void* mem);
+Ctor_t g_origPoison = nullptr;
+std::atomic<uint32_t> g_poison{0};
+std::atomic<uintptr_t> g_poisonCaller{0};
+void* __cdecl MyPoison(void* mem) {
+    void* r = g_origPoison(mem);
+    g_poisonCaller.store((uintptr_t)_ReturnAddress(), std::memory_order_relaxed);
+    g_poison.fetch_add(1, std::memory_order_relaxed);
+    return r;
+}
+
 }  // namespace
+
+EventStats Events() { return { g_poison.load(std::memory_order_relaxed), g_poisonCaller.load(std::memory_order_relaxed) }; }
 
 bool InstallWatch() {
     static int s_done = -1;
@@ -50,6 +64,9 @@ bool InstallWatch() {
                                        (void**)&g_origBerserk);
     const bool s = hooks::FunctionHook("darts", "sleep reaction apply 1763900 (observe)", 0x01763900, kPro, sizeof(kPro), (void*)&MySleep,
                                        (void**)&g_origSleep);
+    static const uint8_t kCtor[9] = { 0x55, 0x8B, 0xEC, 0x56, 0x8B, 0x75, 0x08, 0x8B, 0xCE };   // push ebp; mov ebp,esp; push esi; mov esi,[ebp+8]; mov ecx,esi
+    (void)hooks::FunctionHook("darts", "PoisonDartEvent placement ctor 1797D50 (observe)", 0x01797D50, kCtor, sizeof(kCtor), (void*)&MyPoison,
+                              (void**)&g_origPoison);
     s_done = (b || s) ? 1 : 0;
     return s_done == 1;
 }
