@@ -2187,6 +2187,37 @@ void CivTick(uint64_t nowUs) {
     }
 }
 
+// [Log] CivCensus (S-civ judge, tools/civ_judge.py): 5 Hz, host time.
+void CivCensus(uint64_t nowUs) {
+    static uint64_t s_last = 0; static uint32_t s_lines = 0;
+    if (nowUs - s_last < 200000 || s_lines > 600000) return;   // 5 Hz (parity.md amendment 1: 1-2 Hz pairs too coarse)
+    s_last = nowUs;
+    const unsigned long long host = (unsigned long long)net::HostNowUs();
+    float me[3] = {}, hp[3] = {};
+    const bool haveMe = avatar::LocalPos(me);
+    const bool haveHost = g_self != 0 && net::PeerLive(0) && avatar::PeerPos(0, hp);
+    LOGI("[CivC] tick self %u me %d %.2f %.2f %.2f hostp %d %.2f %.2f %.2f host %llu us\n", g_self, haveMe ? 1 : 0, me[0], me[1], me[2], haveHost ? 1 : 0,
+         hp[0], hp[1], hp[2], host);
+    ++s_lines;
+    for (const Entry& e : g_e) {
+        if (!e.used || !e.civRole) continue;
+        const bool body = e.ent && e.haveSnap && e.gen == tick::WorldGen();
+        LOGI("[CivC] id %08X role %u %s body %d taken %d pos %.2f %.2f %.2f dead %u host %llu us\n", (uint32_t)e.id, (unsigned)e.civRole, RoleName(e.role), body ? 1 : 0, e.taken ? 1 : 0,
+             body ? e.snap.pos[0] : 0.0f, body ? e.snap.pos[1] : 0.0f, body ? e.snap.pos[2] : 0.0f, body ? (unsigned)e.snap.dead : 0u, host);
+        ++s_lines;
+    }
+    if (haveHost) {   // the guest's own civilians a player can see in the shared area: loose (no NetId) and not hidden
+        int vis = 0, hid = 0;
+        for (int j = 0; j < g_nLoose; ++j) {
+            const engine::npc::Guard* g = ScanRow(g_loose[j].ent);
+            if (!g || g->dead || !Relayed(g->role) || civ::Dist2(g->pos, hp) > 30.0f * 30.0f) continue;
+            if (CivIsHidden(g->ent)) ++hid; else ++vis;
+        }
+        LOGI("[CivC] loose visible %d hidden %d within 30 m of the host host %llu us\n", vis, hid, host);
+        ++s_lines;
+    }
+}
+
 void CivStats(uint64_t nowUs) {
     static uint64_t s_last = 0;
     if (nowUs - s_last < kStatsUs) return;
@@ -2223,7 +2254,7 @@ void Tick(void*, uint64_t nowUs) {
         if (Cfg().ownCombat) Track();
     }
     if (nowUs - g_lastBindUs >= kBindUs) { g_lastBindUs = nowUs; Pair(nowUs); if (CivOn()) CivTick(nowUs); }
-    if (CivOn()) CivStats(nowUs);
+    if (CivOn()) { CivStats(nowUs); if (Cfg().logCivCensus) CivCensus(nowUs); }
     GraceUnloads(nowUs);
     if (Cfg().hiredSync || CivOn()) {
         for (Entry& e : g_e) {   // removed by their announcer: dropped once our body is back with its AI (OwnUpdate released it)

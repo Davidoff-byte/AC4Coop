@@ -98,6 +98,7 @@ struct Config {
     int  hiredSync;           // HiredSync: dancers / brutes that left their group spot are owned by that copy (pinned)
     int  coordGate;           // CoordGate: our guard death / take steps wait for AI coordinator updates (crash 0x009FF6B0)
     int  logAiFire;           // [Log] AiFire: count the three group-volley implementations per ship (read-only probe)
+    int  logCivCensus;        // [Log] CivCensus: 5 Hz [CivC] lines of the civilian / animal lane (S-civ judge)
     int  logDeck;             // [Log] Deck: once a second the ship-local pose of every guard body standing on a ship (parity K1/K2)
     int  crewDeck;            // CrewDeck: replica bodies on a ship streamed and placed in that ship's frame (sync/deck)
     int  statechartGuard;     // StatechartGuard: skip a statechart transition whose state descriptors are not valid (R6 0x009F9444)
