@@ -1,5 +1,6 @@
 #include "../core/finite.h"
 #include "npc.h"
+#include "deadctx.h"
 #include "../core/mem.h"
 #include "scimitar/World.h"
 #include "scimitar/Entity.h"
@@ -346,6 +347,50 @@ int Die(void* entv) {
     if (!i99) return -1;
     if (!(((uint8_t(__thiscall*)(void*, int))0x01D281B0)(i99, 0))) return -2;
     return ((uint8_t(__thiscall*)(void*, int, int))0x01D7A930)(i99, 0, 0) ? 1 : 0;
+}
+
+// ---- DeadContext (ReplicaDieContext) --------------------------------------------------------------------------------
+// The AI-context calls are Kamzik's (AC4BFCommunityPatches, sdk/AC4/Scimitar/Entity/AI/AIActor.cpp; krys has permission
+// to use it): EnterContext 0x0052DFF0 (thiscall(actor, id), retn 4), ExitCurrentContext 0x0052C330 (thiscall(actor)),
+// GetCurrentContextID 0x0052C2E0 (thiscall(actor, track), retn 4). The rest is the engine's own Die sequence
+// (sub_1D6FBA0 at 0x01D6FC72, IDA SP 2026-12-13), with the Dead chart's entry parameter 0 instead of 1. See deadctx.h.
+int DeadContext(void* entv) {
+    Human* h = entv ? AIEntityHelper::GetHuman((Entity*)entv) : nullptr;
+    deadctx::Ground g;
+    g.human = (h && mem::Readable(h, 0x748)) ? (uintptr_t)h : 0;
+    if (!g.human) return deadctx::kNoHuman;
+    uint32_t hg = 0, fsm = 0, path = 0, cur = 0, own = 0, act = 0;
+    if (mem::Read(g.human + 0x720, &hg) && hg && mem::Vtable((void*)(uintptr_t)hg) == 0x026E8AE8u &&
+        mem::Read(hg + 0xA0, &fsm) && fsm && mem::Readable((void*)(uintptr_t)fsm, 0x124) && mem::Read(fsm + 0x118, &path) && path) {
+        g.ground = hg; g.fsm = fsm; g.path = path;
+    }
+    uint8_t track = 0;
+    if (mem::Read(g.human + 0x100, &track) && track < 5) mem::Read(g.human + 8 + 48u * track + 0x14, &cur);
+    g.current = cur;
+    if (g.fsm && mem::Read(g.fsm, &own) && own && mem::Read(own + 4, &act)) g.fsmActor = act;
+    if (g.path) mem::Read(g.path + 2, &g.kind);
+    if (g.fsm) { int t = 14; g.t14 = ((char(__thiscall*)(void*, int*))0x015DFE50)((void*)(g.fsm + 0x100), &t) != 0; }
+    int rc = deadctx::CheckGround(g);
+    if (rc) return rc;
+    // stage 2: the Dead context (GetContextByID through the track owner, as sub_1B256F0 does; creates it if missing)
+    deadctx::Dead d;
+    d.ctx = (uintptr_t)((void*(__thiscall*)(void*, int))0x0052C360)(h, 19);
+    uint32_t dfsm = 0, slot = 0;
+    if (d.ctx && mem::Read(d.ctx + 0x14, &dfsm) && dfsm && mem::Readable((void*)(uintptr_t)dfsm, 0x68)) {
+        d.fsm = dfsm;
+        mem::Read(dfsm + 0x64, &slot);
+        d.slot = slot;
+    }
+    rc = deadctx::CheckDead(d);
+    if (rc) return rc;
+    // the engine's sequence from here (0x01D6FC72): nothing below refuses
+    ((void(__thiscall*)(void*))0x0059AA90)((void*)(g.fsm + 0xE0));
+    ((void(__thiscall*)(void*))0x0052C330)(h);                         // ExitCurrentContext (Ground)
+    volatile int32_t* p = (volatile int32_t*)d.slot;                   // sub_13949F0 / sub_1394A10, value 0 (state 2)
+    p[0] = -11; p[0] = 0; p[2] = 0x01426100; p[1] = 0;                 // [2] = nullsub_26, [1] = no ragdoll parameter
+    ((int(__thiscall*)(void*, int))0x01D659D0)((void*)g.fsm, 663);     // Ground teardown sub_1D621D0 + EnterContext(663-644 = 19)
+    const int now = ((int(__thiscall*)(void*, int))0x0052C2E0)(h, track);
+    return now == 19 ? deadctx::kEntered : deadctx::kRanNotDead;
 }
 
 // ---- DeadHold (ReplicaDieHold) ---------------------------------------------------------------------------------------

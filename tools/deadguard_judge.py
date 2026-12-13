@@ -9,8 +9,13 @@ read the host only), and per copy pairs "[Own] replica dies as its owner <id> ..
   REPRO  (expected with ReplicaDieHold=0) >= 1 corpse "timeout" whose current alias is not its death action, or >= 1
          corpse with >= 50 replays: the s6 idling is reproduced
   FIXED  (ReplicaDieHold=1) every corpse "held", 0 "timeout", 0 "own", and >= 1 corpse with blocked > 0
+  ctx    (ReplicaDieContext, pre-registered 2026-12-13 before its first run) "on" when any "[Own] replica dead context"
+         line is present, else "off"
+  CTXFIXED  (ReplicaDieContext=1) every corpse "held", 0 "timeout", 0 "own", every corpse "ctx 1" (the body's main
+         track read Dead, context 19, after the switch). The T-pose of play54 is NOT in the log: the integrator checks it
+         on the guest window capture (each corpse lies in its death pose, not arms-out).
 
-Exit 0 always; the last line is "DG V=.. arm=.. REPRO=.. FIXED=.. deaths=.. pre42627=.. held=.. timeout=.. own=.. maxReplays=.. blocked=..".
+Exit 0 always; the last line is "DG V=.. arm=.. ctx=.. REPRO=.. FIXED=.. CTXFIXED=.. deaths=.. pre42627=.. held=.. timeout=.. own=.. maxReplays=.. blocked=..".
 Self-test: python deadguard_judge.py --selftest
 """
 import re
@@ -18,12 +23,17 @@ import sys
 
 DIES = re.compile(r"\[Own\] replica dies as its owner (\d?[0-9A-F]{8}) body \S+ \(playing ([0-9A-F]{8})\) path \??(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)")
 CORPSE = re.compile(r"\[Own\] replica corpse (\d?[0-9A-F]{8}): (held|own|timeout), death action ([0-9A-F]{8})(?: \(recorded clip\))?, current ([0-9A-F]{8}) "
-                    r"ratio [-\d.]+ after [\d.]+ s, (\d+) replays(?:, hold (on|off) blocked (\d+) last [0-9A-F]{8})?(?: path \??([\d/]+))?")
+                    r"ratio [-\d.]+ after [\d.]+ s, (\d+) replays(?:, hold (on|off) blocked (\d+) last [0-9A-F]{8})?(?: path \??([\d/]+))?(?: ctx (-?\d+))?")
+DEADCTX = re.compile(r"\[Own\] replica dead context (\d?[0-9A-F]{8}) body \S+: rc (-?\d+)")
 
 
 def judge(lines):
-    deaths, corpses = {}, {}
+    deaths, corpses, ctxs = {}, {}, {}
     for ln in lines:
+        m = DEADCTX.search(ln)
+        if m:
+            ctxs[m.group(1)] = int(m.group(2))
+            continue
         m = DIES.search(ln)
         if m:
             deaths[m.group(1)] = [int(m.group(i)) for i in range(3, 9)]
@@ -31,7 +41,8 @@ def judge(lines):
         m = CORPSE.search(ln)
         if m:
             corpses[m.group(1)] = dict(kind=m.group(2), want=m.group(3), cur=m.group(4), replays=int(m.group(5)),
-                                       hold=m.group(6) or "off", blocked=int(m.group(7) or 0), path=m.group(8) or "")
+                                       hold=m.group(6) or "off", blocked=int(m.group(7) or 0), path=m.group(8) or "",
+                                       ctx=int(m.group(9)) if m.group(9) is not None else None)
     pre = sum(1 for p in deaths.values() if p[3] == 4 and p[4] == 26)
     cs = [corpses[k] for k in deaths if k in corpses]
     holds = {c["hold"] for c in cs}
@@ -42,10 +53,14 @@ def judge(lines):
     maxr = max([c["replays"] for c in cs] or [0])
     blocked = sum(c["blocked"] for c in cs)
     v = len(deaths) >= 5 and pre >= 3
+    ctxarm = "on" if ctxs else "off"
+    entered = sum(1 for c in cs if c["ctx"] == 1)
+    ctxfixed = (ctxarm == "on" and len(cs) > 0 and len(cs) == len(deaths) and held == len(cs) and tmo == 0 and own == 0
+                and entered == len(cs))
     repro = any(c["kind"] == "timeout" and c["cur"] != c["want"] for c in cs) or maxr >= 50
     fixed = len(cs) > 0 and len(cs) == len(deaths) and held == len(cs) and tmo == 0 and own == 0 and any(c["blocked"] > 0 for c in cs)
-    return (f"DG V={v} arm={arm} REPRO={repro} FIXED={fixed} deaths={len(deaths)} pre42627={pre} corpses={len(cs)} "
-            f"held={held} timeout={tmo} own={own} maxReplays={maxr} blocked={blocked}")
+    return (f"DG V={v} arm={arm} ctx={ctxarm} REPRO={repro} FIXED={fixed} CTXFIXED={ctxfixed} deaths={len(deaths)} pre42627={pre} "
+            f"corpses={len(cs)} held={held} timeout={tmo} own={own} maxReplays={maxr} blocked={blocked} ctxEntered={entered}")
 
 
 def selftest():
@@ -77,6 +92,18 @@ def selftest():
     out = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), fa.name, "0", fb.name, "0"], capture_output=True, text=True).stdout
     os.unlink(fa.name); os.unlink(fb.name)
     assert "deaths=5" in out and "corpses=5" in out and "timeout=1" in out and "REPRO=True" in out and "V=True" in out, out
+    # ReplicaDieContext arm: every corpse held and entered (ctx 1); one refused (ctx -4) or no context lines is not CTXFIXED
+    x = "    1.5 1 I [Own] replica dead context {id} body 1: rc {rc} (entered) host 1 us"
+    cc = c + " ctx {x}"
+    cc = cc.replace(" host 1 us ctx {x}", " ctx {x} host 1 us")
+    ctxok = base + [x.format(id=i, rc=1) for i in ids] + [cc.format(id=i, k="held", cur="6C64021C", r=0, h="off", b=0, x=1) for i in ids]
+    r3 = judge(ctxok)
+    assert "ctx=on" in r3 and "CTXFIXED=True" in r3 and "FIXED=False" in r3 and "ctxEntered=6" in r3, r3
+    ctxbad = ctxok[:-1] + [cc.format(id=ids[-1], k="held", cur="6C64021C", r=0, h="off", b=0, x=-4)]
+    assert "CTXFIXED=False" in judge(ctxbad) and "ctxEntered=5" in judge(ctxbad), judge(ctxbad)
+    assert "ctx=off" in r1 and "CTXFIXED=False" in r1, r1
+    ctxtmo = ctxok[:-1] + [cc.format(id=ids[-1], k="timeout", cur="5BE5AA3E", r=255, h="off", b=0, x=1)]
+    assert "CTXFIXED=False" in judge(ctxtmo) and "REPRO=True" in judge(ctxtmo)
     print("selftest ok")
 
 
