@@ -93,3 +93,8 @@ Static, after the run (reflection dumps of the class infos):
   - Lead: `EconomicSystemSettings` (class info 0x2AAC0C8, vtable 0x02729190, constructor 0x1C3F820, a MandatoryUniverseComponent) +0x3C `InventoryItemSettingsRepository` (0x2A7FA30).
   - That repository has +0x4 InventoryItemList (SmallArray<Reference>), +0x14 PlayerWeaponsInventoryItemSettingsEntities, and +0x9C InitialInventoryItemSettingsRepository.
   - I have not found how the game gets at the instance. The class id 0xC2F2E93E appears nowhere in the code as an immediate.
+- **Owner, final choice.** The first choice is the player cell from `sub_12C20A0(PPM, &cell)` (thiscall, retn 4, adds a ref). The game calls it the same way at 0x12FEC81 (capture-plunder give), and co-op v2 `rewards::Grant` uses it live.
+  - Statically, its normal path returns a PPM +0x230 PlayerProgressionCharacters handle, picked by `sub_17E6BB0`.
+  - Fallback: the SpawnedProgressionCharacterInfo slot described above.
+  - Either one is used only if `sub_12E7CE0` maps it to the player. The cell is released with the engine idiom.
+- Leads, not used: the by-type add `sub_17F1310` -> `sub_19DB360` (co-op Grant; type = Category?) and the shop's by-settings add `sub_19DB2C0` in `sub_1B0E010`. The tool selector numbers from `sub_1310BF0` / `sub_13AB100` are not inventory types.

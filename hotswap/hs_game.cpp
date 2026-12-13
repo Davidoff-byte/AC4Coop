@@ -88,6 +88,13 @@ uint32_t CallGetPlayer() {
 uint32_t CallFindCharEntity(uint32_t ppm, uint32_t* ownerSlot) {
     __try { return ((uint32_t(__thiscall*)(uint32_t, uint32_t*))kFindCharEntity)(ppm, ownerSlot); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
+// The player's cell: sub_12C20A0(PPM, &cell) (thiscall retn 4, +1 ref) exactly as the capture-plunder give does at
+// 0x12FEC81; co-op v2 rewards::OurCell / Grant use it live. Normally it is a PPM +0x230 PlayerProgressionCharacters handle.
+uint32_t CallPlayerCell(uint32_t ppm) {
+    uint32_t cell = 0;
+    __try { ((uint32_t*(__thiscall*)(uint32_t, uint32_t*))0x012C20A0u)(ppm, &cell); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    return cell;
+}
 uint32_t CallCharSpawnInfo(uint32_t world) {
     __try { return ((uint32_t(__cdecl*)(uint32_t))kCharSpawnInfo)(world); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
@@ -263,11 +270,18 @@ void DoInventory(bool add, uint32_t slot, int count) {
     const uint32_t player = CallGetPlayer();
     if (!player) { LogLine("%s: no player entity (load a save first)", what); return; }
     const uint32_t ppm = RdOr<uint32_t>(kPpmGlobal, 0);
-    const uint32_t owner = FindOwnerSlot(ppm, player);
     ItemLabel(slot, settings, lbl, sizeof lbl);
-    if (!owner) { LogLine("%s: no SpawnedProgressionCharacterInfo resolves to player %08X - not called", what, player); return; }
-    const bool ok = CallInventory(add, slot, (uint32_t*)(uintptr_t)owner, count);
-    LogLine("%s x%d %s (owner slot %08X -> player %08X)%s", add ? "Equip/give" : "Remove", count, lbl, owner, player, ok ? "" : "  -> EXCEPTION in the game call");
+    // Owner 1: the player cell (game getter sub_12C20A0, live-proven by co-op Grant). Owner 2 (fallback): the
+    // ProgressionCharacter slot of the player's SpawnedProgressionCharacterInfo. Either must pass sub_12E7CE0 == player.
+    uint32_t cell = CallPlayerCell(ppm);
+    uint32_t* owner = nullptr; const char* how = "";
+    if (cell && CallFindCharEntity(ppm, &cell) == player) { owner = &cell; how = "cell sub_12C20A0"; }
+    else if (const uint32_t s2 = FindOwnerSlot(ppm, player)) { owner = (uint32_t*)(uintptr_t)s2; how = "spawned-info slot"; }
+    bool ok = false;
+    if (!owner) LogLine("%s: no owner resolves to player %08X (cell %08X -> %08X) - not called", what, player, cell, cell ? CallFindCharEntity(ppm, &cell) : 0);
+    else ok = CallInventory(add, slot, owner, count);
+    if (owner) LogLine("%s x%d %s (owner %s %08X -> player %08X)%s", add ? "Equip/give" : "Remove", count, lbl, how, *owner, player, ok ? "" : "  -> EXCEPTION in the game call");
+    if (cell && !InterlockedDecrement((volatile LONG*)(uintptr_t)(cell + 4)) && (RdOr<uint32_t>(cell + 8, 1) & 0xFFFFFF) == 0) CallFreeHandle(cell);
 }
 
 // Unlock: the item's own runtime flags (InventoryItemSettings.Locked +0x38 = 0, InventoryItemData.Available +0x11 = 1)
