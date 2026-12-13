@@ -39,6 +39,7 @@ MissionObserve=1
 PuppetWeapons=0
 PuppetWeaponItems=0
 PuppetWeaponTemplates=0
+PuppetWeaponLoad=0
 DartObserve=0
 SwapHidePuppet=0
 SwapKeepsWorld=0
