@@ -60,6 +60,7 @@
     <ClCompile Include="test_lobbycode.cpp" />
     <ClCompile Include="test_stun.cpp" />
     <ClCompile Include="test_redundancy.cpp" />
+    <ClCompile Include="test_deadhold.cpp" />
     <ClCompile Include="..\net\codec.cpp" />
     <ClCompile Include="..\net\lobbycode.cpp" />
     <ClCompile Include="..\net\stun.cpp" />

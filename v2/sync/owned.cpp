@@ -106,6 +106,7 @@ struct Entry {
     std::atomic<int> life{0};                 // 0 alive, 1 kill requested, 2 dying, 3 corpse, 6 dying as its owner (ReplicaDie=2)
     uint64_t    dieUs = 0, dieStableUs = 0; uint32_t dieAlias = 0, deathFrom = 0, dieSeen = 0; int dieMiss = 0; bool dieClip = false;   // ReplicaDie=2
     uint32_t    dieOwn = 0; uint64_t dieOwnUs = 0; int dieReplays = 0;   // ReplicaDie=2: the body's own ended action (RD run 1)
+    std::atomic<uintptr_t> holdAc{0};         // ReplicaDieHold: the ActionComponent npc::HoldDead holds (0 none); set by its own update
     std::atomic<int> lost{0};
     Plan        plan;
     // the body's own update
@@ -320,6 +321,7 @@ void PruneQuar() {   // freed by the engine: forget (their addresses get reused)
 
 void Reset(Entry& e) {
     if (e.deckHidden) SafeHide(e, 0);   // [Coop] CrewDeck: never leave a body hidden
+    if (const uintptr_t ac = e.holdAc.exchange(0)) engine::npc::UnholdAc(ac);   // ReplicaDieHold: the NetId ends here
     if (e.used && e.role != own::Role::Unowned && s_edges < 800) {   // the NetId ends here: close its timeline
         ++s_edges;
         LOGI("[Own] key %016llX %s -> unowned epoch 0 host %llu us (entry dropped)\n", (unsigned long long)e.id, RoleName(e.role),
@@ -341,6 +343,7 @@ void Reset(Entry& e) {
 
 bool OthersGuardFwd(const Entry& e);
 void Attach(Entry& e, const engine::npc::Guard& g, uint8_t pairedBy) {
+    if (const uintptr_t ac = e.holdAc.exchange(0)) engine::npc::UnholdAc(ac);   // ReplicaDieHold: a new body is not that corpse
     e.ent = g.ent; e.handle = engine::npc::HandleOf(g.ent); e.svc = engine::npc::HealthService(g.ent);
     e.taken = false; e.lastAlias = 0; e.applies = 0; e.dyingUpdates = 0; e.lost.store(0); e.pairedBy = pairedBy;
     e.gen = tick::WorldGen();
@@ -1073,6 +1076,21 @@ void OwnUpdate(void* human) {
             // 8E70D171 -> 27CE2279 at the death report), and holds the last frame (time scale 0) once that action is near its end.
             engine::npc::Kill(e.ent, false);   // health -1 and the dead flags, collision off, no clip
             if (!e.taken && engine::npc::Take(e.ent)) e.taken = true;
+            if (Cfg().replicaDieHold) {
+                // ReplicaDieHold (2026-12-13, docs/v2/evidence/dead-guards-2026-12-13.md): Take turns BhvGenericNPC off, but the
+                // Human update (sub_16FA7D0) keeps running this body's Ground chart, which re-requests its idle 0x5BE5AA3E
+                // (s6: 255-280 replays, the death action never current on 3 of 7). From here every action request the
+                // engine makes on this body is refused at the funnel (0x0065DCB0 / 0x0065DC80); ours (the stream copy, the
+                // replays) pass. Kept until the entry resets or another body is attached.
+                uintptr_t ac = 0;
+                const bool held = engine::npc::HoldDead(e.ent, e.handle, &ac);
+                if (held) e.holdAc.store(ac, std::memory_order_release);
+                if (s_killLines < kKillLineCap) {
+                    ++s_killLines;
+                    LOGI("[Own] replica dead hold %08X body %p: %s host %llu us\n", e.id, e.ent, held ? "on" : "refused (no action component / full)",
+                         (unsigned long long)net::HostNowUs());
+                }
+            }
             e.deathFrom = e.lastAlias; e.dieAlias = 0; e.dieClip = false; e.dyingUpdates = 0; e.dieUs = net::HostNowUs();
             e.dieSeen = e.lastAlias; e.dieStableUs = e.dieUs; e.dieMiss = 0; e.dieOwn = 0; e.dieOwnUs = 0; e.dieReplays = 0;
             e.life.store(6, std::memory_order_release);
@@ -1122,8 +1140,11 @@ void OwnUpdate(void* human) {
                 if (end && late && r < 0.75f) engine::npc::SetRatio(human, 0.8f);   // caught early in the death action: its fallen end
                 engine::npc::Freeze(human);
                 if (end) s_dieFrozen.fetch_add(1, std::memory_order_relaxed); else s_dieTimeout.fetch_add(1, std::memory_order_relaxed);   // own counts as a timeout
-                LOGI("[Own] replica corpse %08X: %s, death action %08X%s, current %08X ratio %.2f after %.2f s, %d replays host %llu us\n", e.id,
-                     end ? "held" : own ? "own" : "timeout", want, e.dieClip ? " (recorded clip)" : "", cur, r, el / 1e6, e.dieReplays, (unsigned long long)now);
+                uint32_t hb = 0, hbAlias = 0;
+                const bool hold = engine::npc::HoldBlocked(e.holdAc.load(std::memory_order_acquire), hb, hbAlias);
+                LOGI("[Own] replica corpse %08X: %s, death action %08X%s, current %08X ratio %.2f after %.2f s, %d replays, hold %s blocked %u last %08X host %llu us\n", e.id,
+                     end ? "held" : own ? "own" : "timeout", want, e.dieClip ? " (recorded clip)" : "", cur, r, el / 1e6, e.dieReplays,
+                     hold ? "on" : "off", hb, hbAlias, (unsigned long long)now);
                 e.life.store(3, std::memory_order_release);   // stays taken: no Release, its AI never resumes
                 return;
             }
@@ -1334,6 +1355,10 @@ void LogStats(uint64_t nowUs) {
     LOGI("[Stats] ownedtype ftype match/mismatch/rej=%u/%u/%u die copy/held/clip/timeout/replay=%u/%u/%u/%u/%u\n",
          s_typeMatch, s_typeMismatch, s_typeRej, s_dieCopy.load(), s_dieFrozen.load(), s_dieClip.load(), s_dieTimeout.load(),
          s_dieReplay.load());
+    if (Cfg().replicaDieHold) {   // own line (lesson 116: the ownedtype line is judged and near the logger's cap)
+        const engine::npc::HoldStats h = engine::npc::HoldCounters();
+        LOGI("[Stats] deadhold holds=%u blocked=%u stale=%u full=%u\n", h.holds, h.blocked, h.stale, h.full);
+    }
     if (Cfg().fighterTypeFallback)   // own line: the ownedtype line above is judged
         LOGI("[Stats] ownedtypefb fallback pick/pair=%u/%u\n", engine::spawnlib::TypeFallbacks(), s_typeFbPair);
     if (engine::coordgate::Active()) {   // E4 run 1 crash gate (coordgate.h)
@@ -2121,6 +2146,11 @@ void Init() {
     for (uint16_t t = wire::kOwnAnnounce; t <= wire::kOwnOutcome; ++t) net::OnEventType(t, &OnOwnEvent);
     net::OnEventType(wire::kOwnHello, &OnHello);   // OnHello drops it unless [Coop] OwnJoinResync
     if (!engine::npc::InstallLifeHook(&LifeFilter)) LOGE("[Own] SetLife hook refused: hits on replicas stay local\n");
+    if (Cfg().replicaDieHold) {
+        if (Cfg().replicaDie != 2) LOGI("[Own] ReplicaDieHold=1 needs ReplicaDie=2: no dead hold\n");
+        else if (engine::npc::InstallActionHold()) LOGI("[Own] ReplicaDieHold on: engine action requests on dead replicas are refused (0x0065DCB0 / 0x0065DC80)\n");
+        else LOGE("[Own] ReplicaDieHold: action request hooks refused (bytes differ / overlap): dead replicas may stand up\n");
+    }
     if (Cfg().coordGate) {
         if (engine::coordgate::Install()) LOGI("[Own] coordinator gate on (crash 0x009FF6B0: deaths / takes wait for AI coordinator updates)\n");
         else LOGE("[Own] coordinator gate refused (0x0059BD50 / 0x0059BCA0 differ): deaths / takes run ungated\n");

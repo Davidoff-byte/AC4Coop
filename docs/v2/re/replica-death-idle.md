@@ -1,6 +1,7 @@
 # Replica death: what puts the idle back on a taken body (open)
 
-Status 2026-12-12: leads only, nothing here is verified as THE cause. IDA SP 1.05 (`AC4BFSP.exe.i64`).
+Status 2026-12-13: followed up in `docs/v2/evidence/dead-guards-2026-12-13.md` (cause: Take leaves the Human update and its
+Ground chart running; fix ReplicaDieHold refuses engine action requests at 0x0065DCB0 / 0x0065DC80). Was 2026-12-12: leads only, nothing here is verified as THE cause. IDA SP 1.05 (`AC4BFSP.exe.i64`).
 
 ## Symptom (live 2026-12-12, sessions 5-6, host logs 14828 / 12992)
 A dead replica (ReplicaDie=2, body taken: behaviour component off, CharacterController m_DriveEntity=false) gets the
