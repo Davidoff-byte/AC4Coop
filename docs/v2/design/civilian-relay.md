@@ -91,6 +91,28 @@ Amendment 1 (registered before its first run):
 - Thresholds are unchanged.
 - If arm 0 is still blind at CivMax=6, CivHideSurplus stays unproven at this spot. The next rig would be a denser spot (market) chosen before the run.
 
+### Results and amendment 2 (2026-12-13)
+
+Integrator run civhide-arm2 (build 0ecd7e0, `-Animals`, arm 1 at CivMax=6). Its logs: `local/live-2026-12-13/civhide-arm2`, host 15868, guest 15656.
+- Both copies logged `(animals 0)` in every `[Stats] civ` line and no `[Civ] animal` line.
+- AnimalRelay=1 was set, and the AnimalActor update slot was installed.
+- These logs cannot tell "no animal within 55 m of a player" from "the scan drops animals". Nothing recorded entities that were dropped.
+- The civilian checks are fine on the same logs:
+  - `civ_judge.py` (amendment 1) gives PASS: P1 5832/5832, P2 p95 0.012 m, X median 0, H hidden median 4.
+  - So CivHideSurplus acted at CivMax=6. Arm 0 still has to read CONTROL OK.
+
+Amendment 2 (registered before its first run):
+- **Diagnostics** (read-only, with AnimalRelay): every 5 s, `[Stats] animal world role19=N nearest=D m at X Y Z updates=U scan inRange= comps= skel= bhv= ai= named= bhvAnimalOtherRole=`.
+  - `role19` counts every world entity with +0x9C role 19, with no range limit.
+  - `updates` counts AnimalActor update calls.
+  - The scan fields are cumulative counts of how far in-range role-19 bodies get through `npc::Scan`.
+  - So the next run names the cause:
+    - `role19=0`: no animal loaded.
+    - `inRange=0`: animals exist, but none are near.
+    - `inRange>0, named=0`: a filter bug, and the stage where the count stops names the filter.
+- **Rig**: `tools/scenarios/animal_rig.ps1` teleports both players beside the nearest role-19 entity from the host's line. It does not when z < 1.0 (sea); "NONE" then means INVALID.
+- **Judge**: `civ_judge.py --animals` swaps V for **VA**: the host named >= 2 animals, else INVALID. H is not applied in this mode.
+
 ## UNVERIFIED
 
 1. What the herder spawns on land for the guest once allowed, and whether the guest crowd is near the boot-save spawn.
