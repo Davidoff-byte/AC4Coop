@@ -580,3 +580,29 @@ C. Jackdaw look (PeerShipLookDropLast)
    - Host 187 s: the same, for peer 1.
    - The first ghost was built after the look arrived, so no rebuild was needed (`rebuilds=0`).
    - The visible difference has to come from the frames at 191 s or later.
+
+### 4417f89 S-sea-ai run (build 4efefb3, PASS, no crash): the sword template
+
+- **The load worked.** Guest: `reference taken` (173 s), `load requested` (178 s), then `template loaded here` (183 s).
+  So the item table's own handle was filled: our reference and the table's handle are one container, or the game
+  loaded it by id.
+- **But the instantiate of a template gives no `+8`.** `sub_527BA0` (vt+0xC clone) on the item-table template
+  (vt `0x02710484`) returned an object with no `+8` hierarchy component, and our type-7 clone was lost: 4 clones.
+  - The host showed the same for a template loaded from the start (`peer 1 type 7 item ..04F3: template loaded here`,
+    then `instantiate gave no entity`). It is the template path itself, not the load.
+  - A template is never added to a world, which may be why it has no hierarchy. UNVERIFIED.
+- **Fix:**
+  - The clone is always made from our worn source (it has the hierarchy, bone and local).
+  - The template's visual mesh container replaces the clone's, with the same assignment by hand as the PuppetWeapons
+    mesh path (`[Gear] clone of type T: the partner's template P mesh M set (ours O)`).
+  - With no visual, or a mesh not loaded, our clone stays as it is (`... (ours O kept)`).
+  - Partner-only types (no worn source) are no longer instantiated: that object had no hierarchy and was never freed.
+
+### `[Dev] ShowPartnerAt` / `ShowPartnerSecs` (test rig)
+
+- The rig captures only each copy's own camera. With N > 0, from N s after the puppet's first spawn and for S s
+  (default 20), the partner's puppet is posed 3 m in front of our player, facing us. The pose comes from our player's
+  matrix at `+0x10` (as `gear` reads entity globals), turned 180 degrees.
+- Only the pose here changes; nothing is sent. It does nothing aboard a ghost ship.
+- **The ship look** still needs a frame with the host's Jackdaw in view. No camera path is proven in v2 (none in the
+  repo). A camera hook needs its own RE: the player camera component and its target.
