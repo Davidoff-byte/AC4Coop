@@ -133,6 +133,8 @@ struct Config {
     int  civRadiusM;          // CivRadiusM: the shared area for civilians (m around a remote player / the host's player)
     int  civMax;              // CivMax: most civilian NetIds the host keeps at once
     int  animalRelay;         // AnimalRelay: host-owned animals near the guest, driven there (sync/owned, civ_policy.h)
+    int  civLoadRadiusM;      // CivLoadRadiusM: the crowd's outer load radius (engine/crowdload.h), 0 = vanilla
+    int  civLoadKeepM;        // CivLoadKeepM: the crowd's inner keep radius, 0 = vanilla
     int  civHideSurplus;      // CivHideSurplus: the guest hides its own unpaired civilians inside the shared area
     int  crewKeep;            // CrewKeep: a player's Jackdaw crew never changes owner; bodies we built are never adopted (sync/owned)
     int  replicaDieOwnAction; // ReplicaDieOwnAction: with ReplicaDie=2, the alias playing at the owner's death report is its death action (sync/owned)

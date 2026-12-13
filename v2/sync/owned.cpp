@@ -33,6 +33,7 @@
 #include "../core/tick.h"
 #include "../engine/coord.h"
 #include "../engine/npc.h"
+#include "../engine/crowdload.h"
 #include "../engine/coordgate.h"
 #include "../engine/assassin.h"
 #include "../engine/spawnkey.h"
@@ -42,6 +43,7 @@
 #include "../engine/world.h"
 #include "../net/net.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -2276,6 +2278,21 @@ void CivCensus(uint64_t nowUs) {
     }
 }
 
+// [Coop] CivLoadRadiusM: frame time, from this tick's own cadence (one tick per frame from the player's update).
+float    g_frameMs[512]; uint32_t g_frameN = 0;
+void FrameSample(uint64_t nowUs) {
+    static uint64_t s_prev = 0;
+    if (s_prev && nowUs > s_prev && nowUs - s_prev < 1000000) g_frameMs[g_frameN++ & 511u] = (float)(nowUs - s_prev) / 1000.0f;
+    s_prev = nowUs;
+}
+void FrameStats(float& p50, float& p95, int& n) {
+    n = (int)(g_frameN < 512u ? g_frameN : 512u);
+    float v[512];
+    memcpy(v, g_frameMs, sizeof(float) * (size_t)n);
+    std::sort(v, v + n);
+    p50 = n ? v[n / 2] : 0.0f; p95 = n ? v[(n * 95) / 100] : 0.0f;
+}
+
 void CivStats(uint64_t nowUs) {
     static uint64_t s_last = 0;
     if (nowUs - s_last < kStatsUs) return;
@@ -2295,6 +2312,12 @@ void CivStats(uint64_t nowUs) {
         s_lastTx = s_civTx;
         float me[3]; int lane = 0;
         const float ext = avatar::LocalPos(me) ? engine::npc::LaneExtent(Cfg().civilianRelay != 0, Cfg().animalRelay != 0, me, &lane) : -1.0f;
+        if (Cfg().civLoadRadiusM > 0 || Cfg().civLoadKeepM > 0) {
+            float p50, p95; int fn; FrameStats(p50, p95, fn);
+            const engine::crowdload::Seen sn = engine::crowdload::Last();
+            LOGI("[Stats] civ2 load: outer %.0f -> %.0f m keep %.0f -> %.0f m (getter calls %u) frame ms p50 %.1f p95 %.1f (n %d)\n",
+                 sn.outerOrig, sn.outerNow, sn.innerOrig, sn.innerNow, sn.calls, p50, p95, fn);
+        }
         LOGI("[Stats] civ2 sent %u B/s near/mid/far %u/%u/%u allocBurst=%u noHideCap=%u noHideNearMe=%u showNearMe=%u range: %d bodies loaded, farthest %.0f m (CivRadiusM %d, CivMax %d)\n",
              bps, s_civTxNear, s_civTxMid, s_civTxFar, s_civAllocBurst, s_civNoHideCap, s_civNoHideNearMe, s_civShowNearMe, lane, ext, Cfg().civRadiusM, Cfg().civMax);
     }
@@ -2309,6 +2332,7 @@ void CivStats(uint64_t nowUs) {
 
 void Tick(void*, uint64_t nowUs) {
     CheckGen();
+    if (Cfg().civLoadRadiusM > 0 || Cfg().civLoadKeepM > 0) FrameSample(nowUs);
     if (Cfg().logCrowd) CrowdTick(nowUs);
     if (Cfg().logHire) HireTick(nowUs);
     engine::spawnkey::Drain();
@@ -2416,6 +2440,8 @@ void Init() {
         net::OnEventType(wire::kAssassin, &OnAssassin);
         if (Cfg().assassinPair) avatar::SetPuppetHook(&PairPuppetHook);
     }
+    if (Cfg().civLoadRadiusM > 0 || Cfg().civLoadKeepM > 0)   // [Coop] CivLoadRadiusM / CivLoadKeepM: the crowd's own radii
+        engine::crowdload::Install((float)Cfg().civLoadRadiusM, (float)Cfg().civLoadKeepM);
     if (Cfg().animalRelay) {   // [Coop] AnimalRelay: BhvAnimal bodies and AnimalActor updates
         engine::npc::SetAnimalBodies(true);
         tick::SetAnimalPre(&AnimalBind);

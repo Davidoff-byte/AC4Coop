@@ -180,6 +180,39 @@ Changes:
   - Inside ~60 m of load radius, the mid and far tiers will rarely have members.
 - **Oracle**: X and H become info only. The verdict is V (VA) P1 P2 D, and S-civ runs at the shipped CivMax 96 and CivRadiusM 400.
 
+### Load radius: CivLoadRadiusM / CivLoadKeepM (2026-12-13, krys: "change the game's loading")
+
+IDA, AC4BFSP only (AC4BFMP not checked; the mod runs on SP):
+
+| VA | What | Value |
+|---|---|---|
+| `0x01C0DD10` | inner keep radius getter | S+0x40, **15.0** without S |
+| `0x01C0DD50` | outer radius getter | S+0x44, **60.0** without S |
+| `0x01C0DD90` | outer radius, capped by a zone override | (`sub_70E970` -> `sub_6E32A0`, +0x184 when the flag at +0x18C is set) |
+
+- S is `*(*(this+4)+0x904)`, cached at this+0x11C. `this` is the population object at CrowdHerder+0x68.
+- `0x019644E0` is the per-member despawn test:
+  - inside the inner radius it keeps the member;
+  - between inner and outer it keeps the member only while `sub_639650(pos, 3)` (on screen) says so;
+  - past the outer radius the member despawns.
+- `CrowdHerder::UpdateStep1` `0x019792A0` reads both outer values: DD50 at `0x0197946F` and DD90 at `0x0197947A`. Members flagged 0x1000000 at +0x50 use the zone value.
+- Other callers: DD50 `0x0198F16E` and `0x0199D50C`; DD90 `0x0198F178`, `0x0199D516`, `0x01C15C8F` (`sub_1C15C00`, a radial table over the radius) and `0x01C4BE1D` (`sub_1C4BDC0`, member collection).
+- This is the measured "~60 m load radius" (npc-spawning.md F3, N4). The value is data (S+0x44); 60.0 is only the fallback without S.
+- The member **count** is a separate cap: `sub_19792A0` reads `*(*(herder+0xA4)+0x924)+0x1C` (`0x019793C9` / `0x01979403`). It is not raised here, so a larger radius spreads the same count wider.
+
+Flags:
+- `CivLoadRadiusM=0` (vanilla) hooks DD50 and DD90 (expected bytes `83 B9 1C 01 00 00 00` / `55 8B EC 51 83 B9 1C 01 00 00 00`) and returns max(original, N).
+- A zone override below the vanilla value is kept (DD90 compares against DD50's own value).
+- `CivLoadKeepM=0` hooks DD10 the same way: members inside it are never despawned, on screen or not.
+- Each copy applies its own value. `[Stats] civ2 load: outer O -> N m keep I -> K m (getter calls) frame ms p50 / p95` shows the radii and frame cost. `[Stats] civ2 ... range: farthest D m` shows the effect.
+
+Risks (UNVERIFIED live):
+- Frame time.
+- Members spawned or kept where the world cells or navmesh are not streamed (spawn points come from loaded data, so the world's own streaming may still bound it).
+- Fewer members near the player at the same count.
+- Mission zones that lower the radius keep their limit.
+- No removal path changes, so the PickpocketBump removal family is not touched beyond more despawns at a larger distance.
+
 ## UNVERIFIED
 
 1. What the herder spawns on land for the guest once allowed, and whether the guest crowd is near the boot-save spawn.
