@@ -26,6 +26,12 @@ civilians). Justification for 1: the checks are per NetId; one animal sampled at
 of P1 and P2, enough to show the lane drives an animal body; it does not test telling several animals of one class apart
 (stays open). The judge also prints the owner's path length per animal; under 2 m the P2 line says 'static' (P2 cannot
 see a drive error on an animal that never moves), which is reported, not a FAIL.
+Amendment 4 (2026-12-13, after krys's live session (DevTools e9ae797b, host 22468, guest 28440): at CivMax 32 the host was
+at its cap (alloc 42, far 10) and the guest hid 34-35 of its own civilians, which krys saw vanish; pairs p50 0.0 m same
+class, so the guest's spare bodies are the host's unnamed civilians). CivHideSurplus is now 0 by default and, when on,
+never hides at the cap or within 25 m of the guest's player. X and H are printed but leave the verdict (the hiding is an
+off-by-default safety net, not a relay behaviour); --control prints CONTROL OK / BLIND from X for information only.
+The verdict is V (or VA) P1 P2 D.
 Last line: VERDICT=PASS|FAIL|INVALID. With --control (the CivHideSurplus=0 arm) the last line is CONTROL OK when X is
 False (the extras check sees the guest's own crowd), else CONTROL BLIND.
 --selftest runs the judge on synthetic logs, once passing and once with each check broken.
@@ -185,11 +191,10 @@ def judge(host_lines, guest_lines, control=False, animals=False):
     out.append(f"H hidden median={hmed} max={max(hs) if hs else None}")
     out.append(f"D life mismatches {bad} (host deaths {len(dead_at)})")
     out.append("checks: " + " ".join(f"{k}={v}" for k, v in r.items()))
-    if not control and not animals:
-        r["H"] = hmed is not None and hmed >= 1
-        out[-1] = "checks: " + " ".join(f"{k}={v}" for k, v in r.items())
+    info = {"X": r.pop("X"), "H": hmed is not None and hmed >= 1}   # amendment 4: reported, not in the verdict
+    out[-1] = "checks: " + " ".join(f"{k}={v}" for k, v in r.items()) + " | info: " + " ".join(f"{k}={v}" for k, v in info.items())
     if control:
-        out.append("VERDICT=CONTROL OK" if not r["X"] else "VERDICT=CONTROL BLIND")
+        out.append("VERDICT=CONTROL OK" if not info["X"] else "VERDICT=CONTROL BLIND")
     else:
         out.append("VERDICT=" + ("PASS" if all(r.values()) else "FAIL"))
     return out
@@ -234,7 +239,7 @@ def selftest():
     v = judge(*synth())[-1]
     print("selftest pass ->", v)
     ok &= v == "VERDICT=PASS"
-    for b, want in (("P1", "FAIL"), ("P2", "FAIL"), ("X", "FAIL"), ("D", "FAIL"), ("H", "FAIL"), ("V", "INVALID")):
+    for b, want in (("P1", "FAIL"), ("P2", "FAIL"), ("X", "PASS"), ("D", "FAIL"), ("H", "PASS"), ("V", "INVALID")):   # X, H: info only (amendment 4)
         v = judge(*synth(b))[-1]
         print(f"selftest broken {b} ->", v)
         ok &= v == f"VERDICT={want}"
