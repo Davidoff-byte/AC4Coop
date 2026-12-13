@@ -151,6 +151,7 @@ struct Config {
     int  devFakeWeaponType;   // [Dev] FakeWeaponType: the WeaponType it replaces
     int  devLoadAsk;          // [Dev] LoadAsk: engine/puppet may queue resource loads (crashed live, s18)
     int  puppetWeapons;       // PuppetWeapons: the partner's own weapon meshes on its puppet (sync/puppetlook + engine/gear)
+    int  dartObserve;         // DartObserve: berserk / sleep reaction applies logged and compared (sync/darts)
     int  puppetWeaponTemplates; // PuppetWeaponTemplates: the partner's own weapon on its puppet from the item table (engine/itemtable)
     int  puppetWeaponItems;   // PuppetWeaponItems: the partner's worn weapon item ids, logged against ours (sync/puppetlook)
     int  swapHidePuppet;      // SwapHidePuppet: no partner puppet while our player is swapped (sync/avatar)

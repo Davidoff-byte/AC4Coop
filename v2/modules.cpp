@@ -31,6 +31,7 @@
 #include "sync/savefollow.h"
 #include "sync/walkship.h"
 #include "sync/smoke.h"
+#include "sync/darts.h"
 #include "sync/collect.h"
 #include "engine/actguard.h"
 #include "engine/scguard.h"
@@ -112,6 +113,7 @@ void Init() {
         savefollow::Init();     // the guest loads and writes the host's game save ([Coop] SaveFollow)
         walkship::Init();   // standing on the partner's ghost ([Coop] WalkPartnerShip)
         smoke::Init();      // smoke bombs on the other copies ([Coop] SmokeSync)
+        darts::Init();      // blowpipe dart effects, observed and compared ([Coop] DartObserve)
     }
     collect::Init();        // chests / collectibles ([Log] CollectProbe; [Coop] SharedCollect); the probe runs without a link
 #ifdef AC4COOP_DEVTOOLS
