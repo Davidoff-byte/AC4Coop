@@ -404,8 +404,12 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
                     bool inTable = false;
                     tp[k] = engine::itemtable::TemplateOf(it[k], &inTable);
                     if (tp[k]) ++found;
-                    LOGI("[Gear] peer %u type %u item %016llX: %s\n", id, ty[k], (unsigned long long)it[k],
-                         tp[k] ? "template loaded here" : inTable ? "in the item table, entity not loaded here (our own kept)" : "not in the item table (our own kept)");
+                    bool al = false;
+                    const uint64_t lid = !tp[k] && inTable ? engine::itemtable::LoadIdOf(it[k], &al) : 0;
+                    char tail[96] = "";
+                    if (lid) sprintf_s(tail, sizeof(tail), "; the game's build would load entity %016llX (AlwaysLoaded %d, sub_12FA080), not asked", (unsigned long long)lid, al ? 1 : 0);
+                    LOGI("[Gear] peer %u type %u item %016llX: %s%s\n", id, ty[k], (unsigned long long)it[k],
+                         tp[k] ? "template loaded here" : inTable ? "in the item table, entity not loaded here (our own kept)" : "not in the item table (our own kept)", tail);
                 }
             }
             const int n = nt > 0 ? engine::gear::Attach(v.ent, v.gear, ty, me, nt, found ? tp : nullptr)

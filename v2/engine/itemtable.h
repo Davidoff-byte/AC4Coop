@@ -9,8 +9,8 @@
 //    PlayerWeaponsInventoryItemSettingsEntities (pointer array, u16 count +0x1A). So ESS+0x48 / +0x4E and +0x50 / +0x56.
 //  - InventoryItemSettingsEntity (id 0x630FC49A, 0x10 bytes, no vtable): +0 Handle<InventoryItemSettings> (container
 //    pointer), +4 Reference<Entity> RefEntity, +8 Handle<Entity> HandleEntity, +0xC bool AlwaysLoaded.
-//  - Nothing in the exe names the ESS instance (no code xref to its class info, no immediate of its id; METHOD in the
-//    design doc). It is found by walking the engine's handle table, read only: HandleManager 0x04DD5FA0 +0x98 page
+//  - The instance is the global [0x04E3C820] (found 2026-12-13 in sub_12FA080 0x012FA15B: `mov edi, [0x04E3C820]; lea eax,
+//    [edi+50h]` as sub_1C1CF70's PlayerWeapons list), vtable and repository vtable checked. Fallback, the earlier way: walking the engine's handle table, read only: HandleManager 0x04DD5FA0 +0x98 page
 //    descriptors {entries, count, free head} (12 bytes, u16 count +0x9E), 20-byte entries {object, soft, flags, id u64}
 //    (sub_A0BBF0 insert, sub_A08810 page init: free entries carry flag 0x4000000 and object 0); a loaded entry has bit 31
 //    of +8 (the engine's handle rule). UNVERIFIED live that ESS is registered there: the walk logs what it finds.
@@ -34,6 +34,11 @@ uint64_t OtherLoadedWeapon(int type, uint64_t exclude);
 // InventoryItemSettingsEntity's +0). Data +0x10 New (ActionSetInventoryItemSettingsNew sub_19C4960, cleared on buy by
 // sub_1B0E010), +0x11 Available (ActionSetInventoryItemSettingsAvailable vt 0x02694BE8 slot 22 sub_10A84C0 writes it;
 // sub_19DC9A0 reads it; sub_198E310 hides an entry's entity while it is 0).
+// The entity id the game itself loads for an item at a player build (sub_12FA080: ISE via sub_1C1CF70, handle via
+// sub_1B04B30 = AlwaysLoaded ? RefEntity : HandleEntity, then sub_A2A6C0 by that id when it is not loaded). 0 = no entry.
+// Pure reads; nothing is loaded (docs/v2/design/customization-relay.md "Loading the partner's weapon template").
+uint64_t LoadIdOf(uint64_t itemId, bool* alwaysLoaded = nullptr);
+
 struct ToolEntry { uint64_t id; uint32_t settings; void* ent; int type; uint32_t data; uint8_t isNew, available; };
 int PlayerWeaponEntries(ToolEntry* out, int cap);   // pure reads; 0 before Find()
 

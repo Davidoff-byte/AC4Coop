@@ -241,6 +241,51 @@ The game code is read in IDA (AC4BFSP.exe); none of it has been seen live.
 3. Needs a person: open the weapon selector and see whether the blowpipe and rope dart can be picked. That is the
    UNVERIFIED step above. If they can't, Available is not the whole unlock and the inventory add has to be traced next.
 
+## Loading the partner's weapon template (designed; no load call enabled)
+
+The integrator's run of `6a8f802` found 5 loaded entities out of 86 player weapons on each copy. So step 2 usually falls
+back to the clone, because the partner's sword is not loaded here. Read in IDA (AC4BFSP.exe) 2026-12-13:
+
+- **The game loads gear at every player build.** `sub_195E320` (the rebuild step) calls `sub_12F9C90` (the builder
+  load our PuppetLook=3 already copies) and then `sub_12FA080(&characterHandle)`.
+- **`sub_12FA080`:**
+  - It finds the character entry in [0x04DEEDDC] `+0x23C` (u16 count `+0x242`) whose `+0x40` is that handle.
+  - It copies the entry's item list (`+0xC4`, count `+0xCA`; `sub_1453E20`).
+  - For each item it finds the InventoryItemSettingsEntity in the PlayerWeapons list of the ESS at **[0x04E3C820]**
+    (`0x012FA15B`: `mov edi, [0x04E3C820]; lea eax, [edi+50h]`; `sub_1C1CF70`).
+  - It takes the entity handle with `sub_1B04B30`: AlwaysLoaded (`+0xC`) ? RefEntity (`+4`) : HandleEntity (`+8`).
+  - It records the id in the entry (`+0xD4`, `sub_4B9F50`).
+  - A loaded handle is kept with `sub_144A940(entry, &handle)`: a strong reference (+8 count) in the entry's list at
+    `+0xCC`.
+  - For a handle that is not loaded, it raises the entry's pending count (`+0x560`) and queues
+    `sub_A2A6C0(0, sub_A3FB90(), sub_A3FBA0(), idLo, idHi, &off_27F3F90, sub_12CBEB0, entry, 0, 1, 0)` by that id.
+    The callback `sub_12CBEB0` runs `sub_144A940` on the loaded handle.
+- **So the game itself loads a weapon template entity by id through the same queue call as the builder load.** The
+  builder load ran safely in s17. The mesh load that crashed in s18 (lesson 150) asked for a mesh, a sub-object the game
+  never loads by id there.
+- `sub_A2A6C0` wraps `sub_A29AF0`. Its last argument (the game passes 0) asks for the fast path; the 10th (the game
+  passes 1; our builder ask passes 0) goes to `sub_A29730`. Its meaning is unread.
+- **Also found:** the ESS instance is the global [0x04E3C820]. `engine/itemtable` now reads it there first (vtable and
+  repository vtable checked) and walks the handle table only as a fallback.
+
+**Design (`PuppetWeaponLoad`, not built):**
+1. When the partner's item is in the table but its entity is not loaded here, take the entity id the game's build would
+   load (`itemtable::LoadIdOf`, as `sub_1B04B30`).
+2. Take our own reference to it (engine/puppet Held, never released).
+3. Queue one load with the game's own argument list: arg 6 = our slot instead of `&off_27F3F90`, no callback, and arg
+   10 = 1 as the game passes. At most one ask per id and one per few seconds. Only an id the item table names.
+4. When the reference becomes loaded, step 2's template path uses it on the next attach.
+
+UNVERIFIED:
+- that our reference keeps the entity alive (the game keeps it with a strong reference in the character entry);
+- that a weapon loaded outside a build is safe to instantiate on the puppet.
+
+Per lesson 150 and the coordinator's rule, it gets built and enabled only for a person-attended run.
+
+**Built now (pure reads):** when the partner's item is in the table but not loaded here, the `[Gear] peer ...` line
+adds `the game's build would load entity X (AlwaysLoaded a, sub_12FA080), not asked`. An unattended run collects the
+ids the attended run would load. The `[ItemTable]` line shows `from [0x04E3C820]` when the global is used.
+
 ## Live test for step 2 (after step 1)
 
 Flags on both: `PuppetGear=2 PuppetLook=3 PuppetWeaponItems=1 PuppetWeaponTemplates=1`, plus the run flags.

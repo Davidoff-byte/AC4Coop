@@ -24,7 +24,15 @@ uint64_t IdOf(uint32_t hc) {
 }
 
 // The ESS object through our own reference, its vtable and embedded repository vtable checked; 0 when gone.
+constexpr uintptr_t kEssGlobal = 0x04E3C820;   // sub_12FA080 0x012FA15B: mov edi, [0x04E3C820]; lea eax, [edi+50h] -> sub_1C1CF70
+bool g_direct = false;
+uint32_t EssDirect() {
+    const uint32_t o = mem::ReadOr<uint32_t>(kEssGlobal, 0);
+    return o && mem::ReadOr<uint32_t>(o, 0) == kEssVt && mem::ReadOr<uint32_t>(o + 0x3C, 0) == kRepoVt ? o : 0;
+}
+
 uint32_t Ess() {
+    if (g_direct) return EssDirect();
     if (!g_essId) return 0;
     void* const* f = puppet::HeldResource(g_essId, kEssVt, false);
     const uint32_t o = f ? (uint32_t)(uintptr_t)mem::HandleObject(*f) : 0;
@@ -82,6 +90,17 @@ void* EntityOf(uint32_t ise) {
 }  // namespace
 
 bool Find() {
+    if (g_direct) {
+        if (EssDirect()) return true;
+        LOGW("[ItemTable] [0x04E3C820] no longer an EconomicSystemSettings: looking again\n");
+        g_direct = false; g_state = 0;
+    }
+    if (const uint32_t o = EssDirect()) {
+        g_direct = true; g_state = 1;
+        LOGI("[ItemTable] EconomicSystemSettings %08X from [0x04E3C820] (sub_12FA080); entities %u, player weapons %u\n", o,
+             mem::ReadOr<uint16_t>(o + 0x4E, 0), mem::ReadOr<uint16_t>(o + 0x56, 0));
+        return true;
+    }
     if (g_state == 1) {
         if (Ess()) return true;
         if (++g_idleTicks < 30) return false;            // the reference is usable from the next tick
@@ -130,6 +149,25 @@ uint64_t OtherLoadedWeapon(int type, uint64_t exclude) {
         if (!id || id == exclude) continue;
         void* ent = EntityOf(ise);
         if (ent && gear::WeaponTypeOfEntity(ent) == type) return id;
+    }
+    return 0;
+}
+
+uint64_t LoadIdOf(uint64_t itemId, bool* alwaysLoaded) {
+    if (alwaysLoaded) *alwaysLoaded = false;
+    const uint32_t ess = itemId ? Ess() : 0;
+    if (!ess) return 0;
+    for (uint32_t arrOff : {0x50u, 0x48u}) {
+        const uint32_t arr = mem::ReadOr<uint32_t>(ess + arrOff, 0);
+        const uint16_t n = mem::ReadOr<uint16_t>(ess + arrOff + 6, 0);
+        if (!arr || n > 4096) continue;
+        for (uint16_t i = 0; i < n; ++i) {
+            const uint32_t ise = mem::ReadOr<uint32_t>(arr + 4u * i, 0);
+            if (!ise || IdOf(mem::ReadOr<uint32_t>(ise, 0)) != itemId) continue;
+            const bool al = mem::ReadOr<uint8_t>(ise + 0xC, 0) != 0;   // sub_1B04B30: AlwaysLoaded ? RefEntity (+4) : HandleEntity (+8)
+            if (alwaysLoaded) *alwaysLoaded = al;
+            return IdOf(mem::ReadOr<uint32_t>(ise + (al ? 4u : 8u), 0));
+        }
     }
     return 0;
 }
