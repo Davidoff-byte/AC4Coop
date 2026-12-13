@@ -145,6 +145,41 @@ Judge (amendment 3):
 - An `animal <id>: owner path` line marks a static animal (P2 cannot see a drive error on it).
 - On civ-animals2 the amended judge reads **FAIL** (P1 0/967, animal never taken), which is the true result.
 
+### krys live session and amendment 4 (2026-12-13)
+
+DevTools build e9ae797b, host 22468, guest 28440 (logs: `phase1_log_<pid>.txt` in the game folder). krys reported that civilians "just disappear" on the guest.
+- Host at 229 s: `ours=32 alloc=42 far=10 held=305 ~16320 B/s`. The host was at CivMax.
+- Guest at 246 s: `theirs=32 driven=32 hidden=35 hides=68 shows=19`. The guest paired 45 bodies, distance p50 0.0 m, p90 1.9 m, max 13.7 m.
+
+Cause:
+- The guest's crowd is the host's crowd: same class at 0.0 m.
+- So its unpaired bodies near the host were the host's **unnamed** civilians (unnamed because of the cap), not extras.
+- CivHideSurplus hid them in plain view.
+
+Changes:
+- **Hiding**: CivHideSurplus defaults to 0. When it is 1, the guest:
+  - never hides while it holds CivMax host NetIds;
+  - never hides within 25 m of its own player, and shows a hidden body again under 20 m;
+  - hides only within 40 m of the host's player (`kHideAroundHostM`, inside the ~60 m load radius), not CivRadiusM;
+  - hides at most 2 bodies per 250 ms.
+  - The reasons it did not hide are counted: `noHideCap`, `noHideNearMe`, `showNearMe`.
+- **400 m** (krys):
+  - CivRadiusM 40 -> 400, CivMax 32 -> 96, the entry table 192 -> 320.
+  - Stream tiers by distance to the nearest remote player: 10 Hz under 40 m, 2.5 Hz under 150 m, 1 Hz beyond, phased by NetId.
+  - The last quarter of CivMax is kept for bodies within 40 m.
+  - At most 16 new civilian NetIds per 250 ms pass, because the reliable window holds 256 events.
+  - Far records keep the full 51 B record; no compact far packet was written.
+- **Real reach**: the relay reaches only where both copies have bodies loaded.
+  - The project's measured land load radius is ~60 m around each player (npc-spawning.md F3, S-handover run 3).
+  - No static constant has been found (N4, UNPROVEN).
+  - So with both players together, the effective range is about 60 m, whatever CivRadiusM says. With the players apart, it is the overlap of their two load areas.
+  - `[Stats] civ2 ... range: N bodies loaded, farthest D m` logs it live on each copy.
+- **Bandwidth**: logged as `[Stats] civ2 sent B/s near/mid/far`.
+  - Estimate at CivMax 96: 40 under 40 m x 51 B x 10 Hz = 20.4 KB/s, plus 56 at 40-150 m x 2.5 Hz = 7.1 KB/s, about 28 KB/s.
+  - Worst case, all 96 under 40 m: 49 KB/s.
+  - Inside ~60 m of load radius, the mid and far tiers will rarely have members.
+- **Oracle**: X and H become info only. The verdict is V (VA) P1 P2 D, and S-civ runs at the shipped CivMax 96 and CivRadiusM 400.
+
 ## UNVERIFIED
 
 1. What the herder spawns on land for the guest once allowed, and whether the guest crowd is near the boot-save spawn.

@@ -103,3 +103,40 @@ TEST(civ_animal_lane) {
     CHECK(civ::PairTier(19, 7, 8, 19, 1.0f, 40.0f, true) == 4);
     CHECK(civ::ParseAnnounceByte(26, 19) == 19 && civ::ParseAnnounceByte(25, 19) == 0);
 }
+
+// 2026-12-13 live (krys: civilians vanish on the guest; theirs 32 = CivMax, hidden 34): never hide at the cap, never in
+// plain view of the guest's own player.
+TEST(civ_guest_never_hides_at_cap_or_near_me) {
+    CHECK(civ::GuestMayHide(10, 96, true, 30.0f * 30.0f));
+    CHECK(!civ::GuestMayHide(96, 96, true, 30.0f * 30.0f));    // the host is at CivMax: our spare bodies are its unnamed ones
+    CHECK(!civ::GuestMayHide(97, 96, true, 30.0f * 30.0f));
+    CHECK(!civ::GuestMayHide(10, 96, true, 24.9f * 24.9f));    // in plain view of our player
+    CHECK(!civ::GuestMayHide(10, 96, false, 99.0f * 99.0f));   // our own position unknown: nothing hidden
+    CHECK(civ::kHideAroundHostM < 60.0f);                      // inside the measured ~60 m load radius
+}
+
+// 2026-12-13 (CivRadiusM 400): the near zone keeps the last quarter of the cap.
+TEST(civ_host_reserves_the_near_zone) {
+    const float remote[1][3] = { { 0, 0, 0 } };
+    const float far[3] = { 200, 0, 0 }, near[3] = { 30, 0, 0 };
+    CHECK(civ::HostAllocates(far, remote, 1, 400.0f, 71, 96));    // 71 < 96 - 24
+    CHECK(!civ::HostAllocates(far, remote, 1, 400.0f, 72, 96));   // the last quarter: near only
+    CHECK(civ::HostAllocates(near, remote, 1, 400.0f, 95, 96));
+    CHECK(!civ::HostAllocates(near, remote, 1, 400.0f, 96, 96));
+}
+
+// 2026-12-13: distance tiers 10 / 2.5 / 1 Hz over one second of 20 Hz scans, for every NetId phase.
+TEST(civ_stream_distance_tiers) {
+    for (uint32_t id = 0; id < 40; ++id) {
+        int n10 = 0, n25 = 0, n1 = 0;
+        for (uint32_t s = 0; s < 40; ++s) {
+            n10 += civ::StreamCivNow(s, id, 20.0f * 20.0f);
+            n25 += civ::StreamCivNow(s, id, 100.0f * 100.0f);
+            n1 += civ::StreamCivNow(s, id, 300.0f * 300.0f);
+        }
+        CHECK(n10 == 20 && n25 == 5 && n1 == 2);   // two seconds
+    }
+    const float pl[2][3] = { { 0, 0, 0 }, { 100, 0, 0 } }, p[3] = { 90, 0, 0 };
+    CHECK(civ::MinDist2(p, pl, 2) == 100.0f);
+    CHECK(civ::MinDist2(p, pl, 0) > 1e30f);
+}

@@ -21,6 +21,10 @@
 #  Amendment 3 (2026-12-13, before its first run): civ-animals2 (44258b1) had one role-19 entity near the spawn; it was
 #  named and paired but never taken. civ_judge.py --animals now needs >= 1 animal NetId (VA) and scores P1 / P2 on animal
 #  NetIds only (justification in its header); 'animal <id>: owner path' lines mark a static animal.
+#  Amendment 4 (2026-12-13, before its first run): krys's live session showed the CivMax cap makes the guest hide the host's
+#  unnamed civilians (they vanished in view). CivHideSurplus is off by default and never hides at the cap; -CivMax is back
+#  to the shipped 96 and CivRadiusM is the shipped 400 (not set here). civ_judge.py: X and H are info only; the verdict is
+#  V (VA) P1 P2 D. Arm 1 = CivHideSurplus=1 (the conservative hiding must not break P1-D), arm 0 = 0 (the shipped default).
 #   tools\scenarios\S-civ.ps1 -Asi bin\v2\Release\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save> -Arm 1 [-Animals]
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -28,7 +32,7 @@ param(
   [Parameter(Mandatory)][string]$SaveFrom,
   [Parameter(Mandatory)][ValidateSet(0, 1)][int]$Arm,
   [switch]$Animals,
-  [int]$CivMax = 6,
+  [int]$CivMax = 96,
   [int]$Minutes = 6,
   [string[]]$Extra = @(),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
@@ -55,7 +59,7 @@ if (-not $r.L -and $ll -match 'L6=False' -and $ll -notmatch 'L[1-5]=False') {
 }
 $crash = @(Get-ChildItem $GameDir -Filter "AC4Coop_crashctx_*" -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "_($hp|$gp)_" })
 $r.C = $crash.Count -eq 0
-$jargs = @((Join-Path $tools 'civ_judge.py'), $lh, $lj); if ($Arm -eq 0) { $jargs += '--control' }; if ($Animals) { $jargs += '--animals' }
+$jargs = @((Join-Path $tools 'civ_judge.py'), $lh, $lj); if ($Animals) { $jargs += '--animals' }
 $j = @(& py -3.14 @jargs); $j
 $hl = Get-Content $lh -ErrorAction SilentlyContinue
 "host: $(($hl | Select-String '\[Stats\] animal world' | Select-Object -Last 1).Line)"
@@ -67,9 +71,4 @@ $checks = "$($j | Where-Object { $_ -like 'checks: *' })"
 if (-not $r.L -or -not $r.C) { "S-civ arm $Arm FAIL (link or crash)"; return }
 if ($Animals -and $rigLine -notlike '*teleported*') { "S-civ arm $Arm INVALID (animal_rig did not place the players: $rigLine)"; return }
 if ($jv -eq 'VERDICT=INVALID') { "S-civ arm $Arm INVALID ($(if ($Animals) { 'the host named no animal' } else { 'the host named under 5 civilians: no crowd at the spawn' }))"; return }
-if ($Arm -eq 0) {
-  $relay = $checks -match 'P1=True' -and $checks -match 'P2=True' -and $checks -match 'D=True'
-  "S-civ arm 0 " + $(if ($jv -eq 'VERDICT=CONTROL OK') { 'CONTROL OK (X False)' } else { 'CONTROL BLIND (X True with hiding off: the check cannot tell the flag)' }) + " relay P1/P2/D $(if ($relay) { 'True' } else { 'False' })"
-} else {
-  "S-civ arm 1 " + $(if ($jv -eq 'VERDICT=PASS') { 'PASS' } else { 'FAIL' })
-}
+"S-civ arm $Arm " + $(if ($jv -eq 'VERDICT=PASS') { 'PASS' } else { 'FAIL' })   # amendment 4: both arms judged on V/VA P1 P2 D

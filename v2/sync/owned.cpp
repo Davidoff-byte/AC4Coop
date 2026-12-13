@@ -49,7 +49,7 @@
 namespace v2::owned {
 namespace {
 
-constexpr int      kMax = 192;
+constexpr int      kMax = 320;   // 2026-12-13: 192 -> 320 (CivMax 96 civilians beside the guards)
 constexpr uint64_t kScanUs = 50000, kBindUs = 250000, kStatsUs = 5000000;
 constexpr uint64_t kUnseenUs = 10000000;       // a body this machine's scan has not seen for 10 s is gone here
 constexpr uint64_t kGraceHostUs = 500000, kGraceUs = 2000000;   // an unannounced local fighter gets our NetId after this
@@ -337,7 +337,11 @@ int  CivCount() { int n = 0; for (const Entry& e : g_e) if (e.used && e.civRole 
 float    g_remote[net::kMaxPeers][3]; int g_nRemote = 0;   // remote players' positions at the last scan
 uint32_t g_scanNo = 0;
 uint32_t s_civHeld = 0, s_civPairSame = 0, s_civPairAny = 0, s_civLines = 0, s_civAlloc = 0, s_civTx = 0, s_civFar = 0,
-         s_civHides = 0, s_civShows = 0, s_civHideFail = 0;
+         s_civHides = 0, s_civShows = 0, s_civHideFail = 0,
+         s_civTxNear = 0, s_civTxMid = 0, s_civTxFar = 0,     // records sent per distance tier (civ_policy.h StreamPeriod)
+         s_civNoHideCap = 0, s_civNoHideNearMe = 0, s_civShowNearMe = 0, s_civAllocBurst = 0;
+constexpr int kCivAllocPerPass = 16;   // new civilian NetIds per 250 ms pair pass (the reliable window holds 256 events)
+constexpr int kCivHidesPerTick = 2;    // guest hides per 250 ms CivTick
 struct CivHidden { void* ent; uint32_t handle; uint32_t gen; };
 constexpr int kCivHiddenMax = 128;
 CivHidden g_civHidden[kCivHiddenMax]; int g_civHiddenN = 0;
@@ -891,6 +895,7 @@ void Pair(uint64_t nowUs) {
     auto nearLow = [&](const float* at) { for (int i = 0; i < nLow; ++i) if (Dist2(at, lowPlayers[i]) <= 3600.0f) return true; return false; };
     float myPos[3];
     const bool haveMyPos = avatar::LocalPos(myPos);   // HiredSync: a follower past kLeashM is not ours to claim (run 65: re-claimed every 4 s)
+    int civAllocThisPass = 0;
     for (int j = 0; j < g_nLoose && !wave;) {
         const engine::npc::Guard* g = ScanRow(g_loose[j].ent);
         if (g && !g->dead) {   // a replacement for one of our NetIds whose body was just freed (same class within 12 m)
@@ -906,6 +911,7 @@ void Pair(uint64_t nowUs) {
         uint8_t civRole = 0;
         if (g && Relayed(g->role)) {   // [Coop] CivilianRelay: only the host names civilians, near a remote player
             if (g_self != 0 || !civ::HostAllocates(g->pos, g_remote, g_nRemote, (float)Cfg().civRadiusM, CivCount(), Cfg().civMax)) { ++j; continue; }
+            if (civAllocThisPass >= kCivAllocPerPass) { ++s_civAllocBurst; ++j; continue; }   // next pass
             civRole = g->role;
         }
         const uint64_t grace = g_self == 0 ? kGraceHostUs : (g && nearLow(g->pos)) ? kGraceNearLowUs : kGraceUs;
@@ -920,7 +926,7 @@ void Pair(uint64_t nowUs) {
         e->ftype = Cfg().fighterType ? (int8_t)engine::npc::FighterType(g->ent) : (int8_t)-1;
         e->civRole = civRole;
         if (civRole) {
-            ++s_civAlloc;
+            ++s_civAlloc; ++civAllocThisPass;
             if (s_civLines < 400) { ++s_civLines; LOGI("[Civ] ours %08X: role %u class %04X body %p at (%.1f, %.1f, %.1f) host %llu us\n", e->id, civRole, g->arch, g->ent, g->pos[0], g->pos[1], g->pos[2], (unsigned long long)net::HostNowUs()); }
         }
         if (Cfg().hiredSync && IsHireRole(g->role)) {
@@ -973,8 +979,13 @@ void Stream() {   // owner: every owned body seen by this scan
     uint8_t cnt = 0;
     for (Entry& e : g_e) {
         if (!e.used || !e.ent || !e.haveSnap || e.role != own::Role::Owner || e.lastSeenUs != g_lastScanUs) continue;
-        if (!civ::StreamThisScan(e.civRole != 0, g_scanNo)) continue;   // [Coop] CivilianRelay: 10 Hz
-        if (e.civRole) ++s_civTx;
+        if (e.civRole) {   // [Coop] CivilianRelay: 10 / 2.5 / 1 Hz by distance to the nearest remote player
+            const float d2 = civ::MinDist2(e.snap.pos, g_remote, g_nRemote);
+            if (!civ::StreamCivNow(g_scanNo, e.id, d2)) continue;
+            ++s_civTx;
+            const int per = civ::StreamPeriod(d2);
+            if (per == 2) ++s_civTxNear; else if (per == 8) ++s_civTxMid; else ++s_civTxFar;
+        }
         net::Record r; r.netId = e.id;
         guardwire::Deck d; deck::Ref ref;
         if (Cfg().crewDeck && deck::FindFor(e.ent, e.snap.pos, e.snap.quat, ref, d.lpos, d.lquat)) {   // [Coop] CrewDeckDrawn: the engine's ship first
@@ -2195,25 +2206,37 @@ void CivTick(uint64_t nowUs) {
     }
     float host[3];
     const bool hostKnown = net::PeerLive(0) && avatar::PeerPos(0, host);
-    const float r = (float)Cfg().civRadiusM;
+    const float r = civ::kHideAroundHostM;   // the area where the host has bodies at all, not CivRadiusM (2026-12-13)
+    float me[3];
+    const bool meKnown = avatar::LocalPos(me);
+    int theirs = 0;
+    for (const Entry& e : g_e) if (e.used && e.civRole && e.alloc != g_self) ++theirs;
+    const bool atCap = theirs >= Cfg().civMax;   // the host is at CivMax: our spare bodies are its unnamed ones
     int n = 0;   // shown again, or freed by the engine (its address may be reused)
     for (int i = 0; i < g_civHiddenN; ++i) {
         CivHidden& h = g_civHidden[i];
         if (h.gen != tick::WorldGen() || !engine::npc::StillIs(h.handle, h.ent)) continue;
         float p[3];
         const bool havePos = engine::npc::Position(h.ent, p);
-        if (!Cfg().civHideSurplus || !havePos || civ::GuestShows(hostKnown, hostKnown ? civ::Dist2(p, host) : 0.0f, r, kCivShowMarginM)) {
-            if (CivSetHidden(h.ent, h.handle, 0)) ++s_civShows;
+        const bool nearMe = havePos && (!meKnown || civ::Dist2(p, me) < 20.0f * 20.0f);   // hysteresis under kHideMinFromMeM
+        if (!Cfg().civHideSurplus || !havePos || atCap || nearMe || civ::GuestShows(hostKnown, hostKnown ? civ::Dist2(p, host) : 0.0f, r, kCivShowMarginM)) {
+            if (CivSetHidden(h.ent, h.handle, 0)) { ++s_civShows; if (nearMe) ++s_civShowNearMe; }
             continue;
         }
         g_civHidden[n++] = h;
     }
     g_civHiddenN = n;
     if (!Cfg().civHideSurplus || !hostKnown) return;
-    for (int j = 0; j < g_nLoose; ++j) {
+    int hidesNow = 0;
+    for (int j = 0; j < g_nLoose && hidesNow < kCivHidesPerTick; ++j) {
         const engine::npc::Guard* g = ScanRow(g_loose[j].ent);
         if (!g || g->dead || !Relayed(g->role) || CivIsHidden(g->ent) || g_civHiddenN >= kCivHiddenMax) continue;
-        if (!civ::GuestHides(nowUs - g_loose[j].firstUs, kCivHideGraceUs, true, civ::Dist2(g->pos, host), r)) continue;
+        if (!civ::GuestHides(nowUs - g_loose[j].firstUs, kCivHideGraceUs, true, civ::Dist2(g->pos, host), civ::kHideAroundHostM)) continue;
+        if (!civ::GuestMayHide(theirs, Cfg().civMax, meKnown, meKnown ? civ::Dist2(g->pos, me) : 0.0f)) {
+            if (theirs >= Cfg().civMax) ++s_civNoHideCap; else ++s_civNoHideNearMe;
+            continue;
+        }
+        ++hidesNow;
         const uint32_t h = engine::npc::HandleOf(g->ent);
         if (!CivSetHidden(g->ent, h, 1)) { ++s_civHideFail; continue; }
         g_civHidden[g_civHiddenN++] = CivHidden{ g->ent, h, tick::WorldGen() };
@@ -2266,6 +2289,15 @@ void CivStats(uint64_t nowUs) {
     LOGI("[Stats] civ ours=%d theirs=%d (animals %d) driven=%d noBody=%d hidden=%d alloc=%u far=%u pairSame=%u pairAny=%u tx=%u held=%u hides=%u shows=%u hideFail=%u ~%u B/s\n",
          ours, theirs, animals, driven, noBody, g_civHiddenN, s_civAlloc, s_civFar, s_civPairSame, s_civPairAny, s_civTx, s_civHeld, s_civHides, s_civShows,
          s_civHideFail, civ::BytesPerSecond(ours, 10));
+    {   // 2026-12-13 (CivRadiusM 400): what was sent, the tiers, why bodies were not hidden, and how far this copy has bodies
+        static uint32_t s_lastTx = 0;
+        const uint32_t bps = (s_civTx - s_lastTx) * (43u + 8u) / (uint32_t)(kStatsUs / 1000000);
+        s_lastTx = s_civTx;
+        float me[3]; int lane = 0;
+        const float ext = avatar::LocalPos(me) ? engine::npc::LaneExtent(Cfg().civilianRelay != 0, Cfg().animalRelay != 0, me, &lane) : -1.0f;
+        LOGI("[Stats] civ2 sent %u B/s near/mid/far %u/%u/%u allocBurst=%u noHideCap=%u noHideNearMe=%u showNearMe=%u range: %d bodies loaded, farthest %.0f m (CivRadiusM %d, CivMax %d)\n",
+             bps, s_civTxNear, s_civTxMid, s_civTxFar, s_civAllocBurst, s_civNoHideCap, s_civNoHideNearMe, s_civShowNearMe, lane, ext, Cfg().civRadiusM, Cfg().civMax);
+    }
     if (Cfg().animalRelay) {   // read-only: tells "no animal near" from "the scan drops animals" (S-civ -Animals, 2026-12-13)
         uint32_t st[7]; engine::npc::AnimalScanStages(st);
         float me[3] = {}, nearest = -1.0f, at[3] = {};

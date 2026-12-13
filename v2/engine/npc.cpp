@@ -175,6 +175,27 @@ int CountRole(int role, const float c[3], float* nearestM, float* nearestPos) { 
     if (nearestM) *nearestM = best;
     return n;
 }
+float LaneExtent(bool civilians, bool animals, const float c[3], int* count) {   // read-only, every world entity
+    if (count) *count = 0;
+    World* world = World::GetCurrentWorld();
+    if (!world || !c) return -1.0f;
+    BigArrayData list;
+    if (!mem::Read(&world->m_EntityManager.m_Entities, &list, sizeof(list)) || !list.m_ArrayData || list.m_Size <= 0) return -1.0f;
+    const int nobj = list.m_Size > 20000 ? 20000 : list.m_Size;
+    float best = -1.0f; int n = 0;
+    for (int i = 0; i < nobj; ++i) {
+        uint32_t hc = 0, e = 0, kr = 0;
+        if (!mem::Read((uintptr_t)list.m_ArrayData + 4u * i, &hc) || !hc || !mem::Read(hc, &e) || !e || !mem::Read(e + 0x9C, &kr)) continue;
+        if (!civ::IsRelayedRole((int)((kr >> 3) & 0x3Fu), civilians, animals)) continue;
+        float p[3];
+        if (!mem::Read(&((Entity*)(uintptr_t)e)->m_GlobalMatrix.M41, p, 12)) continue;
+        ++n;
+        const float d = sqrtf(civ::Dist2(p, c));
+        if (d > best) best = d;
+    }
+    if (count) *count = n;
+    return best;
+}
 void AnimalScanStages(uint32_t out[7]) { for (int i = 0; i < 7; ++i) out[i] = g_aStage[i].load(std::memory_order_relaxed); }
 
 int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap, bool courtesans, bool civilians, bool animals) {

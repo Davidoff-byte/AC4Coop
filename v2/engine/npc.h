@@ -35,6 +35,7 @@ bool IsFighterRole(int role);   // v1 IsFighterRole: 1,3,5,6,15,16,17,23,25,28
 int  Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap, bool courtesans = false,
           bool civilians = false, bool animals = false);   // animals: role 19 bodies with BhvAnimal (needs SetAnimalBodies)
 void AnimalScanStages(uint32_t out[7]);
+float LaneExtent(bool civilians, bool animals, const float c[3], int* count);   // farthest relayed-lane body from c (m), -1 none
 int  CountRole(int role, const float c[3], float* nearestM, float* nearestPos = nullptr);   // every world entity with +0x9C role == role; nearest to c (m)   // AnimalRelay diagnostics: cumulative Scan stage counts (npc.cpp g_aStage)
 void SetAnimalBodies(bool on);   // [Coop] AnimalRelay: BhvAnimal counts as the behaviour component (Scan, Take, Release, ArchOf)   // courtesans: role 4 counts as a fighter; civilians: sync/civ_policy.h IsCivilianRole counts too ([Coop] CivilianRelay)
 // Guest: candidate bodies (BhvGenericNPC with a skeleton) within radius of a point.

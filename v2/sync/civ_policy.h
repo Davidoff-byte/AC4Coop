@@ -46,8 +46,12 @@ inline bool Near(const float p[3], const float (*players)[3], int n, float r) {
 
 // Host: a civilian body gets a NetId when it stands within radiusM of a remote player (the only copies that need it) and
 // fewer than maxN civilian NetIds exist. The host's own player is not a centre: nobody else needs those.
+// 2026-12-13 (krys: relay within 400 m; live: 32 saturated at 40 m with 42 allocated): the last quarter of maxN is kept for
+// bodies within kNearM of a remote player, so a far crowd cannot take the slots the people beside the guest need.
+constexpr float kNearM = 40.0f;
 inline bool HostAllocates(const float pos[3], const float (*remote)[3], int nRemote, float radiusM, int haveN, int maxN) {
-    return haveN < maxN && Near(pos, remote, nRemote, radiusM);
+    if (haveN >= maxN || !Near(pos, remote, nRemote, radiusM)) return false;
+    return haveN < maxN - maxN / 4 || Near(pos, remote, nRemote, kNearM);
 }
 
 // Host: a civilian NetId of ours is kept while its body is within keepM (radiusM + a margin, so a body at the edge does not
@@ -67,8 +71,17 @@ inline int PairTier(int wantRole, uint16_t wantArch, uint16_t bodyArch, int body
 // Guest: one of its own civilians that no host NetId took. Inside the shared area (within radiusM of the host's player)
 // it is hidden after graceUs, so the street shows the host's people only; it is shown again once the host's player is
 // unknown or farther than radiusM + showMarginM (the margin keeps a body at the edge from flapping).
+// 2026-12-13 live (krys, guest 28440: 'they just disappear'; theirs=32 = CivMax, hidden=34, pairs p50 0.0 m): the guest's
+// crowd is the host's crowd (same class at 0.0 m), so its unpaired bodies are the host's unnamed civilians whenever the
+// host is at CivMax. Never hide then (saturated), never within minFromMeM of the guest's own player (in plain view), and
+// radiusM is the area around the host's player where the host has bodies at all (kHideAroundHostM, inside the measured
+// ~60 m load radius, docs/v2/re/npc-spawning.md F3), not CivRadiusM.
+constexpr float kHideAroundHostM = 40.0f, kHideMinFromMeM = 25.0f;
 inline bool GuestHides(uint64_t looseForUs, uint64_t graceUs, bool hostKnown, float d2Host, float radiusM) {
     return hostKnown && looseForUs >= graceUs && d2Host <= radiusM * radiusM;
+}
+inline bool GuestMayHide(int theirs, int maxN, bool meKnown, float d2Me) {
+    return theirs < maxN && meKnown && d2Me > kHideMinFromMeM * kHideMinFromMeM;
 }
 inline bool GuestShows(bool hostKnown, float d2Host, float radiusM, float showMarginM) {
     const float r = radiusM + showMarginM;
@@ -77,6 +90,18 @@ inline bool GuestShows(bool hostKnown, float d2Host, float radiusM, float showMa
 
 // Civilians stream at half the guard rate: every second 20 Hz scan (10 Hz).
 inline bool StreamThisScan(bool civ, uint32_t scanNo) { return !civ || (scanNo & 1u) == 0; }
+// 2026-12-13 (CivRadiusM 400): by distance to the nearest remote player, in 20 Hz scans: < 40 m every 2nd (10 Hz),
+// < 150 m every 8th (2.5 Hz), else every 20th (1 Hz); the NetId spreads the far tiers over the scans.
+inline int StreamPeriod(float d2Remote) { return d2Remote < 40.0f * 40.0f ? 2 : d2Remote < 150.0f * 150.0f ? 8 : 20; }
+inline bool StreamCivNow(uint32_t scanNo, uint32_t netId, float d2Remote) {
+    const int p = StreamPeriod(d2Remote);
+    return p == 2 ? (scanNo & 1u) == 0 : ((scanNo + netId) % (uint32_t)p) == 0;
+}
+inline float MinDist2(const float p[3], const float (*players)[3], int n) {
+    float best = 3.4e38f;
+    for (int i = 0; i < n; ++i) { const float d = Dist2(p, players[i]); if (d < best) best = d; }
+    return best;
+}
 
 // Byte 26 of kGuardSpawned in Guards=2 mode: the civilian / animal role (0 = neither). Older builds stop at byte 25 and
 // read none of it; a newer build reads 0 from an older announce.
