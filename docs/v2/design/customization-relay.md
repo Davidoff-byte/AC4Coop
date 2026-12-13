@@ -268,6 +268,29 @@ Every entry, the worn weapons too, showed "progression 0, available 0".
   can be told apart by group.
 - A summary line gives the progression list's pointer and count, and the category list's.
 
+### The inventory type of an item (2026-12-13, static; for the tools' unlock)
+
+- The repository's records (`0x02A7F9B0..`, class id `0x78623DE1`):
+  - +4 InventoryItemList: an array of `Handle<InventoryItemSettings>`;
+  - +0xC InventoryItemSettingsEntities, +0x14 PlayerWeaponsInventoryItemSettingsEntities, +0x1C QuestItemsTotalAmounts.
+- **The inventory "type" that `engine::rewards` Grant / Count take is the settings' Category (+0x18):**
+  - the buy path `sub_1B0E010` tests the bought item's settings `+0x18` for 51 and 56;
+  - ActionSavePirates (`sub_1B49500`) grants type 56 (crew) and reads its count and max with the same number.
+  - UNVERIFIED for categories other than 1 and 56.
+- **Two adders:**
+  - by type: `sub_17F1310` -> `sub_19DB360`. This is engine::rewards::Grant, live-proven in S-rewards. Its owner is
+    `sub_12E7CE0(*0x04DEEDDC, &cell)` with our player's cell from `sub_12C20A0`, not a plain player entity handle.
+  - by settings handle, as a shop buy does: `sub_1B0E010` -> `sub_19DB2C0(&inv, frame, count, &settingsHandle, 1, 0, 1)`.
+    Not proven; never called by us.
+- **A separate tool enum** (string table `sub_1310BF0`, the debug "TOOL" field; the player's current tool from
+  `sub_13AB100`): 0 Nothing, 1 Pistol, 3 Bow, 4 RopeDart, 5 Smoke Bomb, 6 Poison Darts, 7 Throwing Knife, 8 Trip Mine,
+  9 Snare, 10 BaitEntrails, 11 BaitSalt, 12 HorseWhistle, 13 Money, 14 AppleOfEden, 15 Health Object,
+  16/17/18 Blowpipe Normal/Sleep/Berserk Dart, 19 Treasure Map, 20 Shotgun, 21 Firecrackers. It is not the inventory
+  type (Money is 13 here, reales are 1 there).
+- **Built (reads only):** each `[ToolUnlock] group` line now ends with `inventory count C max M`. These come from
+  `engine::rewards::Count` / `Max` with the group's Category, the same engine calls S-rewards ran; `?` means refused.
+  A tool group with max > 0 and count 0 is a candidate for a Grant. Nothing is granted.
+
 ### Test for ToolUnlock (unattended, one copy is enough)
 
 `[Dev] ToolUnlock=1`, plus `PuppetWeaponTemplates=1` (the item table).
@@ -280,6 +303,7 @@ Every entry, the worn weapons too, showed "progression 0, available 0".
    - A group with no loaded member, holding about 1 + 3 entries, is the blowpipe and its darts by elimination; 1 entry,
      the rope dart. That is unverified until a person sees it.
 3. Record which entries have `locked 1`. If the tools are exactly the locked ones, Locked is the next thing to trace.
+4. PASS: each group line ends with `inventory count C max M` (no `?`). The sword and pistol groups show count >= 1. Record the counts of the groups with no loaded member.
 
 ## Loading the partner's weapon template (designed; no load call enabled)
 
