@@ -61,6 +61,8 @@ struct ListItem { uint64_t id; bool loaded; uint32_t category, subCategory, item
 int AllItems(ListItem* out, int cap, int* total = nullptr);
 // The InventoryItemList slot (ESS+0x40 array + 4 i) holding the handle of item id; nullptr if none. Slots of one id: the first.
 const uint32_t* ListSlot(uint64_t id);
+// The vtable of the first loaded PlayerWeapons template entity (b43ca37: 0x02710484 on both copies); 0 if none.
+uint32_t LoadedWeaponVt();
 
 struct ProgressionStats { uint32_t mgr, list; uint16_t count; uint32_t catList; uint16_t catCount; };
 int PlayerWeaponEntries(ToolEntry* out, int cap, ProgressionStats* ps = nullptr);   // pure reads; 0 before Find()

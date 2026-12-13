@@ -1157,7 +1157,7 @@ void Init() {
     if (Cfg().shipReplay && !engine::spawnlib::Install()) LOGE("[Ship] spawnlib hooks refused: no ship replay\n");
     if (Cfg().shipReplay && engine::ship::InstallDtorProbe()) LOGI("[Ship] dtor probe on (DevTools)\n");
     if (Cfg().propCacheGuard) {
-        if (engine::naval::InstallPropCacheGuard()) LOGI("[Ship] prop cache guard on (0x013EE7A0: the +0xB0 component is resolved again on each state-4 release)\n");
+        if (engine::naval::InstallPropCacheGuard()) LOGI("[Ship] prop cache guard on (0x013EE7A0 release and 0x013F8850 set: the +0xB0 component is resolved again on each state-4 call)\n");
         else LOGE("[Ship] prop cache guard refused\n");
     }
     if (Cfg().navNullGuard) {
