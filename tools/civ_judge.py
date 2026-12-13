@@ -19,6 +19,13 @@ the animal lane was never exercised): --animals (S-civ -Animals, players telepor
 tools/scenarios/animal_rig.ps1) replaces V with
   VA  the host named >= 2 animals (max '(animals N)' of its '[Stats] civ' lines); else INVALID
 and drops H (the hiding is credited by the civilian arms); P1 P2 X D are unchanged.
+Amendment 3 (2026-12-13, after civ-animals2 on 44258b1: the host's world held one role-19 entity near the Havana spawn;
+it was named (00000024) and paired on the guest but never taken, so VA >= 2 could not be met and the drive was not
+tested): with --animals, VA is >= 1 animal NetId and P1 and P2 count animal NetIds only (role 19; the civilian arms test
+civilians). Justification for 1: the checks are per NetId; one animal sampled at 5 Hz over the run gives > 1000 samples
+of P1 and P2, enough to show the lane drives an animal body; it does not test telling several animals of one class apart
+(stays open). The judge also prints the owner's path length per animal; under 2 m the P2 line says 'static' (P2 cannot
+see a drive error on an animal that never moves), which is reported, not a FAIL.
 Last line: VERDICT=PASS|FAIL|INVALID. With --control (the CivHideSurplus=0 arm) the last line is CONTROL OK when X is
 False (the extras check sees the guest's own crowd), else CONTROL BLIND.
 --selftest runs the judge on synthetic logs, once passing and once with each check broken.
@@ -39,9 +46,12 @@ PAIR_US = 300000
 
 def parse(lines):
     ticks, ids, loose, ours, animals = [], [], [], 0, 0
+    aids = set()
     for ln in lines:
         m = ID.search(ln)
         if m:
+            if int(m.group(2)) == 19:
+                aids.add(m.group(1))
             ids.append((int(m.group(10)), m.group(1), m.group(3), int(m.group(4)), int(m.group(5)),
                         (float(m.group(6)), float(m.group(7)), float(m.group(8))), int(m.group(9))))
             continue
@@ -57,7 +67,7 @@ def parse(lines):
         if m:
             ours = max(ours, int(m.group(1)))
             animals = max(animals, int(m.group(2)))
-    return ticks, ids, loose, ours, animals
+    return ticks, ids, loose, ours, animals, aids
 
 
 def d3(a, b):
@@ -73,8 +83,11 @@ def p95(xs):
 
 def judge(host_lines, guest_lines, control=False, animals=False):
     out = []
-    _, hids, _, hours, hanimals = parse(host_lines)
-    gticks, gids, gloose, _, _ = parse(guest_lines)
+    _, hids, _, hours, hanimals, haids = parse(host_lines)
+    gticks, gids, gloose, _, _, _ = parse(guest_lines)
+    if animals:   # amendment 3: P1 / P2 on animal NetIds only
+        hids = [x for x in hids if x[1] in haids]
+        gids = [x for x in gids if x[1] in haids]
     owner = {}
     first = {}
     dead_at = {}
@@ -86,7 +99,7 @@ def judge(host_lines, guest_lines, control=False, animals=False):
         if dead and i not in dead_at:
             dead_at[i] = t
     starts = [v for v in first.values()]
-    if animals and (hanimals < 2 or not starts):
+    if animals and (len(haids) < 1 or not starts):
         out.append(f"VA False: host animals max {hanimals}, owner NetIds {len(owner)}")
         out.append("VERDICT=INVALID")
         return out
@@ -159,6 +172,13 @@ def judge(host_lines, guest_lines, control=False, animals=False):
     r["D"] = bad == 0
     out.append(f"{'VA' if animals else 'V'} True: host ours max {hours}, animals max {hanimals}, owner NetIds {len(owner)}, replica NetIds {len(rep)}")
     out.append(f"P1 coverage {num}/{den} = {cov if cov is None else round(cov, 4)}")
+    if animals:
+        for i in sorted(owner):
+            ps = [p for _, p in owner[i]]
+            path = sum(d3(ps[k], ps[k + 1]) for k in range(len(ps) - 1))
+            rs = rep.get(i, [])
+            tk = sum(1 for t, _, _ in rs)
+            out.append(f"animal {i}: owner path {path:.1f} m{' (static)' if path < 2.0 else ''}, guest samples taken {tk}")
     out.append(f"P2 position n={len(errs)} p95={None if e95 is None else round(e95, 3)} m "
                f"p50={None if not errs else round(statistics.median(errs), 3)} m")
     out.append(f"X extras n={len(xs)} median={xmed} p95={x95}")
@@ -189,7 +209,8 @@ def synth(break_=None):
             if x > 25:
                 x = 25 - (x - 25)
             dead = 1 if (n == 0 and step > 400) else 0
-            h.append(f"[CivC] id {i} role 2 owner body 1 taken 0 pos {x:.2f} 3.00 0.00 dead {dead} host {t} us")
+            cr = 19 if (n == 7 and break_ != "VA") else 2   # NetId 07 is an animal (amendment 3)
+            h.append(f"[CivC] id {i} role {cr} owner body 1 taken 0 pos {x:.2f} 3.00 0.00 dead {dead} host {t} us")
             gx = 5.0 + n + (t - DELAY_US - t0) / 1e6
             if gx > 25:
                 gx = 25 - (gx - 25)
@@ -200,7 +221,8 @@ def synth(break_=None):
                 gdead = 0
             if break_ == "P1" and n < 2:
                 continue
-            g.append(f"[CivC] id {i} role 2 replica body 1 taken 1 pos {gx:.2f} 3.00 0.00 dead {gdead} host {t} us")
+            tk = 0 if (break_ == "AT" and n == 7) else 1   # AT: the animal is paired but never taken (civ-animals2)
+            g.append(f"[CivC] id {i} role {cr} replica body 1 taken {tk} pos {gx:.2f} 3.00 0.00 dead {gdead} host {t} us")
         g.append(f"[CivC] loose visible {3 if break_ == 'X' else 0} hidden {0 if break_ == 'H' else 4} within 30 m of the host host {t} us")
     if break_ == "V":
         h = [ln for ln in h if "[Stats]" not in ln]
@@ -225,6 +247,11 @@ def selftest():
     v = judge(*synth("VA"), animals=True)[-1]
     print("selftest animals broken VA ->", v)
     ok &= v == "VERDICT=INVALID"
+    v = judge(*synth("AT"), animals=True)[-1]
+    print("selftest animals, animal never taken ->", v)
+    ok &= v == "VERDICT=FAIL"
+    v = judge(*synth("AT"))[-1]
+    print("selftest civilians, animal never taken (civilian mode, 7/8 NetIds) ->", v)
     v = judge(*synth("H"), animals=True)[-1]
     print("selftest animals with H broken (H not applied) ->", v)
     ok &= v == "VERDICT=PASS"

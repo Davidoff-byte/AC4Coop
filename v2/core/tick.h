@@ -31,6 +31,7 @@ uint64_t TickCount();
 // 0x0272CB28 = sub_1C9B7D0, its update: IDA 2026-12-13, sub_1C9B7D0 and the Human update sub_16FA7D0 (the hook site above)
 // are the only two code callers of the base update sub_52DF80. Init only; a vtable slot swap (HookManager PointerSlot).
 bool InstallAnimalUpdate();
-uint32_t AnimalUpdates();   // AnimalActor updates seen by the thunk since boot (diagnostic)
+uint32_t AnimalUpdates();
+void SetAnimalPre(OwnUpdateFn fn);   // init only: runs before the own-update handlers in every AnimalActor update   // AnimalActor updates seen by the thunk since boot (diagnostic)
 
 }  // namespace v2::tick

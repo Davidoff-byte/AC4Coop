@@ -1111,6 +1111,35 @@ void PublishPlans(uint64_t hostNow) {
 }
 
 // A guard body's own Human update (the only writer of the body).
+// AnimalRelay (2026-12-13, civ-animals2 on 44258b1): animal NetId 00000024 was paired on the guest (same class, 0.0 m)
+// but never taken in 1110 census samples, while the AnimalActor update ran (updates=16328). OwnUpdate only runs for an
+// entry whose e.human (npc::HumanOf = GetHuman 0x013905A0: AI+0x20 IsKindOf AbstractEntityAI (0x006FCC10), +0x84, +0x24,
+// vt[18](0) - 0x10C) is the pointer the update passes; that GetHuman gives the AnimalActor is UNVERIFIED and this run says
+// it does not (or gives null). The AnimalActor update sub_1C9B7D0 reaches its entity through *(*(this+0x108)+4) (its
+// sub_FA4D30 calls on that +0xC8); Human's own convention is *(this+4) (Human::GetActionComponent 0x005FC110). Each update
+// tries both reads, guarded, against the paired animal bodies; a match binds the actor to that entry (one line each).
+void AnimalBind(void* actor) {
+    if (!actor || !mem::Readable(actor, 0x110)) return;
+    const uint32_t a = (uint32_t)(uintptr_t)actor;
+    const uint32_t c4 = mem::ReadOr<uint32_t>(a + 4, 0);
+    const uint32_t p108 = mem::ReadOr<uint32_t>(a + 0x108, 0);
+    const uint32_t c108 = p108 ? mem::ReadOr<uint32_t>(p108 + 4, 0) : 0;
+    if (!c4 && !c108) return;
+    static std::atomic<int> s_lines{0};
+    for (Entry& e : g_e) {
+        if (!e.used || !civ::IsAnimalRole(e.civRole) || !e.ent || e.gen != tick::WorldGen() || e.role != own::Role::Replica) continue;
+        const uint32_t ent = (uint32_t)(uintptr_t)e.ent;
+        if (ent != c4 && ent != c108) continue;
+        void* const had = e.human.load(std::memory_order_acquire);
+        if (had == actor) return;
+        e.human.store(actor, std::memory_order_release);
+        if (s_lines.fetch_add(1, std::memory_order_relaxed) < 40)
+            LOGI("[Civ] animal %08X actor %p bound to body %p via %s; GetHuman gave %p host %llu us\n", e.id, actor, e.ent,
+                 ent == c4 && ent == c108 ? "+4 and +0x108" : ent == c4 ? "+4" : "+0x108+4", had, (unsigned long long)net::HostNowUs());
+        return;
+    }
+}
+
 void OwnUpdate(void* human) {
     if (!human) return;
     for (Entry& e : g_e) {
@@ -2202,8 +2231,9 @@ void CivCensus(uint64_t nowUs) {
     for (const Entry& e : g_e) {
         if (!e.used || !e.civRole) continue;
         const bool body = e.ent && e.haveSnap && e.gen == tick::WorldGen();
-        LOGI("[CivC] id %08X role %u %s body %d taken %d pos %.2f %.2f %.2f dead %u host %llu us\n", (uint32_t)e.id, (unsigned)e.civRole, RoleName(e.role), body ? 1 : 0, e.taken ? 1 : 0,
-             body ? e.snap.pos[0] : 0.0f, body ? e.snap.pos[1] : 0.0f, body ? e.snap.pos[2] : 0.0f, body ? (unsigned)e.snap.dead : 0u, host);
+        LOGI("[CivC] id %08X role %u %s body %d taken %d pos %.2f %.2f %.2f dead %u host %llu us upd %u hum %d\n", (uint32_t)e.id, (unsigned)e.civRole, RoleName(e.role), body ? 1 : 0, e.taken ? 1 : 0,
+             body ? e.snap.pos[0] : 0.0f, body ? e.snap.pos[1] : 0.0f, body ? e.snap.pos[2] : 0.0f, body ? (unsigned)e.snap.dead : 0u, host,
+             e.ownUpdates.load(std::memory_order_relaxed), e.human.load(std::memory_order_relaxed) ? 1 : 0);
         ++s_lines;
     }
     if (haveHost) {   // the guest's own civilians a player can see in the shared area: loose (no NetId) and not hidden
@@ -2351,6 +2381,7 @@ void Init() {
     }
     if (Cfg().animalRelay) {   // [Coop] AnimalRelay: BhvAnimal bodies and AnimalActor updates
         engine::npc::SetAnimalBodies(true);
+        tick::SetAnimalPre(&AnimalBind);
         if (tick::InstallAnimalUpdate()) LOGI("[Own] AnimalRelay on: AnimalActor updates run the replica drive (0x0272CB28)\n");
         else LOGE("[Own] AnimalRelay: AnimalActor update slot refused (0x0272CB28 differs): animal replicas are not driven\n");
     }

@@ -18,6 +18,9 @@
 #  its '[Stats] animal world' line) and civ_judge.py runs with --animals: VA (host named >= 2 animals) replaces V, H is not
 #  applied. "animal_rig: NONE" -> INVALID (no animal loaded, or only in the sea). The '[Stats] animal' line also says where
 #  the scan drops animals (inRange comps skel bhv ai named), for a FAIL or INVALID.
+#  Amendment 3 (2026-12-13, before its first run): civ-animals2 (44258b1) had one role-19 entity near the spawn; it was
+#  named and paired but never taken. civ_judge.py --animals now needs >= 1 animal NetId (VA) and scores P1 / P2 on animal
+#  NetIds only (justification in its header); 'animal <id>: owner path' lines mark a static animal.
 #   tools\scenarios\S-civ.ps1 -Asi bin\v2\Release\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save> -Arm 1 [-Animals]
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -63,7 +66,7 @@ $checks = "$($j | Where-Object { $_ -like 'checks: *' })"
 "S-civ arm $Arm$(if ($Animals) { ' (animals)' }) L: L=$($r.L) C=$($r.C) $checks"
 if (-not $r.L -or -not $r.C) { "S-civ arm $Arm FAIL (link or crash)"; return }
 if ($Animals -and $rigLine -notlike '*teleported*') { "S-civ arm $Arm INVALID (animal_rig did not place the players: $rigLine)"; return }
-if ($jv -eq 'VERDICT=INVALID') { "S-civ arm $Arm INVALID ($(if ($Animals) { 'the host named under 2 animals' } else { 'the host named under 5 civilians: no crowd at the spawn' }))"; return }
+if ($jv -eq 'VERDICT=INVALID') { "S-civ arm $Arm INVALID ($(if ($Animals) { 'the host named no animal' } else { 'the host named under 5 civilians: no crowd at the spawn' }))"; return }
 if ($Arm -eq 0) {
   $relay = $checks -match 'P1=True' -and $checks -match 'P2=True' -and $checks -match 'D=True'
   "S-civ arm 0 " + $(if ($jv -eq 'VERDICT=CONTROL OK') { 'CONTROL OK (X False)' } else { 'CONTROL BLIND (X True with hiding off: the check cannot tell the flag)' }) + " relay P1/P2/D $(if ($relay) { 'True' } else { 'False' })"
