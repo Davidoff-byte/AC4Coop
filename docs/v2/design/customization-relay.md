@@ -668,3 +668,30 @@ Change (no new flag; PuppetLook=3 behaviour):
      puppets held 3 s`. An F11 weapon give changes weapons with no player swap.
 - **look incomplete:** guest 85/100 s and 261/276 s, host 90/105 s. That is two per new partner outfit: the old slow
   path (reference, then load ask, then built), not a regression. 9469138 replaces it.
+
+### What a weapon mesh is, and how the game sets one (static, AC4BFSP.exe)
+
+- **Visual component layout** (vt 0x01E7F568):
+  - +0x8 its entity.
+  - +0xC the mesh container, counted at +8 in the low 24 bits; freed through sub_A0C160 when the count reaches 0.
+  - +0x10 the **render object**, the thing that is drawn.
+- **Destructor** (vt[7] sub_8768E0): releases +0xC (the Visual holds its own count), then destroys +0x10 (vt+0x1C).
+- **Visual::SetMesh** sub_87D470 (thiscall, Handle*, retn 4 at 0x0087D523):
+  1. If the new mesh object differs from the current one: unregister +0x10 (sub_871C90), destroy it (sub_A1E800),
+     and set +0x10 to 0.
+  2. Count the new container up, exchange it into +0xC, and count the old one down (sub_A0C160 at 0).
+  3. sub_876920 rebuilds +0x10 from the mesh: mesh vt+0x48(&+0x10), then render object vt+0x34.
+  4. sub_87BDE0, then vt+0xC0.
+- **Game pattern** sub_538440, through the thunk sub_87E4D0, which has 20 callers:
+  1. Construct the Visual (sub_876800).
+  2. Get the container by id: c = sub_A0BE50(byte_4DD5FA0, 0, id).
+  3. SetMesh(&c).
+  4. Release its own count on c.
+- **Why the hand set failed:**
+  - It changed +0xC only. +0x10 stayed the render object built from our own mesh, so the drawn sword never changed
+    (2026-12-12).
+  - Our count-down on the old container gave away the Visual's count. The old render object's mesh was then held only
+    by our own worn weapon, and an F11 give freed it under the clone: guest crash 008AF868, a freed draw item.
+- **Now:** engine/gear `SetMesh(vis, container)` calls 0x0087D470, unit 0087D470, for both partner-mesh paths. We do no
+  counting of our own: the container stays held by the template, or by our HeldResource reference.
+  - Still behind PuppetWeaponMeshSwap=0. UNVERIFIED live.

@@ -159,6 +159,18 @@ uint64_t VisualMeshId(uint32_t ent) {
     return ((uint64_t)mem::ReadOr<uint32_t>(hc + 0x10, 0) << 32) | mem::ReadOr<uint32_t>(hc + 0xC, 0);
 }
 
+// The game's Visual::SetMesh 0x0087D470 (thiscall Visual*, Handle* container; retn 4 at 0x0087D523), as sub_538440 calls
+// it through sub_87E4D0: the old render object (+0x10) is unregistered (sub_871C90) and destroyed (sub_A1E800), the new
+// container counted up and the old one down, and +0x10 rebuilt from the new mesh (sub_876920). Our earlier hand set changed
+// +0xC only: +0x10 kept drawing the old mesh (2026-12-12: the drawn sword did not change) while our count-down left that
+// mesh to the game's free (krys live 2026-12-13 guest crash 008AF868, dump 14292: a freed draw item of the hand-set clone).
+// Game tick only.
+void SetMesh(uint32_t vis, uint32_t container) {
+    uint32_t c = container;
+    CrashCtx::Crumb("gear setmesh", vis, container);
+    Hook::CallClassMethod<int, void*, uint32_t*>(0x0087D470, (void*)(uintptr_t)vis, &c);
+}
+
 int Attach(void* puppet, Set& s, const uint8_t* wtypes, const uint64_t* meshes, int nMeshes, void* const* templates) {
     World* world = World::GetCurrentWorld();
     Entity* player = world ? world->GetPlayer() : nullptr;
@@ -204,10 +216,7 @@ int Attach(void* puppet, Set& s, const uint8_t* wtypes, const uint64_t* meshes, 
             const bool loaded = nh && (mem::ReadOr<uint32_t>(nh + 8, 0) & 0x80000000u) && mem::ReadOr<uint32_t>(nh, 0);
             const uint64_t want = VisualMeshId((uint32_t)(uintptr_t)tpl), have = VisualMeshId(e);
             if (loaded && vis && want != have) {
-                // the hand assignment of the PuppetWeapons mesh path (run s18: not through sub_A2D870)
-                InterlockedIncrement((volatile LONG*)(uintptr_t)(nh + 8));
-                const uint32_t oh = (uint32_t)InterlockedExchange((volatile LONG*)(uintptr_t)(vis + 0xC), (LONG)nh);
-                (void)oh;   // krys live 2026-12-13 guest crash 008AF868 (dump 14292): the old container is no longer counted down by us (the clone's draw data may still use it; a leak at worst)
+                SetMesh(vis, nh);
                 ++s.tplSet; tplMesh = true;
                 LOGI("[Gear] clone of type %d: the partner's template %p mesh %016llX set (ours %016llX)\n", wt, tpl, (unsigned long long)want,
                      (unsigned long long)have);
@@ -229,10 +238,7 @@ int Attach(void* puppet, Set& s, const uint8_t* wtypes, const uint64_t* meshes, 
                     // duplication-scope record (sub_A2AA00, write 0x72). The assignment by hand: the container's count
                     // (+8, low 24 bits, as sub_A2D870 / sub_8768E0 count it) up for ours; the old one's down, never to
                     // zero by us (a container at 0 would need sub_A0C160, which we do not call: at worst it leaks).
-                    const uint32_t nh = (uint32_t)(uintptr_t)*f;
-                    InterlockedIncrement((volatile LONG*)(uintptr_t)(nh + 8));
-                    const uint32_t oh = (uint32_t)InterlockedExchange((volatile LONG*)(uintptr_t)(vis + 0xC), (LONG)nh);
-                    (void)oh;   // krys live 2026-12-13 guest crash 008AF868 (dump 14292): the old container is no longer counted down by us (the clone's draw data may still use it; a leak at worst)
+                    SetMesh(vis, (uint32_t)(uintptr_t)*f);
                     ++s.meshSet;
                     LOGI("[Gear] clone of type %d: partner mesh %016llX set (ours %016llX)\n", wt, (unsigned long long)want, (unsigned long long)have);
                 } else {
