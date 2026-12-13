@@ -131,12 +131,12 @@ void* const* Held(uint64_t id, uint32_t vt, bool ask, bool* asked) {
         return nullptr;   // never used in the frame the reference is taken
     }
     void* o = mem::HandleObject(g_loadSlot[k]);
-    if (o && mem::Readable(o, 8) && mem::ReadOr<uint32_t>((uintptr_t)o, 0) == vt) return (void* const*)&g_loadSlot[k];
+    if (o && mem::Readable(o, 8) && (vt == 0 || mem::ReadOr<uint32_t>((uintptr_t)o, 0) == vt)) return (void* const*)&g_loadSlot[k];
     // Run s18 (2026-12-12, host dump AC4BFSP.exe.26780.dmp): our load request crashed inside sub_A2A6C0 -> sub_A29AF0 ->
     // sub_A0646A (write fault 0x24) for a weapon mesh id; the request had never run before (s17: asks=0). No load is asked
     // for other resources unless [Dev] LoadAsk=1: a resource is used only when this copy already has it loaded.
     // Builders (vtable 0x01E57790) are asked: s17 loaded a partner outfit this way (asks=1, builders=1, no fault).
-    if (!ask || g_loadAsked[k] || (vt != 0x01E57790u && !Cfg().devLoadAsk)) return nullptr;
+    if (!ask || vt == 0 || g_loadAsked[k] || (vt != 0x01E57790u && !Cfg().devLoadAsk)) return nullptr;
     g_loadAsked[k] = true;
     const int c = Hook::CallCdeclMethod<int>(0xA3FBA0);
     LoadingThread::AddLoadTask_Callback(0, LoadingThread::GetFastLoadDataStream(), c, id, (int)&g_loadSlot[k], 0, 0, 0, 0, 0);
@@ -150,6 +150,49 @@ void* LoadedBuilder(uint64_t id, bool ask, bool* asked) {
 }  // namespace
 
 void* const* HeldResource(uint64_t id, uint32_t vt, bool ask, bool* asked) { return Held(id, vt, ask, asked); }
+
+int BuilderReady(uint64_t id, bool ask) {
+    if (!id || id == HandleId(PlayerProgression::GetCachedBuilderHandle())) return 1;   // none, or ours: Build uses ours
+    bool asked = false;
+    return LoadedBuilder(id, ask, &asked) ? 1 : 0;   // 1st call: our reference; 2nd: the load ask (mode 3); then loaded
+}
+
+namespace {
+uint64_t g_entAskUs = 0; int g_entAsks = 0;
+}
+const char* WeaponLoadName(int s) {
+    static const char* const k[] = { "none", "no reference slot", "reference taken", "rate-limited", "load requested", "waiting", "loaded" };
+    return s >= 0 && s <= 6 ? k[s] : "?";
+}
+WeaponLoad AskWeaponEntity(uint64_t id, uint64_t nowUs) {
+    WeaponLoad r;
+    if (!id) return r;
+    int k = -1;
+    for (int i = 0; i < g_loadN; ++i) if (g_loadId[i] == id) { k = i; break; }
+    if (k < 0) {   // our reference first (as Held): never asked in the frame it is taken
+        if (g_loadN == kLoadSlots) { r.state = WeaponLoad::NoSlot; return r; }
+        HandleContainer* ref = HandleManager::GetInstance()->CreateReference(id, nullptr);   // ours, never released
+        if (!ref) { r.state = WeaponLoad::NoSlot; return r; }
+        k = g_loadN++;
+        g_loadId[k] = id; g_loadSlot[k] = ref;
+        r.state = WeaponLoad::RefTaken;
+        return r;
+    }
+    void* o = mem::HandleObject(g_loadSlot[k]);
+    if (o && mem::Readable(o, 8)) { r.state = WeaponLoad::Loaded; r.obj = o; r.vt = mem::ReadOr<uint32_t>((uintptr_t)o, 0); return r; }
+    if (g_loadAsked[k]) { r.state = WeaponLoad::Waiting; return r; }
+    // rate limit: one ask per id ever, 5 s apart, 8 per session
+    if (g_entAsks >= 8 || (g_entAskUs && nowUs - g_entAskUs < 5000000)) { r.state = WeaponLoad::Limited; return r; }
+    g_loadAsked[k] = true; g_entAskUs = nowUs; ++g_entAsks;
+    // The game's own ask for a gear entity, sub_12FA080 0x012FA3D7..0x012FA3F5: sub_A2A6C0(0, sub_A3FB90(), sub_A3FBA0(), idLo,
+    // idHi, &off_27F3F90 (a slot holding the null container 0x04DD5F8C), sub_12CBEB0 (keeps the handle in the entry), entry,
+    // 0, 1, 0). Here: our slot instead of the null one (as the builder ask, s17), no callback, the same 0, 1, 0.
+    const int c = Hook::CallCdeclMethod<int>(0xA3FBA0);
+    CrashCtx::Crumb("weapon entity ask", (uint32_t)id, (uint32_t)(id >> 32));
+    LoadingThread::AddLoadTask_Callback(0, LoadingThread::GetFastLoadDataStream(), c, id, (int)&g_loadSlot[k], 0, 0, 0, 1, 0);
+    r.state = WeaponLoad::Asked;
+    return r;
+}
 
 int OwnLook(Look* out) {
     RowSelector* sel = PlayerProgression::GetCachedSelector();

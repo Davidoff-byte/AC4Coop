@@ -48,7 +48,7 @@
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>false</GenerateDebugInformation>
       <AdditionalOptions>/Brepro %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalDependencies>user32.lib;ws2_32.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>user32.lib;ws2_32.lib;bcrypt.lib;d3d11.lib;d3dcompiler.lib;dxguid.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <PreBuildEvent>
       <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(ProjectDir)..\tools\make_build_info.ps1" -Out v2\core\build_info.h -DirtyPaths v2,decomp,tools</Command>
@@ -118,6 +118,7 @@
     <ClCompile Include="sync\shipfire.cpp" />
     <ClCompile Include="sync\hitfx.cpp" />
     <ClCompile Include="sync\smoke.cpp" />
+    <ClCompile Include="sync\darts.cpp" />
     <ClCompile Include="engine\shipfire.cpp" />
     <ClCompile Include="engine\travel.cpp" />
     <ClCompile Include="engine\faction.cpp" />
@@ -133,7 +134,9 @@
     <ClCompile Include="engine\assassin.cpp" />
     <ClCompile Include="engine\hitfx.cpp" />
     <ClCompile Include="engine\smoke.cpp" />
+    <ClCompile Include="engine\darts.cpp" />
     <ClCompile Include="engine\gear.cpp" />
+    <ClCompile Include="engine\itemtable.cpp" />
     <ClCompile Include="engine\actguard.cpp" />
     <ClCompile Include="engine\sense.cpp" />
     <ClCompile Include="engine\npc.cpp" />
@@ -142,8 +145,10 @@
     <ClCompile Include="engine\scguard.cpp" />
     <ClCompile Include="engine\ship.cpp" />
     <ClCompile Include="engine\spawnkey.cpp" />
+    <ClCompile Include="engine\crowdload.cpp" />
     <ClCompile Include="engine\spawnlib.cpp" />
     <ClCompile Include="engine\shiplook.cpp" />
+    <ClCompile Include="engine\shipstate.cpp" />
     <ClCompile Include="engine\avatar.cpp" />
     <ClCompile Include="engine\buildlock.cpp" />
     <ClCompile Include="engine\puppet.cpp" />
@@ -152,6 +157,17 @@
     <ClCompile Include="engine\title.cpp" />
     <ClCompile Include="engine\HookMath.cpp" />
     <ClCompile Include="engine\scimitar\**\*.cpp" />
+    <!-- [Hotswap] F11 item panel (hotswap/, hs_coop.cpp replaces the standalone hs_main.cpp). /EHa: its SEH guards wrap C++ frames. -->
+    <ClCompile Include="..\hotswap\hs_coop.cpp"><ExceptionHandling>Async</ExceptionHandling><ObjectFileName>$(IntDir)hotswap\</ObjectFileName><AdditionalIncludeDirectories>$(ProjectDir)..\third_party\imgui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
+    <ClCompile Include="..\hotswap\hs_chars.cpp"><ExceptionHandling>Async</ExceptionHandling><ObjectFileName>$(IntDir)hotswap\</ObjectFileName><AdditionalIncludeDirectories>$(ProjectDir)..\third_party\imgui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
+    <ClCompile Include="..\hotswap\hs_game.cpp"><ExceptionHandling>Async</ExceptionHandling><ObjectFileName>$(IntDir)hotswap\</ObjectFileName><AdditionalIncludeDirectories>$(ProjectDir)..\third_party\imgui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
+    <ClCompile Include="..\hotswap\hs_panel.cpp"><ExceptionHandling>Async</ExceptionHandling><ObjectFileName>$(IntDir)hotswap\</ObjectFileName><AdditionalIncludeDirectories>$(ProjectDir)..\third_party\imgui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
+    <ClCompile Include="..\hotswap\hs_overlay.cpp"><ExceptionHandling>Async</ExceptionHandling><ObjectFileName>$(IntDir)hotswap\</ObjectFileName><AdditionalIncludeDirectories>$(ProjectDir)..\third_party\imgui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
+    <ClCompile Include="..\third_party\imgui\imgui.cpp"><ExceptionHandling>Async</ExceptionHandling><ObjectFileName>$(IntDir)imgui\</ObjectFileName><AdditionalIncludeDirectories>$(ProjectDir)..\third_party\imgui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
+    <ClCompile Include="..\third_party\imgui\imgui_draw.cpp"><ExceptionHandling>Async</ExceptionHandling><ObjectFileName>$(IntDir)imgui\</ObjectFileName><AdditionalIncludeDirectories>$(ProjectDir)..\third_party\imgui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
+    <ClCompile Include="..\third_party\imgui\imgui_tables.cpp"><ExceptionHandling>Async</ExceptionHandling><ObjectFileName>$(IntDir)imgui\</ObjectFileName><AdditionalIncludeDirectories>$(ProjectDir)..\third_party\imgui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
+    <ClCompile Include="..\third_party\imgui\imgui_widgets.cpp"><ExceptionHandling>Async</ExceptionHandling><ObjectFileName>$(IntDir)imgui\</ObjectFileName><AdditionalIncludeDirectories>$(ProjectDir)..\third_party\imgui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
+    <ClCompile Include="..\third_party\imgui\backends\imgui_impl_dx11.cpp"><ExceptionHandling>Async</ExceptionHandling><ObjectFileName>$(IntDir)imgui\</ObjectFileName><AdditionalIncludeDirectories>$(ProjectDir)..\third_party\imgui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
     <ClCompile Include="dev\pilot.cpp" Condition="'$(Configuration)'=='DevTools'" />
     <ClCompile Include="dev\pilot_world.cpp" Condition="'$(Configuration)'=='DevTools'" />
     <ClCompile Include="dev\compat.cpp" Condition="'$(Configuration)'=='DevTools'" />

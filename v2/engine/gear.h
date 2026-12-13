@@ -29,9 +29,11 @@ struct Set {
     uint8_t             bone[kMax] = {};
     HookMath::Transform local[kMax];
     uint8_t             wtype[kMax] = {};     // the clone's WeaponComponent +0x30 (WeaponType): the key across copies
-    uint8_t             hidden[kMax] = {};    // the hidden bit last applied to the clone (Entity flags +0x50 bit 7)
+    uint8_t             hidden[kMax] = {};
+    uint8_t             unposed[kMax] = {};   // [Coop] PuppetWeaponTemplates: a partner-only weapon not yet given a bone (not driven)    // the hidden bit last applied to the clone (Entity flags +0x50 bit 7)
     int                 n = 0;
     int                 meshSet = 0, meshPending = 0;   // [Coop] PuppetWeapons: clones given the partner's mesh / waiting for it
+    int                 tplSet = 0;   // [Coop] PuppetWeaponTemplates: clones made from the partner's own weapon template
 };
 
 // [Coop] PuppetGear=2: one worn weapon of the local player as the partner needs it to mirror draw / sheath / hide.
@@ -42,6 +44,7 @@ struct Worn {
     uint8_t             type, kind, bone, hidden;   // kind: the source's Hierarchy +0x50 (2 = bone)
     HookMath::Transform local;
     uint64_t            mesh = 0;   // [Coop] PuppetWeapons: its Visual's mesh object id (Visual +0xC handle, 0: none)
+    uint64_t            item = 0;   // [Coop] PuppetWeaponItems: its WeaponComponent ItemSettings object id (+0x38 handle, 0: none)
 };
 
 // Tick (local player's update): clone the local player's bone-attached entities onto `puppet`'s world. Logs a self-check per
@@ -51,7 +54,12 @@ struct Worn {
 // engine's handle copy sub_A2D870(dst, src, 0) (cdecl; the Visual clone sub_87D2A0 copies +0xC the same way). The mesh is
 // held through engine/puppet HeldResource (Mesh vtable 0x02595BC8, load asked once). UNVERIFIED that a Visual draws a mesh
 // assigned before AddEntity (+0x10, the Visual's own instance object, is left as cloned): the live run decides.
-int  Attach(void* puppet, Set& s, const uint8_t* wtypes = nullptr, const uint64_t* meshes = nullptr, int nMeshes = 0);
+// [Coop] PuppetWeaponTemplates: with `templates` (parallel to wtypes, n of them; null entries allowed), a type whose
+// partner template entity is given is instantiated from it (sub_527BA0, as SmokeBomb_Spawn 0x01462DB0 does with its
+// template) instead of from our own worn weapon; no mesh swap then. UNVERIFIED live that the template's hierarchy and
+// components behave like a worn weapon's clone: the [Gear] lines and the run decide.
+int  Attach(void* puppet, Set& s, const uint8_t* wtypes = nullptr, const uint64_t* meshes = nullptr, int nMeshes = 0,
+            void* const* templates = nullptr);
 uint64_t VisualMeshId(uint32_t ent);   // its Visual's mesh object id, 0: none
 // Tick: every clone onto its bone of `puppet`'s skeleton. Returns how many were written (0 when the pose is not readable).
 int  Drive(void* puppet, const Set& s);
@@ -71,5 +79,7 @@ int  Apply(Set& s, const Worn* w, int n);
 void Release(Set& s, bool engineFreed);
 // The world-space matrix of `bone` of the SkeletonComponent of `ent`; false when unreadable.
 bool BoneOf(void* ent, uint8_t bone, HookMath::Transform& out);
+// The WeaponType of an entity's WeaponComponent (vt 0x027106A8, +0x30), -1 when none. Pure reads.
+int  WeaponTypeOfEntity(void* ent);
 
 }  // namespace v2::engine::gear

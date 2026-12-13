@@ -15,6 +15,7 @@
 #include "../core/log.h"
 #include "../core/mem.h"
 #include "../core/tick.h"
+#include "../core/spsc.h"
 
 #include <windows.h>
 #include <atomic>
@@ -127,7 +128,7 @@ struct ShipLibE { uintptr_t spec, specVt, owner, ownerVt, ctx; uint32_t cls; uin
 // 900-1000 m from the guest showed it there as a guest-only ship (A3). Each spec's spawn point is learned from its builds;
 // specs that spawn farther than the avoid radius from the guest go first.
 float g_avoid[3] = {}; float g_avoidR2 = 0; bool g_haveAvoid = false;
-uint32_t s_sNearSpawn = 0, s_sCloneFail = 0;
+uint32_t s_sNearSpawn = 0, s_sCloneFail = 0, s_sLookSet = 0, s_sLookMiss = 0;
 bool g_ownedRedirect = false;   // [Coop] OwnedSpecRedirect, set at Install
 ShipLibE g_shipLib[kShipLib]; int g_shipLibN = 0;
 bool ShipSpecValid(const ShipLibE& e) {
@@ -280,7 +281,7 @@ PendShip g_pendShip = {};
 // Our ship build in flight (tick), the request dtor clears req.
 struct ShipFly { volatile uintptr_t req; uintptr_t req0, spec, src, ent; uint32_t tag, cls; uint64_t tUs, goneUs; bool active; bool jack; };   // spec: our clone of src
 ShipFly g_sfly = {};
-struct ShipWant { uint32_t cls, tag; uint64_t tUs; bool jack; };
+struct ShipWant { uint32_t cls, tag; uint64_t tUs; bool jack; bool hasLook; shipwire::Look look; };   // look: [Coop] ShipLook
 uintptr_t g_jackEnt = 0; uint32_t g_jackTag = 0;
 // [Coop] PeerShipLook: the selector provider, the clone spec of the Jackdaw build in flight (set on the tick before its
 // submit, read by OnBuiltJob on the job thread) and that build's read-back (written by the job, published by the tick).
@@ -316,7 +317,26 @@ void OnOurRequest(uintptr_t req) {   // spawnkey factory detour, our submitting 
 // ghost is built with can be read. Manager job thread under the engine's lock: memory reads only.
 using BuildParamsFn = int(__thiscall*)(void*, int);
 BuildParamsFn g_origBuildParams = nullptr;
+// [Coop] ShipLook: every AI ship build's template and row selection, read here (before the build clears +0x3C) and paired
+// with the entity sub_46D8E0 returns (sub_1996AB0 takes it as the built ship: sub_468830, sub_5001A0 on it). Job thread
+// under the engine's spawning lock (one producer at a time): memory reads and one ring push.
+std::atomic<int> g_lookCap{0};
+Spsc<BuiltLook, 64> g_looks;
+std::atomic<uint32_t> s_lookCaptured{0}, s_lookDropped{0};
+uint64_t HandleId(uintptr_t hc) {   // a handle container's object id (+0xC / +0x10, sub_1B0AC30; spec-loading.md F6)
+    if (!hc || !mem::Readable((const void*)hc, 0x14)) return 0;
+    return ((uint64_t)mem::ReadOr<uint32_t>(hc + 0x10, 0) << 32) | mem::ReadOr<uint32_t>(hc + 0xC, 0);
+}
 int __fastcall DetBuildParams(void* params, void*, int a2) {
+    BuiltLook bl; bool cap = false;
+    if (g_lookCap.load(std::memory_order_relaxed) && mem::ReadOr<uint32_t>((uintptr_t)params, 0) == kShipParamsVt) {
+        const uintptr_t p = (uintptr_t)params;
+        bl.tplId = HandleId(mem::ReadOr<uintptr_t>(p + 0x88, 0));   // the template step's pick (sub_46D6F0 0x0046D7BD / 0x0046D858)
+        bl.selId = HandleId(mem::ReadOr<uintptr_t>(p + 0x4C, 0));   // the builder this call builds from (0x0046D8E9)
+        bl.n = shiplook::SelectorKeys(p + 0x3C, bl.keys, shipwire::kMaxKeys);
+        bl.c8 = mem::ReadOr<uint16_t>(p + 0x3C + 0x0E, 0xFFFF); bl.c14 = mem::ReadOr<uint16_t>(p + 0x3C + 0x1A, 0xFFFF);
+        cap = true;
+    }
     const uintptr_t spec = g_jackSpec;
     if (spec) {
         const uintptr_t arr = mem::ReadOr<uintptr_t>(spec + 0x2C, 0);
@@ -325,7 +345,13 @@ int __fastcall DetBuildParams(void* params, void*, int a2) {
             g_jackRbN = shiplook::SelectorKeys(p + 0x3C, g_jackRbKeys, shiplook::kMaxKeys);
         }
     }
-    return g_origBuildParams(params, a2);
+    const int ent = g_origBuildParams(params, a2);
+    if (cap && ent) {
+        bl.ent = (void*)(uintptr_t)ent;
+        if (g_looks.Push(bl)) s_lookCaptured.fetch_add(1, std::memory_order_relaxed);
+        else s_lookDropped.fetch_add(1, std::memory_order_relaxed);
+    }
+    return ent;
 }
 void OnBuiltJob(uintptr_t req, uintptr_t) {   // spawnkey DetSet entry, manager job thread, before the owner callbacks
     InfGuard gd;
@@ -619,6 +645,51 @@ bool SetJackTemplate(uintptr_t clone, uint32_t tag) {
     return after == (uint32_t)hc;
 }
 
+// [Coop] ShipLook: the host's template and row selection on a replay clone, the Jackdaw route above with the host's ids:
+// the tags cleared (sub_415E80(params+0x30), as 0x0130960E), the template set (sub_469CC0(params, &hc), 0x01309628; it
+// frees +0x14), then a RowSelector whose builder (+0x10) is the host's and whose group tags are the host's at +0x14
+// (sub_872BF0, as 0x01309671). The build's template step then takes +0x88 = +0x10 and copies +0x14 into +0x3C
+// (sub_46D6F0 0x0046D836..0x0046D8BC), and sub_46D8E0 builds from that selector's +0x10. Handles by id: sub_A0BE50
+// (ecx 0x04DD5FA0, id lo, id hi, obj 0; a hard reference, +8 count +1) - used only when already resident (h[2] < 0 and an
+// object): nothing is loaded here. Our references go back the engine's way (lock xadd [hc+8], -1; at 0 in the low 24 bits
+// sub_A0C160(ecx 0x04DD5FA0, hc); 0x0040E72D..0x0040E745). False: nothing changed (the clone builds by class).
+uintptr_t HandleRef(uint64_t id) {
+    if (!id) return 0;
+    return ((uintptr_t(__thiscall*)(uintptr_t, uint32_t, uint32_t, uint32_t))0x00A0BE50)(0x04DD5FA0u, (uint32_t)id, (uint32_t)(id >> 32), 0);
+}
+void HandleUnref(uintptr_t hc) {
+    if (!hc) return;
+    const LONG left = InterlockedDecrement((volatile LONG*)(hc + 8));
+    if ((left & 0xFFFFFF) == 0) ((void(__thiscall*)(uintptr_t, uintptr_t))0x00A0C160)(0x04DD5FA0u, hc);
+}
+bool SetAiLook(uintptr_t clone, uint32_t tag, const shipwire::Look& lk) {
+    const uintptr_t arr = mem::ReadOr<uintptr_t>(clone + 0x2C, 0);
+    const uintptr_t params = arr ? mem::ReadOr<uintptr_t>(arr, 0) : 0;
+    if (!params || mem::ReadOr<uint32_t>(params, 0) != kShipParamsVt || !Readable(params, 0x98) || !lk.tplId) return false;
+    uintptr_t hcT = HandleRef(lk.tplId);
+    uintptr_t hcS = HandleRef(lk.selId ? lk.selId : lk.tplId);
+    const bool okT = hcT && hcT != 0x04DD5F8Cu && mem::HandleObject((const void*)hcT);
+    const bool okS = hcS && hcS != 0x04DD5F8Cu && mem::HandleObject((const void*)hcS);
+    bool done = false;
+    if (okT && okS) {
+        const uint16_t tags = mem::ReadOr<uint16_t>(params + 0x36, 0);
+        ((void(__thiscall*)(uintptr_t))0x00415E80)(params + 0x30);
+        ((void(__thiscall*)(uintptr_t, uintptr_t*))0x00469CC0)(params, &hcT);
+        int missed = 0;
+        const uintptr_t rs = shiplook::MakeSelectorWith(params + 0x3C, hcS, lk.keys, lk.n, &missed);
+        if (rs) shiplook::SetSelector(params, rs);
+        done = mem::ReadOr<uintptr_t>(params + 0x10, 0) == hcT;
+        LOGI("[ShipLook] replay tag %08X: tags %u -> %u, template %016llX set %d, selector %016llX keys %d missed %d rs %08X\n", tag,
+             (unsigned)tags, (unsigned)mem::ReadOr<uint16_t>(params + 0x36, 0), (unsigned long long)lk.tplId, done ? 1 : 0,
+             (unsigned long long)lk.selId, lk.n, missed, (uint32_t)rs);
+    } else {
+        LOGI("[ShipLook] replay tag %08X: template %016llX resident %d, selector %016llX resident %d: built by class\n", tag,
+             (unsigned long long)lk.tplId, okT ? 1 : 0, (unsigned long long)lk.selId, okS ? 1 : 0);
+    }
+    HandleUnref(hcT); HandleUnref(hcS);
+    return done;
+}
+
 bool ShipPick(uint32_t cls, ShipLibE* out) {
     for (int pass = 0; pass < 4; ++pass) {   // 0: class, far spawn; 1: unknown class, far spawn; 2-3: the same, any spawn
         const uint32_t want = (pass & 1) == 0 ? cls : 0;
@@ -743,6 +814,7 @@ void ShipTick(uint64_t nowUs) {
     }
     if (w.jack) { g_jackRbN = -3; g_jackSpec = clone; }   // DetBuildParams reads this build's selector (-3: it never did)
     if (w.jack && !SetJackTemplate(clone, w.tag)) { ++s_sCloneFail; return; }   // leaked, never submitted
+    if (!w.jack && w.hasLook) { if (SetAiLook(clone, w.tag, w.look)) ++s_sLookSet; else ++s_sLookMiss; }   // a miss builds by class, as before
     ((void(__thiscall*)(uintptr_t, uintptr_t))0x006B0570)(container, clone);
     if (!SpecArmed(clone)) { ++s_sCloneFail; NoteShipFail(w.cls, nowUs); LOGW("[Spawn] ship clone %08X not armed after registration\n", (uint32_t)clone); return; }
     g_pendShip = PendShip{ true, clone, 0, e.owner, w.cls, nowUs, false };
@@ -863,7 +935,7 @@ Stats Get() {
                   (uint32_t)s_placeNull, s_tryCap };
 }
 
-bool WantShip(uint32_t cls, uint32_t tag) {
+bool WantShip(uint32_t cls, uint32_t tag, const shipwire::Look* look) {
     if (!g_installed || !tag || !Replayable(cls)) return false;
     if (ShipPending(tag)) return true;
     bool known = false;
@@ -871,7 +943,9 @@ bool WantShip(uint32_t cls, uint32_t tag) {
     if (!known) { ++s_sNoSpec; return false; }
     if (ShipGaveUp(cls, g_nowUs)) { ++s_sGaveUp; return false; }
     if (g_sqN >= kShipQ || !TryAllowed(tag, g_nowUs)) { ++s_sThrottle; return false; }
-    g_sq[g_sqN++] = ShipWant{ cls, tag, g_nowUs };
+    ShipWant& q = g_sq[g_sqN++];
+    q = ShipWant{ cls, tag, g_nowUs, false, look != nullptr };
+    if (look) q.look = *look;
     ++s_sWants;
     return true;
 }
@@ -890,7 +964,7 @@ bool WantJackdaw(uint32_t tag) {
     for (int j = 0; j < g_shipLibN && !any; ++j) if (!g_shipLib[j].bad && ShipSpecValid(g_shipLib[j])) any = true;
     if (!any) { ++s_sNoSpec; return false; }
     if (g_sqN >= kShipQ) { ++s_sThrottle; return false; }
-    g_sq[g_sqN++] = ShipWant{ 7, tag, g_nowUs, true };   // class 7 = Jackdaw (ship.h)
+    g_sq[g_sqN++] = ShipWant{ 7, tag, g_nowUs, true, false };   // class 7 = Jackdaw (ship.h)
     ++s_sWants;
     return true;
 }
@@ -907,6 +981,20 @@ bool InstallLookReadback() {   // [Coop] PeerShipLook only: a read-only detour
     return s_done == 1;
 }
 static_assert(sizeof(JackReadback::keys) / 4 == shiplook::kMaxKeys, "JackReadback holds a full selection");
+static_assert(shipwire::kMaxKeys == shiplook::kMaxKeys, "the ShipLook record holds a full selection");
+
+bool EnableLookCapture() {
+    if (!InstallLookReadback()) return false;
+    g_lookCap.store(1, std::memory_order_release);
+    return true;
+}
+bool TakeBuiltLook(BuiltLook* out) {
+    BuiltLook* f = g_looks.Front();
+    if (!f) return false;
+    *out = *f; g_looks.Pop();
+    return true;
+}
+LookStats GetLookStats() { return LookStats{ s_lookCaptured.load(), s_lookDropped.load(), s_sLookSet, s_sLookMiss }; }
 
 void* TakeJackdaw(uint32_t* tag) {
     if (!g_jackEnt) return nullptr;

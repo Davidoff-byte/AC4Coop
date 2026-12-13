@@ -31,10 +31,12 @@
 #include "sync/savefollow.h"
 #include "sync/walkship.h"
 #include "sync/smoke.h"
+#include "sync/darts.h"
 #include "sync/collect.h"
 #include "engine/actguard.h"
 #include "engine/scguard.h"
 #include "engine/ship.h"
+#include "../hotswap/hs_coop.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
 #include "dev/peership_test.h"
@@ -82,6 +84,7 @@ void Init() {
             });
         } else LOGE("[Guard] action null guard refused (0x00681AC9 differs)\n");
     }
+    hs_coop::Init();   // [Hotswap] F11 item panel (Enabled=1 default): tick order 990, own Present hook
     if (net::Start()) {
         tick::Register("net-in", 100, [](void*, uint64_t) { net::TickDrain(); });   // every received record and event
         presence::Init();   // phase 1: the presence / beat oracle
@@ -112,6 +115,7 @@ void Init() {
         savefollow::Init();     // the guest loads and writes the host's game save ([Coop] SaveFollow)
         walkship::Init();   // standing on the partner's ghost ([Coop] WalkPartnerShip)
         smoke::Init();      // smoke bombs on the other copies ([Coop] SmokeSync)
+        darts::Init();      // blowpipe dart effects, observed and compared ([Coop] DartObserve)
     }
     collect::Init();        // chests / collectibles ([Log] CollectProbe; [Coop] SharedCollect); the probe runs without a link
 #ifdef AC4COOP_DEVTOOLS

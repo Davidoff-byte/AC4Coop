@@ -28,6 +28,12 @@ constexpr uint8_t kPeerPaused = 28;    // sync/pausebeat ([Coop] PauseBeat): a c
                                        // net thread every 500 ms (+ 3 end records): format u8 (1) | paused u8 | world count i16 | tick age ms u32
 constexpr uint8_t kPuppetLook = 29;    // sync/puppetlook ([Coop] PuppetLook): every copy -> every peer, 1 Hz + on change: fmt u8 (1) |
                                        // ver u32 | builder object id u64 | n u8 | selector group-tag keys u32 x n (n <= 52)
+                                       // [Coop] PuppetWeaponItems: a second record, fmt u8 (2) | ver u32 | ni u8 (<= 8) |
+                                       // ni x (WeaponType u8, ItemSettings id u64); a build without it drops fmt 2
+constexpr uint8_t kShipLook = 30;      // sync/ships ([Coop] ShipLook): host -> guests, per streamed AI ship on (re)track + every 5 s:
+                                       // the template and row selection it was built from (sync/shipstate_wire.h)
+constexpr uint8_t kShipDamage = 31;    // sync/ships ([Coop] ShipDamage): host -> guests, per streamed AI ship on change + 1 Hz: the
+                                       // WatercraftDestruction stage of every element (sync/shipstate_wire.h)
 
 // EVENTS types (< 64)
 constexpr uint16_t kBeat = 1;        // sync/presence: a counter every second (reliable-channel oracle)
@@ -46,7 +52,7 @@ constexpr uint16_t kOwnGrant = 10;      // key u64 | epoch u32 | owner u8 | life
 constexpr uint16_t kOwnDamage = 11;     // to the owner: key u64 | amount i32 | attacker u64 | hops u8
 constexpr uint16_t kOwnOutcome = 12;    // from the owner: key u64 | epoch u32 | life i32 | flags u8
 constexpr uint16_t kPvpHit = 14;      // sync/peership ([Coop] PvpShips): to the hit ship's owner: pos/dir/normal f32x3 each | collided u8 | ammo u8 | crewSide u8 | flags u8 | modifier f32 | volley u32
-constexpr uint16_t kShipGone = 13;      // sync/ships: host -> peers, the ship left sync (netId)
+constexpr uint16_t kShipGone = 13;      // sync/ships: host -> peers, the ship left sync (netId); [Coop] ShipReentry: len 1, data[0] 1 = left the radius, still sails
 constexpr uint16_t kNavalHit = 15;      // sync/ships ([Coop] Naval): guest -> host, our hit on the host's AI ship netId (sync/shiphit)
 constexpr uint16_t kFortHit = 18;       // sync/forts ([Coop] Forts): to every peer, our hit on a fort tower: tower pos | pos | dir f32x3 each | damage f32 | ammo u8 | flag u8 | volley u32
 constexpr uint16_t kSinkDrop = 51;     // sync/drops ([Coop] SinkDrops): to every peer, a sinking ship's drop passed here: ship NetId (ev.netId) | kind u8 (0 supplies, 1 survivors)
@@ -60,6 +66,7 @@ constexpr uint16_t kAssassin = 40;      // sync/owned ([Coop] AssassinPair): to 
                                         // a f32x4 | b f32x4 | type u32 | side u32 | f9 f32 | b8 u8 (engine/assassin Params)
 constexpr uint16_t kHitFx = 41;         // sync/hitfx ([Coop] HitFx): to every peer, a native melee hit here: attacker ref u32 |
                                         // target ref u32 | weapon type u32 | a3 a4 a5 u8 (ref: a guard NetId, or 0xFF000000 | peer)
+constexpr uint16_t kDartHit = 52;      // sync/darts ([Coop] DartObserve): to every peer, our player's dart effect on guard NetId (ev.netId): kind u8 (1 berserk, 2 sleep)
 constexpr uint16_t kSmoke = 43;         // sync/smoke ([Coop] SmokeSync): to every peer, our player's smoke bomb: target pos f32x3
 constexpr uint16_t kMissionState = 44;  // sync/mission ([Coop] MissionObserve): to every peer, an objective state change here (0x0072F370):
                                          // objectId u64 | vt u32 | from u8 | to u8 | bound missionId u64

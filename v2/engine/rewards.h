@@ -54,6 +54,17 @@ bool TakePlunder(Plunder* out);            // game tick: one record per sub_17F5
 // ---- game tick only --------------------------------------------------------------------------------------------------
 bool Grant(uint32_t type, uint32_t count); // sub_17F1310(type, &ourCell, count, 0, 0, 1)
 bool Count(uint32_t type, uint32_t* out);  // our inventory count of type (sub_19DB9B0)
+// Why the last Count / Max failed: 0 ok, 1 no player cell (sub_12C20A0), 2 no owner entity (sub_12E7CE0), 3 no inventory
+// handle (*(*(ent+0xE8)+0x1C)), 4 the inventory call returned 3.
+int LastQueryStep();
+// The add by item (settings handle slot, e.g. engine/itemtable ListSlot): sub_17F11E0(slot, &cell, count, 1, 0, 1), as
+// sub_1B0AB50. Has: sub_17F1030(slot, &cell) (1 have, 0 not, -1 no player cell). Person-attended use only.
+int HasItem(const uint32_t* slot);
+// The player's current tool (enum of sub_1310BF0: 4 RopeDart, 16-18 Blowpipe darts) and weapon (sub_1310AA0 enum), as the
+// debug HUD sub_15F6D00 reads them: sub_13AB100 / sub_13AAE40 on the player's component handle. st* = the call's status
+// (3 = no implementor). False when there is no player owner.
+bool Selector(int* tool, int* weapon, int* stTool, int* stWeapon);
+bool GrantItem(const uint32_t* slot, uint32_t count);
 bool Max(uint32_t type, uint32_t* out);    // our inventory max of type (sub_19DB9F0; crew 56 is capped by it)
 
 }  // namespace v2::engine::rewards

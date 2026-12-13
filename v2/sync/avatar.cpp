@@ -18,9 +18,11 @@
 #include "../engine/buildlock.h"
 #include "../engine/fight.h"
 #include "../engine/gear.h"
+#include "../engine/itemtable.h"
 #include "../engine/npc.h"
 #include "../engine/puppet.h"
 #include "../engine/ship.h"
+#include "../engine/world.h"
 #include "../net/net.h"
 
 #include <atomic>
@@ -61,6 +63,7 @@ struct Plan {                                // tick -> the puppet's own update 
 
 struct Remote {
     uint32_t              lookHash = 0; uint64_t lookAtUs = 0; bool lookFull = true; int lookTries = 0;   // [Coop] PuppetLook
+    uint32_t              lookPendHash = 0; uint64_t lookPendUs = 0;   // the look being waited for (its builder) and since when
     uint32_t              blendLerps = 0;   // [Coop] PuppetBlendLerp: plans whose blends were interpolated
     // [Coop] PuppetPauseIdle (tick): the last anim the peer showed standing still on foot, and the silence episode state
     engine::avatar::Anim  idleAnim{};
@@ -96,6 +99,7 @@ struct Remote {
     engine::gear::Set    gear;                // [Coop] PuppetGear: the local player's worn weapons cloned onto ent (tick only)
     uint64_t             gearAtUs = 0;        // when to try the clone (2 s after the spawn, its skeleton posed)
     bool                 gearTried = false;
+    uint64_t             wloadRetryUs = 0; int wloadTries = 0;   // [Coop] PuppetWeaponLoad: re-attach while a template loads
     uint32_t             gearDrives = 0, gearMisses = 0;
     engine::gear::Worn   worn[engine::gear::kMax];   // [Coop] PuppetGear=2: the peer's last worn state (kAvatarGear)
     int                  wornN = 0;
@@ -140,6 +144,27 @@ bool SwapHold(uint64_t nowUs) {
     if (b) g_swapBuilder = b;
     const uint32_t sw = tick::PlayerSwaps();
     if (sw != g_swapSeen) { g_swapSeen = sw; if (g_swapHoldUntilUs < nowUs + 3000000) g_swapHoldUntilUs = nowUs + 3000000; }
+    // krys live 2026-12-13 guest crash 008AF868 (dump 14292): an F11 weapon give changes our worn weapons with no player swap
+    // and no builder change, and the puppet's clones are copies of those weapons. Our worn weapons' (type, mesh) set is read
+    // every 0.1 s; a change holds the puppets 3 s like a swap (their clones are made again from the new weapons).
+    static uint64_t nextWornUs = 0; static uint32_t wornSig = 0;
+    if (nowUs >= nextWornUs) {
+        nextWornUs = nowUs + 100000;
+        engine::gear::Worn w[engine::gear::kMax];
+        const int n = engine::gear::ReadWorn(w);
+        if (n >= 0) {
+            uint32_t h = 2166136261u ^ (uint32_t)n;
+            for (int i = 0; i < n; ++i) {
+                h = (h ^ w[i].type) * 0x01000193u;
+                for (int k = 0; k < 8; ++k) h = (h ^ (uint32_t)((w[i].mesh >> (8 * k)) & 0xFF)) * 0x01000193u;
+            }
+            if (wornSig && h != wornSig) {
+                if (g_swapHoldUntilUs < nowUs + 3000000) g_swapHoldUntilUs = nowUs + 3000000;
+                LOGI("[Avatar] our worn weapons changed (%d now), puppets held 3 s\n", n);
+            }
+            wornSig = h;
+        }
+    }
     return nowUs < g_swapHoldUntilUs;
 }
 bool g_swapHold = false;
@@ -336,13 +361,28 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     }
     // [Coop] PuppetLook: a body built with another look than the partner's latest (it changed outfit, or its record came
     // after the build), or without all of it (its builder not loaded here yet: mode 3 asked for it), is built again
-    if (v.ent && Cfg().puppetLook && hostNow - v.lookAtUs >= 15000000) {
+    // krys 2026-12-13 ("takes a minute"; live 28044: record at 72.5 s, rebuilt at 74.9 with no builder (our reference only),
+    // 89.9 (load asked), 104.9 (builder 1): 32 s, up to 47 s, all three on the 15 s rebuild gap). Now the partner's builder
+    // is taken and asked for every tick while the look differs, and the body is rebuilt as soon as it is loaded (2 s
+    // apart at least), or after 10 s with what is here; the 15 s gap stays only for the incomplete retries.
+    if (v.ent && Cfg().puppetLook) {
         const uint32_t h = puppetlook::HashOf(id);
         if (h && (h != v.lookHash || (!v.lookFull && v.lookTries < 6))) {
-            if (h == v.lookHash) ++v.lookTries; else v.lookTries = 0;
-            v.lookAtUs = hostNow;
-            Despawn(v, id, h != v.lookHash ? "look changed" : "look incomplete");
-            return;
+            engine::puppet::Look lk;
+            const bool hv = puppetlook::Get(id, &lk);
+            const bool ready = !hv || lk.mode < 2 || engine::puppet::BuilderReady(lk.builderId, lk.mode >= 3) == 1;
+            if (h != v.lookPendHash) { v.lookPendHash = h; v.lookPendUs = hostNow; }
+            // an incomplete body whose missing part was the partner's builder, now loaded: also within 2 s
+            const bool builderNow = ready && hv && lk.builderId && lk.builderId != engine::puppet::OwnBuilderId();
+            const uint64_t gap = h != v.lookHash || builderNow ? 2000000ull : 15000000ull;
+            if (hostNow - v.lookAtUs >= gap && (ready || hostNow - v.lookPendUs >= 10000000ull || h == v.lookHash)) {
+                if (h == v.lookHash) ++v.lookTries; else v.lookTries = 0;
+                v.lookAtUs = hostNow;
+                LOGI("[PLook] peer %u: rebuild %.1f s after the look arrived, builder %s\n", id, (hostNow - v.lookPendUs) / 1e6,
+                     ready ? "ready" : "not loaded yet (10 s waited)");
+                Despawn(v, id, h != v.lookHash ? "look changed" : "look incomplete");
+                return;
+            }
         }
     }
     if (g_swapHold) {
@@ -364,7 +404,8 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
         v.ent = ent; v.gen = tick::WorldGen(); v.handle = 0; ++v.spawns;
         if (haveLook) {
             v.lookHash = puppetlook::HashOf(id); v.lookAtUs = hostNow;
-            v.lookFull = used.keys && (look.mode < 2 || used.builder || look.builderId == 0);
+            // the partner's builder is our own (one save, one outfit): built with it, complete (b43ca37: 'look incomplete' every 15 s)
+            v.lookFull = used.keys && (look.mode < 2 || used.builder || look.builderId == 0 || look.builderId == engine::puppet::OwnBuilderId());
             puppetlook::NoteBuilt(id, used);
         } else { v.lookHash = 0; v.lookFull = true; }
         v.gearTried = false; v.gearAtUs = hostNow + 2000000;
@@ -383,6 +424,37 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     // in the plan, the own update writes that ghost first (S-sea-aboard run 1: the host's body lagged its ghost a frame).
     void* ghost = nullptr; HookMath::Transform gm; uint64_t planUs = 0;
     if (peership::DeckPlan(id, &m, &ghost, &gm, &planUs)) { p.pos[0] = m.M41; p.pos[1] = m.M42; p.pos[2] = m.M43; }
+    // [Dev] ShowPartnerAt / ShowPartnerSecs (test rig: the rig's frames show only this copy's own camera): from N s after the
+    // puppet's first spawn, for S s, the partner's puppet stands 3 m in front of our player, facing us, so a frame of our own
+    // view shows its outfit and weapons. Only the puppet's pose here; nothing sent. Not aboard a ghost.
+    if (const int at = Cfg().devShowPartnerAt; at > 0 && !ghost && v.ent) {
+        static uint64_t firstUs[net::kMaxPeers] = {}; static bool logged[net::kMaxPeers][2] = {};
+        if (!firstUs[id]) firstUs[id] = hostNow;
+        const uint64_t from = firstUs[id] + (uint64_t)at * 1000000ull, to = from + (uint64_t)(Cfg().devShowPartnerSecs > 0 ? Cfg().devShowPartnerSecs : 40) * 1000000ull;
+        HookMath::Transform me;
+        void* self = engine::LocalPlayerEntity();
+        if (hostNow >= from && hostNow < to && self && mem::Read((uintptr_t)self + 0x10, &me)) {
+            // c697c62: "3 m along (M21, M22)" put the puppet at x - 3 (row 2 = (-1, 0)) and no frame showed it, so which matrix
+            // row is our facing is UNVERIFIED: the window cycles 4 placements of 10 s each (+row 2, -row 2, +row 1, -row 1),
+            // each logged, and the frame that shows the puppet names the forward axis.
+            static const char* const kDir[4] = { "+row2 (M21,M22)", "-row2", "+row1 (M11,M12)", "-row1" };
+            const int d = (int)(((hostNow - from) / 10000000ull) % 4);
+            float fx = d < 2 ? me.M21 : me.M11, fy = d < 2 ? me.M22 : me.M12;
+            if (d & 1) { fx = -fx; fy = -fy; }
+            const float fl = sqrtf(fx * fx + fy * fy);
+            if (fl > 0.1f) {
+                m = me;
+                m.M41 = me.M41 + 3.0f * fx / fl; m.M42 = me.M42 + 3.0f * fy / fl; m.M43 = me.M43;
+                p.pos[0] = m.M41; p.pos[1] = m.M42; p.pos[2] = m.M43;
+                static int lastD[net::kMaxPeers] = {};   // d + 1; 0 = none yet
+                if (lastD[id] != d + 1) {
+                    lastD[id] = d + 1;
+                    LOGI("[Show] partner %u's puppet 3 m along %s of our player: at (%.2f, %.2f, %.2f), we at (%.2f, %.2f, %.2f); row1 (%.2f, %.2f) row2 (%.2f, %.2f) host %llu us\n",
+                         id, kDir[d], m.M41, m.M42, m.M43, me.M41, me.M42, me.M43, me.M11, me.M12, me.M21, me.M22, (unsigned long long)net::HostNowUs());
+                }
+            }
+        } else if (hostNow >= to && !logged[id][1]) { logged[id][1] = true; LOGI("[Show] partner %u's puppet back at its own pose\n", id); }
+    }
     static const engine::avatar::Anim kNone{};
     v.target[0] = p.pos[0]; v.target[1] = p.pos[1]; v.target[2] = p.pos[2];
     v.facing[0] = m.M21; v.facing[1] = m.M22; v.aboard = ghost != nullptr;
@@ -390,10 +462,52 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     // [Coop] PuppetGear (bug 7 remainder): the local player's worn weapons, cloned once, ride the puppet's bones. The bone
     // pose read here is the one the engine finished last frame (one frame behind the body, like every tick read).
     if (Cfg().puppetGear && v.ent) {
+        if (v.gearTried && v.wloadRetryUs && hostNow >= v.wloadRetryUs) {   // [Coop] PuppetWeaponLoad: attach again (ask / pick up)
+            v.wloadRetryUs = 0; ++v.wloadTries;
+            LOGI("[WeaponLoad] peer %u: re-attach %d (a partner weapon template was asked for or is loading)\n", id, v.wloadTries);
+            engine::gear::Release(v.gear, false); v.gearTried = false; v.gearAtUs = hostNow;
+        }
         if (!v.gearTried && hostNow >= v.gearAtUs) {
             engine::puppet::Look lk;
             const bool meshes = Cfg().puppetWeapons && puppetlook::Get(id, &lk) && lk.nw > 0;
-            const int n = engine::gear::Attach(v.ent, v.gear, meshes ? lk.wtype : nullptr, meshes ? lk.wmesh : nullptr, meshes ? lk.nw : 0);
+            // [Coop] PuppetWeaponTemplates: per partner weapon type, its own template entity when its item differs from ours
+            // and the game's item table has it loaded here (engine/itemtable; never a load request)
+            uint8_t ty[8] = {}; uint64_t it[8] = {}, me[8] = {}; void* tp[8] = {}; int nt = 0, found = 0;
+            if (Cfg().puppetWeaponTemplates && puppetlook::OwnItemsKnown() && (nt = puppetlook::Items(id, ty, it)) > 0) {
+                for (int k = 0; k < nt; ++k) {
+                    if (meshes) for (int j = 0; j < lk.nw; ++j) if (lk.wtype[j] == ty[k]) me[k] = lk.wmesh[j];
+                    if (!it[k] || it[k] == puppetlook::OwnItem(ty[k])) continue;
+                    bool inTable = false;
+                    tp[k] = engine::itemtable::TemplateOf(it[k], &inTable);
+                    if (tp[k]) ++found;
+                    bool al = false;
+                    const uint64_t lid = !tp[k] && inTable ? engine::itemtable::LoadIdOf(it[k], &al) : 0;
+                    char tail[96] = "";
+                    if (lid && Cfg().puppetWeaponLoad) {   // ask the loading thread for it, as sub_12FA080 does; used at a later attach
+                        const engine::puppet::WeaponLoad wl = engine::puppet::AskWeaponEntity(lid, hostNow);
+                        if (wl.state == engine::puppet::WeaponLoad::Loaded) {
+                            // our slot has it; the item table's own handle may be another container (UNVERIFIED): use the
+                            // object only when its vtable is that of our own loaded template of this type
+                            // (at sea our own worn items read 0: any loaded player weapon template's vtable)
+                            const uint32_t ovt = engine::itemtable::LoadedWeaponVt();
+                            if (ovt && ovt == wl.vt) { tp[k] = wl.obj; ++found; }
+                            LOGI("[WeaponLoad] peer %u type %u item %016llX entity %016llX: arrived in our slot %p (vt %08X; a loaded weapon template's vt %08X): %s\n",
+                                 id, ty[k], (unsigned long long)it[k], (unsigned long long)lid, wl.obj, wl.vt, ovt,
+                                 tp[k] ? "template attach" : "not used (vtable differs or no loaded template)");
+                        } else {
+                            LOGI("[WeaponLoad] peer %u type %u item %016llX entity %016llX (AlwaysLoaded %d): %s%s\n", id, ty[k],
+                                 (unsigned long long)it[k], (unsigned long long)lid, al ? 1 : 0, engine::puppet::WeaponLoadName(wl.state),
+                                 wl.state == engine::puppet::WeaponLoad::Asked ? " (sub_A2A6C0, the args of sub_12FA080 0x012FA3D7; our slot, no callback)" : "");
+                            if (wl.state != engine::puppet::WeaponLoad::NoSlot && v.wloadTries < 12) v.wloadRetryUs = hostNow + 5000000;
+                        }
+                    }
+                    if (lid && !Cfg().puppetWeaponLoad) sprintf_s(tail, sizeof(tail), "; the game's build would load entity %016llX (AlwaysLoaded %d, sub_12FA080), not asked", (unsigned long long)lid, al ? 1 : 0);
+                    LOGI("[Gear] peer %u type %u item %016llX: %s%s\n", id, ty[k], (unsigned long long)it[k],
+                         tp[k] ? "template loaded here" : inTable ? "in the item table, entity not loaded here (our own kept)" : "not in the item table (our own kept)", tail);
+                }
+            }
+            const int n = nt > 0 ? engine::gear::Attach(v.ent, v.gear, ty, me, nt, found ? tp : nullptr)
+                                 : engine::gear::Attach(v.ent, v.gear, meshes ? lk.wtype : nullptr, meshes ? lk.wmesh : nullptr, meshes ? lk.nw : 0);
             if (n >= 0 && v.gear.meshPending) v.lookFull = false;   // rebuilt later (the look-incomplete path) once the mesh loaded
             if (n >= 0) { v.gearTried = true; v.wornNew = v.wornN > 0; LOGI("[Gear] puppet of peer %u: %d clone(s)\n", id, n); }
             else v.gearAtUs = hostNow + 1000000;

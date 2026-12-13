@@ -13,6 +13,8 @@ namespace {
 using EnterFn   = int(__thiscall*)(void*);
 using PlunderFn = int(__cdecl*)(int, int, int);
 using GiveFn    = void(__cdecl*)(int, int, int, int, int, int);
+using GetOutFn  = int(__thiscall*)(uint32_t*, int*);                 // sub_13AB100 / sub_13AAE40: retn 4
+using HasFn     = uint8_t(__cdecl*)(const uint32_t*, uint32_t*);   // sub_17F1030: cdecl (&settingsSlot, &cell), add esp,8 at 0x1B0ABFE
 using CellFn    = uint32_t*(__thiscall*)(void*, uint32_t*);          // sub_12C20A0: retn 4, returns its argument
 using PlayerFn  = uint32_t(__thiscall*)(void*, uint32_t*);           // sub_12E7CE0: retn 4, the entity of a player cell
 using GetFn     = int(__thiscall*)(uint32_t*, uint32_t, uint32_t*);  // sub_19DB9B0: retn 8
@@ -189,24 +191,66 @@ bool Grant(uint32_t type, uint32_t count) {
 namespace {
 // The inventory pair sub_19DB9B0 (count, implementor vt+0x10) / sub_19DB9F0 (max, vt+0x14): same shape, thiscall
 // (&h, type, &out), retn 8, 3 = no inventory. ActionSavePirates sub_1B49500 grants crew (56) only while count < max.
+int g_lastStep = 0;
 bool Query(uint32_t fn, uint32_t type, uint32_t* out) {
     *out = 0;
     uint32_t cell = 0;
-    if (!OurCell(&cell)) return false;
+    if (!OurCell(&cell)) { g_lastStep = 1; return false; }
     const uint32_t psm = mem::ReadOr<uint32_t>(0x04DEEDDCu, 0);
     const uint32_t ent = psm ? ((PlayerFn)0x012E7CE0u)((void*)(uintptr_t)psm, &cell) : 0;   // as sub_17F1310 at 0x17F1325
     ReleaseCell(cell);
-    const uint32_t comp = ent ? mem::ReadOr<uint32_t>(ent + 0xE8, 0) : 0;   // sub_6F5F70: *(*(ent+0xE8)+0x1C)
+    if (!ent) { g_lastStep = 2; return false; }
+    const uint32_t comp = mem::ReadOr<uint32_t>(ent + 0xE8, 0);   // sub_6F5F70: *(*(ent+0xE8)+0x1C)
     uint32_t h = comp ? mem::ReadOr<uint32_t>(comp + 0x1C, 0) : 0;
-    if (!h) return false;
+    if (!h) { g_lastStep = 3; return false; }
     uint32_t v = 0;
     const int st = ((GetFn)fn)(&h, type, &v);   // 3 = no inventory (0x19DBA20)
     *out = v;
+    g_lastStep = st == 3 ? 4 : 0;
     return st != 3;
 }
 }  // namespace
 
 bool Count(uint32_t type, uint32_t* out) { return Query(0x019DB9B0u, type, out); }
+int LastQueryStep() { return g_lastStep; }
+
+bool Selector(int* tool, int* weapon, int* stTool, int* stWeapon) {
+    *tool = *weapon = -1; *stTool = *stWeapon = -1;
+    uint32_t cell = 0;
+    if (!OurCell(&cell)) return false;
+    const uint32_t psm = mem::ReadOr<uint32_t>(0x04DEEDDCu, 0);
+    const uint32_t ent = psm ? ((PlayerFn)0x012E7CE0u)((void*)(uintptr_t)psm, &cell) : 0;
+    ReleaseCell(cell);
+    const uint32_t comp = ent ? mem::ReadOr<uint32_t>(ent + 0xE8, 0) : 0;   // sub_6F5F70: *(*(ent+0xE8)+0x1C)
+    uint32_t h = comp ? mem::ReadOr<uint32_t>(comp + 0x1C, 0) : 0;
+    if (!h) return false;
+    // sub_15F6D00 (the debug HUD's WEAPON / TOOL fields) 0x15F6D29..0x15F6D47: h = sub_6F5F70(entity);
+    // sub_13AAE40(&h, &weapon); sub_13AB100(&h, &tool) (thiscall, retn 4; 3 = no implementor)
+    int t = -1, w = -1;
+    *stWeapon = ((GetOutFn)0x013AAE40u)(&h, &w);
+    *stTool = ((GetOutFn)0x013AB100u)(&h, &t);
+    *tool = t; *weapon = w;
+    return true;
+}
+
+int HasItem(const uint32_t* slot) {
+    uint32_t cell = 0;
+    if (!slot || !OurCell(&cell)) return -1;
+    const int r = ((HasFn)0x017F1030u)(slot, &cell) ? 1 : 0;   // sub_1B0AB50 0x1B0ABF9: sub_17F1030(slot, cell)
+    ReleaseCell(cell);
+    return r;
+}
+
+bool GrantItem(const uint32_t* slot, uint32_t count) {
+    uint32_t cell = 0;
+    if (!slot || !count || !OurCell(&cell)) return false;
+    // sub_1B0AB50 0x1B0AC05..0x1B0AC0F: sub_17F11E0(slot, cell, 1, 1, 0, 1) (cdecl, plain retn 0x17F126B): owner sub_12E7CE0 on the
+    // cell, then sub_19DB2C0(slot, ...) on the player's inventory (the shop's add by settings handle). Live (hotswap thread
+    // 2026-12-13): an outfit item added this way changed the worn outfit; swords / sails accepted, not yet seen.
+    ((GiveFn)0x017F11E0u)((int)(uintptr_t)slot, (int)(uintptr_t)&cell, (int)count, 1, 0, 1);
+    ReleaseCell(cell);
+    return true;
+}
 bool Max(uint32_t type, uint32_t* out) { return Query(0x019DB9F0u, type, out); }
 
 }  // namespace v2::engine::rewards

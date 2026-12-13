@@ -1,6 +1,9 @@
 #include "../core/finite.h"
 #include "npc.h"
 #include "deadctx.h"
+#include "../sync/civ_policy.h"
+#include <atomic>
+#include "../core/log.h"
 #include "../core/mem.h"
 #include "scimitar/World.h"
 #include "scimitar/Entity.h"
@@ -10,6 +13,8 @@
 #include "scimitar/Components/CharacterController.h"
 #include "scimitar/Components/Component.h"
 
+#include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <intrin.h>
 
@@ -18,6 +23,14 @@ namespace {
 
 constexpr uint32_t kVtSkeleton = 0x01E41E58;     // v1 7957
 constexpr uint32_t kVtBhvGenericNpc = 0x026E34D8;  // v1 7958: excludes BhvAssassin (player, puppet)
+// [Coop] AnimalRelay: BhvAnimal (class map: vt 0x02687168, size 0x110). IDA 2026-12-13: its object init 0x00FC94C0 and
+// BhvGenericNPC's 0x016A1620 both run the same base init sub_49CF90 (vt 0x01E46778) and then set their own vtable, so it
+// sits in the entity's component array the same way. Accepted as the behaviour component only with SetAnimalBodies(true).
+constexpr uint32_t kVtBhvAnimal = 0x02687168;
+std::atomic<int> g_animalBodies{0};
+// AnimalRelay diagnostics (read-only): where Scan drops an in-range entity that is an animal by role or by component.
+std::atomic<uint32_t> g_aStage[7];   // 0 role 19 in range, 1 + component array, 2 + skeleton, 3 + BhvAnimal, 4 + AI, 5 named;
+                                     // 6 in range with a BhvAnimal component but role != 19
 constexpr uint32_t kVtNpcHealth = 0x02712F60;    // CSrvNPCHealth, v1 15202
 constexpr uint32_t kVtPlayerHealth = 0x0269BBF8; // CSrvPlayerHealth (v1 src/phase1.cpp PdrPlayerLife; slot 16 0x0115ACC0, IDA)
 constexpr int      kLayerPrimary = 0;
@@ -34,7 +47,7 @@ bool Components(uint32_t e, bool& skel, uint32_t& bhv) {
     for (int k = 0; k < n; ++k) {
         const uint32_t vt = comps[k] ? mem::ReadOr<uint32_t>(comps[k], 0) : 0;
         if (vt == kVtSkeleton) skel = true;
-        if (vt == kVtBhvGenericNpc) bhv = comps[k];
+        if (vt == kVtBhvGenericNpc || (vt == kVtBhvAnimal && g_animalBodies.load(std::memory_order_relaxed))) bhv = comps[k];
     }
     return true;
 }
@@ -56,6 +69,24 @@ uint32_t PlayerHealthOf(uint32_t ai) {   // HealthOf with the player's class
     if (!mem::Read((const void*)(uintptr_t)arr, svcs, n * 4u)) return 0;
     for (int k = 0; k < n; ++k) if (svcs[k] && mem::ReadOr<uint32_t>(svcs[k], 0) == kVtPlayerHealth && mem::Readable((void*)(uintptr_t)svcs[k], 0x70)) return svcs[k];
     return 0;
+}
+
+// AnimalRelay, read-only: which health class an animal carries is set in data, not code. CSrvNPCHealth (vt 0x02712F60)
+// derives from CSrvHealth (vt 0x02727088: the dtor 0x01A033B0 ends in 0x01BFF510, which writes the base vtable); CSrvHealth
+// is also built on its own (create stub 0x01C08E30). The first 6 animals with no CSrvNPCHealth log their AI's services.
+std::atomic<int> g_animalSvcLines{0};
+void LogAnimalServices(uint32_t e, int kind, int role, uint32_t ai) {
+    if (g_animalSvcLines.fetch_add(1, std::memory_order_relaxed) >= 6) return;
+    uint32_t arr = 0; uint16_t n = 0;
+    if (!mem::Read(ai + 0x70, &arr) || !mem::Read(ai + 0x76, &n) || !arr || !n || n > 64) { LOGI("[Civ] animal %08X kind %d role %d: AI %08X has no service list\n", e, kind, role, ai); return; }
+    uint32_t svcs[64]; char buf[16 * 10 + 1] = {}; int at = 0, base = 0;
+    if (!mem::Read((const void*)(uintptr_t)arr, svcs, n * 4u)) return;
+    for (int k = 0; k < n && k < 16; ++k) {
+        const uint32_t vt = svcs[k] ? mem::ReadOr<uint32_t>(svcs[k], 0) : 0;
+        if (vt == 0x02727088u) ++base;
+        at += snprintf(buf + at, sizeof(buf) - at, " %08X", vt);
+    }
+    LOGI("[Civ] animal %08X kind %d role %d: no CSrvNPCHealth; %u services, vtables%s; plain CSrvHealth %d\n", e, kind, role, (unsigned)n, buf, base);
 }
 
 }  // namespace
@@ -122,7 +153,53 @@ bool AwarenessOf(void* ent, Aware& out) {   // pure reads; v1 ops/tools/guardwat
 bool Position(void* ent, float out[3]) { return ent && mem::Read(&((Entity*)ent)->m_GlobalMatrix.M41, out, 12); }
 bool Facing(void* ent, float out[2]) { return ent && mem::Read(&((Entity*)ent)->m_GlobalMatrix.M21, out, 8); }
 
-int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap, bool courtesans) {
+void SetAnimalBodies(bool on) { g_animalBodies.store(on ? 1 : 0); }
+int CountRole(int role, const float c[3], float* nearestM, float* nearestPos) {   // read-only, every entity of the world (no range): diagnostics
+    if (nearestM) *nearestM = -1.0f;
+    World* world = World::GetCurrentWorld();
+    if (!world) return 0;
+    BigArrayData list;
+    if (!mem::Read(&world->m_EntityManager.m_Entities, &list, sizeof(list)) || !list.m_ArrayData || list.m_Size <= 0) return 0;
+    const int nobj = list.m_Size > 20000 ? 20000 : list.m_Size;
+    int n = 0; float best = -1.0f;
+    for (int i = 0; i < nobj; ++i) {
+        uint32_t hc = 0, e = 0, kr = 0;
+        if (!mem::Read((uintptr_t)list.m_ArrayData + 4u * i, &hc) || !hc || !mem::Read(hc, &e) || !e || !mem::Read(e + 0x9C, &kr)) continue;
+        if ((int)((kr >> 3) & 0x3Fu) != role) continue;
+        ++n;
+        float p[3];
+        if (c && mem::Read(&((Entity*)(uintptr_t)e)->m_GlobalMatrix.M41, p, 12)) {
+            const float d = sqrtf((p[0] - c[0]) * (p[0] - c[0]) + (p[1] - c[1]) * (p[1] - c[1]) + (p[2] - c[2]) * (p[2] - c[2]));
+            if (best < 0 || d < best) { best = d; if (nearestPos) memcpy(nearestPos, p, sizeof(p)); }
+        }
+    }
+    if (nearestM) *nearestM = best;
+    return n;
+}
+float LaneExtent(bool civilians, bool animals, const float c[3], int* count) {   // read-only, every world entity
+    if (count) *count = 0;
+    World* world = World::GetCurrentWorld();
+    if (!world || !c) return -1.0f;
+    BigArrayData list;
+    if (!mem::Read(&world->m_EntityManager.m_Entities, &list, sizeof(list)) || !list.m_ArrayData || list.m_Size <= 0) return -1.0f;
+    const int nobj = list.m_Size > 20000 ? 20000 : list.m_Size;
+    float best = -1.0f; int n = 0;
+    for (int i = 0; i < nobj; ++i) {
+        uint32_t hc = 0, e = 0, kr = 0;
+        if (!mem::Read((uintptr_t)list.m_ArrayData + 4u * i, &hc) || !hc || !mem::Read(hc, &e) || !e || !mem::Read(e + 0x9C, &kr)) continue;
+        if (!civ::IsRelayedRole((int)((kr >> 3) & 0x3Fu), civilians, animals)) continue;
+        float p[3];
+        if (!mem::Read(&((Entity*)(uintptr_t)e)->m_GlobalMatrix.M41, p, 12)) continue;
+        ++n;
+        const float d = sqrtf(civ::Dist2(p, c));
+        if (d > best) best = d;
+    }
+    if (count) *count = n;
+    return best;
+}
+void AnimalScanStages(uint32_t out[7]) { for (int i = 0; i < 7; ++i) out[i] = g_aStage[i].load(std::memory_order_relaxed); }
+
+int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap, bool courtesans, bool civilians, bool animals) {
     World* world = World::GetCurrentWorld();
     if (!world || cap <= 0) return 0;
     Entity* player = world->GetPlayer();
@@ -142,16 +219,25 @@ int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnl
             inRange = dx * dx + dy * dy + dz * dz <= r2;
         }
         if (!inRange) continue;
-        bool skel; uint32_t bhv;
-        if (!Components(e, skel, bhv) || !skel || !bhv) continue;
         uint32_t kr = 0;
         if (!mem::Read(e + 0x9C, &kr)) continue;
         const int kind = (int)(kr & 7u), role = (int)((kr >> 3) & 0x3Fu);
-        if (fightersOnly && !((kind == 2 || kind == 3) && (IsFighterRole(role) || (courtesans && role == 4)))) continue;
+        const bool animal = animals && civ::IsAnimalRole(role);   // any kind (sub_1650D50 0x01650D50 tests kind 2, role 19)
+        if (animal) g_aStage[0].fetch_add(1, std::memory_order_relaxed);
+        bool skel; uint32_t bhv;
+        const bool comps = Components(e, skel, bhv);
+        if (animals) {
+            if (animal && comps) { g_aStage[1].fetch_add(1, std::memory_order_relaxed); if (skel) g_aStage[2].fetch_add(1, std::memory_order_relaxed); if (skel && bhv) g_aStage[3].fetch_add(1, std::memory_order_relaxed); }
+            if (!animal && comps && bhv && mem::ReadOr<uint32_t>(bhv, 0) == kVtBhvAnimal) g_aStage[6].fetch_add(1, std::memory_order_relaxed);
+        }
+        if (!comps || !skel || !bhv) continue;
+        if (fightersOnly && !animal && !((kind == 2 || kind == 3) && (IsFighterRole(role) || (courtesans && role == 4) || (civilians && civ::IsCivilianRole(role))))) continue;
         const uint32_t ai = (uint32_t)(uintptr_t)AIEntityHelper::GetEntityAI((Entity*)(uintptr_t)e);
         if (!ai || !mem::Readable((void*)(uintptr_t)ai, 0xC0)) continue;
+        if (animal) g_aStage[4].fetch_add(1, std::memory_order_relaxed);
         const uint32_t hp = HealthOf(ai);
-        if (!hp) continue;
+        if (!hp && !animal) continue;   // AnimalRelay: an animal may have no CSrvNPCHealth (UNVERIFIED); then hp reads 0
+        if (!hp) LogAnimalServices(e, kind, role, ai);
         Guard& g = out[n];
         memset(&g, 0, sizeof(g));
         g.ent = (void*)(uintptr_t)e;
@@ -161,8 +247,8 @@ int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnl
         g.pos[0] = m.M41; g.pos[1] = m.M42; g.pos[2] = m.M43;
         HookMath::Quaternion q; HookMath::FromMatrix(&m, &q);
         g.quat[0] = q.x; g.quat[1] = q.y; g.quat[2] = q.z; g.quat[3] = q.w;
-        mem::Read(hp + 0x5C, &g.hp); mem::Read(hp + 0x5E, &g.maxHp);
-        const bool flagsDead = (mem::ReadOr<uint32_t>(hp + 0x60, 0) & 0x01000000u) != 0;
+        if (hp) { mem::Read(hp + 0x5C, &g.hp); mem::Read(hp + 0x5E, &g.maxHp); }
+        const bool flagsDead = hp && (mem::ReadOr<uint32_t>(hp + 0x60, 0) & 0x01000000u) != 0;
         const bool alive = ((bool(__cdecl*)(int))0x0133F550)((int)e);   // v1 EngineIsAlive (6591-6594)
         g.dead = (flagsDead || !alive) ? 1 : 0;
         Human* h = AIEntityHelper::GetHuman((Entity*)(uintptr_t)e);
@@ -186,6 +272,7 @@ int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnl
                 }
             }
         }
+        if (animal) g_aStage[5].fetch_add(1, std::memory_order_relaxed);
         ++n;
     }
     return n;

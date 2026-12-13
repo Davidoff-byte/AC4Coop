@@ -18,9 +18,17 @@ constexpr uint8_t kAiShip = 1, kJackdaw = 2;
 // The ship this world pose stands on in this copy (inside its hull box: half extents from its physic +0x170, +1 m, from
 // 3 m below to 40 m above its origin) and the pose in that ship's frame. False: on no ship we can name. Tick thread.
 bool Find(const float pos[3], const float quat[4], Ref& ref, float lpos[3], float lquat[4]);
+// The same for an owner's body: with [Coop] CrewDeckDrawn the ship the engine says it stands on (Human+0xB30) wins over the
+// nearest box when its box holds the body. Tick thread.
+bool FindFor(void* body, const float pos[3], const float quat[4], Ref& ref, float lpos[3], float lquat[4]);
 // This copy's entity for ref (null: none here). Tick thread.
 void* Resolve(const Ref& ref);
 // The world matrix of a ship-local pose on hull, read now (any thread: guarded reads). False: hull unreadable.
 bool ToWorld(void* hull, const float lpos[3], const float lquat[4], HookMath::Transform& out);
+
+// [Coop] CrewDeckDrawn counters: hull reads refused as not drawn; owner finds that used the engine's ship, and of those
+// the ones that differed from the nearest box.
+struct DrawnStats { uint32_t undrawn = 0, engPick = 0, engOverride = 0; };
+DrawnStats Stats();
 
 }  // namespace v2::deck

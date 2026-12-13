@@ -190,11 +190,55 @@ __declspec(naked) void HumanUpdateDetour() {
 
 bool Install() {
     for (uint32_t i = 0; i < kCmds; ++i) g_cmd[i].seq.store(i, std::memory_order_relaxed);
+    // Another mod already jumps out of this site (Kamzik123's AC4BFCommunityPatches Cheats module patches the same
+    // 6 bytes, cp::Patch::Jump at 0x16FAACD): name the module, since the expected-bytes check below then refuses ours.
+    const uint8_t* site = (const uint8_t*)kHumanUpdateVa;
+    if (site[0] == 0xE9) {
+        const uintptr_t dest = kHumanUpdateVa + 5 + *(const int32_t*)(site + 1);
+        HMODULE m = nullptr; char path[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)dest, &m) && m)
+            GetModuleFileNameA(m, path, sizeof path);
+        LOGE("[tick] Human update 0x016FAACD is already patched by another mod (jmp %08X in %s) - the co-op tick cannot install. "
+             "If that is AC4BFCommunityPatches, set Cheats.dll=False under [Modules] in CommunityPatches\\CommunityPatches.ini\n", (unsigned)dest, path);
+    }
     return hooks::JmpDetour("tick", "HumanUpdate", kHumanUpdateVa, kHumanUpdateBytes, sizeof(kHumanUpdateBytes),
                             (void*)&HumanUpdateDetour, &g_resume);
 }
 
 void Ready() { g_ready.store(1, std::memory_order_release); }
+
+namespace {
+constexpr uintptr_t kAnimalUpdateSlot = 0x0272CB28;   // AnimalActor vt 0x0272CAF0 + 14 * 4
+constexpr uintptr_t kAnimalUpdateFn   = 0x01C9B7D0;
+void* g_animalOrig = nullptr;
+std::atomic<uint32_t> g_animalCalls{0};
+OwnUpdateFn g_animalPre = nullptr;   // AnimalRelay: runs first in every AnimalActor update (owned.cpp binds actors to entries)
+void __cdecl OnAnimalUpdate(void* actor) {
+    g_animalCalls.fetch_add(1, std::memory_order_relaxed);   // every AnimalActor update anywhere in the world (diagnostic)
+    if (!actor || !g_ready.load(std::memory_order_acquire) || !g_inWorld.load(std::memory_order_acquire)) return;
+    if (g_animalPre) g_animalPre(actor);
+    for (int i = 0; i < g_ownN; ++i) g_own[i].fn(actor);
+}
+__declspec(naked) void AnimalUpdateThunk() {   // thiscall: ecx = the AnimalActor; every register and the stack kept
+    __asm {
+        pushad
+        pushfd
+        push ecx
+        call OnAnimalUpdate
+        add  esp, 4
+        popfd
+        popad
+        jmp  dword ptr [g_animalOrig]
+    }
+}
+}  // namespace
+
+void SetAnimalPre(OwnUpdateFn fn) { g_animalPre = fn; }
+uint32_t AnimalUpdates() { return g_animalCalls.load(std::memory_order_relaxed); }
+
+bool InstallAnimalUpdate() {
+    return hooks::PointerSlot("tick", "AnimalActorUpdate", (void**)kAnimalUpdateSlot, (void*)&AnimalUpdateThunk, &g_animalOrig, kAnimalUpdateFn);
+}
 
 void Register(const char* name, int order, TickFn fn) {
     if (g_modN >= 32) { LOGE("[Tick] module %s dropped: the table holds 32\n", name); return; }

@@ -82,6 +82,11 @@ struct Config {
     int  sharedNotoriety;     // SharedNotoriety: one land and one naval wanted level for the pair (sync/notoriety)
     int  declineShipsOnly;    // DeclineShipsOnly: the guest's CrowdHerder decline refuses ship specs only
     int  shipSails;           // ShipSails: the host's AI ships' sail state on their bound hulls (and the ghost) through the nav apply detour
+    int  shipLook;            // ShipLook: the host's AI ship template + row selection relayed; the guest replays / binds by it (sync/ships)
+    int  shipDamage;          // ShipDamage: the host's per-element damage stages (WatercraftDestruction) on the guest's bound hulls
+    int  shipCripple;         // ShipCripple: the host's cripple posts the engine's cripple event on the guest's bound hull
+    int  shipReentry;         // ShipReentry: a ship that leaves the radius keeps its NetId; the guest parks its hull and rebinds it
+    int  shipReentryParkSec;  // ShipReentryParkSec: how long the guest keeps a parked hull for its NetId
     int  peerShipSails;       // PeerShipSails: with PeerShip, the partner's SailState goes to its ghost through the engine setter
     int  peerShipRangeM;      // PeerShipRangeM: the ghost is kept within this distance of our ship, built within 150 m less
     int  peerShipReAdd;       // PeerShipReAdd: a held ghost out of the world is added to it again
@@ -98,6 +103,7 @@ struct Config {
     int  hiredSync;           // HiredSync: dancers / brutes that left their group spot are owned by that copy (pinned)
     int  coordGate;           // CoordGate: our guard death / take steps wait for AI coordinator updates (crash 0x009FF6B0)
     int  logAiFire;           // [Log] AiFire: count the three group-volley implementations per ship (read-only probe)
+    int  logCivCensus;        // [Log] CivCensus: 5 Hz [CivC] lines of the civilian / animal lane (S-civ judge)
     int  logDeck;             // [Log] Deck: once a second the ship-local pose of every guard body standing on a ship (parity K1/K2)
     int  crewDeck;            // CrewDeck: replica bodies on a ship streamed and placed in that ship's frame (sync/deck)
     int  statechartGuard;     // StatechartGuard: skip a statechart transition whose state descriptors are not valid (R6 0x009F9444)
@@ -122,6 +128,14 @@ struct Config {
     int  sharedRewardsWindowSec;   // SharedRewardsWindowSec: "hit the ship" = our own hit within this many s
     int  collectCoordEntity;  // CollectCoordEntity: supply drop / domino identity by their entity via the coordinator chain (engine/collect)
     int  writeGuard;          // WriteGuard: refuse a non-finite transform write (core/finite; always logged)
+    int  crewDeckDrawn;       // CrewDeckDrawn: CrewDeck uses only a partner ghost that is in the world, and the ship the engine says a body stands on (sync/deck)
+    int  civilianRelay;       // CivilianRelay: host-owned civilians near the guest, driven there (sync/owned, civ_policy.h)
+    int  civRadiusM;          // CivRadiusM: the shared area for civilians (m around a remote player / the host's player)
+    int  civMax;              // CivMax: most civilian NetIds the host keeps at once
+    int  animalRelay;         // AnimalRelay: host-owned animals near the guest, driven there (sync/owned, civ_policy.h)
+    int  civLoadRadiusM;      // CivLoadRadiusM: the crowd's outer load radius (engine/crowdload.h), 0 = vanilla
+    int  civLoadKeepM;        // CivLoadKeepM: the crowd's inner keep radius, 0 = vanilla
+    int  civHideSurplus;      // CivHideSurplus: the guest hides its own unpaired civilians inside the shared area
     int  crewKeep;            // CrewKeep: a player's Jackdaw crew never changes owner; bodies we built are never adopted (sync/owned)
     int  replicaDieOwnAction; // ReplicaDieOwnAction: with ReplicaDie=2, the alias playing at the owner's death report is its death action (sync/owned)
     int  replicaDieHold;      // ReplicaDieHold: with ReplicaDie=2, engine action requests on a dead replica are refused (engine/npc DeadHold)
@@ -136,8 +150,34 @@ struct Config {
     int  logHire;             // Hire: the hired-group logic (GcLGroupManipulation) and dancer / brute body diffs
     int  logCtl;              // Ctl: every action controller of our player and the puppets on change (bugs 2 and 7)
     int  logPauseProbe;       // PauseProbe: '[Pause]' lines, the World pause counter (+0x8BC) on change, net thread
+    int  devFakeWeaponItemAt; // [Dev] FakeWeaponItemAt: s after our first item read to send a fake sword item (0 off)
+    int  devFakeWeaponType;
+    int  devFakeWeaponAnyItem; // [Dev] FakeWeaponAnyItem: fall back to any unloaded PlayerWeapons item for the fake
+    int  hotswapEnabled;      // [Hotswap] Enabled: the F11 item panel built into the ASI (hotswap/hs_coop.cpp)
+    int  hotswapKey;          // [Hotswap] Key: virtual key that opens / closes the panel
+    int  hotswapCount;
+    int  hotswapCharProbe;    // [Hotswap] CharacterProbe: capture EntityBuilder builds (0x005FAC00) and list nearby NPC builder ids
+    int  devCharControlAt;    // [Dev] CharacterControlAt: N s, re-wear Edward's own builder (needs [Hotswap] CharacterSwap=1)
+    int  devCharWearAt;       // [Dev] CharacterWearAt: N s, wear [Dev] CharacterWear
+    char devCharWear[64];     // [Dev] CharacterWear: nearest | a saved name | a hex builder id
+    char devCharRestoreAt[32];// [Dev] CharacterRestoreAt: "45" or "45,80": Restore Edward at each
+    int  hotswapCharSwap;     // [Hotswap] CharacterSwap: enable Wear / Restore Edward in the Characters tab
+    int  devOutfitAt;         // [Dev] OutfitAt: N s after the first in-world tick, wear [Dev] Outfit through the hotswap queue
+    char devOutfit[96];       // [Dev] Outfit: an outfit's game name (case-insensitive, exact or substring) or its row hex
+    int  devGiveItemAt;       // [Dev] GiveItemAt: N s after the first in-world tick, give [Dev] GiveItem
+    char devGiveItem[96];     // [Dev] GiveItem: an item's game name or row hex
+    int  devGiveRebuild;      // [Dev] GiveRebuild: 1 = the GiveItem give is followed by the player rebuild (+Rebuild)        // [Hotswap] Count: default Count for Equip / Remove clicks
+    int  devToolGrantKey;     // [Dev] ToolGrantKey: virtual key; one press grants each item of ToolGrantCat once (sync/darts)
+    int  devToolGrantCat;
+    int  devToolGrantAt;      // [Dev] ToolGrantAt: N s after the item list is first read, run the ToolGrantKey press once     // [Dev] ToolGrantCat: the InventoryItemSettings category granted
+    int  devToolUnlock;       // [Dev] ToolUnlock: 1 list the tool progression entries, 2 also set Available (sync/darts)   // [Dev] FakeWeaponType: the WeaponType it replaces
     int  devLoadAsk;          // [Dev] LoadAsk: engine/puppet may queue resource loads (crashed live, s18)
     int  puppetWeapons;       // PuppetWeapons: the partner's own weapon meshes on its puppet (sync/puppetlook + engine/gear)
+    int  dartObserve;         // DartObserve: berserk / sleep reaction applies logged and compared (sync/darts)
+    int  puppetWeaponLoad;    // PuppetWeaponLoad: ask the loading thread for a partner weapon template not loaded here (engine/puppet)
+    int  puppetWeaponMeshSwap;  // PuppetWeaponMeshSwap: set the partner template's mesh on the clone by hand (default 0: crash 008AF868)
+    int  puppetWeaponTemplates; // PuppetWeaponTemplates: the partner's own weapon on its puppet from the item table (engine/itemtable)
+    int  puppetWeaponItems;   // PuppetWeaponItems: the partner's worn weapon item ids, logged against ours (sync/puppetlook)
     int  swapHidePuppet;      // SwapHidePuppet: no partner puppet while our player is swapped (sync/avatar)
     int  swapKeepsWorld;      // SwapKeepsWorld: a new player Human in the same World is no world reload (core/tick)
     int  logGearSig;          // GearSig: '[GearSig]' lines, what tells worn weapons apart (engine/gear; read-only)
@@ -171,6 +211,10 @@ struct Config {
     int  devRewardGuestHitSec;      // RewardGuestHitSec: DevTools, the guest's Jackdaw hits one bound hull (a real engine event) every N s
     int  devPeerShipLookAfterSec;   // PeerShipLookAfterSec: DevTools, the look waits N s after a peer's first ghost (S-appearance control)
     int  devPeerShipLookRebuildSec; // PeerShipLookRebuildSec: DevTools, a ghost wearing the look is rebuilt every N s
+    int  devShowPartnerAt;    // [Dev] ShowPartnerAt: N s after the puppet's first spawn, it stands 3 m in front of us (sync/avatar)
+    int  devShowPartnerSecs;  // [Dev] ShowPartnerSecs: for S s (default 40: 4 placements x 10 s)
+    int  devFakeRole;         // [Dev] FakeRole: which copy runs the test-rig fakes (0 both, 1 host, 2 guest)
+    int  devPeerShipLookDropLast; // PeerShipLookDropLast: send our Jackdaw look without our last N group tags (sync/shiplook)
     int  devPeerShipLookTest; // PeerShipLookTest: DevTools, the sent key sequence is rotated by one (same set, another order)
     int  devPeerShipTest;     // PeerShipTest: phase 4b-E first-build test on the guest (dev/peership_test)
     int  devPuppetStress;     // PuppetStress: N build/add/remove cycles of a puppet body (0 = off)

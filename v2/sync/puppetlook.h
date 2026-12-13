@@ -9,6 +9,8 @@
 //   engine/shiplook MakeSelectorFrom step), 2 also the partner's builder when it is loaded here, 3 also asks the loading
 //   thread for it (sub_A2A6C0, the engine's own player load call; UNVERIFIED live). A body built with another look than
 //   the partner's latest is rebuilt (sync/avatar), at most every 15 s.
+// [Coop] PuppetWeaponItems (default 0): also a fmt 2 record with the worn weapons' item ids (WeaponComponent+0x38),
+// compared against ours and logged ([GearItem]); a measurement, nothing is applied (docs/v2/design/customization-relay.md).
 // Game tick only.
 #include <cstdint>
 #include "../engine/puppet.h"
@@ -18,4 +20,8 @@ void     Init();
 bool     Get(uint8_t peer, engine::puppet::Look* out);   // false: no record from that peer (or the module is off)
 uint32_t HashOf(uint8_t peer);                           // 0: none
 void     NoteBuilt(uint8_t peer, const engine::puppet::LookUsed& u);   // stats and the log line of a build
+// [Coop] PuppetWeaponItems: the partner's worn weapons (WeaponType, ItemSettings id), n <= 8; 0 when none received
+int      Items(uint8_t peer, uint8_t types[8], uint64_t items[8]);
+bool     OwnItemsKnown();                                // our own worn weapons were read (else every compare is unknown)
+uint64_t OwnItem(uint8_t type);                          // our worn weapon's item id of that type (0: none)
 }

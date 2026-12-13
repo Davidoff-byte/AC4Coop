@@ -333,6 +333,15 @@
    "size": 154,
    "status": "unknown"
   },
+  "005001A0": {
+   "addr": "005001A0",
+   "claimed_at": null,
+   "name": "Entity child handles, recursive (thiscall(ent, list{data,cap|flags}), retn 4; ent+0x140 / u16 +0x146; each handle +8 count +1): v2 engine/shipstate, as ActionShipDamageState save sub_199E100 (0x199E179)",
+   "owner": null,
+   "receipts": [],
+   "size": 271,
+   "status": "unknown"
+  },
   "00501DF0": {
    "addr": "00501DF0",
    "claimed_at": null,
@@ -1593,6 +1602,15 @@
    "size": 13,
    "status": "unknown"
   },
+  "0087D470": {
+   "addr": "0087D470",
+   "claimed_at": null,
+   "name": "Visual::SetMesh (thiscall Visual*, Handle* container, retn 4 at 0x0087D523): when the mesh object differs it unregisters (sub_871C90) and destroys (sub_A1E800) the render object +0x10, counts the new container up, exchanges +0xC, counts the old down (sub_A0C160 at 0), rebuilds +0x10 from the mesh (sub_876920 -> mesh vt+0x48), sub_87BDE0, vt+0xC0. Game pattern sub_538440 (via thunk sub_87E4D0, 20 callers): container from sub_A0BE50, SetMesh(&c), own count released. Used by engine/gear PuppetWeaponMeshSwap",
+   "owner": null,
+   "receipts": [],
+   "size": 180,
+   "status": "unknown"
+  },
   "0087FFD0": {
    "addr": "0087FFD0",
    "claimed_at": null,
@@ -1819,6 +1837,15 @@
    "addr": "00A3FB90",
    "claimed_at": null,
    "name": "Scimitar.LoadingThread::GetFastLoadDataStream",
+   "owner": null,
+   "receipts": [],
+   "size": 6,
+   "status": "unknown"
+  },
+  "00A3FBA0": {
+   "addr": "00A3FBA0",
+   "claimed_at": null,
+   "name": "getter mov eax,[0x027F6CE4]; ret (pair of GetFastLoadDataStream at 0x00A3FB90; name unverified)",
    "owner": null,
    "receipts": [],
    "size": 6,
@@ -2157,6 +2184,15 @@
    "size": 85,
    "status": "unknown"
   },
+  "0121CCD0": {
+   "addr": "0121CCD0",
+   "claimed_at": null,
+   "name": "on-stack handle list release (thiscall(&buf[0x400]): handles back unless cap & 0x4000, heap freed unless cap & 0x8000): v2 engine/shipstate, as sub_199E100 (0x199E23B)",
+   "owner": null,
+   "receipts": [],
+   "size": 89,
+   "status": "unknown"
+  },
   "0121F2F0": {
    "addr": "0121F2F0",
    "claimed_at": null,
@@ -2409,6 +2445,24 @@
    "size": 58,
    "status": "unknown"
   },
+  "013AAE40": {
+   "addr": "013AAE40",
+   "claimed_at": null,
+   "name": "player current weapon (thiscall this=&componentHandle, &out; retn 4; 3 = no implementor): implementor vt+0; debug HUD sub_15F6D00 0x15F6D3B; engine/rewards Selector",
+   "owner": null,
+   "receipts": [],
+   "size": 56,
+   "status": "unknown"
+  },
+  "013AB100": {
+   "addr": "013AB100",
+   "claimed_at": null,
+   "name": "player current tool (thiscall this=&componentHandle, &out; retn 4; 3 = no implementor): implementor slot [dword_4DF2A08+0x35] vt+0xC; enum names sub_1310BF0 (4 RopeDart, 16-18 Blowpipe darts); debug HUD sub_15F6D00 0x15F6D47; engine/rewards Selector",
+   "owner": null,
+   "receipts": [],
+   "size": 57,
+   "status": "unknown"
+  },
   "013CEB80": {
    "addr": "013CEB80",
    "claimed_at": null,
@@ -2452,6 +2506,15 @@
    "owner": null,
    "receipts": [],
    "size": 254,
+   "status": "unknown"
+  },
+  "013F8850": {
+   "addr": "013F8850",
+   "claimed_at": null,
+   "name": "NPC behaviour prop set (thiscall, state +0x88 == 4: sub_13EE710 cached +0xB0 component, sub_6CDE90(1) on it at 0x013F88EC; only caller sub_1422350 0x01422392); detoured by engine/naval PropCacheGuard (b43ca37 guest crash 0x00539D6E via 0x013F88F1)",
+   "owner": null,
+   "receipts": [],
+   "size": 236,
    "status": "unknown"
   },
   "01406C70": {
@@ -2628,6 +2691,15 @@
    "size": 104,
    "status": "claimed"
   },
+  "01711360": {
+   "addr": "01711360",
+   "claimed_at": null,
+   "name": "WatercraftElement class info getter (mov eax,[0x029DFB6C] = 0x029E3208; retn): v2 engine/shipstate, as sub_199E100 (0x199E207)",
+   "owner": null,
+   "receipts": [],
+   "size": 6,
+   "status": "unknown"
+  },
   "017114C0": {
    "addr": "017114C0",
    "claimed_at": "2026-11-08T12:57:22Z",
@@ -2731,6 +2803,24 @@
    "owner": null,
    "receipts": [],
    "size": 0,
+   "status": "unknown"
+  },
+  "017F1030": {
+   "addr": "017F1030",
+   "claimed_at": null,
+   "name": "inventory has item (cdecl &settingsSlot, &playerCell; returns u8; caller sub_1B0AB50 add esp,8 at 0x1B0ABFE): owner sub_12E7CE0 then sub_19DBBD0(slot, &out); engine/rewards HasItem",
+   "owner": null,
+   "receipts": [],
+   "size": 145,
+   "status": "unknown"
+  },
+  "017F11E0": {
+   "addr": "017F11E0",
+   "claimed_at": null,
+   "name": "item add by settings handle (cdecl &settingsSlot, &playerCell, count, a4, a5, a6; plain retn 0x17F126B): owner sub_12E7CE0(*0x04DEEDDC, cell) then sub_19DB2C0(slot, ...) on its inventory, else the ship owner path sub_1B19C80; callers sub_1B0AB50 (slot, cell, 1, 1, 0, 1), sub_17F1600; engine/rewards GrantItem",
+   "owner": null,
+   "receipts": [],
+   "size": 140,
    "status": "unknown"
   },
   "017F1310": {
@@ -2896,6 +2986,15 @@
    "owner": null,
    "receipts": [],
    "size": 1900,
+   "status": "unknown"
+  },
+  "019D4910": {
+   "addr": "019D4910",
+   "claimed_at": null,
+   "name": "WatercraftDestruction::SetStage (thiscall(destr, stage), retn 4: +0x4C = stage, then sub_18D1010 applies the stage entry): v2 engine/shipstate, as ActionShipDamageState restore sub_199E250 (0x199E320)",
+   "owner": null,
+   "receipts": [],
+   "size": 108,
    "status": "unknown"
   },
   "019DB9B0": {

@@ -22,11 +22,22 @@ bool  InstallPadGuard();                                      // init: hook GetU
 // builderId: its cached EntityBuilder's object id ([0x04DEEF94] handle container +0xC). mode 1: keys only (our builder),
 // 2: also its builder when that is loaded here, 3: also asks the loading thread for it (UNVERIFIED live).
 struct Look { int n = -1; uint32_t keys[52] = {}; uint64_t builderId = 0; int mode = 0;
-              int nw = 0; uint8_t wtype[8] = {}; uint64_t wmesh[8] = {}; };   // [Coop] PuppetWeapons: worn type -> Visual mesh id
+              int nw = 0; uint8_t wtype[8] = {}; uint64_t wmesh[8] = {};   // [Coop] PuppetWeapons: worn type -> Visual mesh id
+              uint64_t witem[8] = {}; };   // [Coop] PuppetWeaponItems: worn type -> WeaponComponent ItemSettings id (+0x38)
 // [Coop] PuppetLook / PuppetWeapons: a resource by object id, through a reference of our own (taken once, kept for the
 // session; up to 32 ids). Returns the field that holds our handle container when its object is loaded with vtable `vt`,
-// else null; `ask` queues one load (sub_A2A6C0, the engine's player-load call) for an id not loaded. Game tick only.
+// else null (vt 0: any object; such an id is never asked for); `ask` queues one load (sub_A2A6C0, the engine's player-load call) for an id not loaded. Game tick only.
 void* const* HeldResource(uint64_t id, uint32_t vt, bool ask, bool* asked = nullptr);
+// [Coop] PuppetLook fast path: is the partner's outfit builder id loaded here (1), or not yet (0)? Each call advances the
+// same per-id steps as Build (our reference, then one load ask when `ask`), so calling it every tick after a look record
+// arrives asks within 2 frames instead of at the next two 15 s rebuilds. Game tick only.
+int BuilderReady(uint64_t id, bool ask);
+// [Coop] PuppetWeaponLoad: a weapon template entity by id (engine/itemtable LoadIdOf). First call takes our reference
+// (never released); a later call queues ONE load with the game's sub_12FA080 arguments (sub_A2A6C0 ..., 0, 1, 0; our slot,
+// no callback), rate-limited (5 s apart, 8 per session); then reports the object once it is in our slot. Game tick only.
+struct WeaponLoad { enum State { None, NoSlot, RefTaken, Limited, Asked, Waiting, Loaded } state = None; void* obj = nullptr; uint32_t vt = 0; };
+WeaponLoad AskWeaponEntity(uint64_t id, uint64_t nowUs);
+const char* WeaponLoadName(int s);
 struct LookUsed { bool keys = false, builder = false; int missed = 0; bool loadAsked = false; };
 void* Build(Fail& why, const Look* look = nullptr, LookUsed* used = nullptr);   // a body from the player's cached builder + selector
 int   OwnLook(Look* out);
