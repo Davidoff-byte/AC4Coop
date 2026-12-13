@@ -8,6 +8,7 @@
 #include "../core/tick.h"
 #include "../engine/darts.h"
 #include "../engine/itemtable.h"
+#include "../engine/rewards.h"
 #include "../engine/world.h"
 #include "../net/net.h"
 
@@ -68,8 +69,12 @@ void ToolUnlockTick() {
             done[j] = true; ++cnt; if (e[j].locked) ++lk;
             if (e[j].ent) { ++ld; if (o < 88) o += sprintf_s(types + o, sizeof(types) - o, " %d", e[j].type); }
         }
-        LOGI("[ToolUnlock] group cat %u sub %u: %d entries, %d loaded (types%s), %d locked\n", e[i].category, e[i].subCategory, cnt, ld,
-             o ? types : " none", lk);
+        // The inventory count of this category (sub_19DB9B0 via engine/rewards, live-proven for 1 and 56): the inventory type is
+        // the settings' Category (sub_1B0E010 tests settings+0x18 == 51 / 56; ActionSavePirates grants type 56 = crew).
+        uint32_t have = 0, max = 0;
+        const bool hc = engine::rewards::Count(e[i].category, &have), hm = engine::rewards::Max(e[i].category, &max);
+        LOGI("[ToolUnlock] group cat %u sub %u: %d entries, %d loaded (types%s), %d locked | inventory count %s%u max %s%u\n", e[i].category,
+             e[i].subCategory, cnt, ld, o ? types : " none", lk, hc ? "" : "?", have, hm ? "" : "?", max);
     }
     LOGI("[ToolUnlock] %d PlayerWeapons entries: unloaded %d, settings not loaded %d, locked %d, progression entries %d | progression list "
          "mgr %08X +0x218 %08X count %u, category list +0x20C %08X count %u\n", n, unloaded, noSettings, locked, entries, ps.mgr, ps.list,
