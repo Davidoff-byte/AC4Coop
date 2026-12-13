@@ -196,7 +196,9 @@ int Attach(void* puppet, Set& s, const uint8_t* wtypes, const uint64_t* meshes, 
         *(uint32_t*)(uintptr_t)(ch + kHierKind) = 0;   // the clone's father kind: none (no engine pull/push to the player)
         const int wt = WeaponTypeOf(e);
         bool tplMesh = false;
-        if (tpl) {   // the partner's template's visual mesh, a container the template holds loaded
+        if (tpl && !Cfg().puppetWeaponMeshSwap) {
+            LOGI("[Gear] clone of type %d: the partner's template %p found; its mesh is not set (PuppetWeaponMeshSwap=0)\n", wt, tpl);
+        } else if (tpl) {   // the partner's template's visual mesh, a container the template holds loaded
             const uint32_t tv = VisualOf((uint32_t)(uintptr_t)tpl), vis = VisualOf((uint32_t)(uintptr_t)out);
             const uint32_t nh = tv ? mem::ReadOr<uint32_t>(tv + 0xC, 0) : 0;
             const bool loaded = nh && (mem::ReadOr<uint32_t>(nh + 8, 0) & 0x80000000u) && mem::ReadOr<uint32_t>(nh, 0);
@@ -205,7 +207,7 @@ int Attach(void* puppet, Set& s, const uint8_t* wtypes, const uint64_t* meshes, 
                 // the hand assignment of the PuppetWeapons mesh path (run s18: not through sub_A2D870)
                 InterlockedIncrement((volatile LONG*)(uintptr_t)(nh + 8));
                 const uint32_t oh = (uint32_t)InterlockedExchange((volatile LONG*)(uintptr_t)(vis + 0xC), (LONG)nh);
-                if (oh && (mem::ReadOr<uint32_t>(oh + 8, 0) & 0xFFFFFFu) > 1) InterlockedDecrement((volatile LONG*)(uintptr_t)(oh + 8));
+                (void)oh;   // krys live 2026-12-13 guest crash 008AF868 (dump 14292): the old container is no longer counted down by us (the clone's draw data may still use it; a leak at worst)
                 ++s.tplSet; tplMesh = true;
                 LOGI("[Gear] clone of type %d: the partner's template %p mesh %016llX set (ours %016llX)\n", wt, tpl, (unsigned long long)want,
                      (unsigned long long)have);
@@ -230,7 +232,7 @@ int Attach(void* puppet, Set& s, const uint8_t* wtypes, const uint64_t* meshes, 
                     const uint32_t nh = (uint32_t)(uintptr_t)*f;
                     InterlockedIncrement((volatile LONG*)(uintptr_t)(nh + 8));
                     const uint32_t oh = (uint32_t)InterlockedExchange((volatile LONG*)(uintptr_t)(vis + 0xC), (LONG)nh);
-                    if (oh && (mem::ReadOr<uint32_t>(oh + 8, 0) & 0xFFFFFFu) > 1) InterlockedDecrement((volatile LONG*)(uintptr_t)(oh + 8));
+                    (void)oh;   // krys live 2026-12-13 guest crash 008AF868 (dump 14292): the old container is no longer counted down by us (the clone's draw data may still use it; a leak at worst)
                     ++s.meshSet;
                     LOGI("[Gear] clone of type %d: partner mesh %016llX set (ours %016llX)\n", wt, (unsigned long long)want, (unsigned long long)have);
                 } else {

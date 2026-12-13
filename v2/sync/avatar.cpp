@@ -144,6 +144,27 @@ bool SwapHold(uint64_t nowUs) {
     if (b) g_swapBuilder = b;
     const uint32_t sw = tick::PlayerSwaps();
     if (sw != g_swapSeen) { g_swapSeen = sw; if (g_swapHoldUntilUs < nowUs + 3000000) g_swapHoldUntilUs = nowUs + 3000000; }
+    // krys live 2026-12-13 guest crash 008AF868 (dump 14292): an F11 weapon give changes our worn weapons with no player swap
+    // and no builder change, and the puppet's clones are copies of those weapons. Our worn weapons' (type, mesh) set is read
+    // every 0.1 s; a change holds the puppets 3 s like a swap (their clones are made again from the new weapons).
+    static uint64_t nextWornUs = 0; static uint32_t wornSig = 0;
+    if (nowUs >= nextWornUs) {
+        nextWornUs = nowUs + 100000;
+        engine::gear::Worn w[engine::gear::kMax];
+        const int n = engine::gear::ReadWorn(w);
+        if (n >= 0) {
+            uint32_t h = 2166136261u ^ (uint32_t)n;
+            for (int i = 0; i < n; ++i) {
+                h = (h ^ w[i].type) * 0x01000193u;
+                for (int k = 0; k < 8; ++k) h = (h ^ (uint32_t)((w[i].mesh >> (8 * k)) & 0xFF)) * 0x01000193u;
+            }
+            if (wornSig && h != wornSig) {
+                if (g_swapHoldUntilUs < nowUs + 3000000) g_swapHoldUntilUs = nowUs + 3000000;
+                LOGI("[Avatar] our worn weapons changed (%d now), puppets held 3 s\n", n);
+            }
+            wornSig = h;
+        }
+    }
     return nowUs < g_swapHoldUntilUs;
 }
 bool g_swapHold = false;

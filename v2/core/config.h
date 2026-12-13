@@ -145,6 +145,7 @@ struct Config {
     int  puppetWeapons;       // PuppetWeapons: the partner's own weapon meshes on its puppet (sync/puppetlook + engine/gear)
     int  dartObserve;         // DartObserve: berserk / sleep reaction applies logged and compared (sync/darts)
     int  puppetWeaponLoad;    // PuppetWeaponLoad: ask the loading thread for a partner weapon template not loaded here (engine/puppet)
+    int  puppetWeaponMeshSwap;  // PuppetWeaponMeshSwap: set the partner template's mesh on the clone by hand (default 0: crash 008AF868)
     int  puppetWeaponTemplates; // PuppetWeaponTemplates: the partner's own weapon on its puppet from the item table (engine/itemtable)
     int  puppetWeaponItems;   // PuppetWeaponItems: the partner's worn weapon item ids, logged against ours (sync/puppetlook)
     int  swapHidePuppet;      // SwapHidePuppet: no partner puppet while our player is swapped (sync/avatar)
