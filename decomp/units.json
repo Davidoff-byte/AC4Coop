@@ -2463,6 +2463,15 @@
    "size": 254,
    "status": "unknown"
   },
+  "013F8850": {
+   "addr": "013F8850",
+   "claimed_at": null,
+   "name": "NPC behaviour prop set (thiscall, state +0x88 == 4: sub_13EE710 cached +0xB0 component, sub_6CDE90(1) on it at 0x013F88EC; only caller sub_1422350 0x01422392); detoured by engine/naval PropCacheGuard (b43ca37 guest crash 0x00539D6E via 0x013F88F1)",
+   "owner": null,
+   "receipts": [],
+   "size": 236,
+   "status": "unknown"
+  },
   "01406C70": {
    "addr": "01406C70",
    "claimed_at": "2026-11-08T12:43:51Z",

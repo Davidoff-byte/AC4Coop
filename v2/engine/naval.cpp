@@ -125,9 +125,25 @@ void __fastcall MyProp(void* self, void*) {
 }
 }  // namespace
 
+// The sibling: sub_13F8850 (only caller sub_1422350 0x01422392) reads the same cached +0xB0 component through sub_13EE710 in
+// state 4 and calls sub_6CDE90(1) on it (0x013F88EC). b43ca37 S-sea-ai guest crash 0x00539D6E (2026-12-13, dump 27020, the
+// release guard on): 00539D6E <- 0053EF8D <- 006CBEB6 (sub_6CBE00: sub_53ED50(*(*(comp+0x7C)+0x134))) <- 006CDE9E <- 013F88F1.
+static PropFn g_origPropSet = nullptr;
+static void __fastcall MyPropSet(void* self, void*) {
+    if (self && mem::ReadOr<uint32_t>((uintptr_t)self + 0x88, 0) == 4 && mem::Readable((void*)((uintptr_t)self + 0xB0), 4)) {
+        *(volatile uint32_t*)((uintptr_t)self + 0xB0) = 0;
+        s_propCleared.fetch_add(1, std::memory_order_relaxed);
+    }
+    g_origPropSet(self);
+}
+
 bool InstallPropCacheGuard() {
     static const uint8_t kPro[7] = { 0x83, 0xB9, 0x88, 0x00, 0x00, 0x00, 0x04 };   // cmp dword ptr [ecx+88h], 4
-    return hooks::FunctionHook("naval", "prop release 13EE7A0 (cache refresh)", 0x013EE7A0, kPro, sizeof(kPro), (void*)&MyProp, (void**)&g_origProp);
+    static const uint8_t kSetPro[6] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x5C };        // push ebp; mov ebp,esp; sub esp,5Ch
+    const bool a = hooks::FunctionHook("naval", "prop release 13EE7A0 (cache refresh)", 0x013EE7A0, kPro, sizeof(kPro), (void*)&MyProp, (void**)&g_origProp);
+    const bool b = hooks::FunctionHook("naval", "prop set 13F8850 (cache refresh)", 0x013F8850, kSetPro, sizeof(kSetPro), (void*)&MyPropSet,
+                                       (void**)&g_origPropSet);
+    return a && b;
 }
 
 uint32_t PropCacheCleared() { return s_propCleared.load(std::memory_order_relaxed); }

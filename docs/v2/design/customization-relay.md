@@ -549,3 +549,34 @@ C. Jackdaw look (PeerShipLookDropLast)
   add. UNVERIFIED either way.
 - InventoryItemList: 1334 items in 121 groups. Category 32: 2 items (`329B20B6A`, `10DA4FB8E`); category 35: 1 item
   (`78BAE2610`). All three are locked and initialLocked.
+
+### b43ca37 S-sea-ai run (build 2038ec5; host 9016, guest 27020): findings and fixes
+
+1. **Guest crash at 0x00539D6E** (~444 s, at sea, PropCacheGuard on).
+   - Stack: `00539D6E <- 0053EF8D <- 006CBEB6 <- 006CDE9E <- 013F88F1 <- 01422397 ...`.
+   - `013F88F1` is in `sub_13F8850`, the state-4 counterpart of the guarded release `sub_13EE7A0`. Its only caller is
+     `sub_1422350` (`0x01422392`).
+   - It takes the same cached `+0xB0` component through `sub_13EE710` and calls `sub_6CDE90(1)` on it (`0x013F88EC`).
+     That leads to `sub_6CBE00`, then `sub_53ED50(*(*(comp+0x7C)+0x134))`, then the fault.
+   - This is the known 0x00539D6E family (S-sea-aboard 5, S-board 2, S-rewards 2) through the path the guard did not
+     cover.
+   - **Fix:** PropCacheGuard also detours `0x013F8850` (prologue `55 8B EC 83 EC 5C`) and clears `+0xB0` in state 4, as
+     for the release.
+   - No sign it was caused by PeerShipLookDropLast. The ghost had been built once, at 191 s (`rebuilds=0`), 250 s
+     before the crash.
+2. **Outfit: "look incomplete" every 15 s.** The partner's builder id is our own (one save, one outfit), so
+   `engine/puppet Build` uses our builder and leaves `used.builder` false (`puppet.cpp:228`). `lookFull` stayed false.
+   - **Fix:** complete also when `look.builderId == OwnBuilderId()`.
+3. **Sword: the fake did fire on the host** at 172 s (`[GearItem] FAKE: ... 0000000781541318`). The guest received it
+   at 166 s.
+   - The guest's `[Gear] peer 0 type 7 item ..1318: in the item table, entity not loaded here` had no load id:
+     LoadIdOf's picked handle (`AlwaysLoaded ? +4 : +8`) had id 0 on the guest.
+   - **Fix:** LoadIdOf falls back to the other handle of the same record. UNVERIFIED that it names the same template.
+   - The arrival check now compares against any loaded PlayerWeapons template's vtable (`0x02710484` on both copies).
+     At sea our own worn items read 0, so the "own template of the type" check would have refused.
+4. **Jackdaw: PASS in the logs, both directions.**
+   - Guest 191 s: `ghost readback peer 0 ... n 14 ... setHash 80C1EDD3 partner 80C1EDD3 (n 13) own CF429517 match 1
+     ownMatch 0`.
+   - Host 187 s: the same, for peer 1.
+   - The first ghost was built after the look arrived, so no rebuild was needed (`rebuilds=0`).
+   - The visible difference has to come from the frames at 191 s or later.

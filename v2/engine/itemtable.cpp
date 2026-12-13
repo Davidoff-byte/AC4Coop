@@ -166,7 +166,13 @@ uint64_t LoadIdOf(uint64_t itemId, bool* alwaysLoaded) {
             if (!ise || IdOf(mem::ReadOr<uint32_t>(ise, 0)) != itemId) continue;
             const bool al = mem::ReadOr<uint8_t>(ise + 0xC, 0) != 0;   // sub_1B04B30: AlwaysLoaded ? RefEntity (+4) : HandleEntity (+8)
             if (alwaysLoaded) *alwaysLoaded = al;
-            return IdOf(mem::ReadOr<uint32_t>(ise + (al ? 4u : 8u), 0));
+            const uint64_t pick = IdOf(mem::ReadOr<uint32_t>(ise + (al ? 4u : 8u), 0));
+            if (pick) return pick;
+            // b43ca37 guest at sea: the picked handle had id 0 for an item whose pick the host read non-zero; the other handle of
+            // the same entity record (+8 / +4) is used then (UNVERIFIED that it names the same template)
+            const uint64_t other = IdOf(mem::ReadOr<uint32_t>(ise + (al ? 8u : 4u), 0));
+            if (other && alwaysLoaded) *alwaysLoaded = !al;
+            return other;
         }
     }
     return 0;
@@ -259,6 +265,19 @@ int PlayerWeaponEntries(ToolEntry* out, int cap, ProgressionStats* ps) {
         }
     }
     return k;
+}
+
+uint32_t LoadedWeaponVt() {
+    const uint32_t ess = Ess();
+    if (!ess) return 0;
+    const uint32_t arr = mem::ReadOr<uint32_t>(ess + 0x50, 0);
+    const uint16_t n = mem::ReadOr<uint16_t>(ess + 0x56, 0);
+    if (!arr || n > 4096) return 0;
+    for (uint16_t i = 0; i < n; ++i) {
+        const uint32_t ise = mem::ReadOr<uint32_t>(arr + 4u * i, 0);
+        if (void* o = ise ? EntityOf(ise) : nullptr) return mem::ReadOr<uint32_t>((uintptr_t)o, 0);
+    }
+    return 0;
 }
 
 uint64_t OtherUnloadedWeapon(uint64_t exclude) {

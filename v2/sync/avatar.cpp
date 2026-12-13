@@ -366,7 +366,8 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
         v.ent = ent; v.gen = tick::WorldGen(); v.handle = 0; ++v.spawns;
         if (haveLook) {
             v.lookHash = puppetlook::HashOf(id); v.lookAtUs = hostNow;
-            v.lookFull = used.keys && (look.mode < 2 || used.builder || look.builderId == 0);
+            // the partner's builder is our own (one save, one outfit): built with it, complete (b43ca37: 'look incomplete' every 15 s)
+            v.lookFull = used.keys && (look.mode < 2 || used.builder || look.builderId == 0 || look.builderId == engine::puppet::OwnBuilderId());
             puppetlook::NoteBuilt(id, used);
         } else { v.lookHash = 0; v.lookFull = true; }
         v.gearTried = false; v.gearAtUs = hostNow + 2000000;
@@ -418,13 +419,12 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
                         if (wl.state == engine::puppet::WeaponLoad::Loaded) {
                             // our slot has it; the item table's own handle may be another container (UNVERIFIED): use the
                             // object only when its vtable is that of our own loaded template of this type
-                            bool ot = false;
-                            void* own = engine::itemtable::TemplateOf(puppetlook::OwnItem(ty[k]), &ot);
-                            const uint32_t ovt = own ? mem::ReadOr<uint32_t>((uintptr_t)own, 0) : 0;
+                            // (at sea our own worn items read 0: any loaded player weapon template's vtable)
+                            const uint32_t ovt = engine::itemtable::LoadedWeaponVt();
                             if (ovt && ovt == wl.vt) { tp[k] = wl.obj; ++found; }
-                            LOGI("[WeaponLoad] peer %u type %u item %016llX entity %016llX: arrived in our slot %p (vt %08X; our own template vt %08X): %s\n",
+                            LOGI("[WeaponLoad] peer %u type %u item %016llX entity %016llX: arrived in our slot %p (vt %08X; a loaded weapon template's vt %08X): %s\n",
                                  id, ty[k], (unsigned long long)it[k], (unsigned long long)lid, wl.obj, wl.vt, ovt,
-                                 tp[k] ? "template attach" : "not used (vtable differs or no own template)");
+                                 tp[k] ? "template attach" : "not used (vtable differs or no loaded template)");
                         } else {
                             LOGI("[WeaponLoad] peer %u type %u item %016llX entity %016llX (AlwaysLoaded %d): %s%s\n", id, ty[k],
                                  (unsigned long long)it[k], (unsigned long long)lid, al ? 1 : 0, engine::puppet::WeaponLoadName(wl.state),
