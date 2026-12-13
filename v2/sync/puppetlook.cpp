@@ -15,7 +15,7 @@
 namespace v2::puppetlook {
 namespace {
 
-constexpr uint64_t kReadUs = 1000000, kSendUs = 1000000, kStatsUs = 10000000;
+constexpr uint64_t kReadUs = 250000, kSendUs = 1000000, kStatsUs = 10000000;   // read 4x a second: a changed outfit is sent within 0.25 s
 constexpr uint8_t  kFmt = 1;
 constexpr int      kMaxKeys = 52;
 constexpr int      kHead = 1 + 4 + 8 + 1;   // fmt | ver | builder id | n

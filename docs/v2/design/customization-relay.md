@@ -619,3 +619,27 @@ C. Jackdaw look (PeerShipLookDropLast)
   - **Now:** the window is 40 s (ShowPartnerSecs default 40) and cycles +row 2, -row 2, +row 1, -row 1, 10 s each.
     The puppet keeps our own rotation. Each placement is logged with both rows, so the frame that shows the puppet
     names the axis.
+
+### Outfit relay speed (krys 2026-12-13: "takes a minute")
+
+Measured in the live pair `phase1_log_14292` (guest, changed outfit) and `phase1_log_28044` (host). The clocks are each
+copy's own; the host time is the shared one.
+- Guest 66.2 s: local player swap, builder 2C0A3FCE0 -> 99A958CD7. Guest 66.5 s: `[PLook] self ver 2`, sent.
+- Host 72.5 s (host time 3 ms after the send): `[PLook] partner 1 ver 2 ... builder 99A958CD7`.
+- Host 74.9 s: `removed (look changed)`, rebuilt with `builder 0 load asked 0`. The 15 s rebuild gap since the last
+  build ran out. That build only took our reference: `Held` never asks in the call that takes it.
+- Host 89.9 s (+15 s): `look incomplete`, rebuilt with `load asked 1`, still not loaded.
+- Host 104.9 s (+15 s): rebuilt with `builder 1`. The new outfit shows **32.4 s after the record arrived**, and up to
+  about 47 s when the record comes right after a build.
+
+Change (no new flag; PuppetLook=3 behaviour):
+- `engine/puppet BuilderReady(id, ask)` runs every tick while the partner's look differs from the built one. It takes
+  our reference in the first call and asks in the next (`AddLoadTask_Callback`, as before, once per id).
+- The body is rebuilt when the builder is loaded, at least 2 s after the last build. It is also rebuilt after 10 s of
+  waiting, with what is here, as before.
+- An incomplete body whose missing part was the builder is also rebuilt within 2 s of its loading. Other incomplete
+  retries keep the 15 s gap.
+- The sender reads its own look every 0.25 s (was 1 s) and sends on change.
+- New line: `[PLook] peer N: rebuild X s after the look arrived, builder ready / not loaded yet (10 s waited)`.
+- Expected: record + builder load (unmeasured; one load) + at most 2 s. UNVERIFIED live.
+- Crash safety unchanged: the builder is used only through our own reference (s16), and SwapHidePuppet is untouched.
