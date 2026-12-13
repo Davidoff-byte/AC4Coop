@@ -49,9 +49,33 @@ animation actions.
 - `sub_1D40D80` (a state handler called from the dispatcher `sub_1D634D0`) leaves idle for the move state
   `sub_1D3D440` when data+0x98 > 0 (returns transition `569347`).
 
-So writing DestSpeedRatio (slot 1) does reach locomotion for any Human with a HumanGround FSM. Direction (+0x20)
-consumer: not yet found (29 `movaps xmm,[r+20h]` sites in 0x1CE0000-0x1D80000 are the candidates; two read so far are
-unrelated).
+So writing DestSpeedRatio (slot 1) does reach locomotion for any Human with a HumanGround FSM. Direction: see §1a2.
+
+### 1a2. The direction is consumed too, and the whole ground update chain [V]
+
+Chain, top to bottom:
+
+1. **HumanGround main vt `0x026E8AE8` slot 15 = `sub_1D80950(event)`** (only data xref `0x026E8B24`): builds the
+   FSM lazily (same `sub_1D22EC0` as SetSpeedRatio) and calls `sub_1D65BB0(fsm, event)`.
+2. `sub_1D65BB0` is the statechart step: for each active state id (u16 list fsm+0x118, count +0x11E) it asks
+   `sub_1D634D0(state, event)` for a transition code. Code low 10 bits = target. **Target < 0x284 (644)** is an
+   internal state: exit `sub_1D60EC0`, enter `sub_1D65960` + `sub_1D63440` (which runs the state dispatcher
+   `sub_1D5E6E0`). **Target >= 644 leaves the context**: `sub_1D621D0`, then `AIActor::EnterContext(target - 644)`
+   (`sub_52DFF0`). That matches the dead-guards note: `sub_1D659D0(fsm, 663)` = EnterContext(19) = Dead.
+3. Inside `sub_1D634D0`:
+   - `sub_1D40D80` leaves idle for the move state when DestSpeedRatio > 0 (§1a);
+   - **`sub_1DF4960` is the locomotion update**: runs `sub_1CECFC0` (speed and gait from the data), then takes the
+     signed angle between the body's forward (entity matrix row at +0x10) and **DestHeading (data+0x20)** -> state+0x48,
+     gait -> state+0x70, and writes an animation input block at `*(state+0x168)`: +0x60 speed (scope+0x43C), +0x64 turn
+     angle, +0x68, +0x6C gait, +0x70 a value from the entity's +0x5C component +0x8A0, +0x20..+0x50 the body matrix rows.
+   - `sub_1CFBB80(scope)` (callers `sub_1D09210`, `sub_1D570F0`) computes the same signed turn angle into scope+0x448,
+     0 when DestHeading is the zero vector.
+
+So **direction and speed become a turn angle and a speed fed to the animation graph**: locomotion is animation-driven
+(the body moves by the animation, [U] which root-motion consumer moves the entity). This is why setting the matrix
+fights the game while setting DestHeading/DestSpeedRatio does not.
+
+Getter used everywhere: `sub_1D54FD0(x)` = `(x+0xC)->+0xC` (FSM -> scope, built on demand), ~100+ callers.
 
 ### 1b. Job edge direction (from entity-component-tick T1) [V, partial]
 
