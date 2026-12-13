@@ -13,6 +13,7 @@ namespace {
 using EnterFn   = int(__thiscall*)(void*);
 using PlunderFn = int(__cdecl*)(int, int, int);
 using GiveFn    = void(__cdecl*)(int, int, int, int, int, int);
+using GetOutFn  = int(__thiscall*)(uint32_t*, int*);                 // sub_13AB100 / sub_13AAE40: retn 4
 using HasFn     = uint8_t(__cdecl*)(const uint32_t*, uint32_t*);   // sub_17F1030: cdecl (&settingsSlot, &cell), add esp,8 at 0x1B0ABFE
 using CellFn    = uint32_t*(__thiscall*)(void*, uint32_t*);          // sub_12C20A0: retn 4, returns its argument
 using PlayerFn  = uint32_t(__thiscall*)(void*, uint32_t*);           // sub_12E7CE0: retn 4, the entity of a player cell
@@ -212,6 +213,25 @@ bool Query(uint32_t fn, uint32_t type, uint32_t* out) {
 
 bool Count(uint32_t type, uint32_t* out) { return Query(0x019DB9B0u, type, out); }
 int LastQueryStep() { return g_lastStep; }
+
+bool Selector(int* tool, int* weapon, int* stTool, int* stWeapon) {
+    *tool = *weapon = -1; *stTool = *stWeapon = -1;
+    uint32_t cell = 0;
+    if (!OurCell(&cell)) return false;
+    const uint32_t psm = mem::ReadOr<uint32_t>(0x04DEEDDCu, 0);
+    const uint32_t ent = psm ? ((PlayerFn)0x012E7CE0u)((void*)(uintptr_t)psm, &cell) : 0;
+    ReleaseCell(cell);
+    const uint32_t comp = ent ? mem::ReadOr<uint32_t>(ent + 0xE8, 0) : 0;   // sub_6F5F70: *(*(ent+0xE8)+0x1C)
+    uint32_t h = comp ? mem::ReadOr<uint32_t>(comp + 0x1C, 0) : 0;
+    if (!h) return false;
+    // sub_15F6D00 (the debug HUD's WEAPON / TOOL fields) 0x15F6D29..0x15F6D47: h = sub_6F5F70(entity);
+    // sub_13AAE40(&h, &weapon); sub_13AB100(&h, &tool) (thiscall, retn 4; 3 = no implementor)
+    int t = -1, w = -1;
+    *stWeapon = ((GetOutFn)0x013AAE40u)(&h, &w);
+    *stTool = ((GetOutFn)0x013AB100u)(&h, &t);
+    *tool = t; *weapon = w;
+    return true;
+}
 
 int HasItem(const uint32_t* slot) {
     uint32_t cell = 0;

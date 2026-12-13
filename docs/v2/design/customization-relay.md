@@ -450,3 +450,31 @@ SwapKeepsWorld=1 SwapHidePuppet=1`). Same save on both.
 5. Press F10 again. PASS: every item reads `granted already this session`.
 6. Repeat with `ToolGrantCat=32` in a fresh run.
 7. FAIL: a crash, `have 0` after the add, or nothing new in the selector. Send the log either way.
+
+### ToolGrantAt: unattended trigger (2026-12-13, coordinator's exception to the no-timer rule)
+
+- **Trigger:** `[Dev] ToolGrantAt=N` runs the ToolGrantKey press once, N s after this copy first reads the
+  InventoryItemList. It uses the same code, the same once-per-item guard and the same log. Use it on a restored save
+  copy only.
+  - The exception stands because the hotswap thread live-proved `sub_17F11E0` with the cell owner.
+- **Selector read:** the player's current tool and weapon, as the debug HUD `sub_15F6D00` reads them
+  (`0x15F6D29..0x15F6D47`: `h = sub_6F5F70(entity)`, then `sub_13AAE40(&h, &weapon)` and `sub_13AB100(&h, &tool)`;
+  thiscall, `retn 4`, 3 = no implementor).
+  - Logged before the press, after it, and 5 s after.
+  - Tool numbers are those of `sub_1310BF0`: 4 RopeDart, 16-18 Blowpipe darts.
+- **Not found:** a per-tool availability read for the selector. Its interface (`[dword_4DF2A08+0x35]`) has slots
+  +4 (2 arguments), +0x10 and +0x14 with unknown meaning. UNVERIFIED, not called.
+
+Recipe (unattended, one copy, a restored save copy):
+1. Flags: ToolUnlock=1, PuppetWeaponTemplates=1, ToolGrantCat=35, ToolGrantAt=20, ToolGrantKey=0.
+2. PASS lines:
+   - `[ToolGrant] item list read (N items): the press runs in 20 s`, then `[ToolGrant] ToolGrantAt 20 s: press`;
+   - `selector before: current tool T ... weapon W`;
+   - per item: `have 0 -> add (sub_17F11E0 ...) called -> have 1`;
+   - `selector after`, `press 1: category 35, K items ..., A added`;
+   - `selector 5 s after`;
+   - the game keeps running for 60 s more.
+3. FAIL: a crash, `have 0` after the add, or `no player owner`.
+4. Capture: one game-window frame about 10 s after the press with the weapon or tool selector open (hold the selector
+   input), or the inventory screen, if the rig can. Otherwise a plain frame on foot.
+5. Repeat in a fresh run with ToolGrantCat=32.

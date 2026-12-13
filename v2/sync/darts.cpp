@@ -41,7 +41,15 @@ uint64_t g_granted[16] = {}; int g_grantedN = 0;
 uint32_t s_grantPress = 0, s_grantAdd = 0;
 bool AlreadyGranted(uint64_t id) { for (int i = 0; i < g_grantedN; ++i) if (g_granted[i] == id) return true; return false; }
 
+void LogSelector(const char* when) {
+    int t, w, st, sw;
+    if (!engine::rewards::Selector(&t, &w, &st, &sw)) { LOGI("[ToolGrant] selector %s: no player owner\n", when); return; }
+    LOGI("[ToolGrant] selector %s: current tool %d (status %d; 4 RopeDart, 16-18 Blowpipe darts, 0 Nothing) weapon %d (status %d) host %llu us\n",
+         when, t, st, w, sw, (unsigned long long)net::HostNowUs());
+}
+
 void ToolGrantPress() {
+    LogSelector("before");
     ++s_grantPress;
     const int cat = Cfg().devToolGrantCat;
     if (cat == 2 || cat <= 0) { LOGW("[ToolGrant] press %u refused: ToolGrantCat %d (2 = every weapon, never granted)\n", s_grantPress, cat); return; }
@@ -70,6 +78,7 @@ void ToolGrantPress() {
              (unsigned long long)all[i].id, all[i].category, all[i].subCategory, all[i].itemName, all[i].locked, before, (const void*)slot,
              ok ? "called" : "refused (no player cell)", after, (unsigned long long)net::HostNowUs());
     }
+    LogSelector("after");
     LOGI("[ToolGrant] press %u: category %d, %d items (of %d listed), %u added this session\n", s_grantPress, cat, seen, total, s_grantAdd);
 }
 
@@ -176,6 +185,13 @@ void OnHit(const net::InEvent& in) {
 
 void Tick(void*, uint64_t nowUs) {
     if (g_unlock) ToolUnlockTick();
+    if (const int at = Cfg().devToolGrantAt; at > 0) {   // unattended once-per-session trigger (restored save copy)
+        static uint64_t firstUs = 0, firedUs = 0; static bool fired = false, late = false;
+        if (!firstUs) { int tot = 0; engine::itemtable::ListItem one[1]; if (engine::itemtable::AllItems(one, 1, &tot) > 0) { firstUs = nowUs;
+            LOGI("[ToolGrant] item list read (%d items): the press runs in %d s\n", tot, at); } }
+        if (firstUs && !fired && nowUs - firstUs >= (uint64_t)at * 1000000ull) { fired = true; firedUs = nowUs; LOGI("[ToolGrant] ToolGrantAt %d s: press\n", at); ToolGrantPress(); }
+        if (fired && !late && nowUs - firedUs >= 5000000ull) { late = true; LogSelector("5 s after"); }
+    }
     if (const int key = Cfg().devToolGrantKey; key > 0 && key < 256) {
         const bool down = GameHasFocus() && (GetAsyncKeyState(key) & 0x8000) != 0;
         if (down && !g_grantDown) ToolGrantPress();
@@ -232,13 +248,13 @@ void Init() {
         LOGE("[Dart] both reaction hooks refused (0x01986CC0 / 0x01763900 differ): DartObserve off\n");
         g_observe = false;
     }
-    const bool grant = Cfg().devToolGrantKey > 0 && Cfg().devToolGrantKey < 256;
+    const bool grant = (Cfg().devToolGrantKey > 0 && Cfg().devToolGrantKey < 256) || Cfg().devToolGrantAt > 0;
     if (!g_observe && !g_unlock && !grant) return;
     if (g_observe) net::OnEventType(wire::kDartHit, &OnHit);
     tick::Register("darts", 266, &Tick);
     if (g_observe) LOGI("[Dart] observe on: berserk / sleep reactions are logged; ours on a synced guard go to every peer (nothing is applied)\n");
     if (g_unlock) LOGI("[ToolUnlock] %d: list only (settings, progression, category; no write)\n", g_unlock);
-    if (grant) LOGW("[ToolGrant] on: key %d adds each item of category %d once (sub_17F11E0; person-attended only)\n", Cfg().devToolGrantKey, Cfg().devToolGrantCat);
+    if (grant) LOGW("[ToolGrant] on: key %d / at %d s adds each item of category %d once (sub_17F11E0)\n", Cfg().devToolGrantKey, Cfg().devToolGrantAt, Cfg().devToolGrantCat);
 }
 
 }  // namespace v2::darts
