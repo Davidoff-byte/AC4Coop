@@ -142,6 +142,7 @@
     <ClCompile Include="engine\scguard.cpp" />
     <ClCompile Include="engine\ship.cpp" />
     <ClCompile Include="engine\spawnkey.cpp" />
+    <ClCompile Include="engine\crowdload.cpp" />
     <ClCompile Include="engine\spawnlib.cpp" />
     <ClCompile Include="engine\shiplook.cpp" />
     <ClCompile Include="engine\shipstate.cpp" />
