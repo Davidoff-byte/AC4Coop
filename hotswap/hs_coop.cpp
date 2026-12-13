@@ -16,6 +16,7 @@ bool g_logInit = false;
 const char* g_log = nullptr;
 
 void HotswapTick(void*, uint64_t) { hs::PumpTick(); }
+char g_logLeaf[64];
 }  // namespace
 
 namespace hs {
@@ -36,7 +37,9 @@ void Init() {
         LOGW("[Hotswap] the standalone AC4Hotswap.asi is loaded too - the built-in panel stays off (remove that file)\n");
         return;
     }
-    g_log = Paths::LogPath("AC4Hotswap.log");
+    // per process: two copies run from one install share the log directory (live 2026-12-13: the guest truncated the host's log)
+    _snprintf_s(g_logLeaf, _TRUNCATE, "AC4Hotswap.%lu.log", GetCurrentProcessId());
+    g_log = Paths::LogPath(g_logLeaf);
     InitializeCriticalSection(&g_logCs);
     g_logInit = true;
     { FILE* f = nullptr; if (fopen_s(&f, g_log, "w") == 0 && f) { fputs("AC4Hotswap (co-op built-in) loaded\n", f); fclose(f); } }
