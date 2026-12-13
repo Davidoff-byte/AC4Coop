@@ -150,6 +150,9 @@ struct Config {
     int  devFakeWeaponItemAt; // [Dev] FakeWeaponItemAt: s after our first item read to send a fake sword item (0 off)
     int  devFakeWeaponType;
     int  devFakeWeaponAnyItem; // [Dev] FakeWeaponAnyItem: fall back to any unloaded PlayerWeapons item for the fake
+    int  hotswapEnabled;      // [Hotswap] Enabled: the F11 item panel built into the ASI (hotswap/hs_coop.cpp)
+    int  hotswapKey;          // [Hotswap] Key: virtual key that opens / closes the panel
+    int  hotswapCount;        // [Hotswap] Count: default Count for Equip / Remove clicks
     int  devToolGrantKey;     // [Dev] ToolGrantKey: virtual key; one press grants each item of ToolGrantCat once (sync/darts)
     int  devToolGrantCat;
     int  devToolGrantAt;      // [Dev] ToolGrantAt: N s after the item list is first read, run the ToolGrantKey press once     // [Dev] ToolGrantCat: the InventoryItemSettings category granted

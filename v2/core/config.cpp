@@ -229,6 +229,9 @@ Key g_keys[] = {
     I("Dev",      "FakeWeaponAnyItem", devFakeWeaponAnyItem, 0, "2026-12-13 (test rig): 1 = when FakeWeaponItemAt finds no other loaded weapon of FakeWeaponType, send any other PlayerWeapons item whose entity is not loaded here (its WeaponType is unknown), so the receiver's 'entity not loaded here ... would load entity' path runs. Read-only on both sides. 0 off"),
     I("Dev",      "FakeWeaponType",   devFakeWeaponType, 7,   "2026-12-13: the WeaponType FakeWeaponItemAt replaces (7 = Dual Wield, sub_1310D00)"),
     I("Dev",      "LoadAsk",          devLoadAsk,       0,    "2026-12-12: engine/puppet HeldResource may queue a load (sub_A2A6C0) for an id not loaded here; crashed live in run s18 (a weapon mesh id), off"),
+    I("Hotswap",  "Enabled",          hotswapEnabled,    1,    "2026-12-13: 1 = the F11 item panel built into the co-op ASI (hotswap/, README.md): wear any outfit, give any weapon / tool / ship part; actions run from the co-op tick (module order 990, in a world only; no second detour at 0x016FAACD), the panel draws from its own Present hook; off when the standalone AC4Hotswap.asi is also loaded; not run live in the co-op build"),
+    I("Hotswap",  "Key",              hotswapKey,        122,  "2026-12-13: virtual-key code that opens / closes the hotswap panel (122 = F11; F6 regroup, F7/F8 lobby, F9 travel)"),
+    I("Hotswap",  "Count",            hotswapCount,      1,    "2026-12-13: default Count for the hotswap panel's Equip / Remove clicks (1-99)"),
     I("Dev",      "PuppetStress",     devPuppetStress,  0,    "DevTools only: phase 2 spawn-fault test"),
 };
 #undef I
