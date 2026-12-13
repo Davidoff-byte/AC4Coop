@@ -1818,7 +1818,7 @@
   "00A3FBA0": {
    "addr": "00A3FBA0",
    "claimed_at": null,
-   "name": "Scimitar.LoadingThread::GetLoadPriority (mov eax,[0x027F6CE4]; ret)",
+   "name": "getter mov eax,[0x027F6CE4]; ret (pair of GetFastLoadDataStream at 0x00A3FB90; name unverified)",
    "owner": null,
    "receipts": [],
    "size": 6,
