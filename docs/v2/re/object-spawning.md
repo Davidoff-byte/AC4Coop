@@ -93,7 +93,7 @@ group adds 6D06A0 / 718300, GameplayCoordinatorWorldComponent 73C190, transient 
 
 | Type | Create | Place | Stream in/out | Register | Destroy |
 |---|---|---|---|---|---|
-| Placed world props, ropes, beams, ladders, crates, haystacks | loaded with their data group (EntityGroup vt 0x01E4A128 / WorldEntityGroup vt 0x01E64680, ctor sub_6DEFC0) | from data | group slot 30 sub_4F8AF0 adds children (+0x140, u16 +0x146), slot 31 sub_4F8B50 removes; cell loader that calls them **not yet found** (GridPartition vt 0x01E535D0, StreamableObject vt 0x01E63C98 are leads) | world start sub_7224F0 (world+0x30 groups via 6D06A0), sub_71D010 -> sub_718300 (world+0x44 root arrays, flag 1) | group remove / world unload |
+| Placed world props, ropes, beams, ladders, crates, haystacks | loaded with their data group (EntityGroup vt 0x01E4A128 / WorldEntityGroup vt 0x01E64680, ctor sub_6DEFC0) | from data | group slot 30 sub_4F8AF0 adds children (+0x140, u16 +0x146), slot 31 sub_4F8B50 removes; see §4a: world root added once on load, graphics registration streams | world start sub_7224F0 (world+0x30 groups via 6D06A0), sub_71D010 -> sub_718300 (world+0x44 root arrays, flag 1) | group remove / world unload |
 | NPCs | spawn pipeline | see spawner-system.md | spawner-system.md | 5A8A80 | spawner-system.md |
 | Spawned objects via spawn params | SpawnObjectParams / SpawnInventoryParams slot 31 | pipeline | pipeline | 422FF0 -> 5A8A80 | pipeline |
 | Smoke, gear throwables | GamePlaySettings template + 1462DB0 etc. | SetPosition / bone attach | n/a | AddEntity | runtime flag sweep / owner |
@@ -103,8 +103,38 @@ group adds 6D06A0 / 718300, GameplayCoordinatorWorldComponent 73C190, transient 
 | Ship projectiles | ShipProjectile vt 0x02692380 ctor sub_1092880 (0x2C0) + BallisticProjectile component vt 0x026983A8 ctor sub_1140170 | ballistic | n/a | not via 527BA0 [static, caller map incomplete] | dtor sub_113AFF0 |
 | Rope / climb nav | SwingRopeComponent vt 0x0270B3B0 (0x140), RopeComponent 0x01E4CDD8, RopeComponentNew 0x01E57628, Beam/Climb/GroundCustomNavigationZone 0x02702348 / 0x026B39D0 / 0x02693600, OLLadder 0x0269F350 | data | with group | with entity | with entity |
 
-Not mapped yet: animal spawn source, supply/loot chest handler, which call sites spawn land projectiles,
-the cell-streaming loader. These are UNPROVEN gaps, not negatives.
+Not mapped yet: animal spawn source, supply/loot chest handler, which call sites spawn land projectiles.
+Streaming: see §4a. These are UNPROVEN gaps, not negatives.
+
+## 4a. How placed objects come in (streaming) [static, 2026-12-13 pass 2]
+
+All 26 direct callers of QueueAdd sub_5A8A80 and all 37 of AddEntity sub_70E860 were listed (xrefs_to,
+SP). sub_5A7F20 (the queue) and sub_5A8080 (remove) each have exactly one caller (5A8A80 / 5A8AC0), so
+every world add and remove in SP goes through those two entries. The only callers that add *placed data*
+in bulk are:
+
+- **World root, async:** sub_71D0F0 (called by world start sub_7224F0 and by the world command processor
+  sub_924F60 case 3) starts an async resource load sub_A2A6C0 of the root at world+72 (ids at root+12/+16)
+  with completion callback sub_71D0A0. The callback (only when world+2176 <= 1) queues sub_71D010, which
+  swaps world+72 into world+68 and runs sub_718300: QueueAdd(world, e, 0xFFFF, **flag 1**) for every entity
+  in the root's two arrays (+0x0C / u16 +0x12 and +0x14 / u16 +0x1A).
+- **World groups at start:** sub_7224F0 -> sub_6D06A0 adds each entity of the world+0x30 group list.
+
+The world command processor sub_924F60 (8 cases; enqueued by sub_9252E0, sub_925570, sub_925670) is the
+time-sliced side: case 6 walks a group's entity array (+0x10, count +0x1C) from index a2 with budget a3 and
+registers each entity with the graphics manager (sub_924E20 -> sub_8AE670, children via sub_5001A0); case 7
+unregisters a whole group (sub_924E20 per entity, then sub_48D9A0(world, group, 0)); cases 0/1 do one entity,
+gated on +0xD0 (world-membership count) and +0x58. sub_924C60 is the graphics removal (sub_8AF3E0).
+
+Reading [static]: entities of a loaded area join the **world** once (root/group add); what streams by
+distance afterwards is their **graphics registration**, not world membership. UNPROVEN until the live probe:
+oracle = while travelling, `[ObjProbe] new ADD` lines whose return address is 0x718361/0x7183AD (root add)
+appear only at load, and no other ADD return site fires per cell. If a different site fires in bulk while
+moving, that site is the cell loader. Not yet decoded: what decides which group gets case 6 (sub_9252E0
+family), and the RegionCellData classes' role.
+
+Dead end recorded: sub_41F540 (<- sub_420790) instantiates by name from `[name]` markup in a UTF-16 string and
+adds to world -- inline objects in text, not a streamer.
 
 ## 5. Notes for the rope dart thread
 
