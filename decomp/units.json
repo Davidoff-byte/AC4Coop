@@ -1593,6 +1593,15 @@
    "size": 13,
    "status": "unknown"
   },
+  "0087D470": {
+   "addr": "0087D470",
+   "claimed_at": null,
+   "name": "Visual::SetMesh (thiscall Visual*, Handle* container, retn 4 at 0x0087D523): when the mesh object differs it unregisters (sub_871C90) and destroys (sub_A1E800) the render object +0x10, counts the new container up, exchanges +0xC, counts the old down (sub_A0C160 at 0), rebuilds +0x10 from the mesh (sub_876920 -> mesh vt+0x48), sub_87BDE0, vt+0xC0. Game pattern sub_538440 (via thunk sub_87E4D0, 20 callers): container from sub_A0BE50, SetMesh(&c), own count released. Used by engine/gear PuppetWeaponMeshSwap",
+   "owner": null,
+   "receipts": [],
+   "size": 180,
+   "status": "unknown"
+  },
   "0087FFD0": {
    "addr": "0087FFD0",
    "claimed_at": null,
