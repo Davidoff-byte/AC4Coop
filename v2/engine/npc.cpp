@@ -2,6 +2,7 @@
 #include "npc.h"
 #include "../sync/civ_policy.h"
 #include <atomic>
+#include "../core/log.h"
 #include "../core/mem.h"
 #include "scimitar/World.h"
 #include "scimitar/Entity.h"
@@ -11,6 +12,7 @@
 #include "scimitar/Components/CharacterController.h"
 #include "scimitar/Components/Component.h"
 
+#include <cstdio>
 #include <cstring>
 #include <intrin.h>
 
@@ -62,6 +64,24 @@ uint32_t PlayerHealthOf(uint32_t ai) {   // HealthOf with the player's class
     if (!mem::Read((const void*)(uintptr_t)arr, svcs, n * 4u)) return 0;
     for (int k = 0; k < n; ++k) if (svcs[k] && mem::ReadOr<uint32_t>(svcs[k], 0) == kVtPlayerHealth && mem::Readable((void*)(uintptr_t)svcs[k], 0x70)) return svcs[k];
     return 0;
+}
+
+// AnimalRelay, read-only: which health class an animal carries is set in data, not code. CSrvNPCHealth (vt 0x02712F60)
+// derives from CSrvHealth (vt 0x02727088: the dtor 0x01A033B0 ends in 0x01BFF510, which writes the base vtable); CSrvHealth
+// is also built on its own (create stub 0x01C08E30). The first 6 animals with no CSrvNPCHealth log their AI's services.
+std::atomic<int> g_animalSvcLines{0};
+void LogAnimalServices(uint32_t e, int kind, int role, uint32_t ai) {
+    if (g_animalSvcLines.fetch_add(1, std::memory_order_relaxed) >= 6) return;
+    uint32_t arr = 0; uint16_t n = 0;
+    if (!mem::Read(ai + 0x70, &arr) || !mem::Read(ai + 0x76, &n) || !arr || !n || n > 64) { LOGI("[Civ] animal %08X kind %d role %d: AI %08X has no service list\n", e, kind, role, ai); return; }
+    uint32_t svcs[64]; char buf[16 * 10 + 1] = {}; int at = 0, base = 0;
+    if (!mem::Read((const void*)(uintptr_t)arr, svcs, n * 4u)) return;
+    for (int k = 0; k < n && k < 16; ++k) {
+        const uint32_t vt = svcs[k] ? mem::ReadOr<uint32_t>(svcs[k], 0) : 0;
+        if (vt == 0x02727088u) ++base;
+        at += snprintf(buf + at, sizeof(buf) - at, " %08X", vt);
+    }
+    LOGI("[Civ] animal %08X kind %d role %d: no CSrvNPCHealth; %u services, vtables%s; plain CSrvHealth %d\n", e, kind, role, (unsigned)n, buf, base);
 }
 
 }  // namespace
@@ -161,6 +181,7 @@ int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnl
         if (!ai || !mem::Readable((void*)(uintptr_t)ai, 0xC0)) continue;
         const uint32_t hp = HealthOf(ai);
         if (!hp && !animal) continue;   // AnimalRelay: an animal may have no CSrvNPCHealth (UNVERIFIED); then hp reads 0
+        if (!hp) LogAnimalServices(e, kind, role, ai);
         Guard& g = out[n];
         memset(&g, 0, sizeof(g));
         g.ent = (void*)(uintptr_t)e;

@@ -23,6 +23,19 @@ With both at 0 the code paths are skipped, apart from the new `civ` announce byt
 - **Animal update**: AnimalActor slot 14 (0x0272CB28) holds `sub_1C9B7D0`. It and the Human update are the only two code callers of the base `sub_52DF80`, so `sub_1C9B7D0` is AnimalActor's update. AnimalRelay swaps that pointer slot for a thunk that runs the same own-update handlers and then the original.
 - **Safety of the shared calls**: is-alive 0x0133F550 and `Human::GetActionComponent` 0x005FC110 do only generic component lookups with null checks. GetHuman 0x013905A0 = GetEntityAI -> `sub_7026E0` -> vt[18](0) - 0x10C.
 - **R6 caution**: removing a civilian runs the PickpocketBump statechart teardown (crash family at 0x009F9444, docs/v2/re/r6-statechart.md). This lane therefore **never removes a guest civilian**: surplus bodies are hidden (Entity::SetIsHidden with the SafeHide checks) and shown again later.
+- **Animal spawn/unspawn notification** (2026-12-13, AC4BFSP, read in IDA):
+  - AnimalAI (vt 0x026DC598) slot 8 (0x026DC5B8) = `sub_1650D50`. When entity+0x9C reads kind 2 and role 19, it builds an AnimalSpawnedEvent (vt 0x0270614C, size 0x30; the event's own placement ctor is 0x0192A680) and fills it:
+    - event+0x20 = the entity handle (entity+0xC8);
+    - event+0x10 = the entity position.
+
+    It posts the event to the event manager at `dword_4DEEDD0+196` through `sub_649F80`. The allocation goes through `sub_164F8B0` (a list at 0x02AC1FBC).
+  - Slot 9 (0x026DC5BC) = `sub_1650E30` raises AnimalUnspawnedEvent (vt 0x026D2FE8, size 0x10).
+  - So every animal entering or leaving the world passes through these two slots. They are the place for a per-animal announce hook, if pairing on the guest by role and distance proves too loose.
+  - The code that builds the animal entity itself is still not located. The AnimalActor ctor 0x01C79050 has one caller, `sub_1C835E0` (size 0x21), the class factory's create stub, so animals are built from data (a template), not by a dedicated spawner.
+- **Animal health**: CSrvNPCHealth (vt 0x02712F60) derives from CSrvHealth (vt 0x02727088). The proof: the CSrvNPCHealth dtor 0x01A033B0 ends in `sub_1BFF510`, which writes the base vtable. CSrvHealth also has its own create stub (0x01C08E30), so an entity can carry a plain CSrvHealth.
+  - Which class an animal carries is set in data, so static reading cannot settle it.
+  - `npc::Scan` now logs, once each for the first 6 animals without a CSrvNPCHealth, their AI's service vtables, and flags a plain CSrvHealth: `[Civ] animal ... plain CSrvHealth N`.
+  - Health reads for animals are only widened after that log is seen.
 - **Not found**: the animal spawn function (HuntingManager vt 0x026AF530 and AnimalAI vt 0x026DC598 are leads only). METHOD: vtable xrefs from BhvAnimal/AnimalActor ctors in AC4BFSP only. COVERED: the two object inits and their callers one level up. NAMES: none. -> UNPROVEN; AC4BFMP not checked.
 
 ## C. Design
