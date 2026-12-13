@@ -189,24 +189,28 @@ bool Grant(uint32_t type, uint32_t count) {
 namespace {
 // The inventory pair sub_19DB9B0 (count, implementor vt+0x10) / sub_19DB9F0 (max, vt+0x14): same shape, thiscall
 // (&h, type, &out), retn 8, 3 = no inventory. ActionSavePirates sub_1B49500 grants crew (56) only while count < max.
+int g_lastStep = 0;
 bool Query(uint32_t fn, uint32_t type, uint32_t* out) {
     *out = 0;
     uint32_t cell = 0;
-    if (!OurCell(&cell)) return false;
+    if (!OurCell(&cell)) { g_lastStep = 1; return false; }
     const uint32_t psm = mem::ReadOr<uint32_t>(0x04DEEDDCu, 0);
     const uint32_t ent = psm ? ((PlayerFn)0x012E7CE0u)((void*)(uintptr_t)psm, &cell) : 0;   // as sub_17F1310 at 0x17F1325
     ReleaseCell(cell);
-    const uint32_t comp = ent ? mem::ReadOr<uint32_t>(ent + 0xE8, 0) : 0;   // sub_6F5F70: *(*(ent+0xE8)+0x1C)
+    if (!ent) { g_lastStep = 2; return false; }
+    const uint32_t comp = mem::ReadOr<uint32_t>(ent + 0xE8, 0);   // sub_6F5F70: *(*(ent+0xE8)+0x1C)
     uint32_t h = comp ? mem::ReadOr<uint32_t>(comp + 0x1C, 0) : 0;
-    if (!h) return false;
+    if (!h) { g_lastStep = 3; return false; }
     uint32_t v = 0;
     const int st = ((GetFn)fn)(&h, type, &v);   // 3 = no inventory (0x19DBA20)
     *out = v;
+    g_lastStep = st == 3 ? 4 : 0;
     return st != 3;
 }
 }  // namespace
 
 bool Count(uint32_t type, uint32_t* out) { return Query(0x019DB9B0u, type, out); }
+int LastQueryStep() { return g_lastStep; }
 bool Max(uint32_t type, uint32_t* out) { return Query(0x019DB9F0u, type, out); }
 
 }  // namespace v2::engine::rewards
