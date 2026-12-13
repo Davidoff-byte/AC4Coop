@@ -31,6 +31,8 @@
 #include "../v2/core/mem.h"
 #include "../v2/core/log.h"
 #include "../v2/core/paths.h"
+#include "../v2/core/config.h"
+#include "../v2/core/tick.h"
 #include "../v2/engine/npc.h"
 #include "../v2/engine/puppet.h"
 
@@ -152,12 +154,13 @@ bool CallRespawn(uint32_t world) {
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-void DoWear(uint64_t id, const char* label, bool restore) {
+// 1 = written and the rebuild asked, 0 = the builder is not loaded yet (asked; try again), -1 = refused / failed.
+int DoWear(uint64_t id, const char* label, bool restore) {
     const uint32_t ppm = mem::ReadOr<uint32_t>(kPpmGlobal, 0u);
     const uint32_t world = CallGetWorld();
     const uint32_t player = CallGetPlayer(world);
-    if (!ppm || !world || !player) { Status("%s: no PPM / world / player (load a save first)", label); return; }
-    if (mem::ReadOr<uint32_t>(player + 0x5C, 0u) != world) { Status("%s: player+0x5C is not the current world - not called", label); return; }
+    if (!ppm || !world || !player) { Status("%s: no PPM / world / player (load a save first)", label); return -1; }
+    if (mem::ReadOr<uint32_t>(player + 0x5C, 0u) != world) { Status("%s: player+0x5C is not the current world - not called", label); return -1; }
     static const uint32_t s_null = (uint32_t)kNullHc;
     void* const* slot = (void* const*)&s_null;
     if (!restore) {
@@ -167,22 +170,153 @@ void DoWear(uint64_t id, const char* label, bool restore) {
         if (!slot || !obj) {
             Status("%s: builder %016llX not loaded yet%s - press Wear again in a few seconds", label, (unsigned long long)id,
                    asked ? " (the engine's loader was asked)" : "");
-            return;
+            return 0;
         }
         if (mem::Vtable(obj) != kEntityBuilderVt) {
             Status("%s: object %p of id %016llX has vtable %08X, not EntityBuilder %08X - refused", label, obj, (unsigned long long)id,
                    mem::Vtable(obj), kEntityBuilderVt);
-            return;
+            return -1;
         }
     }
     uint32_t worldHc = CallMakeHandle(world);
-    if (!worldHc) { Status("%s: no handle for the world - not called", label); return; }
+    if (!worldHc) { Status("%s: no handle for the world - not called", label); return -1; }
     const bool ok = CallSetNarrative(ppm, &worldHc, slot);
     ReleaseHandle(worldHc);
-    if (!ok) { Status("%s: EXCEPTION in sub_130B400 - rebuild not asked", label); return; }
+    if (!ok) { Status("%s: EXCEPTION in sub_130B400 - rebuild not asked", label); return -1; }
     const bool rok = CallRespawn(world);
     Status("%s: narrative builder of world %08X = %s, rebuild sub_12F2D30(world, 1, 0)%s (player was %08X)", label, world,
            restore ? "none (Edward)" : label, rok ? "" : " -> EXCEPTION", player);
+    return rok ? 1 : -1;
+}
+
+
+// ---------------------------------------------------------------- [Dev] unattended steps (game thread)
+// CharacterControlAt / CharacterWearAt (+ CharacterWear) / CharacterRestoreAt ("45" or "45,80"): seconds after this module's
+// first tick, once each per session, only with CharacterSwap=1. A step whose builder is not loaded yet retries each second
+// for 15 s. 3 s after a call the check line compares the cached player builder id (puppet::OwnBuilderId, [0x04DEEF94]) with
+// the id the step wanted: that is the PASS / FAIL of the swap itself.
+struct DevStep {
+    enum Kind { Control, Wear, Restore } kind; int atS;
+    int state = 0;   // 0 waiting, 1 retrying, 2 check pending, 3 done
+    uint64_t firstTryUs = 0, nextTryUs = 0, checkUs = 0, want = 0, idBefore = 0;
+    uint32_t playerBefore = 0, swapsBefore = 0; void* humanBefore = nullptr;
+    char label[96] = {};
+};
+std::vector<DevStep> g_steps;
+uint64_t g_firstUs = 0, g_edwardId = 0;
+
+const char* KindName(int k) { return k == DevStep::Control ? "CharacterControl" : k == DevStep::Wear ? "CharacterWear" : "CharacterRestore"; }
+void DevLog(const char* fmt, ...) {
+    char b[400]; va_list a; va_start(a, fmt); _vsnprintf_s(b, _TRUNCATE, fmt, a); va_end(a);
+    LOGI("[Dev] %s\n", b);
+    hs::LogLine("[Dev] %s", b);
+}
+
+// CharacterWear: "nearest" (the nearest probed NPC with an id), a saved name (AC4Hotswap.characters.ini), or a hex id.
+bool ResolveWear(const char* q, uint64_t* id, char* label, size_t cap) {
+    if (!_stricmp(q, "nearest")) {
+        std::lock_guard<std::mutex> l(g_mx);
+        for (const Near& x : g_near)
+            if (x.id) {
+                *id = x.id;
+                _snprintf_s(label, cap, _TRUNCATE, "nearest NPC %.1f m (entity %p, params vt %08X) id %016llX", x.dist, x.ent, x.paramsVt,
+                            (unsigned long long)x.id);
+                return true;
+            }
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> l(g_mx);
+        for (const Saved& sv : g_saved)
+            if (!_stricmp(sv.name.c_str(), q)) {
+                *id = sv.id;
+                _snprintf_s(label, cap, _TRUNCATE, "%s (saved) id %016llX", sv.name.c_str(), (unsigned long long)sv.id);
+                return true;
+            }
+    }
+    char* end = nullptr;
+    const uint64_t v = _strtoui64(q[0] == '0' && (q[1] == 'x' || q[1] == 'X') ? q + 2 : q, &end, 16);
+    if (v && end && !*end) {
+        *id = v;
+        _snprintf_s(label, cap, _TRUNCATE, "id %016llX", (unsigned long long)v);
+        return true;
+    }
+    return false;
+}
+
+void RunStep(DevStep& d, uint64_t nowUs) {
+    if (d.state == 3 || nowUs - g_firstUs < (uint64_t)d.atS * 1000000ull) return;
+    const char* tag = KindName(d.kind);
+    if (d.state == 2) {
+        if (nowUs < d.checkUs) return;
+        const uint64_t now = v2::engine::puppet::OwnBuilderId();
+        const uint32_t player = CallGetPlayer(CallGetWorld());
+        const uint32_t swaps = v2::tick::PlayerSwaps();
+        const bool rebuilt = player != d.playerBefore || swaps != d.swapsBefore;
+        const bool match = d.want && now == d.want;
+        DevLog("%s check 3 s later: player entity %08X -> %08X, player human %p -> %p, swaps %u -> %u, player builder id %016llX -> %016llX "
+               "(wanted %016llX) -> %s%s", tag, d.playerBefore, player, d.humanBefore, v2::tick::PlayerHuman(), d.swapsBefore, swaps,
+               (unsigned long long)d.idBefore, (unsigned long long)now, (unsigned long long)d.want, match && rebuilt ? "PASS" : "FAIL",
+               !rebuilt ? " (no rebuild seen)" : !match ? " (builder id is not the wanted one)" : "");
+        d.state = 3;
+        return;
+    }
+    if (!g_swap) { DevLog("%s FAIL: [Hotswap] CharacterSwap=0 - not called", tag); d.state = 3; return; }
+    if (nowUs < d.nextTryUs) return;
+    if (!d.firstTryUs) d.firstTryUs = nowUs;
+    uint64_t id = 0;
+    if (d.kind == DevStep::Control) {
+        id = v2::engine::puppet::OwnBuilderId();
+        _snprintf_s(d.label, _TRUNCATE, "Edward's own builder id %016llX", (unsigned long long)id);
+        if (!id) { DevLog("%s FAIL: no cached player builder id ([0x04DEEF94])", tag); d.state = 3; return; }
+    } else if (d.kind == DevStep::Wear) {
+        const char* q = v2::Cfg().devCharWear;
+        if (!q[0]) { DevLog("%s FAIL: [Dev] CharacterWear is empty", tag); d.state = 3; return; }
+        if (!ResolveWear(q, &id, d.label, sizeof d.label)) {
+            if (_stricmp(q, "nearest") || nowUs - d.firstTryUs > 15000000ull) {
+                DevLog("%s FAIL: '%s' %s", tag, q, _stricmp(q, "nearest") ? "is no saved name and no hex id" :
+                       g_probe ? "found no probed NPC with a builder id within 60 m for 15 s" : "needs [Hotswap] CharacterProbe=1");
+                d.state = 3;
+            } else d.nextTryUs = nowUs + 1000000ull;
+            return;
+        }
+    } else {
+        id = g_edwardId;
+        _snprintf_s(d.label, _TRUNCATE, "Restore Edward (expect builder id %016llX)", (unsigned long long)id);
+    }
+    if (d.state == 0) {   // before values, once
+        d.idBefore = v2::engine::puppet::OwnBuilderId();
+        d.playerBefore = CallGetPlayer(CallGetWorld());
+        d.swapsBefore = v2::tick::PlayerSwaps(); d.humanBefore = v2::tick::PlayerHuman();
+        d.state = 1;
+        DevLog("%s at %d s: %s; player builder id now %016llX", tag, d.atS, d.label, (unsigned long long)d.idBefore);
+    }
+    d.want = id;
+    const int r = DoWear(id, d.label, d.kind == DevStep::Restore);
+    if (r == 0 && nowUs - d.firstTryUs < 15000000ull) { d.nextTryUs = nowUs + 1000000ull; return; }
+    if (r != 1) {
+        DevLog("%s fired: %s -> FAIL (%s)", tag, d.label, r == 0 ? "builder still not loaded after 15 s" : "refused or exception, see the [Chars] line");
+        d.state = 3; return;
+    }
+    DevLog("%s fired: %s -> PASS (narrative builder written, rebuild asked)", tag, d.label);
+    d.state = 2; d.checkUs = nowUs + 3000000ull;
+}
+
+void AddSteps() {
+    const auto& c = v2::Cfg();
+    if (c.devCharControlAt > 0) { DevStep d{DevStep::Control, c.devCharControlAt}; g_steps.push_back(d); }
+    if (c.devCharWearAt > 0) { DevStep d{DevStep::Wear, c.devCharWearAt}; g_steps.push_back(d); }
+    for (const char* p = c.devCharRestoreAt; p && *p;) {
+        char* end = nullptr;
+        const long v = strtol(p, &end, 10);
+        if (end == p) { ++p; continue; }
+        if (v > 0) { DevStep d{DevStep::Restore, (int)v}; g_steps.push_back(d); }
+        p = end;
+    }
+    for (const DevStep& d : g_steps)
+        LOGI("[Dev] %s armed at %d s after the first in-world tick%s%s%s\n", KindName(d.kind), d.atS, d.kind == DevStep::Wear ? ": '" : "",
+             d.kind == DevStep::Wear ? c.devCharWear : "", d.kind == DevStep::Wear ? "'" : "");
+    if (!g_steps.empty() && !g_swap) LOGW("[Dev] Character steps armed but [Hotswap] CharacterSwap=0: each will log FAIL\n");
 }
 
 }  // namespace
@@ -204,6 +338,7 @@ void Init(bool probe, bool swap) {
             LOGE("[Chars] probe: the hook at 0x005FAC00 was refused (bytes differ or another hook) - probe off\n");
         }
     }
+    AddSteps();
     if (swap) LOGW("[Chars] CharacterSwap on: Wear writes the narrative player builder (UNVERIFIED live; Restore Edward undoes it)\n");
 }
 
@@ -212,6 +347,9 @@ void Tick(uint64_t nowUs) {
     std::vector<Req> reqs;
     { std::lock_guard<std::mutex> l(g_mx); reqs.swap(g_reqs); }
     for (const Req& r : reqs) DoWear(r.id, r.label, r.act == Act::Restore);
+    if (!g_firstUs) g_firstUs = nowUs;
+    if (!g_edwardId) g_edwardId = v2::engine::puppet::OwnBuilderId();   // the builder this session started with
+    for (DevStep& d : g_steps) RunStep(d, nowUs);
     // the nearby list, once a second
     static uint64_t s_last = 0;
     if (!g_probe || nowUs - s_last < 1000000) return;
