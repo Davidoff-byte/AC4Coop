@@ -1,4 +1,4 @@
-﻿// engine/objsdk: see objsdk.h. Entry VAs are literals at each call so tools/spine_gate.py sees every engine call (units
+// engine/objsdk: see objsdk.h. Entry VAs are literals at each call so tools/spine_gate.py sees every engine call (units
 // 00527BA0, 00431490, 0070E860, 0070E880, 005A8A80, 005200C0); Gate() proves each against the loaded image first.
 #include "objsdk.h"
 #include "objsdk_sigs.h"
@@ -321,12 +321,12 @@ void CheckSpawned(void* world, uint64_t nowUs) {
     }
 }
 
-const char* const kWanted[] = { "SwingRope", "Breakable", "Ladder", "Beam", "Destruction", "Haystack" };
+const char* const kWanted[] = { "Breakable", "Ladder", "Beam", "Destruction", "Haystack" };  // ropes: owned by the rope dart thread
 
 void TestTick(void*, uint64_t nowUs) {
     const Config& c = Cfg();
     static uint64_t s_first = 0; static uint32_t s_gen = 0; static bool s_done = false;
-    static bool s_f9 = false, s_f10 = false;
+    static bool s_f10 = false;
     if (!tick::InWorld() || !On()) return;
     if (tick::WorldGen() != s_gen) { s_gen = tick::WorldGen(); s_first = nowUs; s_done = false; g_nsp = 0; }
     void* world = CurrentWorld();
@@ -356,23 +356,15 @@ void TestTick(void*, uint64_t nowUs) {
             SpawnOne(world, t, tgt, w);
         }
     }
-    // Hotkeys: F9 = clone the nearest rope-like entity 4 m in front of us; F10 = remove our last clone.
-    const bool f9 = GameHasFocus() && (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+    // Hotkey: F10 = remove our last clone. (F9 rope clone removed 2026-12-13: rope spawning is the rope dart thread's.)
     const bool f10 = GameHasFocus() && (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
-    if (f9 && !s_f9 && c.devObjectSpawnTest > 0) {
-        PlayerFrame(pos, fwd);
-        void* t = NearestWith(world, "SwingRope", pos, 200.0f, nullptr);
-        if (!t) t = NearestWith(world, "Rope", pos, 200.0f, nullptr);
-        const float tgt[3] = { pos[0] + fwd[0] * 4.0f, pos[1] + fwd[1] * 4.0f, pos[2] };
-        if (t) SpawnOne(world, t, tgt, "F9-rope"); else LOGI("[ObjTest] F9: no rope entity within 200 m\n");
-    }
     if (f10 && !s_f10 && g_nsp > 0) {
         Spawned& s = g_sp[g_nsp - 1];
         const int r = RemoveFromWorld(s.ent);
         LOGI("[ObjTest] F10: remove %08X (%s) -> %d\n", (unsigned)(uintptr_t)s.ent, s.cls, r);
         --g_nsp;
     }
-    s_f9 = f9; s_f10 = f10;
+    s_f10 = f10;
 }
 
 void ProbeTick(void*, uint64_t nowUs) { DrainProbe(); Summary(nowUs); }

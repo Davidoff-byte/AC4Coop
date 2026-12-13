@@ -108,8 +108,9 @@ the cell-streaming loader. These are UNPROVEN gaps, not negatives.
 
 ## 5. Notes for the rope dart thread
 
-- Fastest route to a walkable/climbable rope at runtime: clone an existing placed rope or beam entity with
-  `objsdk::Spawn` (F9 in the dev build does exactly this). It needs a source rope loaded in the area.
+- Rope spawning is owned by the rope dart thread (D:\AC4-ROPE), which loads the Jackdaw rope from the game
+  files. This branch does not spawn ropes (F9 rope clone and the SwingRope auto clone removed 2026-12-13).
+  `objsdk::Spawn` can still clone any placed entity if that thread wants a second route.
 - Risk [unverified]: navigation zones (Beam/ClimbCustomNavigationZone) may be registered with the
   navigation system by the group/cell loader rather than by AddEntity. If the F9 clone renders but cannot
   be climbed, the next RE step is the nav-zone registration call from the group add path.
@@ -144,7 +145,7 @@ Build: DevTools, `[Dev] ObjectProbe=1, ObjectSpawnTest=25`, copy `D:\AC4-SPAWN\g
 
 Per spawn PASS iff, 1 s later: `WorldOf(clone) == world` AND `MemberCount >= 1` AND position error
 <= 0.10 m. Control: smoke template (GamePlaySettings+0x474+0x540) 2 m ahead. Classes tried: nearest
-SwingRope, Breakable, Ladder, Beam, Destruction, Haystack within 120 m. Log line `[ObjTest] totals pass/fail`.
-Manual: F9 clones nearest rope 4 m ahead; climb it; F10 removes it.
+Breakable, Ladder, Beam, Destruction, Haystack within 120 m. Log line `[ObjTest] totals pass/fail`.
+Manual: F10 removes the last clone. Play actions for the logger: fire pistol, smoke bomb, break a barrel, open loot.
 
 Results: pending first run.
