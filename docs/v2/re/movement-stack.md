@@ -149,3 +149,14 @@ which reads as "this node, then `other`" (naming only, [U]).
 - `puppet::NavTick` now calls the SDK (one place for these addresses, R7). The old inline code had the same start rule
   and guard.
 - Not run in the game yet. The `[MoveSDK]` gate lines are the first thing to read in the next live log.
+
+## 4. M5 first check: do the SDK signatures carry over to MP? [V, negative]
+
+| Claim | METHOD | COVERED | NAMES |
+|---|---|---|---|
+| The 4 unique SDK signatures (NavigateToPosition, NavStart, NavLocate, SetSpeedRatio) do not occur in AC4BFMP.exe | byte scan of `movesdk_sigs.h` patterns (operands wildcarded) with `tools/movesdk_sigs_check.py`'s parser | every executable section of `AC4BFMP.exe` (the Steam install copy) | n/a |
+
+Result: 0/0/0/0 hits. SetDirection's 8-byte stub has 1 hit at `0x00A5A354`, which proves nothing because the pattern is
+not unique. This shows only that the SP signatures do not port as they are. It does **not** show that MP lacks the
+functions: MP is a different compile, so the prologues and register allocation differ. Finding MP's NavigateToPosition
+needs the PDB slot names (`ops/evidence/x360-mp-2014-pdb.md`) and the CSrvNavigation vtable in the MP idb. Open.
