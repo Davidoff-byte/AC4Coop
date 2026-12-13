@@ -2427,6 +2427,24 @@
    "size": 58,
    "status": "unknown"
   },
+  "013AAE40": {
+   "addr": "013AAE40",
+   "claimed_at": null,
+   "name": "player current weapon (thiscall this=&componentHandle, &out; retn 4; 3 = no implementor): implementor vt+0; debug HUD sub_15F6D00 0x15F6D3B; engine/rewards Selector",
+   "owner": null,
+   "receipts": [],
+   "size": 56,
+   "status": "unknown"
+  },
+  "013AB100": {
+   "addr": "013AB100",
+   "claimed_at": null,
+   "name": "player current tool (thiscall this=&componentHandle, &out; retn 4; 3 = no implementor): implementor slot [dword_4DF2A08+0x35] vt+0xC; enum names sub_1310BF0 (4 RopeDart, 16-18 Blowpipe darts); debug HUD sub_15F6D00 0x15F6D47; engine/rewards Selector",
+   "owner": null,
+   "receipts": [],
+   "size": 57,
+   "status": "unknown"
+  },
   "013CEB80": {
    "addr": "013CEB80",
    "claimed_at": null,

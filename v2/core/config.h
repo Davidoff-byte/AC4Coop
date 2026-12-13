@@ -151,11 +151,13 @@ struct Config {
     int  devFakeWeaponType;
     int  devFakeWeaponAnyItem; // [Dev] FakeWeaponAnyItem: fall back to any unloaded PlayerWeapons item for the fake
     int  devToolGrantKey;     // [Dev] ToolGrantKey: virtual key; one press grants each item of ToolGrantCat once (sync/darts)
-    int  devToolGrantCat;     // [Dev] ToolGrantCat: the InventoryItemSettings category granted
+    int  devToolGrantCat;
+    int  devToolGrantAt;      // [Dev] ToolGrantAt: N s after the item list is first read, run the ToolGrantKey press once     // [Dev] ToolGrantCat: the InventoryItemSettings category granted
     int  devToolUnlock;       // [Dev] ToolUnlock: 1 list the tool progression entries, 2 also set Available (sync/darts)   // [Dev] FakeWeaponType: the WeaponType it replaces
     int  devLoadAsk;          // [Dev] LoadAsk: engine/puppet may queue resource loads (crashed live, s18)
     int  puppetWeapons;       // PuppetWeapons: the partner's own weapon meshes on its puppet (sync/puppetlook + engine/gear)
     int  dartObserve;         // DartObserve: berserk / sleep reaction applies logged and compared (sync/darts)
+    int  puppetWeaponLoad;    // PuppetWeaponLoad: ask the loading thread for a partner weapon template not loaded here (engine/puppet)
     int  puppetWeaponTemplates; // PuppetWeaponTemplates: the partner's own weapon on its puppet from the item table (engine/itemtable)
     int  puppetWeaponItems;   // PuppetWeaponItems: the partner's worn weapon item ids, logged against ours (sync/puppetlook)
     int  swapHidePuppet;      // SwapHidePuppet: no partner puppet while our player is swapped (sync/avatar)
@@ -191,6 +193,7 @@ struct Config {
     int  devRewardGuestHitSec;      // RewardGuestHitSec: DevTools, the guest's Jackdaw hits one bound hull (a real engine event) every N s
     int  devPeerShipLookAfterSec;   // PeerShipLookAfterSec: DevTools, the look waits N s after a peer's first ghost (S-appearance control)
     int  devPeerShipLookRebuildSec; // PeerShipLookRebuildSec: DevTools, a ghost wearing the look is rebuilt every N s
+    int  devPeerShipLookDropLast; // PeerShipLookDropLast: send our Jackdaw look without our last N group tags (sync/shiplook)
     int  devPeerShipLookTest; // PeerShipLookTest: DevTools, the sent key sequence is rotated by one (same set, another order)
     int  devPeerShipTest;     // PeerShipTest: phase 4b-E first-build test on the guest (dev/peership_test)
     int  devPuppetStress;     // PuppetStress: N build/add/remove cycles of a puppet body (0 = off)

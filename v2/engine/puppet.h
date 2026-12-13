@@ -28,6 +28,12 @@ struct Look { int n = -1; uint32_t keys[52] = {}; uint64_t builderId = 0; int mo
 // session; up to 32 ids). Returns the field that holds our handle container when its object is loaded with vtable `vt`,
 // else null (vt 0: any object; such an id is never asked for); `ask` queues one load (sub_A2A6C0, the engine's player-load call) for an id not loaded. Game tick only.
 void* const* HeldResource(uint64_t id, uint32_t vt, bool ask, bool* asked = nullptr);
+// [Coop] PuppetWeaponLoad: a weapon template entity by id (engine/itemtable LoadIdOf). First call takes our reference
+// (never released); a later call queues ONE load with the game's sub_12FA080 arguments (sub_A2A6C0 ..., 0, 1, 0; our slot,
+// no callback), rate-limited (5 s apart, 8 per session); then reports the object once it is in our slot. Game tick only.
+struct WeaponLoad { enum State { None, NoSlot, RefTaken, Limited, Asked, Waiting, Loaded } state = None; void* obj = nullptr; uint32_t vt = 0; };
+WeaponLoad AskWeaponEntity(uint64_t id, uint64_t nowUs);
+const char* WeaponLoadName(int s);
 struct LookUsed { bool keys = false, builder = false; int missed = 0; bool loadAsked = false; };
 void* Build(Fail& why, const Look* look = nullptr, LookUsed* used = nullptr);   // a body from the player's cached builder + selector
 int   OwnLook(Look* out);

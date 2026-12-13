@@ -368,7 +368,7 @@ back to the clone, because the partner's sword is not loaded here. Read in IDA (
 - **Also found:** the ESS instance is the global [0x04E3C820]. `engine/itemtable` now reads it there first (vtable and
   repository vtable checked) and walks the handle table only as a fallback.
 
-**Design (`PuppetWeaponLoad`, not built):**
+**Design (`PuppetWeaponLoad`; built 2026-12-13, default 0, see below):**
 1. When the partner's item is in the table but its entity is not loaded here, take the entity id the game's build would
    load (`itemtable::LoadIdOf`, as `sub_1B04B30`).
 2. Take our own reference to it (engine/puppet Held, never released).
@@ -450,3 +450,102 @@ SwapKeepsWorld=1 SwapHidePuppet=1`). Same save on both.
 5. Press F10 again. PASS: every item reads `granted already this session`.
 6. Repeat with `ToolGrantCat=32` in a fresh run.
 7. FAIL: a crash, `have 0` after the add, or nothing new in the selector. Send the log either way.
+
+### ToolGrantAt: unattended trigger (2026-12-13, coordinator's exception to the no-timer rule)
+
+- **Trigger:** `[Dev] ToolGrantAt=N` runs the ToolGrantKey press once, N s after this copy first reads the
+  InventoryItemList. It uses the same code, the same once-per-item guard and the same log. Use it on a restored save
+  copy only.
+  - The exception stands because the hotswap thread live-proved `sub_17F11E0` with the cell owner.
+- **Selector read:** the player's current tool and weapon, as the debug HUD `sub_15F6D00` reads them
+  (`0x15F6D29..0x15F6D47`: `h = sub_6F5F70(entity)`, then `sub_13AAE40(&h, &weapon)` and `sub_13AB100(&h, &tool)`;
+  thiscall, `retn 4`, 3 = no implementor).
+  - Logged before the press, after it, and 5 s after.
+  - Tool numbers are those of `sub_1310BF0`: 4 RopeDart, 16-18 Blowpipe darts.
+- **Not found:** a per-tool availability read for the selector. Its interface (`[dword_4DF2A08+0x35]`) has slots
+  +4 (2 arguments), +0x10 and +0x14 with unknown meaning. UNVERIFIED, not called.
+
+Recipe (unattended, one copy, a restored save copy):
+1. Flags: ToolUnlock=1, PuppetWeaponTemplates=1, ToolGrantCat=35, ToolGrantAt=20, ToolGrantKey=0.
+2. PASS lines:
+   - `[ToolGrant] item list read (N items): the press runs in 20 s`, then `[ToolGrant] ToolGrantAt 20 s: press`;
+   - `selector before: current tool T ... weapon W`;
+   - per item: `have 0 -> add (sub_17F11E0 ...) called -> have 1`;
+   - `selector after`, `press 1: category 35, K items ..., A added`;
+   - `selector 5 s after`;
+   - the game keeps running for 60 s more.
+3. FAIL: a crash, `have 0` after the add, or `no player owner`.
+4. Capture: one game-window frame about 10 s after the press with the weapon or tool selector open (hold the selector
+   input), or the inventory screen, if the rig can. Otherwise a plain frame on foot.
+5. Repeat in a fresh run with ToolGrantCat=32.
+
+## 2026-12-13: co-op focus (krys: "focus on the coop stuff"); ToolGrant parked at 5f85ee2
+
+### `[Coop] PuppetWeaponLoad` (built, default 0)
+
+- **The game's ask, read again** at `sub_12FA080` `0x012FA3D7..0x012FA3F5`:
+  `sub_A2A6C0(0, sub_A3FB90(), sub_A3FBA0(), idLo, idHi, &off_27F3F90, sub_12CBEB0, entry, 0, 1, 0)`.
+  `off_27F3F90` is a slot that holds the null container `0x04DD5F8C`, so the game takes the handle through the callback.
+- **Ours** (`engine/puppet AskWeaponEntity`): the same call with our own reference slot in place of `&off_27F3F90`, as
+  the builder ask did (s17), no callback and no context, then the same `0, 1, 0`.
+  - The first call only takes our reference (never released).
+  - A later call asks, once per id ever, at most every 5 s and 8 per session.
+  - Then it reports `waiting` until the object is in our slot.
+- **avatar:** the gear is attached again every 5 s, 12 times at most, while a partner template is asked for or
+  loading. When the object arrives, it is used as the template only when its vtable equals that of our own loaded
+  template of the same type. Otherwise it is logged and not used.
+- **Risk:** run s18 crashed inside `sub_A2A6C0` for a mesh id (lesson 150). This asks for an entity id the game itself
+  asks for. UNVERIFIED live.
+
+### `[Dev] PeerShipLookDropLast` (host only, test rig)
+
+- PeerShipLook was never shown with a visibly different ship, because both copies run one save. With N > 0 the host
+  sends its look without its last N group-tag keys.
+- The selector lists the base tags first, then each owned upgrade's GroupTags. So the guest builds the host's ghost
+  without the host's newest N upgrades.
+- The host's own ship and the save are unchanged. The `[Look] keys dropped` line names the dropped keys. Which part each
+  one selects is UNVERIFIED.
+
+### Combined co-op recipe (two copies, restored save copies, crash capture on)
+
+Both copies: PuppetGear=2, PuppetLook=3, PuppetWeaponItems=1, PuppetWeaponTemplates=1, PuppetWeaponLoad=1,
+PeerShip / PeerShipLook=1 (defaults), plus the run flags (CoordGate=1 SaveFollow=0 SwapKeepsWorld=1 SwapHidePuppet=1).
+
+Host only: [Dev] FakeWeaponItemAt=60, FakeWeaponType=7, FakeWeaponAnyItem=1, PeerShipLookDropLast=4.
+
+A. Outfit (PuppetLook=3, already live-proven)
+   - PASS: `[Avatar] puppet of peer .. spawned` on each copy, and the partner's outfit on its puppet.
+   - Frame: each copy's view of the partner's puppet, on foot, within 5 m.
+B. Partner's sword (PuppetWeaponLoad)
+   - Host PASS: `[GearItem] FAKE: FakeWeaponAnyItem: item B ...` and `FAKE: type 7 item A sent as B`.
+   - Guest PASS, in order:
+     - `[WeaponLoad] peer .. type 7 item B entity E (AlwaysLoaded a): reference taken`;
+     - `[WeaponLoad] peer ..: re-attach 1`, then `... : load requested (sub_A2A6C0 ...)`;
+     - then `waiting`, or `arrived in our slot P (vt V; our own template vt W): template attach`;
+     - and `[Gear] clone of type 7 from the partner's template P`.
+   - FAIL: a crash (send the dump and the last `[WeaponLoad]` / crumb `weapon entity ask` lines), or `waiting` through all
+     12 re-attaches.
+   - Note: `not used (vtable differs ...)` is a result, not a crash. Record V and W.
+   - Frame: the guest's view of the host's puppet with the sword drawn (or holstered), close-up, after `template
+     attach`; plus one before it as the control.
+C. Jackdaw look (PeerShipLookDropLast)
+   - Host PASS: `[Look] PeerShipLookDropLast 4: sending 13 of our 17 keys`, the `[Look] keys dropped` line, and
+     `[Look] send ... test 104`.
+   - Guest PASS:
+     - `[Look] partner .. n 13 hash H`, then `[Look] rebuild peer ..`;
+     - `[Look] ghost readback peer .. n 13 (or 14) ... partner H ... match 1 ownMatch 0`.
+   - FAIL: `selector ... refused`, `match 0`, or a crash.
+   - Frames: at sea, the guest's view of the host's Jackdaw (side-on, sails up, within 100 m), plus the guest's own
+     Jackdaw from the same angle. The difference is in the parts of the 4 dropped keys.
+
+### Count/Max step 2 on foot (d86457e run, toolunlock2; parked)
+
+- Every Count and Max read `steps 2/2`: `sub_12E7CE0(*0x04DEEDDC, &cell)` returned 0 for the cell from `sub_12C20A0`.
+- The same owner lookup runs first inside the hotswap thread's add `sub_17F11E0`. When it returns 0, `sub_17F11E0` does
+  not fail: it takes its second branch, `sub_1031940(cell, &x)`, then x vt+0x50, then
+  `sub_1B19C80(ESS-like +4, slot, count, a4, a5)`. That is a ship/other owner path (`0x17F1233..0x17F1263`).
+- **So "the add was accepted" does not show that `sub_12E7CE0` found an owner.** The outfit change may have gone
+  through the second branch. To tell them apart, the hotswap thread should log `sub_12E7CE0`'s return value next to its
+  add. UNVERIFIED either way.
+- InventoryItemList: 1334 items in 121 groups. Category 32: 2 items (`329B20B6A`, `10DA4FB8E`); category 35: 1 item
+  (`78BAE2610`). All three are locked and initialLocked.

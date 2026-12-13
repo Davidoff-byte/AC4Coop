@@ -151,6 +151,43 @@ void* LoadedBuilder(uint64_t id, bool ask, bool* asked) {
 
 void* const* HeldResource(uint64_t id, uint32_t vt, bool ask, bool* asked) { return Held(id, vt, ask, asked); }
 
+namespace {
+uint64_t g_entAskUs = 0; int g_entAsks = 0;
+}
+const char* WeaponLoadName(int s) {
+    static const char* const k[] = { "none", "no reference slot", "reference taken", "rate-limited", "load requested", "waiting", "loaded" };
+    return s >= 0 && s <= 6 ? k[s] : "?";
+}
+WeaponLoad AskWeaponEntity(uint64_t id, uint64_t nowUs) {
+    WeaponLoad r;
+    if (!id) return r;
+    int k = -1;
+    for (int i = 0; i < g_loadN; ++i) if (g_loadId[i] == id) { k = i; break; }
+    if (k < 0) {   // our reference first (as Held): never asked in the frame it is taken
+        if (g_loadN == kLoadSlots) { r.state = WeaponLoad::NoSlot; return r; }
+        HandleContainer* ref = HandleManager::GetInstance()->CreateReference(id, nullptr);   // ours, never released
+        if (!ref) { r.state = WeaponLoad::NoSlot; return r; }
+        k = g_loadN++;
+        g_loadId[k] = id; g_loadSlot[k] = ref;
+        r.state = WeaponLoad::RefTaken;
+        return r;
+    }
+    void* o = mem::HandleObject(g_loadSlot[k]);
+    if (o && mem::Readable(o, 8)) { r.state = WeaponLoad::Loaded; r.obj = o; r.vt = mem::ReadOr<uint32_t>((uintptr_t)o, 0); return r; }
+    if (g_loadAsked[k]) { r.state = WeaponLoad::Waiting; return r; }
+    // rate limit: one ask per id ever, 5 s apart, 8 per session
+    if (g_entAsks >= 8 || (g_entAskUs && nowUs - g_entAskUs < 5000000)) { r.state = WeaponLoad::Limited; return r; }
+    g_loadAsked[k] = true; g_entAskUs = nowUs; ++g_entAsks;
+    // The game's own ask for a gear entity, sub_12FA080 0x012FA3D7..0x012FA3F5: sub_A2A6C0(0, sub_A3FB90(), sub_A3FBA0(), idLo,
+    // idHi, &off_27F3F90 (a slot holding the null container 0x04DD5F8C), sub_12CBEB0 (keeps the handle in the entry), entry,
+    // 0, 1, 0). Here: our slot instead of the null one (as the builder ask, s17), no callback, the same 0, 1, 0.
+    const int c = Hook::CallCdeclMethod<int>(0xA3FBA0);
+    CrashCtx::Crumb("weapon entity ask", (uint32_t)id, (uint32_t)(id >> 32));
+    LoadingThread::AddLoadTask_Callback(0, LoadingThread::GetFastLoadDataStream(), c, id, (int)&g_loadSlot[k], 0, 0, 0, 1, 0);
+    r.state = WeaponLoad::Asked;
+    return r;
+}
+
 int OwnLook(Look* out) {
     RowSelector* sel = PlayerProgression::GetCachedSelector();
     if (!sel || !mem::Readable(sel, 0x24)) return out->n = -1;

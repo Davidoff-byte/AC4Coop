@@ -100,7 +100,7 @@ void OnRec(const net::InRecord& r) {
 
 void Send(uint64_t nowUs) {
     if (g_own.n < 0 || g_own.bad || net::LivePeers() <= 0) return;
-    uint32_t keys[look::kMaxKeys]; const int n = g_own.n;
+    uint32_t keys[look::kMaxKeys]; int n = g_own.n;
     memcpy(keys, g_own.keys, 4u * (size_t)n);
     int test = 0;
 #ifdef AC4COOP_DEVTOOLS
@@ -109,6 +109,16 @@ void Send(uint64_t nowUs) {
     test = Cfg().devPeerShipLookTest;
     if (test && n > 1) { const uint32_t k0 = keys[0]; memmove(keys, keys + 1, 4u * (size_t)(n - 1)); keys[n - 1] = k0; }
 #endif
+    // [Dev] PeerShipLookDropLast: send without our last N group tags. The selector lists the base tags, then the GroupTags of
+    // every owned ship upgrade (engine/shiplook.h; sub_1307850), so the partner's ghost of our Jackdaw is built without our
+    // newest N upgrades: a ship that differs from the receiver's own when both copies run one save (S-appearance never
+    // showed a visibly different ship). Our own Jackdaw is unchanged; nothing is written to the save.
+    if (const int d = Cfg().devPeerShipLookDropLast; d > 0 && n - d >= 1) {
+        static bool logged = false;
+        if (!logged) { logged = true; LOGW("[Look] PeerShipLookDropLast %d: sending %d of our %d keys (dropped:)\n", d, n - d, n); LogKeys("dropped", keys + (n - d), d); }
+        n -= d;
+        test = 100 + d;
+    }
     const uint32_t h = look::Hash(keys, n);
     if (h == g_sentHash && nowUs - g_lastSendUs < kSendUs) return;
     if (h != g_sentHash) {
