@@ -137,6 +137,8 @@ struct Config {
     int  devFakeWeaponItemAt; // [Dev] FakeWeaponItemAt: s after our first item read to send a fake sword item (0 off)
     int  devFakeWeaponType;
     int  devFakeWeaponAnyItem; // [Dev] FakeWeaponAnyItem: fall back to any unloaded PlayerWeapons item for the fake
+    int  devToolGrantKey;     // [Dev] ToolGrantKey: virtual key; one press grants each item of ToolGrantCat once (sync/darts)
+    int  devToolGrantCat;     // [Dev] ToolGrantCat: the InventoryItemSettings category granted
     int  devToolUnlock;       // [Dev] ToolUnlock: 1 list the tool progression entries, 2 also set Available (sync/darts)   // [Dev] FakeWeaponType: the WeaponType it replaces
     int  devLoadAsk;          // [Dev] LoadAsk: engine/puppet may queue resource loads (crashed live, s18)
     int  puppetWeapons;       // PuppetWeapons: the partner's own weapon meshes on its puppet (sync/puppetlook + engine/gear)

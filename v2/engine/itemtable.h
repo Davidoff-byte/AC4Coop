@@ -59,6 +59,8 @@ struct ToolEntry {
 // Handle<InventoryItemSettings>, u16 count at +0x46): every item, not only the player weapons. Pure reads.
 struct ListItem { uint64_t id; bool loaded; uint32_t category, subCategory, itemName; uint8_t locked, initialLocked; };
 int AllItems(ListItem* out, int cap, int* total = nullptr);
+// The InventoryItemList slot (ESS+0x40 array + 4 i) holding the handle of item id; nullptr if none. Slots of one id: the first.
+const uint32_t* ListSlot(uint64_t id);
 
 struct ProgressionStats { uint32_t mgr, list; uint16_t count; uint32_t catList; uint16_t catCount; };
 int PlayerWeaponEntries(ToolEntry* out, int cap, ProgressionStats* ps = nullptr);   // pure reads; 0 before Find()

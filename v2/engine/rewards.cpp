@@ -13,6 +13,7 @@ namespace {
 using EnterFn   = int(__thiscall*)(void*);
 using PlunderFn = int(__cdecl*)(int, int, int);
 using GiveFn    = void(__cdecl*)(int, int, int, int, int, int);
+using HasFn     = uint8_t(__cdecl*)(const uint32_t*, uint32_t*);   // sub_17F1030: cdecl (&settingsSlot, &cell), add esp,8 at 0x1B0ABFE
 using CellFn    = uint32_t*(__thiscall*)(void*, uint32_t*);          // sub_12C20A0: retn 4, returns its argument
 using PlayerFn  = uint32_t(__thiscall*)(void*, uint32_t*);           // sub_12E7CE0: retn 4, the entity of a player cell
 using GetFn     = int(__thiscall*)(uint32_t*, uint32_t, uint32_t*);  // sub_19DB9B0: retn 8
@@ -211,6 +212,25 @@ bool Query(uint32_t fn, uint32_t type, uint32_t* out) {
 
 bool Count(uint32_t type, uint32_t* out) { return Query(0x019DB9B0u, type, out); }
 int LastQueryStep() { return g_lastStep; }
+
+int HasItem(const uint32_t* slot) {
+    uint32_t cell = 0;
+    if (!slot || !OurCell(&cell)) return -1;
+    const int r = ((HasFn)0x017F1030u)(slot, &cell) ? 1 : 0;   // sub_1B0AB50 0x1B0ABF9: sub_17F1030(slot, cell)
+    ReleaseCell(cell);
+    return r;
+}
+
+bool GrantItem(const uint32_t* slot, uint32_t count) {
+    uint32_t cell = 0;
+    if (!slot || !count || !OurCell(&cell)) return false;
+    // sub_1B0AB50 0x1B0AC05..0x1B0AC0F: sub_17F11E0(slot, cell, 1, 1, 0, 1) (cdecl, plain retn 0x17F126B): owner sub_12E7CE0 on the
+    // cell, then sub_19DB2C0(slot, ...) on the player's inventory (the shop's add by settings handle). Live (hotswap thread
+    // 2026-12-13): an outfit item added this way changed the worn outfit; swords / sails accepted, not yet seen.
+    ((GiveFn)0x017F11E0u)((int)(uintptr_t)slot, (int)(uintptr_t)&cell, (int)count, 1, 0, 1);
+    ReleaseCell(cell);
+    return true;
+}
 bool Max(uint32_t type, uint32_t* out) { return Query(0x019DB9F0u, type, out); }
 
 }  // namespace v2::engine::rewards

@@ -1,5 +1,6 @@
 // sync/darts (darts.h).
 #include "darts.h"
+#include <windows.h>
 #include "kinds.h"
 #include "owned.h"
 #include "../core/config.h"
@@ -26,6 +27,51 @@ bool g_observe = false;
 int  g_unlock = 0;            // [Dev] ToolUnlock
 bool g_unlockDone = false;
 uint32_t g_unlockSig = 0, g_lastPoison = 0;
+
+bool GameHasFocus() {
+    HWND fg = GetForegroundWindow();
+    if (!fg) return false;
+    DWORD pid = 0; GetWindowThreadProcessId(fg, &pid);
+    return pid == GetCurrentProcessId();
+}
+
+// [Dev] ToolGrantKey (person-attended): each press adds every item of category ToolGrantCat not held, each id once per session.
+bool g_grantDown = false;
+uint64_t g_granted[16] = {}; int g_grantedN = 0;
+uint32_t s_grantPress = 0, s_grantAdd = 0;
+bool AlreadyGranted(uint64_t id) { for (int i = 0; i < g_grantedN; ++i) if (g_granted[i] == id) return true; return false; }
+
+void ToolGrantPress() {
+    ++s_grantPress;
+    const int cat = Cfg().devToolGrantCat;
+    if (cat == 2 || cat <= 0) { LOGW("[ToolGrant] press %u refused: ToolGrantCat %d (2 = every weapon, never granted)\n", s_grantPress, cat); return; }
+    static engine::itemtable::ListItem all[2048];
+    int total = 0;
+    const int na = engine::itemtable::AllItems(all, 2048, &total);
+    int seen = 0;
+    for (int i = 0; i < na; ++i) {
+        if (!all[i].loaded || (int)all[i].category != cat) continue;
+        bool dup = false;
+        for (int j = 0; j < i; ++j) if (all[j].id == all[i].id) { dup = true; break; }
+        if (dup) continue;
+        ++seen;
+        const uint32_t* slot = engine::itemtable::ListSlot(all[i].id);
+        const int before = engine::rewards::HasItem(slot);
+        if (AlreadyGranted(all[i].id) || before != 0 || g_grantedN >= 16) {
+            LOGI("[ToolGrant] item %016llX cat %u sub %u name %08X: have %d, %s; not added\n", (unsigned long long)all[i].id, all[i].category,
+                 all[i].subCategory, all[i].itemName, before, AlreadyGranted(all[i].id) ? "granted already this session" : before ? "held" : "cap 16");
+            continue;
+        }
+        g_granted[g_grantedN++] = all[i].id;
+        const bool ok = engine::rewards::GrantItem(slot, 1);
+        const int after = engine::rewards::HasItem(slot);
+        if (ok) ++s_grantAdd;
+        LOGI("[ToolGrant] item %016llX cat %u sub %u name %08X locked %u: have %d -> add (sub_17F11E0 slot %p) %s -> have %d host %llu us\n",
+             (unsigned long long)all[i].id, all[i].category, all[i].subCategory, all[i].itemName, all[i].locked, before, (const void*)slot,
+             ok ? "called" : "refused (no player cell)", after, (unsigned long long)net::HostNowUs());
+    }
+    LOGI("[ToolGrant] press %u: category %d, %d items (of %d listed), %u added this session\n", s_grantPress, cat, seen, total, s_grantAdd);
+}
 
 bool IsTool(int t) { return t == 18 || t == 19 || t == 20 || t == 21 || t == 25; }   // Blowpipe, its 3 darts, RopeDart (Enums.h)
 
@@ -130,6 +176,11 @@ void OnHit(const net::InEvent& in) {
 
 void Tick(void*, uint64_t nowUs) {
     if (g_unlock) ToolUnlockTick();
+    if (const int key = Cfg().devToolGrantKey; key > 0 && key < 256) {
+        const bool down = GameHasFocus() && (GetAsyncKeyState(key) & 0x8000) != 0;
+        if (down && !g_grantDown) ToolGrantPress();
+        g_grantDown = down;
+    }
     if (!g_observe) return;
     const engine::darts::EventStats es = engine::darts::Events();
     if (es.poisonDart != g_lastPoison && s_lines < kLineCap) {
@@ -181,11 +232,13 @@ void Init() {
         LOGE("[Dart] both reaction hooks refused (0x01986CC0 / 0x01763900 differ): DartObserve off\n");
         g_observe = false;
     }
-    if (!g_observe && !g_unlock) return;
+    const bool grant = Cfg().devToolGrantKey > 0 && Cfg().devToolGrantKey < 256;
+    if (!g_observe && !g_unlock && !grant) return;
     if (g_observe) net::OnEventType(wire::kDartHit, &OnHit);
     tick::Register("darts", 266, &Tick);
     if (g_observe) LOGI("[Dart] observe on: berserk / sleep reactions are logged; ours on a synced guard go to every peer (nothing is applied)\n");
     if (g_unlock) LOGI("[ToolUnlock] %d: list only (settings, progression, category; no write)\n", g_unlock);
+    if (grant) LOGW("[ToolGrant] on: key %d adds each item of category %d once (sub_17F11E0; person-attended only)\n", Cfg().devToolGrantKey, Cfg().devToolGrantCat);
 }
 
 }  // namespace v2::darts

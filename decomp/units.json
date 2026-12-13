@@ -2715,6 +2715,24 @@
    "size": 0,
    "status": "unknown"
   },
+  "017F1030": {
+   "addr": "017F1030",
+   "claimed_at": null,
+   "name": "inventory has item (cdecl &settingsSlot, &playerCell; returns u8; caller sub_1B0AB50 add esp,8 at 0x1B0ABFE): owner sub_12E7CE0 then sub_19DBBD0(slot, &out); engine/rewards HasItem",
+   "owner": null,
+   "receipts": [],
+   "size": 145,
+   "status": "unknown"
+  },
+  "017F11E0": {
+   "addr": "017F11E0",
+   "claimed_at": null,
+   "name": "item add by settings handle (cdecl &settingsSlot, &playerCell, count, a4, a5, a6; plain retn 0x17F126B): owner sub_12E7CE0(*0x04DEEDDC, cell) then sub_19DB2C0(slot, ...) on its inventory, else the ship owner path sub_1B19C80; callers sub_1B0AB50 (slot, cell, 1, 1, 0, 1), sub_17F1600; engine/rewards GrantItem",
+   "owner": null,
+   "receipts": [],
+   "size": 140,
+   "status": "unknown"
+  },
   "017F1310": {
    "addr": "017F1310",
    "claimed_at": null,

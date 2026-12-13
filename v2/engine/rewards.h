@@ -57,6 +57,10 @@ bool Count(uint32_t type, uint32_t* out);  // our inventory count of type (sub_1
 // Why the last Count / Max failed: 0 ok, 1 no player cell (sub_12C20A0), 2 no owner entity (sub_12E7CE0), 3 no inventory
 // handle (*(*(ent+0xE8)+0x1C)), 4 the inventory call returned 3.
 int LastQueryStep();
+// The add by item (settings handle slot, e.g. engine/itemtable ListSlot): sub_17F11E0(slot, &cell, count, 1, 0, 1), as
+// sub_1B0AB50. Has: sub_17F1030(slot, &cell) (1 have, 0 not, -1 no player cell). Person-attended use only.
+int HasItem(const uint32_t* slot);
+bool GrantItem(const uint32_t* slot, uint32_t count);
 bool Max(uint32_t type, uint32_t* out);    // our inventory max of type (sub_19DB9F0; crew 56 is capped by it)
 
 }  // namespace v2::engine::rewards
