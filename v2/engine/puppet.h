@@ -103,6 +103,7 @@ struct DriveState {
         int      sentSpeed = 0;
         uint64_t sentMs = 0;
         float    err = 0;             // last planar error, m
+        float    blendM = 0;          // metres moved by blend writes (not by the engine), for the judge
         int      speed = 0;           // last speed class
         uint32_t frames = 0, calls = 0, snaps = 0, blends = 0, skips = 0, notReady = 0, entries = 0;
     } nav;

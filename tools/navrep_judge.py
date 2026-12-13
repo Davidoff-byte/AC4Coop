@@ -10,6 +10,8 @@ Over the ground samples (ctx 4), after the first 2 s of each ground segment:
   C2 no snap inside a moving stretch: 0 steps > 1 m while the target moves;
   C3 p95 planar error target-actual <= 1.0 m;
   C4 the drive ran: last [NavRep] has calls > 0 and notReady == 0 (else INVALID, not FAIL).
+  C5 the engine walked it (added after run 1, 2026-12-13, before run 2): blend writes moved the body <= 25 % of the target
+     path (blendM in [NavRep], logged from asi after 2cc1ebe; missing on older logs = C5 UNKNOWN, not PASS).
 These are v1's checks (docs/design/native-replica.md "Oracle"), written before any v2 run. Exit 0 PASS, 1 FAIL, 2 INVALID.
 
   py tools\\navrep_judge.py <phase1_log>
@@ -21,6 +23,7 @@ import sys
 POSE = re.compile(r"\[Pose\] pup peer=(\d+) t=(\d+) target=([-\d.]+),([-\d.]+),([-\d.]+) "
                   r"actual=([-\d.]+),([-\d.]+),([-\d.]+) ctx=(-?\d+)")
 NAV = re.compile(r"\[NavRep\] frames (\d+) calls (\d+) snaps (\d+) blends (\d+) skips (\d+) notReady (\d+)")
+BLEND = re.compile(r"\[NavRep\] .* blendM ([\d.]+)")
 
 
 def pct(v, q):
@@ -31,12 +34,15 @@ def pct(v, q):
 
 
 def main(path):
-    samples, nav = [], None
+    samples, nav, blend_m = [], None, None
     for line in open(path, encoding="utf-8", errors="replace"):
         m = POSE.search(line)
         if m:
             g = m.groups()
             samples.append((int(g[1]), tuple(map(float, g[2:5])), tuple(map(float, g[5:8])), int(g[8])))
+        m = BLEND.search(line)
+        if m:
+            blend_m = float(m.group(1))
         m = NAV.search(line)
         if m:
             nav = tuple(map(int, m.groups()))
@@ -75,7 +81,16 @@ def main(path):
     print(f"C2 snaps while moving {snaps_moving}  {'PASS' if c2 else 'FAIL'}")
     print(f"C3 p95 error {p95:.2f} m over {len(errs)} samples  {'PASS' if c3 else 'FAIL'}")
     print(f"C4 nav ran: frames {nav[0]} calls {nav[1]} snaps {nav[2]} blends {nav[3]} skips {nav[4]}  PASS")
-    ok = c1 and c2 and c3
+    if blend_m is None:
+        c5 = None
+        print("C5 blend share UNKNOWN (no blendM in this log)")
+    else:
+        c5 = blend_m <= 0.25 * tgt
+        print(f"C5 blend writes {blend_m:.1f} m = {blend_m / tgt * 100:.0f} % of the target path  {'PASS' if c5 else 'FAIL'}")
+    ok = c1 and c2 and c3 and c5 is not False
+    if ok and c5 is None:
+        print("VERDICT: PASS (C1-C4; C5 unknown)")
+        return 0
     print("VERDICT:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 

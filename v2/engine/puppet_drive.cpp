@@ -146,8 +146,8 @@ void DriveNav(Entity* ent, Human* h, HookMath::Transform& m, DriveState& st) {
     DriveState::NavRep& n = st.nav;
     ++n.frames; ++st.applies;
     if (n.frames % 120 == 1)   // ~2 s at 60 fps: the PoC's counters (docs/v2/design/nav-replica.md oracle inputs)
-        LOGI("[NavRep] frames %u calls %u snaps %u blends %u skips %u notReady %u entries %u err %.2f m speed %d own %.2f m/s\n",
-             n.frames, n.calls, n.snaps, n.blends, n.skips, n.notReady, n.entries, n.err, n.speed, n.ownSpd);
+        LOGI("[NavRep] frames %u calls %u snaps %u blends %u skips %u notReady %u entries %u err %.2f m speed %d own %.2f m/s blendM %.1f\n",
+             n.frames, n.calls, n.snaps, n.blends, n.skips, n.notReady, n.entries, n.err, n.speed, n.ownSpd, n.blendM);
     if (!movesdk::Ready()) { ++n.notReady; return; }
     if (st.bhvState != 1) {   // behaviour on: the body's own statechart and nav service run (v1 design step 1)
         void* bhv = ent->GetBehaviorComponent();
@@ -189,6 +189,7 @@ void DriveNav(Entity* ent, Human* h, HookMath::Transform& m, DriveState& st) {
         float step = (start ? kBoostMps : kBlendMps) * dt;
         if (step > n.err - kBlendDeadM) step = n.err - kBlendDeadM;
         a[0] += ex / n.err * step; a[1] += ey / n.err * step;
+        n.blendM += step;
         WritePos(ent, a);
         ++n.blends;
     }
