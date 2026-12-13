@@ -154,7 +154,12 @@ struct Config {
     int  devFakeWeaponAnyItem; // [Dev] FakeWeaponAnyItem: fall back to any unloaded PlayerWeapons item for the fake
     int  hotswapEnabled;      // [Hotswap] Enabled: the F11 item panel built into the ASI (hotswap/hs_coop.cpp)
     int  hotswapKey;          // [Hotswap] Key: virtual key that opens / closes the panel
-    int  hotswapCount;        // [Hotswap] Count: default Count for Equip / Remove clicks
+    int  hotswapCount;
+    int  devOutfitAt;         // [Dev] OutfitAt: N s after the first in-world tick, wear [Dev] Outfit through the hotswap queue
+    char devOutfit[96];       // [Dev] Outfit: an outfit's game name (case-insensitive, exact or substring) or its row hex
+    int  devGiveItemAt;       // [Dev] GiveItemAt: N s after the first in-world tick, give [Dev] GiveItem
+    char devGiveItem[96];     // [Dev] GiveItem: an item's game name or row hex
+    int  devGiveRebuild;      // [Dev] GiveRebuild: 1 = the GiveItem give is followed by the player rebuild (+Rebuild)        // [Hotswap] Count: default Count for Equip / Remove clicks
     int  devToolGrantKey;     // [Dev] ToolGrantKey: virtual key; one press grants each item of ToolGrantCat once (sync/darts)
     int  devToolGrantCat;
     int  devToolGrantAt;      // [Dev] ToolGrantAt: N s after the item list is first read, run the ToolGrantKey press once     // [Dev] ToolGrantCat: the InventoryItemSettings category granted

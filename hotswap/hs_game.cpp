@@ -61,6 +61,7 @@ struct Req { Op op; uint32_t data; int count; };
 std::deque<Req> g_reqs;
 Snapshot g_snap;
 std::deque<std::string> g_log;
+AddResult g_lastAdd;
 volatile LONG g_ticks = 0;
 bool g_pump = false;
 bool g_hostPump = false;   // co-op build: the co-op tick calls PumpTick(), no patch of our own
@@ -281,6 +282,12 @@ void DoInventory(bool add, uint32_t slot, int count) {
     bool ok = false;
     if (!owner) LogLine("%s: no owner resolves to player %08X (cell %08X -> %08X) - not called", what, player, cell, cell ? CallFindCharEntity(ppm, &cell) : 0);
     else ok = CallInventory(add, slot, owner, count);
+    {
+        std::lock_guard<std::mutex> l(g_mx);
+        AddResult r; r.seq = g_lastAdd.seq + 1; r.called = owner != nullptr; r.ok = ok; r.player = player;
+        strncpy_s(r.label, lbl, _TRUNCATE);
+        g_lastAdd = r;
+    }
     if (owner) LogLine("%s x%d %s (owner %s %08X -> player %08X)%s", add ? "Equip/give" : "Remove", count, lbl, how, *owner, player, ok ? "" : "  -> EXCEPTION in the game call");
     if (cell && !InterlockedDecrement((volatile LONG*)(uintptr_t)(cell + 4)) && (RdOr<uint32_t>(cell + 8, 1) & 0xFFFFFF) == 0) CallFreeHandle(cell);
 }
@@ -423,6 +430,7 @@ void Request(Op op, uint32_t data, int count) {
     if (g_reqs.size() < 64) g_reqs.push_back(Req{op, data, count});
 }
 
+AddResult LastAdd() { std::lock_guard<std::mutex> l(g_mx); return g_lastAdd; }
 Snapshot GetSnapshot() { std::lock_guard<std::mutex> l(g_mx); return g_snap; }
 std::vector<std::string> RecentLog() { std::lock_guard<std::mutex> l(g_mx); return std::vector<std::string>(g_log.begin(), g_log.end()); }
 
