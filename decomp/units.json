@@ -545,6 +545,15 @@
    "size": 45,
    "status": "unknown"
   },
+  "0052C360": {
+   "addr": "0052C360",
+   "claimed_at": null,
+   "name": "Scimitar.AIActor::GetContextOnMainTrack (thiscall(actor, int contextId) retn 4, size 0x2B; IDA SP 1.08 2026-12-13: track = actor+8+48*(u8)actor[0x100]; returns track owner vt[8](trackId at track+0x2C, id), i.e. Human::GetContextByID 0x016F19E0, which creates the context if missing; no state change. Used by sub_1B256F0 (Die's Dead-context callback) with id 19. Bytes 55 8B EC 0F B6 81 00 01 00 00 8D 04 40 03 C0 56 8B 75 08 8D 44 C1 08 8B 48 28: 1 hit SP. MP AC4BFMP.exe.i64: same bytes with the +0x100 displacement wildcarded: 0 hits (METHOD find_bytes, COVERED whole image, NAMES none). v2 engine/npc DeadContext (ReplicaDieContext)",
+   "owner": null,
+   "receipts": [],
+   "size": 43,
+   "status": "unknown"
+  },
   "0052DF90": {
    "addr": "0052DF90",
    "claimed_at": null,
@@ -2575,6 +2584,15 @@
    "owner": null,
    "receipts": [],
    "size": 64,
+   "status": "unknown"
+  },
+  "015DFE50": {
+   "addr": "015DFE50",
+   "claimed_at": null,
+   "name": "SmallArray<int>::Contains (thiscall(array {int* data; ...; u16 count at +6}, const int* key) retn 4 -> al 1 found / 0, size 0x81; IDA SP 1.08 2026-12-13: pure lookup, unrolled x4. sub_1D6FBA0 (Die on the Ground chart) asks it whether transition 14 is in the current state's list fsm+0x100. Bytes 55 8B EC 51 8B 01 0F B7 49 06 53 8D 1C 88 3B C3 75 09 32 C0 5B 8B E5 5D: 2 hits SP (0x015DFE50 and twin 0x015DFF10). MP AC4BFMP.exe.i64: same bytes 0 hits (METHOD find_bytes, COVERED whole image, NAMES none). v2 engine/npc DeadContext (ReplicaDieContext)",
+   "owner": null,
+   "receipts": [],
+   "size": 129,
    "status": "unknown"
   },
   "01608F70": {
