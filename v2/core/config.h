@@ -155,6 +155,8 @@ struct Config {
     int  hotswapEnabled;      // [Hotswap] Enabled: the F11 item panel built into the ASI (hotswap/hs_coop.cpp)
     int  hotswapKey;          // [Hotswap] Key: virtual key that opens / closes the panel
     int  hotswapCount;
+    int  hotswapCharProbe;    // [Hotswap] CharacterProbe: capture EntityBuilder builds (0x005FAC00) and list nearby NPC builder ids
+    int  hotswapCharSwap;     // [Hotswap] CharacterSwap: enable Wear / Restore Edward in the Characters tab
     int  devOutfitAt;         // [Dev] OutfitAt: N s after the first in-world tick, wear [Dev] Outfit through the hotswap queue
     char devOutfit[96];       // [Dev] Outfit: an outfit's game name (case-insensitive, exact or substring) or its row hex
     int  devGiveItemAt;       // [Dev] GiveItemAt: N s after the first in-world tick, give [Dev] GiveItem

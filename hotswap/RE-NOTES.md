@@ -158,3 +158,18 @@ were resolved with the AC4Tweaker dictionary.
 - FAIL: no Human, a T-pose or no control, or a crash.
 - Control: the same calls with Edward's own builder id (`[0x04DEEF94]`): it must rebuild Edward unchanged.
 - Needs first: one NPC builder id (for example Blackbeard while he is loaded in a Nassau scene).
+
+### Characters tab (co-op build, 2026-12-13) — what is built, what is unverified
+
+- Probe (`[Hotswap] CharacterProbe=1`): pass-through hook at `0x005FAC00` (bytes `55 8B EC 56 8B 75 0C` read from the exe,
+  `ret 8` at `0x005FAC5B`, so `__fastcall(this, edx, Entity** out, selector)` matches). Return address `0x0046D928` is the byte
+  after `call eax` (`FF D0` at `0x0046D926`) in `sub_46D8E0`, where selector = params+0x3C and the builder handle is
+  params+0x4C; id = u64 at that container +0xC, kept only when the handle's object is the `this` builder. Other callers
+  (our puppet build, other paths) are recorded without an id.
+- Wear (`CharacterSwap=1`): `HeldResource(id, 0x01E57790, ask)` → refuse unless loaded and the object's vtable is
+  EntityBuilder → `sub_130B400(PPM, &worldHandle, slot)` → release the world handle the engine way → `sub_12F2D30(world, 1, 0)`.
+  Restore Edward = the same with the null container `0x04DD5F8C`. Control = Wear(`OwnBuilderId()`).
+- UNVERIFIED live: every part. The test order is (1) Control on Edward's own id (expect: a rebuild, Edward unchanged),
+  (2) Restore, (3) Blackbeard's id from the probe. FAIL signals: no `[Chars]` line, exception line, crash, or a player
+  that does not respond to input.
+- Names go to `<asi dir>\AC4Hotswap.characters.ini [Characters] Name=<hex id>` (the panel's Save button).
