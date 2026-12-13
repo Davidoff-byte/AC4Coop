@@ -1,6 +1,13 @@
 # NavReplica: the partner's body walks itself (movement SDK phase 4 PoC)
 
-Status 2026-12-13: **built and unit-tested, never run in the game**. It's behind `[Coop] NavReplica` (default 0) on
+Status 2026-12-13 after run 1: **rejected as the visual drive.** krys watched the run and ruled that the animations
+must be near 100 % identical. Run 1 measured it with `tools/foot_metrics.py` on the viewer (log 15340): the partner's
+actions matched only **34.9 %** on foot (27.6 % kept); the copy drive's bar is >= 92 %. Ground frames (ctx 4) had no
+action copy at all, because a body that walks itself picks its own locomotion clips. Position passed (navrep_judge C1-C4),
+but position is not the bar. The flag stays (default 0) as an experiment. The visual stays on the copy drive, and the
+SDK's nav service is for engine presence only (`PuppetNav`: guards path to the partner). See "Decision" at the end.
+
+Original status: built and unit-tested, never run in the game. It's behind `[Coop] NavReplica` (default 0) on
 branch `feat/movement-sdk`.
 
 ## Why
@@ -56,3 +63,9 @@ and 154 tests have 0 failures.
   from ctx 4 leaves nav mode.
 - The facing argument's effect in motion is [U].
 - NavigateToPosition's return value has no known meaning.
+
+## Decision (2026-12-13, krys: "it has to be near 100% identical")
+- The partner's body is animated from the peer's action stream (the copy drive, behaviour off), never by its own
+  locomotion choice. NavReplica stays at 0.
+- The new bar for on-foot animation identity: alias "kept" >= 98 % on every on-foot context with >= 50 scored frames
+  (foot_metrics), up from S-foot's 92 %. This is the next work item. Today's copy drive sits at 92-97 % (v1 carry=2).
