@@ -64,6 +64,7 @@
     <ClCompile Include="test_deadhold.cpp" />
     <ClCompile Include="test_civ.cpp" />
     <ClCompile Include="test_sigscan.cpp" />
+    <ClCompile Include="test_navrep.cpp" />
     <ClCompile Include="..\net\codec.cpp" />
     <ClCompile Include="..\net\lobbycode.cpp" />
     <ClCompile Include="..\net\stun.cpp" />

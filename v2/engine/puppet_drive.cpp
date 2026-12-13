@@ -1,8 +1,11 @@
 // engine/puppet: the drive (declared in puppet.h). v1 ApplyRemoteState at carry = 2 (phase1.cpp:3368-3607) and
 // PuppetActionBlock (3035-3232), on the puppet's own Human update only.
 #include "../core/finite.h"
+#include "../core/log.h"
+#include <cmath>
 #include "puppet.h"
 #include "movesdk.h"
+#include "navrep_policy.h"
 #include "../core/mem.h"
 #include "scimitar/World.h"
 #include "scimitar/Entity.h"
@@ -116,12 +119,108 @@ void Overlay(ActionComponent* ac, const avatar::Anim& a, DriveState& st) {
 
 void* HumanOf(void* ent) { return ent ? (void*)AIEntityHelper::GetHuman((Entity*)ent) : nullptr; }
 
+// ---- [Coop] NavReplica: the movement SDK's phase 4 proof of concept (docs/v2/design/nav-replica.md) -------------------
+// The body moves itself the way the engine moves NPCs: behaviour on, the character controller drives the entity, and the
+// nav service is given NavigateTo toward the peer (engine/movesdk). Port of v1 NativeReplica v7 (phase1.cpp:2130-2400,
+// solo-tested oracle 4/4 at v9), with one deviation: v1 took the speed class from the peer's packet intention (destSpeed,
+// sprint); here it comes from the peer's measured planar speed. UNVERIFIED in v2: everything below; thresholds are v1's.
+namespace {
+constexpr float kSnapM = 3.0f, kSnapDzM = 2.0f;      // v1 NativeReplicaSnapCm 300, |dz| > 2 m
+constexpr float kBlendDeadM = 0.5f;                  // v1: blended correction between 0.5 m and the snap limit
+constexpr float kBlendMps = 1.5f, kBoostMps = 4.0f;  // v1 NativeReplicaBlendCmS 150, NativeReplicaStartBoostCmS 400
+constexpr float kLeadS = 0.45f;                      // v1 v4: velocity lead 0.45 s
+constexpr float kReissueM = 0.5f;                    // v1: re-issue when the goal moved > 0.5 m
+constexpr uint64_t kKeepaliveMs = 2000;              // v1 v5: 2 s keepalive
+
+using navrep::SpeedClass;   // engine/navrep_policy.h (unit-tested)
+
+void WritePos(Entity* ent, const float p[3]) {   // own rotation kept, translation moved (v1 blended correction)
+    HookMath::Transform cur;
+    if (!mem::Read(&ent->m_GlobalMatrix, &cur, sizeof(cur))) return;
+    cur.M41 = p[0]; cur.M42 = p[1]; cur.M43 = p[2];
+    if (finite::WriteOk("puppet::DriveNav", ent, cur)) ent->SetGlobalMatrixInternal(&cur, true);
+}
+}  // namespace
+
+void DriveNav(Entity* ent, Human* h, HookMath::Transform& m, DriveState& st) {
+    DriveState::NavRep& n = st.nav;
+    ++n.frames; ++st.applies;
+    if (n.frames % 120 == 1)   // ~2 s at 60 fps: the PoC's counters (docs/v2/design/nav-replica.md oracle inputs)
+        LOGI("[NavRep] frames %u calls %u snaps %u blends %u skips %u notReady %u entries %u err %.2f m speed %d own %.2f m/s\n",
+             n.frames, n.calls, n.snaps, n.blends, n.skips, n.notReady, n.entries, n.err, n.speed, n.ownSpd);
+    if (!movesdk::Ready()) { ++n.notReady; return; }
+    if (st.bhvState != 1) {   // behaviour on: the body's own statechart and nav service run (v1 design step 1)
+        void* bhv = ent->GetBehaviorComponent();
+        st.bhv = bhv;
+        if (bhv && mem::Readable(bhv, 8)) { ((Component*)bhv)->SetEnabled(true); st.bhvState = 1; ++st.bhvToggles; }
+        n.on = false;
+        return;
+    }
+    CharacterController* cc = (CharacterController*)h->GetCharacterComponent();
+    if (cc && mem::Readable(cc, 0x600)) cc->m_DriveEntity = true;
+    const uint64_t now = NowMs();
+    const float t[3] = { m.M41, m.M42, m.M43 };
+    float a[3] = {};
+    { HookMath::Transform cur; if (mem::Read(&ent->m_GlobalMatrix, &cur, sizeof(cur))) { a[0] = cur.M41; a[1] = cur.M42; a[2] = cur.M43; } }
+    if (!n.on) {   // first frame (or back from another context): snap once, then walk
+        ent->SetGlobalMatrixInternal(&m, true);
+        ++n.snaps; ++n.entries; n.on = true; n.lastMs = now; n.sentMs = 0; n.vel[0] = n.vel[1] = 0; n.ownSpd = 0;
+        for (int i = 0; i < 3; ++i) { n.lastT[i] = t[i]; n.lastA[i] = t[i]; st.actual[i] = t[i]; }
+        return;
+    }
+    const float dt = (float)(now - n.lastMs) / 1000.0f;
+    if (dt > 0.001f && dt < 0.5f) {
+        const float vx = (t[0] - n.lastT[0]) / dt, vy = (t[1] - n.lastT[1]) / dt;
+        n.vel[0] = 0.7f * n.vel[0] + 0.3f * vx; n.vel[1] = 0.7f * n.vel[1] + 0.3f * vy;
+        const float ox = (a[0] - n.lastA[0]) / dt, oy = (a[1] - n.lastA[1]) / dt;
+        n.ownSpd = 0.7f * n.ownSpd + 0.3f * sqrtf(ox * ox + oy * oy);
+    }
+    for (int i = 0; i < 3; ++i) { n.lastT[i] = t[i]; n.lastA[i] = a[i]; }
+    n.lastMs = now;
+    const float ex = t[0] - a[0], ey = t[1] - a[1], dz = t[2] - a[2];
+    n.err = sqrtf(ex * ex + ey * ey);
+    const float peerSpd = sqrtf(n.vel[0] * n.vel[0] + n.vel[1] * n.vel[1]);
+    if (n.err > kSnapM || fabsf(dz) > kSnapDzM) {
+        ent->SetGlobalMatrixInternal(&m, true);
+        ++n.snaps;
+        for (int i = 0; i < 3; ++i) { a[i] = t[i]; n.lastA[i] = t[i]; }
+    } else if (n.err > kBlendDeadM && dt > 0.0f && dt < 0.5f) {
+        const bool start = n.ownSpd + 1.0f < peerSpd && peerSpd > 1.0f;   // v1 start boost: > 1 m/s slower, moving peer
+        float step = (start ? kBoostMps : kBlendMps) * dt;
+        if (step > n.err - kBlendDeadM) step = n.err - kBlendDeadM;
+        a[0] += ex / n.err * step; a[1] += ey / n.err * step;
+        WritePos(ent, a);
+        ++n.blends;
+    }
+    for (int i = 0; i < 3; ++i) st.actual[i] = a[i];
+    void* svc = movesdk::NavService(ent);
+    if (!svc) { ++n.skips; return; }
+    movesdk::NavStart(svc);
+    if (movesdk::NavLocate(svc) != movesdk::kDone) { ++n.skips; return; }
+    const float along = peerSpd > 0.3f ? (ex * n.vel[0] + ey * n.vel[1]) / peerSpd : 0.0f;
+    const int cls = SpeedClass(peerSpd, along, n.ownSpd, n.err);
+    float lead = kLeadS;
+    if (peerSpd > 0.3f && n.ownSpd < 1.0f && peerSpd * lead < 2.0f) lead = 2.0f / peerSpd;   // v1 v5: >= 2 m ahead at starts
+    float goal[3] = { t[0] + n.vel[0] * lead, t[1] + n.vel[1] * lead, t[2] };
+    if (cls == (int)movesdk::Speed::Stop) { goal[0] = a[0]; goal[1] = a[1]; goal[2] = a[2]; }
+    const float gx = goal[0] - n.sent[0], gy = goal[1] - n.sent[1];
+    if (n.sentMs && cls == n.sentSpeed && gx * gx + gy * gy < kReissueM * kReissueM && now - n.sentMs < kKeepaliveMs) return;
+    movesdk::Vec4 pos = { goal[0], goal[1], goal[2], 1.0f };
+    movesdk::Vec4 dir = { 0, 1, 0, 0 };   // UNVERIFIED what the facing argument does in motion (v1 open item)
+    if (peerSpd > 0.3f) { dir.x = n.vel[0] / peerSpd; dir.y = n.vel[1] / peerSpd; }
+    if (movesdk::NavigateTo(svc, pos, (movesdk::Speed)cls, dir) != movesdk::kDone) { ++n.skips; return; }
+    ++n.calls; n.speed = cls; n.sentSpeed = cls; n.sentMs = now;
+    for (int i = 0; i < 3; ++i) n.sent[i] = goal[i];
+}
+
 void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim& a, int ctx, DriveState& st) {
     Entity* ent = (Entity*)entv;
     Human* h = (Human*)humanv;
     if (!ent || !h) return;
     if (!mem::ReadOr<uint32_t>((uintptr_t)ent + 0x60, 0)) { ++st.noComponents; return; }   // see DriveState::noComponents
     if (!finite::WriteOk("puppet::Drive", ent, m)) return;
+    if (st.navReplica && ctx == 4 && !st.fight) { DriveNav(ent, h, m, st); return; }   // [Coop] NavReplica
+    if (st.nav.on) { st.nav.on = false; st.lastAlias = 0; st.casDone = false; }    // leaving: the copy path re-takes the body
     ++st.applies;
     ent->SetGlobalMatrixInternal(&m, true);
     { HookMath::Transform now; if (mem::Read(&ent->m_GlobalMatrix, &now, sizeof(now))) { st.actual[0] = now.M41; st.actual[1] = now.M42; st.actual[2] = now.M43; } }

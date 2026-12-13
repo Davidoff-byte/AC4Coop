@@ -618,6 +618,7 @@ void OwnUpdate(void* human) {
         }
         v.drive.fight = v.fightWant.load(std::memory_order_acquire) != 0;
         v.drive.overlay = Cfg().puppetOverlay != 0;
+        v.drive.navReplica = Cfg().navReplica != 0;   // movement SDK phase 4 PoC (default 0)
         v.drive.stale = v.silent.load(std::memory_order_acquire) != 0;
         engine::puppet::Drive(v.ent, human, m, a, ctx, v.drive);
         {   // what was applied, from which sample (S-freerun)
