@@ -28,6 +28,8 @@ uintptr_t MakeSelector(const uint32_t* keys, int n, int* missed);
 // The same from another RowSelector (src: its bytes, +0x1C pointed at these keys' entries), e.g. the player's cached
 // selector [0x04DEEF90] for the partner's body ([Coop] PuppetLook). The caller hands it to a build that consumes it.
 uintptr_t MakeSelectorFrom(uintptr_t src, const uint32_t* keys, int n, int* missed);
+// [Coop] ShipLook: the same with the copy's builder handle (+0x10) set to `builder` (a handle container; 0 = src's own).
+uintptr_t MakeSelectorWith(uintptr_t src, uintptr_t builder, const uint32_t* keys, int n, int* missed);
 
 // Game tick: params+0x14 = rs, the engine's own setter sub_872BF0 (as 0x01309671 after the template).
 void SetSelector(uintptr_t params, uintptr_t rs);

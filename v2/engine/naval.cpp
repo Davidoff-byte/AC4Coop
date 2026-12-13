@@ -93,6 +93,10 @@ uint32_t States(void* gcl, void* ent) {
 
 bool PostSink(void* gcl, void* ent) { return CheckedShip(gcl, ent) && Post(gcl, 0x04DEADE0u); }
 
+// [Coop] ShipCripple: the hull setter sub_1225A10 posts *0x04DEAD5C (91 Normal -> 95 Incapacitated) when the hull falls to
+// its cripple floor with a gating attacker (0x1225C28 / 0x1225C33); this posts the same event on the guest's bound hull.
+bool PostCripple(void* gcl, void* ent) { return CheckedShip(gcl, ent) && Post(gcl, 0x04DEAD5Cu); }
+
 bool PostBoard(void* gcl, void* ent, bool on) { return CheckedShip(gcl, ent) && Post(gcl, on ? 0x04DEAE0Cu : 0x04DEAE04u); }
 
 namespace {

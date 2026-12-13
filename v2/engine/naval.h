@@ -27,6 +27,7 @@ bool     InitStates();                    // checks the descriptors' idx once; f
 uint32_t States(void* gcl, void* ent);    // the flags above, 0 when unread (checked: vtable, +0xA4 == ent). Pure reads.
 // Game tick only:
 bool PostSink(void* gcl, void* ent);      // sub_A014A0(gcl, *(u32*)0x04DEADE0, 0): the event a sink outcome posts
+bool PostCripple(void* gcl, void* ent);   // sub_A014A0(gcl, *(u32*)0x04DEAD5C, 0): the hull setter's cripple post (0x1225C33)
 bool PostBoard(void* gcl, void* ent, bool on);   // DevTools: *0x04DEAE0C (48 -> 49) / *0x04DEAE04 (49 -> 48)
 // The BoardingOver despawn (0x0122E28B..0x0122E2B0): w = *(ent+0xE8), m = *(w+0x60); req = sub_48C770(m, ent) (thiscall,
 // retn 4); if (req) sub_79BA20(req) (thiscall: the request's unspawn, state 4).

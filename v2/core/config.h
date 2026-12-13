@@ -82,6 +82,11 @@ struct Config {
     int  sharedNotoriety;     // SharedNotoriety: one land and one naval wanted level for the pair (sync/notoriety)
     int  declineShipsOnly;    // DeclineShipsOnly: the guest's CrowdHerder decline refuses ship specs only
     int  shipSails;           // ShipSails: the host's AI ships' sail state on their bound hulls (and the ghost) through the nav apply detour
+    int  shipLook;            // ShipLook: the host's AI ship template + row selection relayed; the guest replays / binds by it (sync/ships)
+    int  shipDamage;          // ShipDamage: the host's per-element damage stages (WatercraftDestruction) on the guest's bound hulls
+    int  shipCripple;         // ShipCripple: the host's cripple posts the engine's cripple event on the guest's bound hull
+    int  shipReentry;         // ShipReentry: a ship that leaves the radius keeps its NetId; the guest parks its hull and rebinds it
+    int  shipReentryParkSec;  // ShipReentryParkSec: how long the guest keeps a parked hull for its NetId
     int  peerShipSails;       // PeerShipSails: with PeerShip, the partner's SailState goes to its ghost through the engine setter
     int  peerShipRangeM;      // PeerShipRangeM: the ghost is kept within this distance of our ship, built within 150 m less
     int  peerShipReAdd;       // PeerShipReAdd: a held ghost out of the world is added to it again

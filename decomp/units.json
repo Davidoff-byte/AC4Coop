@@ -333,6 +333,15 @@
    "size": 154,
    "status": "unknown"
   },
+  "005001A0": {
+   "addr": "005001A0",
+   "claimed_at": null,
+   "name": "Entity child handles, recursive (thiscall(ent, list{data,cap|flags}), retn 4; ent+0x140 / u16 +0x146; each handle +8 count +1): v2 engine/shipstate, as ActionShipDamageState save sub_199E100 (0x199E179)",
+   "owner": null,
+   "receipts": [],
+   "size": 271,
+   "status": "unknown"
+  },
   "00501DF0": {
    "addr": "00501DF0",
    "claimed_at": null,
@@ -2148,6 +2157,15 @@
    "size": 85,
    "status": "unknown"
   },
+  "0121CCD0": {
+   "addr": "0121CCD0",
+   "claimed_at": null,
+   "name": "on-stack handle list release (thiscall(&buf[0x400]): handles back unless cap & 0x4000, heap freed unless cap & 0x8000): v2 engine/shipstate, as sub_199E100 (0x199E23B)",
+   "owner": null,
+   "receipts": [],
+   "size": 89,
+   "status": "unknown"
+  },
   "0121F2F0": {
    "addr": "0121F2F0",
    "claimed_at": null,
@@ -2610,6 +2628,15 @@
    "size": 104,
    "status": "claimed"
   },
+  "01711360": {
+   "addr": "01711360",
+   "claimed_at": null,
+   "name": "WatercraftElement class info getter (mov eax,[0x029DFB6C] = 0x029E3208; retn): v2 engine/shipstate, as sub_199E100 (0x199E207)",
+   "owner": null,
+   "receipts": [],
+   "size": 6,
+   "status": "unknown"
+  },
   "017114C0": {
    "addr": "017114C0",
    "claimed_at": "2026-11-08T12:57:22Z",
@@ -2878,6 +2905,15 @@
    "owner": null,
    "receipts": [],
    "size": 1900,
+   "status": "unknown"
+  },
+  "019D4910": {
+   "addr": "019D4910",
+   "claimed_at": null,
+   "name": "WatercraftDestruction::SetStage (thiscall(destr, stage), retn 4: +0x4C = stage, then sub_18D1010 applies the stage entry): v2 engine/shipstate, as ActionShipDamageState restore sub_199E250 (0x199E320)",
+   "owner": null,
+   "receipts": [],
+   "size": 108,
    "status": "unknown"
   },
   "019DB9B0": {
