@@ -14,7 +14,7 @@ save has not unlocked (rope dart, blowpipe) with their effects. The Jackdaw's lo
 | ship: sails, figurehead, wheel, upgrade parts | done: `PeerShipLook=1` default (ghost-appearance.md; S-appearance run 4 PASS). Not done: a test with two different ships. Both copies run one save, so this waits for own saves (D1). The ship item types (`sub_15D6340`: 0x33 subtypes 0-19) have no hull colour type. Nothing else needs relaying. |
 | sword / pistols: who wears what | step 1 built: `PuppetWeaponItems` (this doc). It only measures. |
 | sword / pistols on the puppet | step 2 built: `PuppetWeaponTemplates` (default 0). The table is found at run time by a read-only walk of the handle table (below). Not run live. |
-| rope dart / blowpipe | shown on the puppet by step 2 when the partner wears one and its template is loaded here; their use (throw, hit, sleep/berserk) is not relayed |
+| rope dart / blowpipe | shown on the puppet by step 2 when the partner wears one and its template is loaded here; dart effects: DartObserve measures where berserk/sleep apply (below); the apply on the owner and the projectile visual are not built |
 
 ## Weapon identity (PROVEN)
 
@@ -146,6 +146,55 @@ The PuppetWeapons mesh swap (Visual +0xC) did not change what was drawn (s-run 2
   - Calling unproven engine paths at a set time on an unattended rig risks a crash the run cannot diagnose.
   - So the fake covers the receiver side: detect, look up, instantiate. Step 1 already showed the sender's read of the
     real ids.
+
+## Dart relay step 1: `[Coop] DartObserve` (built, default 0; a measurement)
+
+The game code is read in IDA; nothing here has been seen live.
+
+- **Hit side:**
+  - BerserkParams (vt `0x0270B1F8`) slot 9 is `sub_1986CC0`. SleepParams (vt `0x026F0988`) slot 9 is `sub_1763900`.
+  - Both are thiscall(params, body, ctx) with `retn 8` (`0x01986D60` / `0x017639A0`) and prologue
+    `55 8B EC 83 7D 08 00`.
+  - Each builds its behaviour (CLBerserk vt `0x0270DA10` size 0xE0, ctor `sub_19B8C60`; CLSleep vt `0x02710328`
+    size 0x90, ctor `sub_19E4DD0`) and attaches it with `sub_197D230(params, body, behaviour, ctx, 1)`.
+  - That is the same shape as the smoke daze `sub_163E5E0`, whose body argument (a2) and source handle (`[ctx+8]`) were
+    confirmed in smoke run 2. Here the meanings of a2 and `[ctx+8]` are UNVERIFIED: the measurement shows them.
+- **Built:** `engine/darts` puts observe-only hooks on both functions; each calls the original first.
+  - `sync/darts` logs every apply with the body's guard NetId (sync/owned: ours, replica or unsynced) and whether the
+    source is our player.
+  - When our player caused it on a synced guard, it sends `kDartHit` (52) with the kind to every peer. The receiver
+    logs whether that guard is a body there and whether it owns it. Nothing is applied.
+  - New engine calls: none (hooks only). verify_signatures PASS, spine_gate unchanged from the base.
+- **Step 2 (designed, not built):** the effect runs on the guard's owner. A dart hit on a replica on the shooter's copy
+  goes to the owner, which applies it with the engine's own apply (`sub_1986CC0` / `sub_1763900`) on its body.
+  - That needs a params object (data, alive for the session: the `params` pointer the hook logs) and a ctx whose
+    `[ctx+8]` is a valid handle. The ctx layout is not mapped beyond `+8`.
+  - Calling the apply with a hand-made ctx is an unproven engine call. Per the rules it is not used on an unattended
+    timer: first a person-run test with a one-shot dev trigger, then the relay.
+  - The guard's resulting state (berserk fight, sleep pose) reaches the other copies through the existing guard sync
+    (GuardSim / statechart replication), which is not checked for these two states.
+- **Visual side** (the partner's shot or throw, and the projectile, on the other screen):
+  - The puppet already plays the partner's animations through the avatar anim relay. Whether the blowpipe and rope
+    dart animations come through it is UNVERIFIED.
+  - The dart projectile spawn was not found statically. PoisonDartEvent (vt `0x026F39B8`, size 0x10) is built only
+    through the class factory (registration `0x029F8808` -> placement ctor `0x01797D50`); no code constructs it
+    directly, so its poster is data-driven (an event table).
+  - The rope dart: only the `ThrowRopeDartEvent` string (`0x026B6C80`); no reaction class. Classes read: map names with
+    dart, berserk, sleep, rope, hang, tool, gadget, poison, projectile. UNPROVEN, not negative.
+  - Next lead: the hook on `sub_197D230` callers is a dead end for visuals. Instead, hook the event factory for class
+    PoisonDartEvent / ThrowRopeDartEvent, or read the blowpipe's `RangedWeaponProperties` (WeaponComponent +0x50).
+
+### Test for DartObserve (needs a person to shoot: the test save has no blowpipe unlocked)
+
+Flags on both: `Guards=2 GuardKeyBind=1 DartObserve=1`, plus the run flags.
+1. Boot. PASS: `[Dart] observe on`. FAIL: `both reaction hooks refused`.
+2. Host shoots a sleep dart and then a berserk dart at a synced guard.
+   - PASS, host log: `[Dart] sleep applied 1 on body .. netId .. (ours|replica) source .. (our player) .. sent 1`, and
+     the same for berserk.
+   - PASS, guest log: `[Dart] peer ..: sleep on guard .. -> body here ..`.
+   - Note which copy owns the guard: that is where step 2 would apply.
+   - If `source` is not our player, `[ctx+8]` is not the shooter; note what it is (`params`, `source` pointers).
+3. Control: smoke bombs and melee log no `[Dart]` lines. No crash on either copy.
 
 ## Live test for step 2 (after step 1)
 

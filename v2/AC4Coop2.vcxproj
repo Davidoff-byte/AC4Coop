@@ -118,6 +118,7 @@
     <ClCompile Include="sync\shipfire.cpp" />
     <ClCompile Include="sync\hitfx.cpp" />
     <ClCompile Include="sync\smoke.cpp" />
+    <ClCompile Include="sync\darts.cpp" />
     <ClCompile Include="engine\shipfire.cpp" />
     <ClCompile Include="engine\travel.cpp" />
     <ClCompile Include="engine\faction.cpp" />
@@ -133,6 +134,7 @@
     <ClCompile Include="engine\assassin.cpp" />
     <ClCompile Include="engine\hitfx.cpp" />
     <ClCompile Include="engine\smoke.cpp" />
+    <ClCompile Include="engine\darts.cpp" />
     <ClCompile Include="engine\gear.cpp" />
     <ClCompile Include="engine\itemtable.cpp" />
     <ClCompile Include="engine\actguard.cpp" />

@@ -62,6 +62,7 @@ constexpr uint16_t kAssassin = 40;      // sync/owned ([Coop] AssassinPair): to 
                                         // a f32x4 | b f32x4 | type u32 | side u32 | f9 f32 | b8 u8 (engine/assassin Params)
 constexpr uint16_t kHitFx = 41;         // sync/hitfx ([Coop] HitFx): to every peer, a native melee hit here: attacker ref u32 |
                                         // target ref u32 | weapon type u32 | a3 a4 a5 u8 (ref: a guard NetId, or 0xFF000000 | peer)
+constexpr uint16_t kDartHit = 52;      // sync/darts ([Coop] DartObserve): to every peer, our player's dart effect on guard NetId (ev.netId): kind u8 (1 berserk, 2 sleep)
 constexpr uint16_t kSmoke = 43;         // sync/smoke ([Coop] SmokeSync): to every peer, our player's smoke bomb: target pos f32x3
 constexpr uint16_t kMissionState = 44;  // sync/mission ([Coop] MissionObserve): to every peer, an objective state change here (0x0072F370):
                                          // objectId u64 | vt u32 | from u8 | to u8 | bound missionId u64
