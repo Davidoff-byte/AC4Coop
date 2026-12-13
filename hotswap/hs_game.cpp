@@ -27,6 +27,7 @@ constexpr uintptr_t kMakeHandle     = 0x00A0BDE0;  // HandleContainer* __thiscal
 constexpr uintptr_t kFreeHandle     = 0x00A094D0;  // void __thiscall(mgr, HandleContainer*) when refs reach 0
 constexpr uintptr_t kInvAdd         = 0x017F11E0;  // void __cdecl(HC** item, HC** owner, int n, int, int, int)
 constexpr uintptr_t kInvRemove      = 0x017F1440;  // void __cdecl(HC** item, HC** owner, int n, int, int)
+constexpr uintptr_t kRespawnPlayer  = 0x012F2D30;  // __stdcall(Entity* player, char 1, int 0): the game's own calls sub_1C504A0 / sub_11C2BE0
 
 // PlayerProgressionManager fields (reflection descriptors of class info 0x02919EA0)
 constexpr uint32_t kPpmOutfitMap   = 0x16C;  // SmallArray<OutfitItemDataMapping*>: {+0 Handle OutfitItem, +4 Handle Builder}
@@ -100,6 +101,10 @@ bool CallInventory(bool add, uint32_t itemHcSlot, uint32_t* ownerHc, int count) 
         else ((void(__cdecl*)(void*, void*, int, int, int))kInvRemove)((void*)(uintptr_t)itemHcSlot, ownerHc, count, 1, 0);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool CallRespawn(uint32_t player) {
+    __try { ((void(__stdcall*)(uint32_t, char, int))kRespawnPlayer)(player, 1, 0); return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool Wr8(uintptr_t a, uint8_t v) {
     __try { *(volatile uint8_t*)a = v; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -229,6 +234,14 @@ void DoUnlock(uint32_t onlyData) {
     LogLine("Unlock: %d item(s) unlocked + available, %d categor%s available", items, cats, cats == 1 ? "y" : "ies");
 }
 
+// Player rebuild request, the same call the outfit listener (sub_12F3140) and sub_1C504A0 make. The rebuild step
+// sub_195E320 reloads the outfit builder (sub_12F9C90) and the weapon templates (sub_12FA080).
+void DoRebuild() {
+    const uint32_t player = CallGetPlayer();
+    if (!player) { LogLine("Rebuild: no player entity"); return; }
+    LogLine("Rebuild player %08X (sub_12F2D30(player,1,0))%s", player, CallRespawn(player) ? "" : "  -> EXCEPTION");
+}
+
 void RunReqInner(Op op, uint32_t data, int count) {
     switch (op) {
     case Op::Refresh: break;
@@ -236,6 +249,8 @@ void RunReqInner(Op op, uint32_t data, int count) {
     case Op::Remove: DoInventory(false, data, count); break;
     case Op::UnlockAll: DoUnlock(0); break;
     case Op::UnlockOne: DoUnlock(data); break;
+    case Op::Rebuild: DoRebuild(); break;
+    case Op::AddRebuild: DoInventory(true, data, count); DoRebuild(); break;
     }
     DoRefresh();
 }

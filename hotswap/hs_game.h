@@ -29,7 +29,7 @@ struct Snapshot {
     unsigned version = 0;
 };
 
-enum class Op { Refresh, Add, Remove, UnlockAll, UnlockOne };
+enum class Op { Refresh, Add, Remove, UnlockAll, UnlockOne, Rebuild, AddRebuild };
 
 // Install the game-thread pump (jmp detour at the Human update site 0x016FAACD). Returns false if the site bytes differ.
 bool InstallPump();

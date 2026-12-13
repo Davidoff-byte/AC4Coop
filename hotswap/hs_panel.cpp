@@ -68,7 +68,7 @@ void ItemTable(int cat) {
     ImGui::TableSetupColumn("Item", ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthFixed, 120);
     ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, 110);
-    ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 190);
+    ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 260);
     ImGui::TableHeadersRow();
     ImGuiListClipper clip;
     clip.Begin((int)rows.size());
@@ -99,6 +99,11 @@ void ItemTable(int cat) {
             ImGui::SameLine();
             if (ImGui::SmallButton("Remove")) hs::Request(hs::Op::Remove, it.data, g_count);
             Tip("Takes it out of the inventory (sub_17F1440).");
+            if (it.cat != 0x26) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("+Rebuild")) hs::Request(hs::Op::AddRebuild, it.data, g_count);
+                Tip("Equip, then the game's player rebuild (sub_12F2D30), which reloads weapon templates.");
+            }
             ImGui::SameLine();
             ImGui::BeginDisabled(!it.locked && it.available);
             if (ImGui::SmallButton("Unlock")) hs::Request(hs::Op::UnlockOne, it.data);
@@ -140,6 +145,9 @@ void Hotswap_Panel() {
                              g_snap.currentOutfit, hs::PumpTicks(), g_snap.skipped ? " | some rows skipped" : "");
     if (ImGui::Button("Refresh")) hs::Request(hs::Op::Refresh);
     Tip("Re-read the item list and its flags (done automatically after every action).");
+    ImGui::SameLine();
+    if (ImGui::Button("Rebuild player")) hs::Request(hs::Op::Rebuild);
+    Tip("The game's own player rebuild request (sub_12F2D30(player,1,0)), as after an outfit change.");
     ImGui::SameLine(); ImGui::SetNextItemWidth(220);
     ImGui::InputTextWithHint("##filter", "filter: name, kind, id", g_filter, sizeof g_filter);
     ImGui::SameLine(); ImGui::Checkbox("Locked only", &g_onlyLocked);

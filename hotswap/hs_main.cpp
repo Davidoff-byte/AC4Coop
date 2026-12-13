@@ -44,6 +44,7 @@ void RunCmd(char* line) {
     hs::LogLine("[cmd] %s", line);
     const hs::Snapshot s = hs::GetSnapshot();
     if (!_stricmp(verb, "refresh")) hs::Request(hs::Op::Refresh);
+    else if (!_stricmp(verb, "rebuild")) hs::Request(hs::Op::Rebuild);
     else if (!_stricmp(verb, "open")) { if (!Hotswap_Shown()) Hotswap_Toggle(); }
     else if (!_stricmp(verb, "close")) { if (Hotswap_Shown()) Hotswap_Toggle(); }
     else if (!_stricmp(verb, "dump")) {
@@ -57,10 +58,10 @@ void RunCmd(char* line) {
                         it.available, it.hasBuilder, (unsigned long long)it.objId, it.nameId, it.name.c_str());
             fclose(f);
         }
-    } else if (!_stricmp(verb, "add") || !_stricmp(verb, "remove") || !_stricmp(verb, "unlock")) {
+    } else if (!_stricmp(verb, "add") || !_stricmp(verb, "addrebuild") || !_stricmp(verb, "remove") || !_stricmp(verb, "unlock")) {
         const uint32_t d = FindItem(s, arg);
         if (!d) { hs::LogLine("[cmd] no item matches '%s' (snapshot v%u, %u items)", arg, s.version, (unsigned)s.items.size()); return; }
-        hs::Request(!_stricmp(verb, "add") ? hs::Op::Add : !_stricmp(verb, "remove") ? hs::Op::Remove : hs::Op::UnlockOne, d, n);
+        hs::Request(!_stricmp(verb, "add") ? hs::Op::Add : !_stricmp(verb, "addrebuild") ? hs::Op::AddRebuild : !_stricmp(verb, "remove") ? hs::Op::Remove : hs::Op::UnlockOne, d, n);
     } else hs::LogLine("[cmd] unknown verb '%s'", verb);
 }
 DWORD WINAPI CmdThread(LPVOID) {

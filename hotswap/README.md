@@ -22,6 +22,8 @@ You can wear any outfit and give any weapon, tool or ship part without a shop or
 | Count | How many items one Equip/Remove click gives or takes. |
 | **Wear / Equip** | Gives the item with the game's own inventory add, run on the game thread. For outfits, the game's outfit listener then swaps the model. |
 | **Remove** | Takes the item out of the inventory with the game's own remove. |
+| **+Rebuild** (not on outfits) | Equips the item, then asks the game to rebuild the player (`sub_12F2D30(player,1,0)`, the same call the outfit swap uses). The rebuild reloads weapon templates, so the item may then be drawn in hand. **Not tested live.** |
+| **Rebuild player** | Asks the game for a player rebuild on its own, without equipping anything. |
 | **Unlock** (row) | Sets Locked to 0 and Available to 1 for that one item. |
 | **Unlock everything** | Tick the box first, then click. Sets Locked to 0 and Available to 1 on every item and category. |
 | Refresh | Reads the list again. This also happens after every action. |
@@ -45,6 +47,8 @@ Commands:
 - `dump`: writes `plugins\AC4Hotswap.items.txt`
 - `open` / `close`: open or close the panel
 - `add <data-hex | name text> [n]`
+- `addrebuild <...> [n]`
+- `rebuild`
 - `remove <...> [n]`
 - `unlock <data-hex>`
 
