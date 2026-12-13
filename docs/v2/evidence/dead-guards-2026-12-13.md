@@ -84,3 +84,49 @@ fields seen by the validity check, full + remove, concurrent Decide vs Add/Remov
   action-graph transition that never makes a request). The live test below decides it (`blocked` > 0 and 0 timeouts).
 - That `Human::GetActionComponent` (0x005FC110) is the same object the engine sites pass as ecx: sub_13B5C30 gets it
   through `sub_5FC110(Human+0x108)` (V); sub_13D1760 through `sub_1BFE890` (not read).
+
+## Addendum (same day): why the unattended control did not reproduce s6
+
+Integrator runs on dbeed2a: `local/live-2026-12-13/dg-fix2` (ReplicaDieHold=1) 7/7 held, blocked 8; **control**
+`local/live-2026-12-13/dg-ctl` (ReplicaDieHold=0) also 7/7 held, 0 replays, 0 timeouts. The rig does not reproduce s6,
+so the fix arm proves nothing yet.
+
+### Log diff (s6 host 12992 vs dg-ctl guest 28080)
+| | s6 (host 12992, the guest's soldiers) | dg-ctl (guest 28080, the host's soldiers) |
+|---|---|---|
+| how killed | the guest in an on-foot fight, deaths 2-4 s apart (166.7, 169.2, 171.6, 173.5, 177.3, 180.8 s) | pilot lifehit, one calm guard every ~8 s |
+| killer's puppet near the bodies | yes: `[Combat] near the puppet` lists the bodies at 0.5-3.0 m, 12-30 bodies within 12 m | no `near the puppet` line at all (0) |
+| death actions | 6C64xxxx family (6C64021C, 6C6401F7, 6C64016E, 6C640162, 6C64015C, 6C6401F8), one 8E70D198 (hit reaction) | 5265Axxx family (6 of 7), 123DFF9C, one 6C6401FA |
+| outcome | 3 timeouts on the idle 5BE5AA3E (255 / 280 / 276 replays), 1 timeout at 0.68, 1 held after 119 replays | 7 held, 0 replays |
+
+Aliases are action ids, not CRC names: `known.py 6C64021C` / `5265A01C` -> 0 hits in the 820k dictionary.
+
+### Ground chart path per body (s6 host, `[Combat] near the puppet` lines, before and after its death)
+| body | NetId | result | path before death | path after death |
+|---|---|---|---|---|
+| 4055D300 | 01000004 | timeout idle, 255 replays | 1/2/3/4/26/27 (165.95 s) | 1/2/3/115/0/0 (178.0, 184.0 s) |
+| 407AB7E0 | 01000001 | timeout idle, 280 replays | 1/2/3/4/26/27 (178.0 s) | - |
+| 3D802BF0 | 00000001 | timeout idle, 276 replays | 1/2/3/4/26/27 (75.6, 117.8 s) | 1/2/3/115/0/0 (190.1, 196.1 s) |
+| 41168A60 | 01000005 | held after 119 replays | 1/2/3/4/26/27 (165.95 s) | - |
+| 405A2220 | 01000002 | timeout on its death action at 0.68 | 1/2/3/4/5/6 (171.98 s) | 0/0/0/0/0/0 (184.0, 190.1, 196.1 s) |
+| 40879C80 | 01000003 | held, 0 replays | 1/2/3/4/5/6 (171.98 s) | 1/2/3/115/0/0 (178.0 s) |
+| 40693270 | 01000006 | held, 2 replays | - | 1/2/3/115/0/0 (171.98 s) |
+
+All 3 idling bodies (and the 119-replay one) were in 4/26/27 before death; the two in 4/5/6 never idled. n is small
+(4 vs 2): the pre-state is a lead, labelled UNVERIFIED as the cause.
+
+### What state 115 is (V, IDA SP)
+The state-enter dispatcher `sub_1D5E6E0` (643-case switch on the state id, jump table 0x01D604A8): case 115 = entry
+0x01D604A8 + 114*4 = 0x01D60670 -> 0x01D5EC31, the only xref to `sub_1D01A70`, which calls `sub_FFA620` (ground
+locomotion OnEnter) -> `SetTargetAction(sub_FC5620() = 0x5BE5AA3E, ..., 0xFFFF, 3)`. So the idle on the s6 corpses is
+the Ground chart entering state 115; each entry requests the idle once. Our replay ends the current action, the chart
+re-enters 115, the idle is requested again: the 60 ms flap. Body 405A2220, whose chart path went to 0/0/0/0/0/0, never
+showed the idle (it stopped at 0.68 on its own death action).
+
+### Rig change
+kill_rig / kills_own_rig kill calm guards (no fight, nobody near): their charts never reach 4/26/27 -> 115. New
+`tools/scenarios/S-deadguards.ps1` + `deadguard_rig.ps1` + `tools/deadguard_judge.py` (self-test passes): the guest goes
+to notoriety max with the host 4 m away, then kills its nearest engaged fighter (paired with a host body within 1 m;
+provoked with lifehit 5 first when > 6 m away) 8 times, 3 s apart; judged on the host log. The death and corpse lines
+now carry the body's Ground path (`path a/b/c/d/e/f`), so V (>= 3 deaths from 4/26/27) is checked, not assumed.
+UNVERIFIED that notoriety max + lifehit produces the s6 pre-state; V says so per run (INVALID when it does not).

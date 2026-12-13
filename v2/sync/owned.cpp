@@ -1095,7 +1095,10 @@ void OwnUpdate(void* human) {
             e.dieSeen = e.lastAlias; e.dieStableUs = e.dieUs; e.dieMiss = 0; e.dieOwn = 0; e.dieOwnUs = 0; e.dieReplays = 0;
             e.life.store(6, std::memory_order_release);
             s_dieCopy.fetch_add(1, std::memory_order_relaxed);
-            LOGI("[Own] replica dies as its owner %08X body %p (playing %08X) host %llu us\n", e.id, e.ent, e.deathFrom, (unsigned long long)net::HostNowUs());
+            uint16_t gp[6] = {};   // dead-guards 2026-12-13: its Ground chart path (s6: the bodies that idled were in 4/26/27, then 115)
+            const bool gpOk = engine::fight::Path(human, gp);
+            LOGI("[Own] replica dies as its owner %08X body %p (playing %08X) path %s%u/%u/%u/%u/%u/%u host %llu us\n", e.id, e.ent, e.deathFrom,
+                 gpOk ? "" : "?", gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], (unsigned long long)net::HostNowUs());
             return;
         }
         if (life == 6) {
@@ -1142,9 +1145,11 @@ void OwnUpdate(void* human) {
                 if (end) s_dieFrozen.fetch_add(1, std::memory_order_relaxed); else s_dieTimeout.fetch_add(1, std::memory_order_relaxed);   // own counts as a timeout
                 uint32_t hb = 0, hbAlias = 0;
                 const bool hold = engine::npc::HoldBlocked(e.holdAc.load(std::memory_order_acquire), hb, hbAlias);
-                LOGI("[Own] replica corpse %08X: %s, death action %08X%s, current %08X ratio %.2f after %.2f s, %d replays, hold %s blocked %u last %08X host %llu us\n", e.id,
+                uint16_t gp[6] = {};   // its Ground chart path now (s6: 115 = the state whose enter sub_1D01A70 requests the idle)
+                const bool gpOk = engine::fight::Path(human, gp);
+                LOGI("[Own] replica corpse %08X: %s, death action %08X%s, current %08X ratio %.2f after %.2f s, %d replays, hold %s blocked %u last %08X path %s%u/%u/%u/%u/%u/%u host %llu us\n", e.id,
                      end ? "held" : own ? "own" : "timeout", want, e.dieClip ? " (recorded clip)" : "", cur, r, el / 1e6, e.dieReplays,
-                     hold ? "on" : "off", hb, hbAlias, (unsigned long long)now);
+                     hold ? "on" : "off", hb, hbAlias, gpOk ? "" : "?", gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], (unsigned long long)now);
                 e.life.store(3, std::memory_order_release);   // stays taken: no Release, its AI never resumes
                 return;
             }
