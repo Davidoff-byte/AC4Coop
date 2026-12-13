@@ -62,6 +62,7 @@ CivMax=96
 CivHideSurplus=0
 CivLoadRadiusM=0
 CivLoadKeepM=0
+CivKeepPaired=0
 ShipSails=0
 ShipLook=0
 ShipDamage=0
