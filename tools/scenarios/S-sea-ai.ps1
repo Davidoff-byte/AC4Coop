@@ -78,6 +78,7 @@ param(
   [switch]$GuestFirst,
   [switch]$NoBuildLock,
   [int]$Minutes = 12,
+  [string[]]$Extra = @(),
   [string]$Out = $(Join-Path $env:TEMP 'sseaai'),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
