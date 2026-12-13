@@ -393,18 +393,28 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     if (const int at = Cfg().devShowPartnerAt; at > 0 && !ghost && v.ent) {
         static uint64_t firstUs[net::kMaxPeers] = {}; static bool logged[net::kMaxPeers][2] = {};
         if (!firstUs[id]) firstUs[id] = hostNow;
-        const uint64_t from = firstUs[id] + (uint64_t)at * 1000000ull, to = from + (uint64_t)(Cfg().devShowPartnerSecs > 0 ? Cfg().devShowPartnerSecs : 20) * 1000000ull;
+        const uint64_t from = firstUs[id] + (uint64_t)at * 1000000ull, to = from + (uint64_t)(Cfg().devShowPartnerSecs > 0 ? Cfg().devShowPartnerSecs : 40) * 1000000ull;
         HookMath::Transform me;
         void* self = engine::LocalPlayerEntity();
         if (hostNow >= from && hostNow < to && self && mem::Read((uintptr_t)self + 0x10, &me)) {
-            const float fx = me.M21, fy = me.M22, fl = sqrtf(fx * fx + fy * fy);
+            // c697c62: "3 m along (M21, M22)" put the puppet at x - 3 (row 2 = (-1, 0)) and no frame showed it, so which matrix
+            // row is our facing is UNVERIFIED: the window cycles 4 placements of 10 s each (+row 2, -row 2, +row 1, -row 1),
+            // each logged, and the frame that shows the puppet names the forward axis.
+            static const char* const kDir[4] = { "+row2 (M21,M22)", "-row2", "+row1 (M11,M12)", "-row1" };
+            const int d = (int)(((hostNow - from) / 10000000ull) % 4);
+            float fx = d < 2 ? me.M21 : me.M11, fy = d < 2 ? me.M22 : me.M12;
+            if (d & 1) { fx = -fx; fy = -fy; }
+            const float fl = sqrtf(fx * fx + fy * fy);
             if (fl > 0.1f) {
                 m = me;
-                m.M11 = -me.M11; m.M12 = -me.M12; m.M21 = -me.M21; m.M22 = -me.M22;   // turned 180 degrees about up: facing us
                 m.M41 = me.M41 + 3.0f * fx / fl; m.M42 = me.M42 + 3.0f * fy / fl; m.M43 = me.M43;
                 p.pos[0] = m.M41; p.pos[1] = m.M42; p.pos[2] = m.M43;
-                if (!logged[id][0]) { logged[id][0] = true; LOGI("[Show] partner %u's puppet in front of us (3 m, facing us) for %d s host %llu us\n", id,
-                                                                  Cfg().devShowPartnerSecs > 0 ? Cfg().devShowPartnerSecs : 20, (unsigned long long)net::HostNowUs()); }
+                static int lastD[net::kMaxPeers] = {};   // d + 1; 0 = none yet
+                if (lastD[id] != d + 1) {
+                    lastD[id] = d + 1;
+                    LOGI("[Show] partner %u's puppet 3 m along %s of our player: at (%.2f, %.2f, %.2f), we at (%.2f, %.2f, %.2f); row1 (%.2f, %.2f) row2 (%.2f, %.2f) host %llu us\n",
+                         id, kDir[d], m.M41, m.M42, m.M43, me.M41, me.M42, me.M43, me.M11, me.M12, me.M21, me.M22, (unsigned long long)net::HostNowUs());
+                }
             }
         } else if (hostNow >= to && !logged[id][1]) { logged[id][1] = true; LOGI("[Show] partner %u's puppet back at its own pose\n", id); }
     }

@@ -606,3 +606,16 @@ C. Jackdaw look (PeerShipLookDropLast)
 - Only the pose here changes; nothing is sent. It does nothing aboard a ghost ship.
 - **The ship look** still needs a frame with the host's Jackdaw in view. No camera path is proven in v2 (none in the
   repo). A camera hook needs its own RE: the player camera component and its target.
+
+### c697c62 run (on foot, build 1665209): sword mesh set; [Show] not in view
+
+- **Sword:** guest `[Gear] clone of type 7: the partner's template 31FD0BF0 mesh 00000007A95A0718 set (ours
+  00000007F1ED55E8)`, always 5 clones. The host logged `is ours` (correct).
+  - Whether the drawn sword changes is not yet seen. On 2026-12-12 a mesh-id set did not change what was drawn. The
+    set here happens before `AddEntity`, like that one.
+- **[Show]:** the puppet did move. Guest `[Pose] pup` target, actual and applied all read (100.761, -73.822): our
+  position (103.761, -73.822) minus 3 m along x, because row 2 = (-1, 0). But no frame showed it.
+  - So matrix row 2 is not the direction the camera looks. Our forward axis is UNVERIFIED.
+  - **Now:** the window is 40 s (ShowPartnerSecs default 40) and cycles +row 2, -row 2, +row 1, -row 1, 10 s each.
+    The puppet keeps our own rotation. Each placement is logged with both rows, so the frame that shows the puppet
+    names the axis.

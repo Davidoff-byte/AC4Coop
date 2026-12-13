@@ -194,7 +194,7 @@ struct Config {
     int  devPeerShipLookAfterSec;   // PeerShipLookAfterSec: DevTools, the look waits N s after a peer's first ghost (S-appearance control)
     int  devPeerShipLookRebuildSec; // PeerShipLookRebuildSec: DevTools, a ghost wearing the look is rebuilt every N s
     int  devShowPartnerAt;    // [Dev] ShowPartnerAt: N s after the puppet's first spawn, it stands 3 m in front of us (sync/avatar)
-    int  devShowPartnerSecs;  // [Dev] ShowPartnerSecs: for S s (default 20)
+    int  devShowPartnerSecs;  // [Dev] ShowPartnerSecs: for S s (default 40: 4 placements x 10 s)
     int  devFakeRole;         // [Dev] FakeRole: which copy runs the test-rig fakes (0 both, 1 host, 2 guest)
     int  devPeerShipLookDropLast; // PeerShipLookDropLast: send our Jackdaw look without our last N group tags (sync/shiplook)
     int  devPeerShipLookTest; // PeerShipLookTest: DevTools, the sent key sequence is rotated by one (same set, another order)
