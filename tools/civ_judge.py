@@ -10,6 +10,10 @@ Pre-registered 2026-12-13, before any run. Input: the [CivC] census ([Log] CivCe
       minus GuardDelayMs (150 ms), linear between the two nearest owner samples no more than 0.5 s apart: p95 <= 0.5 m
   X   extras: the guest's '[CivC] loose visible N' counts: median 0 and p95 <= 2
   D   life: a NetId dead on the host at t and a guest replica sample alive (dead 0, body 1) after t + 1.5 s: 0 cases
+Amendment 1 (2026-12-13, after the integrator's arm 0 read CONTROL BLIND on c7a162e: host 11 civilians, coverage 1.0,
+so every guest crowd body near the host was taken and none was left over): S-civ runs both arms with CivMax=6, below the
+crowd, so the guest keeps unpaired bodies. New check, arm 1 only:
+  H   hiding acted: the median of the guest's '[CivC] loose ... hidden M' after W is >= 1 (else X passes on an empty area)
 Last line: VERDICT=PASS|FAIL|INVALID. With --control (the CivHideSurplus=0 arm) the last line is CONTROL OK when X is
 False (the extras check sees the guest's own crowd), else CONTROL BLIND.
 --selftest runs the judge on synthetic logs, once passing and once with each check broken.
@@ -42,7 +46,7 @@ def parse(lines):
             continue
         m = LOOSE.search(ln)
         if m:
-            loose.append((int(m.group(3)), int(m.group(1))))
+            loose.append((int(m.group(3)), int(m.group(1)), int(m.group(2))))
             continue
         m = STATS.search(ln)
         if m:
@@ -129,7 +133,9 @@ def judge(host_lines, guest_lines, control=False):
     e95 = p95(errs)
     r["P2"] = e95 is not None and e95 <= 0.5
     # X
-    xs = [n for t, n in gloose if t >= w]
+    xs = [n for t, n, _ in gloose if t >= w]
+    hs = [hd for t, _, hd in gloose if t >= w]
+    hmed = statistics.median(hs) if hs else None
     xmed = statistics.median(xs) if xs else None
     x95 = p95(xs)
     r["X"] = xs != [] and xmed == 0 and x95 <= 2
@@ -146,8 +152,12 @@ def judge(host_lines, guest_lines, control=False):
     out.append(f"P2 position n={len(errs)} p95={None if e95 is None else round(e95, 3)} m "
                f"p50={None if not errs else round(statistics.median(errs), 3)} m")
     out.append(f"X extras n={len(xs)} median={xmed} p95={x95}")
+    out.append(f"H hidden median={hmed} max={max(hs) if hs else None}")
     out.append(f"D life mismatches {bad} (host deaths {len(dead_at)})")
     out.append("checks: " + " ".join(f"{k}={v}" for k, v in r.items()))
+    if not control:
+        r["H"] = hmed is not None and hmed >= 1
+        out[-1] = "checks: " + " ".join(f"{k}={v}" for k, v in r.items())
     if control:
         out.append("VERDICT=CONTROL OK" if not r["X"] else "VERDICT=CONTROL BLIND")
     else:
@@ -181,7 +191,7 @@ def synth(break_=None):
             if break_ == "P1" and n < 2:
                 continue
             g.append(f"[CivC] id {i} role 2 replica body 1 taken 1 pos {gx:.2f} 3.00 0.00 dead {gdead} host {t} us")
-        g.append(f"[CivC] loose visible {3 if break_ == 'X' else 0} hidden 4 within 30 m of the host host {t} us")
+        g.append(f"[CivC] loose visible {3 if break_ == 'X' else 0} hidden {0 if break_ == 'H' else 4} within 30 m of the host host {t} us")
     if break_ == "V":
         h = [ln for ln in h if "[Stats]" not in ln]
     return h, g
@@ -192,7 +202,7 @@ def selftest():
     v = judge(*synth())[-1]
     print("selftest pass ->", v)
     ok &= v == "VERDICT=PASS"
-    for b, want in (("P1", "FAIL"), ("P2", "FAIL"), ("X", "FAIL"), ("D", "FAIL"), ("V", "INVALID")):
+    for b, want in (("P1", "FAIL"), ("P2", "FAIL"), ("X", "FAIL"), ("D", "FAIL"), ("H", "FAIL"), ("V", "INVALID")):
         v = judge(*synth(b))[-1]
         print(f"selftest broken {b} ->", v)
         ok &= v == f"VERDICT={want}"

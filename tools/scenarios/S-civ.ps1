@@ -8,6 +8,10 @@
 #  Arm 0 (CivHideSurplus=0) is the negative control for X and must read X False (the guest's own crowd stays visible, so
 #  the extras check can see it); P1 P2 D still apply to it. The hiding is credited only if arm 1 PASSes and arm 0 reads
 #  CONTROL OK. The relay itself (P1 P2 D) is credited by arm 1 alone.
+#  Amendment 1 (2026-12-13, before its first run): arm 0 on c7a162e read CONTROL BLIND (host 11 civilians, coverage 1.0:
+#  every guest crowd body near the host was taken, none left over). Both arms now run with Coop.CivMax=6 (-CivMax), below
+#  the crowd, so the guest keeps unpaired bodies near the host; arm 1 adds check H (civ_judge.py: median hidden >= 1).
+#  V (host ours >= 5) still applies. If arm 0 still reads CONTROL BLIND at CivMax=6, the hiding stays unproven at this spot.
 #   tools\scenarios\S-civ.ps1 -Asi bin\v2\Release\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save> -Arm 1 [-Animals]
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -15,13 +19,14 @@ param(
   [Parameter(Mandatory)][string]$SaveFrom,
   [Parameter(Mandatory)][ValidateSet(0, 1)][int]$Arm,
   [switch]$Animals,
+  [int]$CivMax = 6,
   [int]$Minutes = 6,
   [string[]]$Extra = @(),
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here
-$set = @('Pilot.KeepFocus=1', 'Coop.Guards=2', 'Coop.CivilianRelay=1', "Coop.CivHideSurplus=$Arm", 'Log.CivCensus=1', "Coop.AnimalRelay=$(if ($Animals) { 1 } else { 0 })") + $Extra
+$set = @('Pilot.KeepFocus=1', 'Coop.Guards=2', 'Coop.CivilianRelay=1', "Coop.CivHideSurplus=$Arm", 'Log.CivCensus=1', "Coop.CivMax=$CivMax", "Coop.AnimalRelay=$(if ($Animals) { 1 } else { 0 })") + $Extra
 $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set ([string[]]$set)
 $link | Select-Object -Last 6
 $m = $link | Select-String '^host (\d+) join (\d+)' | Select-Object -First 1
