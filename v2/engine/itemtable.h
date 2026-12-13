@@ -42,6 +42,10 @@ uint64_t LoadIdOf(uint64_t itemId, bool* alwaysLoaded = nullptr);
 struct ToolEntry { uint64_t id; uint32_t settings; void* ent; int type; uint32_t data; uint8_t isNew, available; };
 int PlayerWeaponEntries(ToolEntry* out, int cap);   // pure reads; 0 before Find()
 
+// [Dev] FakeWeaponAnyItem: an item of the PlayerWeapons array, other than `exclude`, that has an entity handle but whose
+// entity is not loaded here (so its WeaponType is unknown); 0 when none. Pure reads.
+uint64_t OtherUnloadedWeapon(uint64_t exclude);
+
 struct Stats { int state; uint32_t walked, pages, entities, weapons; uint64_t essId; };
 Stats Get();
 
