@@ -98,3 +98,18 @@ Static, after the run (reflection dumps of the class infos):
   - Fallback: the SpawnedProgressionCharacterInfo slot described above.
   - Either one is used only if `sub_12E7CE0` maps it to the player. The cell is released with the engine idiom.
 - Leads, not used: the by-type add `sub_17F1310` -> `sub_19DB360` (co-op Grant; type = Category?) and the shop's by-settings add `sub_19DB2C0` in `sub_1B0E010`. The tool selector numbers from `sub_1310BF0` / `sub_13AB100` are not inventory types.
+
+## Live run 2026-12-13 15:54–15:57 (own copy, build 48975f1)
+- **Dump: 273 items** (it was 26).
+  - Counts: 33 outfits (cat 38), 28 weapons (cat 2), 63 ship parts (cat 51), 10 upgrades, 90 collectibles.
+  - The blowpipe is in a character's LockedInventoryItems.
+  - The rope dart is not listed yet.
+- **Outfit: PASS, seen on screen.**
+  - The pirate captain outfit went through `add`. The owner was the cell from `sub_12C20A0`, and `sub_12E7CE0` returned the player.
+  - CurrentPlayerOutfit went from 0 to 5.
+  - The player entity was rebuilt by the game itself (3E2D3580 -> 4213B510).
+  - Edward changed from the white-hood robes to the black-hood outfit: `docs/live-20261213-outfit-after.png`.
+- **Sails and figurehead:** add accepted, no exception. Not looked at, because he was on land.
+- **Ezio's swords + Rebuild:** add accepted and the rebuild ran with no crash. Not checked whether he holds them.
+- The fallback owner (the spawned-info slot) was never needed.
+- Save restored, hashes equal.
