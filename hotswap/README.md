@@ -53,3 +53,23 @@ Commands:
 - `unlock <data-hex>`
 
 The results are written to `AC4Hotswap.log`.
+
+## Status: PAUSED 2026-12-13 (focus moved to co-op)
+Proven live (own copy, build 48975f1, run 15:54–15:57):
+- The F11 panel draws over the game and is usable with the mouse. Names come from the game's own text.
+- **273 items** are listed: outfits, weapons, ship parts, upgrades and collectibles.
+- **Outfit swap works.** One click put Edward in the pirate captain outfit, and the game rebuilt him by itself (`docs/live-20261213-outfit-after.png`).
+- Owner = the player cell from `sub_12C20A0`, which passed the game's own `sub_12E7CE0` check every time.
+- Rebuild player (`sub_12F2D30`) runs with no crash.
+
+Accepted but not yet seen on screen:
+- Sails and figurehead were added; Edward was on land, so they were not visible.
+- A weapon add (Ezio's swords) followed by a rebuild: not checked whether he holds them.
+
+Next, when this is resumed:
+- Set the selected-weapon slot (PlayerProgressionCharacterData +0x78 SelectedWeapon) so that an equipped sword is the one held.
+- Label weapons by SubCategory (= WeaponType).
+- Find the rope dart. It is not in the 273 rows; the full catalogue is EconomicSystemSettings +0x3C, and how the game reaches that instance has not been found.
+- Test sails and figurehead while on the ship.
+
+Details: `RE-NOTES.md`.
