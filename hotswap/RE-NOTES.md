@@ -40,9 +40,11 @@ Hash names come from the AC4Tweaker dictionary `D:\AC4-RE\ac4tweaker\hashes\Hash
 |---|---|---|
 | inventory add | `0x017F11E0` | `cdecl (HC** item, HC** owner, int n, 1, 0, 1)`. Same args as the game's call at `0x1B0AC01` (push 1,0,1,1). |
 | inventory remove | `0x017F1440` | `cdecl (HC** item, HC** owner, int n, 1, 0)` |
-| player entity | `0x00550D80` | `cdecl ()` |
+| current world | `0x0054D4D0` | `cdecl ()` returns `[0x2AC1630]+0x50`. Note: `0x00550D80` returns this same World in its normal branch, **not** the player. Fixed in a later commit; the first build passed the World as the inventory owner. |
+| player entity | `0x0070E810` | `thiscall (World*)`, World::GetPlayer, the same getter co-op v2 uses (`engine/scimitar/World.cpp`). |
+| owner check | `0x012E7CE0` | `thiscall (PPM, HC** owner)`. This is the lookup `sub_17F11E0` runs first. Before calling add/remove, the plugin calls it with the player handle and refuses unless it returns the player. That avoids the add's other branch (`sub_1031940` -> `sub_1B19C80`). |
 | make handle | `0x00A0BDE0` | `thiscall (0x4DD5FA0, idLo 0, idHi 0, obj)`, adds a ref. Released the engine's way: dec +4, then `sub_A094D0` when it reaches 0. |
-| player rebuild | `0x012F2D30` | `stdcall (Entity* player, char 1, int 0)`. The game calls it with the same arguments in `sub_1C504A0` and `sub_11C2BE0`. Argument 1 is the entity at `WorldSpawnedCharacterInfos` +0 (`sub_17EB250` -> `sub_12D5A70` walks PPM+0x2F4, stride 48). |
+| player rebuild | `0x012F2D30` | `stdcall (World*, char 1, info+36 or 0)`. The arguments match the outfit listener `sub_12F3140`, which passes `entity+0x5C` (the World) and `info = sub_17EB250(world)`. `sub_11C2BE0` passes `GetCurrentWorld()`. `WorldSpawnedCharacterInfos` (PPM+0x2F4, 48-byte entries) are keyed by world: `sub_12D5A70` compares entry+0 with the argument. Runtime guard: the call is made only if player+0x5C equals the current world. |
 | game-thread pump | `0x016FAACD` | Human update, `8B 8E 08 01 00 00`. Same site as co-op v2 `core/tick.cpp`. Bytes are checked before patching. |
 
 How an outfit is applied (static, **UNVERIFIED live**):

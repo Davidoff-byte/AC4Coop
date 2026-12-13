@@ -21,13 +21,16 @@ constexpr uint32_t  kPpmVt          = 0x026AF650;  // PlayerProgressionManager v
 constexpr uint32_t  kItemSettingsVt = 0x02710484;  // InventoryItemSettings vtable (placement ctor 0x019CD790)
 constexpr uintptr_t kLocMgrGlobal   = 0x02AC2200;  // LocalizationManager* (getter sub_695470)
 constexpr uintptr_t kLocGetString   = 0x006B1270;  // char __thiscall(LocMgr*, int id, wchar_t** out, wchar_t* = 0), retn 0Ch
-constexpr uintptr_t kGetPlayer      = 0x00550D80;  // Entity* __cdecl() - the local player entity
+constexpr uintptr_t kGetWorld       = 0x0054D4D0;  // World* __cdecl() GetCurrentWorld: [0x2AC1630]+0x50
+constexpr uintptr_t kWorldPlayer    = 0x0070E810;  // Entity* __thiscall(World*) World::GetPlayer (co-op v2 engine/scimitar/World.cpp)
+constexpr uintptr_t kFindCharEntity = 0x012E7CE0;  // Entity* __thiscall(PPM, HC** owner): the lookup sub_17F11E0 / sub_1032270 make
+constexpr uintptr_t kCharSpawnInfo  = 0x017EB250;  // info* __cdecl(World*): the lookup sub_12F3140 makes before sub_12F2D30
 constexpr uintptr_t kHandleMgr      = 0x04DD5FA0;  // handle manager (this of sub_A0BDE0 / sub_A094D0)
 constexpr uintptr_t kMakeHandle     = 0x00A0BDE0;  // HandleContainer* __thiscall(mgr, u64 objId, Object*) (+1 ref)
 constexpr uintptr_t kFreeHandle     = 0x00A094D0;  // void __thiscall(mgr, HandleContainer*) when refs reach 0
 constexpr uintptr_t kInvAdd         = 0x017F11E0;  // void __cdecl(HC** item, HC** owner, int n, int, int, int)
 constexpr uintptr_t kInvRemove      = 0x017F1440;  // void __cdecl(HC** item, HC** owner, int n, int, int)
-constexpr uintptr_t kRespawnPlayer  = 0x012F2D30;  // __stdcall(Entity* player, char 1, int 0): the game's own calls sub_1C504A0 / sub_11C2BE0
+constexpr uintptr_t kRespawnPlayer  = 0x012F2D30;  // __stdcall(World* = entity+0x5C, char 1, info+36 | 0): as sub_12F3140 / sub_11C2BE0
 
 // PlayerProgressionManager fields (reflection descriptors of class info 0x02919EA0)
 constexpr uint32_t kPpmOutfitMap   = 0x16C;  // SmallArray<OutfitItemDataMapping*>: {+0 Handle OutfitItem, +4 Handle Builder}
@@ -73,8 +76,20 @@ std::string Utf8(const wchar_t* w) {
 
 
 // SEH wrappers: __try cannot live in a function that has C++ objects to unwind (C2712), so every engine call is here.
+uint32_t CallGetWorld() {
+    __try { return ((uint32_t(__cdecl*)())kGetWorld)(); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+// World::GetPlayer(GetCurrentWorld()). 0x00550D80 is NOT a player getter: it returns the World too.
 uint32_t CallGetPlayer() {
-    __try { return ((uint32_t(__cdecl*)())kGetPlayer)(); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    const uint32_t w = CallGetWorld();
+    if (!w) return 0;
+    __try { return ((uint32_t(__thiscall*)(uint32_t))kWorldPlayer)(w); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+uint32_t CallFindCharEntity(uint32_t ppm, uint32_t* ownerSlot) {
+    __try { return ((uint32_t(__thiscall*)(uint32_t, uint32_t*))kFindCharEntity)(ppm, ownerSlot); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+uint32_t CallCharSpawnInfo(uint32_t world) {
+    __try { return ((uint32_t(__cdecl*)(uint32_t))kCharSpawnInfo)(world); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 bool CallLocText(uint32_t loc, int id, wchar_t* buf, size_t cap) {
     typedef char(__thiscall * GetStr)(void*, int, wchar_t**, wchar_t*);
@@ -102,8 +117,8 @@ bool CallInventory(bool add, uint32_t itemHcSlot, uint32_t* ownerHc, int count) 
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
-bool CallRespawn(uint32_t player) {
-    __try { ((void(__stdcall*)(uint32_t, char, int))kRespawnPlayer)(player, 1, 0); return true; }
+bool CallRespawn(uint32_t world, uint32_t infoPlus36) {
+    __try { ((void(__stdcall*)(uint32_t, char, uint32_t))kRespawnPlayer)(world, 1, infoPlus36); return true; }
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool Wr8(uintptr_t a, uint8_t v) {
@@ -201,11 +216,17 @@ void DoInventory(bool add, uint32_t data, int count) {
     uint32_t hc = CallMakeHandle(player);
     if (!hc) { LogLine("%s: could not make a player handle", what); return; }
     ItemLabel(data, settings, lbl, sizeof lbl);
-    const bool ok = CallInventory(add, data + 4, &hc, count);
+    // The owner must resolve to the player through the same lookup the add does (sub_12E7CE0); otherwise the add would
+    // take its other branch (sub_1031940 / sub_1B19C80) - so refuse instead.
+    const uint32_t ppm = RdOr<uint32_t>(kPpmGlobal, 0);
+    const uint32_t found = CallFindCharEntity(ppm, &hc);
+    bool ok = false;
+    if (found != player) LogLine("%s: owner lookup sub_12E7CE0(player handle) = %08X, player %08X - not called", what, found, player);
+    else ok = CallInventory(add, data + 4, &hc, count);
     // release our reference (sub_1032270's idiom: dec +4; free when it hits 0 and the low 24 bits of +8 are 0)
     if (InterlockedDecrement((volatile LONG*)(uintptr_t)(hc + 4)) == 0 && (RdOr<uint32_t>(hc + 8, 1) & 0xFFFFFF) == 0)
         CallFreeHandle(hc);
-    LogLine("%s x%d %s%s", add ? "Equip/give" : "Remove", count, lbl, ok ? "" : "  -> EXCEPTION in the game call");
+    if (found == player) LogLine("%s x%d %s (player %08X)%s", add ? "Equip/give" : "Remove", count, lbl, player, ok ? "" : "  -> EXCEPTION in the game call");
 }
 
 // Unlock: the item's own runtime flags (InventoryItemSettings.Locked +0x38 = 0, InventoryItemData.Available +0x11 = 1)
@@ -236,10 +257,15 @@ void DoUnlock(uint32_t onlyData) {
 
 // Player rebuild request, the same call the outfit listener (sub_12F3140) and sub_1C504A0 make. The rebuild step
 // sub_195E320 reloads the outfit builder (sub_12F9C90) and the weapon templates (sub_12FA080).
+// Arguments exactly as the outfit listener sub_12F3140: world = entity+0x5C, info = sub_17EB250(world), info+36 or 0.
 void DoRebuild() {
     const uint32_t player = CallGetPlayer();
     if (!player) { LogLine("Rebuild: no player entity"); return; }
-    LogLine("Rebuild player %08X (sub_12F2D30(player,1,0))%s", player, CallRespawn(player) ? "" : "  -> EXCEPTION");
+    const uint32_t world = RdOr<uint32_t>(player + 0x5C, 0);
+    if (!world || world != CallGetWorld()) { LogLine("Rebuild: player+0x5C = %08X, current world %08X - not called", world, CallGetWorld()); return; }
+    const uint32_t info = CallCharSpawnInfo(world);
+    const bool ok = CallRespawn(world, info ? info + 36 : 0);
+    LogLine("Rebuild: sub_12F2D30(world %08X, 1, %08X) player %08X%s", world, info ? info + 36 : 0, player, ok ? "" : "  -> EXCEPTION");
 }
 
 void RunReqInner(Op op, uint32_t data, int count) {

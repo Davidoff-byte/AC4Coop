@@ -147,7 +147,7 @@ void Hotswap_Panel() {
     Tip("Re-read the item list and its flags (done automatically after every action).");
     ImGui::SameLine();
     if (ImGui::Button("Rebuild player")) hs::Request(hs::Op::Rebuild);
-    Tip("The game's own player rebuild request (sub_12F2D30(player,1,0)), as after an outfit change.");
+    Tip("The game's own player rebuild request (sub_12F2D30 with the outfit swap's arguments), as after an outfit change.");
     ImGui::SameLine(); ImGui::SetNextItemWidth(220);
     ImGui::InputTextWithHint("##filter", "filter: name, kind, id", g_filter, sizeof g_filter);
     ImGui::SameLine(); ImGui::Checkbox("Locked only", &g_onlyLocked);
