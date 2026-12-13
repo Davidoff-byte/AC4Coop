@@ -2,7 +2,7 @@
 # before the first run. Runs S-link from the Havana boot save beside deadguard_rig.ps1 (the guest fights its own soldiers
 # at notoriety max and kills 8 of them 3 s apart, its puppet near the bodies on the host, as live s6), with the ownership
 # keys of S-kills-own plus ReplicaDie=2, ReplicaDieOwnAction=1, FighterType=1 (the s6 ini) and -Hold 0|1 for
-# ReplicaDieHold. Judged on the HOST log (it holds the replicas of the guest's soldiers) by tools\deadguard_judge.py:
+# ReplicaDieHold. Judged on BOTH logs (amended before rig v3: a replica death lands on the non-owner copy) by tools\deadguard_judge.py:
 #   V      >= 5 deaths, >= 3 with the s6 idling pre-state (Ground path [3]=4, [4]=26); else INVALID (the rig did not
 #          reproduce the s6 conditions; the arm says nothing)
 #   -Hold 0 (control)  REPRO: >= 1 timeout on the idle, or >= 1 corpse with >= 50 replays
@@ -18,10 +18,11 @@ param(
   [Parameter(Mandatory)][ValidateSet(0, 1)][int]$Hold,
   [int]$Minutes = 9,
   [string[]]$Extra = @(),
-  [string]$Out = $(Join-Path $env:TEMP 'sdeadguards'),
+  [string]$Out = '',
   [string]$GameDir = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 )
 $ErrorActionPreference = 'Stop'
+if (-not $Out) { $Out = Join-Path $env:TEMP "sdeadguards_hold$Hold" }   # rig v3: one rig log per arm (v2 overwrote hold 0's)
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here; $repo = Split-Path $tools
 . (Join-Path $here 'old_defaults.ps1')
 $rigLog = "$Out`_rig.log"
@@ -35,10 +36,12 @@ $link | Select-Object -Last 6
 $rigOut = @(Get-Content $rigLog -ErrorAction SilentlyContinue); $rigOut
 $m = $link | Select-String '^host (\d+) join (\d+)' | Select-Object -First 1
 if (-not $m) { 'S-deadguards FAIL (no S-link roles)'; return }
-$lh = Join-Path $GameDir "phase1_log_$($m.Matches[0].Groups[1].Value).txt"
-$k = [regex]::Match("$($rigOut | Where-Object { $_ -like 'phase K at*' })", 'hostLogLine (\d+)')
+$lh = Join-Path $GameDir "phase1_log_$($m.Matches[0].Groups[1].Value).txt"; $lj = Join-Path $GameDir "phase1_log_$($m.Matches[0].Groups[2].Value).txt"
+$k = [regex]::Match("$($rigOut | Where-Object { $_ -like 'phase K at*' })", 'guestLogLine (\d+) hostLogLine (\d+)')
 if (-not $k.Success) { 'S-deadguards INVALID (the rig did not reach the kill phase)'; return }
-$j = "$(& py -3.14 (Join-Path $tools 'deadguard_judge.py') $lh $k.Groups[1].Value | Select-Object -Last 1)"
+# amended 2026-12-13 (before rig v3's first run): both copies are judged; a kill's replica death lands on whichever copy
+# did not own the soldier (dg2-hold0/1: 4 + 4)
+$j = "$(& py -3.14 (Join-Path $tools 'deadguard_judge.py') $lh $k.Groups[2].Value $lj $k.Groups[1].Value | Select-Object -Last 1)"
 $j
 $L = [bool]($link | Select-String '^S-link PASS')
 function F($n) { [regex]::Match($j, "\b$n=(\w+)").Groups[1].Value -eq 'True' }

@@ -1,7 +1,8 @@
 """S-deadguards judge (pre-registered 2026-12-13, before the first run; docs/v2/evidence/dead-guards-2026-12-13.md addendum).
 
-Reads one copy's log (the copy that holds the replicas of the killer's guards: the HOST when the guest kills) from a
-start line on, pairs "[Own] replica dies as its owner <id> ... path a/b/c/d/e/f" with "[Own] replica corpse <id>: ...".
+Reads BOTH copies' logs, each from its start line (amended 2026-12-13 before rig v3's first run: dg2-hold0/1 showed the
+rig's 8 kills split between the copies, 4 replica deaths on each, depending on which copy owned each soldier; the v2 judge
+read the host only), and per copy pairs "[Own] replica dies as its owner <id> ... path a/b/c/d/e/f" with "[Own] replica corpse <id>: ...".
 
   V      >= 5 deaths, and >= 3 of them with the s6 idling pre-state (death path [3] == 4 and [4] == 26); else INVALID
   arm    "hold on" / "hold off" read from the corpse lines (all must agree)
@@ -15,8 +16,8 @@ Self-test: python deadguard_judge.py --selftest
 import re
 import sys
 
-DIES = re.compile(r"\[Own\] replica dies as its owner ([0-9A-F]{8}) body \S+ \(playing ([0-9A-F]{8})\) path \??(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)")
-CORPSE = re.compile(r"\[Own\] replica corpse ([0-9A-F]{8}): (held|own|timeout), death action ([0-9A-F]{8})(?: \(recorded clip\))?, current ([0-9A-F]{8}) "
+DIES = re.compile(r"\[Own\] replica dies as its owner (\d?[0-9A-F]{8}) body \S+ \(playing ([0-9A-F]{8})\) path \??(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)")
+CORPSE = re.compile(r"\[Own\] replica corpse (\d?[0-9A-F]{8}): (held|own|timeout), death action ([0-9A-F]{8})(?: \(recorded clip\))?, current ([0-9A-F]{8}) "
                     r"ratio [-\d.]+ after [\d.]+ s, (\d+) replays(?:, hold (on|off) blocked (\d+) last [0-9A-F]{8})?(?: path \??([\d/]+))?")
 
 
@@ -65,6 +66,17 @@ def selftest():
     assert "FIXED=False" in judge(one_tmo) and "REPRO=True" in judge(one_tmo)
     no_block = base + [c.format(id=i, k="held", cur="6C64021C", r=0, h="on", b=0) for i in ids]
     assert "FIXED=False" in judge(no_block)                          # held without one refusal is not the fix working
+    # two copies, same NetId on each (one replica death per copy): both counted, never cross-paired
+    import os, tempfile
+    a = [d.format(id=ids[0], a=4, b=26, c=27), c.format(id=ids[0], k="timeout", cur="5BE5AA3E", r=255, h="off", b=0)]
+    b = [d.format(id=ids[0], a=4, b=26, c=27)] * 1 + [d.format(id=i, a=4, b=26, c=27) for i in ids[1:4]] + \
+        [c.format(id=i, k="held", cur="6C64021C", r=0, h="off", b=0) for i in ids[:4]]
+    fa = tempfile.NamedTemporaryFile("w", delete=False, suffix=".txt"); fa.write("\n".join(a)); fa.close()
+    fb = tempfile.NamedTemporaryFile("w", delete=False, suffix=".txt"); fb.write("\n".join(b)); fb.close()
+    import subprocess
+    out = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), fa.name, "0", fb.name, "0"], capture_output=True, text=True).stdout
+    os.unlink(fa.name); os.unlink(fb.name)
+    assert "deaths=5" in out and "corpses=5" in out and "timeout=1" in out and "REPRO=True" in out and "V=True" in out, out
     print("selftest ok")
 
 
@@ -72,8 +84,13 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--selftest":
         selftest()
         sys.exit(0)
-    path = sys.argv[1]
-    start = int(sys.argv[2]) if len(sys.argv) > 2 else 0
-    with open(path, encoding="utf-8", errors="replace") as f:
-        lines = f.read().splitlines()[start:]
+    # usage: deadguard_judge.py <log> <startLine> [<log2> <startLine2>]
+    lines = []
+    args = sys.argv[1:]
+    for i in range(0, len(args), 2):
+        start = int(args[i + 1]) if i + 1 < len(args) else 0
+        with open(args[i], encoding="utf-8", errors="replace") as f:
+            # a NetId's replica death is on one copy; tag ids per copy so two copies never pair each other's lines
+            lines += [ln.replace("replica dies as its owner ", "replica dies as its owner %d" % i).replace("replica corpse ", "replica corpse %d" % i)
+                      for ln in f.read().splitlines()[start:]]
     print(judge(lines))

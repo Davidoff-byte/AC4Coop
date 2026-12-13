@@ -21,7 +21,18 @@ while ((Get-Date) -lt $deadline) {
 }
 if ($ps.Count -ne 2) { "deadguard_rig: no two copies in the world"; Set-Content $stopFile "deadguard_rig: no two copies"; return }
 Start-Sleep 15
-function P { param([Parameter(ValueFromRemainingArguments)]$a) & py -3.14 $pilot --pid $a[0] @($a | Select-Object -Skip 1) 2>&1 }
+# rig v3: a pilot call that cannot open the copy's pad section ("Local\ac4pilot-pad-<pid> not found", once in dg2-hold0 on
+# the guest whose log shows the section made at 0.5 s) is retried 3 times 2 s apart and logged, instead of failing the step
+function P {
+  param([Parameter(ValueFromRemainingArguments)]$a)
+  for ($t = 0; $t -lt 4; ++$t) {
+    $r = @(& py -3.14 $pilot --pid $a[0] @($a | Select-Object -Skip 1) 2>&1)
+    if (-not ("$r" -match 'ac4pilot-\w+-\d+ not found')) { return $r }
+    [Console]::Out.WriteLine("  pilot retry $($t + 1) ($($a -join ' ')): $("$r".Trim())")
+    Start-Sleep 2
+  }
+  $r
+}
 $hostId = $ps[0].Id; $guestId = $ps[1].Id
 "deadguard_rig: host $hostId guest $guestId at $(Get-Date -Format HH:mm:ss)"
 $sm = [regex]::Match("$(P $hostId status)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')
@@ -94,30 +105,56 @@ function Mark($tag) {
 function LogLines($id) { @(Get-Content (Join-Path $gd "phase1_log_$id.txt")).Count }
 
 $Kills = 8
+# rig v3 (2026-12-13, before its first run). dg2-hold0/1 (rig v2): 8 kills, 4 replica deaths on each copy, only 2 of 8
+# from the s6 pre-state (Ground path 4/26/27 on the replica). v3, per kill: the guest goes 2.5 m from the target (so its
+# puppet stands beside the replica on the host, as s6's 0.5-3 m), posts the native fight trigger (stim 257: the engine's
+# own PostFightStim layout with Edward as the source) and the engagement hit (lifehit 5, kills_own_rig GG: hands the
+# soldier to the guest), then waits up to $PathWaitSec for the HOST body's path to read 4/26/27 in the host's
+# "[Combat] near the puppet" lines (sync/combat.cpp, every 2 s, the 4 nearest bodies), and kills it either way; the wait
+# result is printed ("path wait ok|timeout ..."). Not `fi enter/attack`: that injects a sync/combat intent for a Guards=1
+# bound copy (dev/pilot.cpp kCmdFightIntent -> DevInjectIntent), not the engine's own fight.
+$PathWaitSec = 15
+$hostLog = Join-Path $gd "phase1_log_$hostId.txt"
+function HostPath($ent, $fromLine) {   # the newest path the host logged for body $ent after line $fromLine, or $null
+  $lines = @(Get-Content $hostLog | Select-Object -Skip $fromLine | Select-String -SimpleMatch '[Combat] near the puppet')
+  for ($i = $lines.Count - 1; $i -ge 0; --$i) {
+    $m = [regex]::Match($lines[$i].Line, "$ent@[\d.]+m path (\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)")
+    if ($m.Success) { return @(1..6 | ForEach-Object { [int]$m.Groups[$_].Value }) }
+  }
+  $null
+}
 "phase K at $(Get-Date -Format HH:mm:ss.fff) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
 $g = Me $guestId
 "host to 4 m from the guest: $(P $hostId teleport ($g[0] + 4) $g[1] (([regex]::Match("$(P $guestId status)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')).Groups[3].Value) | Select-Object -Last 1)"
 "guest notoriety max: $(P $guestId notoriety max | Select-Object -Last 1)"
-Start-Sleep 12   # the soldiers come and engage the guest
-$done = 0
+Start-Sleep 8
+$done = 0; $preOk = 0
 for ($k = 0; $k -lt ($Kills + 6) -and $done -lt $Kills; ++$k) {
   if (Test-Path $stopFile) { "deadguard_rig: stop file"; break }
   $m = Me $guestId
   $b = $null; $o = $null
-  foreach ($c in @(Live $guestId $m[0] $m[1] 30)) {
-    $o = Live $hostId $c.X $c.Y 30 | Where-Object { ($_.X - $c.X) * ($_.X - $c.X) + ($_.Y - $c.Y) * ($_.Y - $c.Y) -lt 1.0 } | Select-Object -First 1
+  foreach ($c in @(Live $guestId $m[0] $m[1] 40)) {
+    $o = Live $hostId $c.X $c.Y 40 | Where-Object { ($_.X - $c.X) * ($_.X - $c.X) + ($_.Y - $c.Y) * ($_.Y - $c.Y) -lt 1.0 } | Select-Object -First 1
     if ($o) { $b = $c; break }
   }
-  if (-not $b) { "  kill $k : no fighter with a host body within 30 m of the guest ($($m -join ', '))"; Start-Sleep 3; continue }
-  $d = [math]::Sqrt(($b.X - $m[0]) * ($b.X - $m[0]) + ($b.Y - $m[1]) * ($b.Y - $m[1]))
-  if ($d -gt 6) {
-    "  provoke $($b.Ent) at $([math]::Round($d, 1)) m: $(P $guestId lifehit $b.Ent 5 | Select-Object -Last 1)"
-    Start-Sleep 4
-    $m = Me $guestId
-    $now = Live $guestId $b.X $b.Y 30 | Where-Object { $_.Ent -eq $b.Ent } | Select-Object -First 1
-    if ($now) { $b = $now }
-    $d = [math]::Sqrt(($b.X - $m[0]) * ($b.X - $m[0]) + ($b.Y - $m[1]) * ($b.Y - $m[1]))
+  if (-not $b) { "  kill $k : no fighter with a host body within 40 m of the guest ($($m -join ', '))"; Start-Sleep 3; continue }
+  $p = GroundNear $guestId $b 2.5
+  if ($p) { Go $guestId $p 'guest' }
+  $from = (LogLines $hostId)
+  "  fight $($b.Ent) (host body $($o.Ent)): stim $(P $guestId stim $b.Ent --id 257 | Select-Object -Last 1) | provoke $(P $guestId lifehit $b.Ent 5 | Select-Object -Last 1)"
+  $t0 = Get-Date; $path = $null; $ok = $false
+  while (((Get-Date) - $t0).TotalSeconds -lt $PathWaitSec) {
+    Start-Sleep 1
+    $path = HostPath $o.Ent $from
+    if ($path -and $path[3] -eq 4 -and $path[4] -eq 26) { $ok = $true; break }
   }
+  $ps6 = if ($path) { $path -join '/' } else { 'none logged' }
+  "  path wait $(if ($ok) { 'ok' } else { 'timeout' }) after $([math]::Round(((Get-Date) - $t0).TotalSeconds, 1)) s: host body $($o.Ent) path $ps6"
+  if ($ok) { $preOk++ }
+  $m = Me $guestId
+  $now = Live $guestId $b.X $b.Y 40 | Where-Object { $_.Ent -eq $b.Ent } | Select-Object -First 1
+  if ($now) { $b = $now }
+  $d = [math]::Sqrt(($b.X - $m[0]) * ($b.X - $m[0]) + ($b.Y - $m[1]) * ($b.Y - $m[1]))
   "kill $done by guest $($b.Ent) (host body $($o.Ent)) at $([math]::Round($d, 1)) m from the guest $(Get-Date -Format HH:mm:ss.fff): $(P $guestId lifehit $b.Ent 9999 | Select-Object -Last 1)"
   [void]$killed.Add(@($b.X, $b.Y))
   $done++
@@ -125,4 +162,4 @@ for ($k = 0; $k -lt ($Kills + 6) -and $done -lt $Kills; ++$k) {
 }
 Start-Sleep 12   # the last corpse's 10 s timeout
 "guest notoriety clear: $(P $guestId notoriety clear | Select-Object -Last 1)"
-"deadguard_rig: done, kills $done, $(Get-Date -Format HH:mm:ss)"
+"deadguard_rig: done, kills $done, path wait ok $preOk, $(Get-Date -Format HH:mm:ss)"

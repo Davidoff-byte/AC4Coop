@@ -130,3 +130,18 @@ to notoriety max with the host 4 m away, then kills its nearest engaged fighter 
 provoked with lifehit 5 first when > 6 m away) 8 times, 3 s apart; judged on the host log. The death and corpse lines
 now carry the body's Ground path (`path a/b/c/d/e/f`), so V (>= 3 deaths from 4/26/27) is checked, not assumed.
 UNVERIFIED that notoriety max + lifehit produces the s6 pre-state; V says so per run (INVALID when it does not).
+
+### Rig v2 result and rig v3 (same day)
+- S-deadguards on c7a162e (rig v2): both arms INVALID as judged then (host log only: 4 deaths, 0 from 4/26/27). Re-judged
+  on BOTH copies (`deadguard_judge.py <guest log> 0 <host log> 0`, dg2-hold0): deaths 8, from 4/26/27 2, held 7, timeout 1
+  (on its own death action 00000032, not the idle), max replays 1. Cause of "4 of 8": every kill landed; a replica death
+  is logged on the copy that did NOT own the soldier, and ownership split 4/4 (guest lifehit "after -1" = its own
+  soldier, the replica died on the host; "after 45" = a replica here, the host killed it, the replica died on the guest).
+- Pad lookup: one "Local\ac4pilot-pad-15332 not found" while the guest's log shows the pad section made at 0.547 s
+  ([Pilot] on: pad section 07690000) and [Pilot] Enabled=1: not the ini. The step it hit is unknown (the hold 0 rig log
+  was overwritten by hold 1: same %TEMP% name). v3: one rig log per arm, and a pilot call that cannot open the section
+  is retried 3x 2 s apart and logged ("pilot retry").
+- Judge amended before v3's first run: both copies, ids tagged per copy (self-test covers it).
+- Rig v3 per kill: guest 2.5 m from the target, native fight trigger (stim 257) + engagement hit (lifehit 5), wait up
+  to 15 s for the host body's Ground path 4/26/27 in the host's `[Combat] near the puppet` lines, kill either way, print
+  "path wait ok|timeout". Not `fi enter/attack` (a Guards=1 sync intent, not the engine's fight).
