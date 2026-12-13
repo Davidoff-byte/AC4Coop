@@ -34,7 +34,32 @@ Current v2 puppet drive (the thing this replaces): `v2/engine/puppet_drive.cpp` 
 (`SetGlobalMatrixInternal 0x00528200`), clears CharacterController m_DriveEntity, disables collision and copies
 animation actions.
 
-## 1. Plan for this phase
+## 1. Findings so far
+
+### 1a. The speed ratio is consumed by the HumanGround FSM [V] (closes intention-seam.md U3 for +0x98)
+
+- `SetSpeedRatio` (slot 1, `0x01D51690`) lazily builds a 0xA80 FSM at IHumanGround+0x90 (`sub_1D22EC0`), whose scope
+  (+0xC) is a 0x1E00 object (`sub_1D49ED0` -> ctor `sub_1D47180`); scope+8 = HumanGroundData. It writes data+0x98 and
+  clears scope+0x5F8.
+- `sub_1CECFC0(scope)` (17 callers in the HumanGround FSM range) reads data+0x98 (DestSpeedRatio), +0x125
+  (DestMvtType) and +0xED (Sprint) and produces: scope+0x43C = speed `0.2*ratio (+0.6 run / +0.8 run+sprint / +0.2
+  sprint)`, clamped to 1; scope+0x424 = gait (0 stop, 2 move, via `sub_197A390(mvtType, ratio)`); scope+0x42C = run
+  flag; scope+0x440 = `sub_1CECDA0(speed)`. **When scope+0x5F8 is non-zero the data is ignored** and the gait comes
+  from scope+0x43C alone, which is why `SetSpeedRatio` clears it: it is an override switch.
+- `sub_1D40D80` (a state handler called from the dispatcher `sub_1D634D0`) leaves idle for the move state
+  `sub_1D3D440` when data+0x98 > 0 (returns transition `569347`).
+
+So writing DestSpeedRatio (slot 1) does reach locomotion for any Human with a HumanGround FSM. Direction (+0x20)
+consumer: not yet found (29 `movaps xmm,[r+20h]` sites in 0x1CE0000-0x1D80000 are the candidates; two read so far are
+unrelated).
+
+### 1b. Job edge direction (from entity-component-tick T1) [V, partial]
+
+Node vt `0x01E50B20` / `0x01E50D84` slot 1 = `sub_A10280` -> `sub_A0B7A0(node+0x18, other)`: appends `other` to the
+node's list (+0x20, count u16 +0x26) under the node lock. The first edge is from the node named BeginUpdateAINode,
+which reads as "this node, then `other`" (naming only, [U]).
+
+## 2. Plan for this phase
 
 | Step | Question | Method |
 |---|---|---|
