@@ -151,6 +151,12 @@ void* LoadedBuilder(uint64_t id, bool ask, bool* asked) {
 
 void* const* HeldResource(uint64_t id, uint32_t vt, bool ask, bool* asked) { return Held(id, vt, ask, asked); }
 
+int BuilderReady(uint64_t id, bool ask) {
+    if (!id || id == HandleId(PlayerProgression::GetCachedBuilderHandle())) return 1;   // none, or ours: Build uses ours
+    bool asked = false;
+    return LoadedBuilder(id, ask, &asked) ? 1 : 0;   // 1st call: our reference; 2nd: the load ask (mode 3); then loaded
+}
+
 namespace {
 uint64_t g_entAskUs = 0; int g_entAsks = 0;
 }

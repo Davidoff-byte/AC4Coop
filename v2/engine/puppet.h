@@ -28,6 +28,10 @@ struct Look { int n = -1; uint32_t keys[52] = {}; uint64_t builderId = 0; int mo
 // session; up to 32 ids). Returns the field that holds our handle container when its object is loaded with vtable `vt`,
 // else null (vt 0: any object; such an id is never asked for); `ask` queues one load (sub_A2A6C0, the engine's player-load call) for an id not loaded. Game tick only.
 void* const* HeldResource(uint64_t id, uint32_t vt, bool ask, bool* asked = nullptr);
+// [Coop] PuppetLook fast path: is the partner's outfit builder id loaded here (1), or not yet (0)? Each call advances the
+// same per-id steps as Build (our reference, then one load ask when `ask`), so calling it every tick after a look record
+// arrives asks within 2 frames instead of at the next two 15 s rebuilds. Game tick only.
+int BuilderReady(uint64_t id, bool ask);
 // [Coop] PuppetWeaponLoad: a weapon template entity by id (engine/itemtable LoadIdOf). First call takes our reference
 // (never released); a later call queues ONE load with the game's sub_12FA080 arguments (sub_A2A6C0 ..., 0, 1, 0; our slot,
 // no callback), rate-limited (5 s apart, 8 per session); then reports the object once it is in our slot. Game tick only.

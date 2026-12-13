@@ -63,6 +63,7 @@ struct Plan {                                // tick -> the puppet's own update 
 
 struct Remote {
     uint32_t              lookHash = 0; uint64_t lookAtUs = 0; bool lookFull = true; int lookTries = 0;   // [Coop] PuppetLook
+    uint32_t              lookPendHash = 0; uint64_t lookPendUs = 0;   // the look being waited for (its builder) and since when
     uint32_t              blendLerps = 0;   // [Coop] PuppetBlendLerp: plans whose blends were interpolated
     // [Coop] PuppetPauseIdle (tick): the last anim the peer showed standing still on foot, and the silence episode state
     engine::avatar::Anim  idleAnim{};
@@ -339,13 +340,28 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     }
     // [Coop] PuppetLook: a body built with another look than the partner's latest (it changed outfit, or its record came
     // after the build), or without all of it (its builder not loaded here yet: mode 3 asked for it), is built again
-    if (v.ent && Cfg().puppetLook && hostNow - v.lookAtUs >= 15000000) {
+    // krys 2026-12-13 ("takes a minute"; live 28044: record at 72.5 s, rebuilt at 74.9 with no builder (our reference only),
+    // 89.9 (load asked), 104.9 (builder 1): 32 s, up to 47 s, all three on the 15 s rebuild gap). Now the partner's builder
+    // is taken and asked for every tick while the look differs, and the body is rebuilt as soon as it is loaded (2 s
+    // apart at least), or after 10 s with what is here; the 15 s gap stays only for the incomplete retries.
+    if (v.ent && Cfg().puppetLook) {
         const uint32_t h = puppetlook::HashOf(id);
         if (h && (h != v.lookHash || (!v.lookFull && v.lookTries < 6))) {
-            if (h == v.lookHash) ++v.lookTries; else v.lookTries = 0;
-            v.lookAtUs = hostNow;
-            Despawn(v, id, h != v.lookHash ? "look changed" : "look incomplete");
-            return;
+            engine::puppet::Look lk;
+            const bool hv = puppetlook::Get(id, &lk);
+            const bool ready = !hv || lk.mode < 2 || engine::puppet::BuilderReady(lk.builderId, lk.mode >= 3) == 1;
+            if (h != v.lookPendHash) { v.lookPendHash = h; v.lookPendUs = hostNow; }
+            // an incomplete body whose missing part was the partner's builder, now loaded: also within 2 s
+            const bool builderNow = ready && hv && lk.builderId && lk.builderId != engine::puppet::OwnBuilderId();
+            const uint64_t gap = h != v.lookHash || builderNow ? 2000000ull : 15000000ull;
+            if (hostNow - v.lookAtUs >= gap && (ready || hostNow - v.lookPendUs >= 10000000ull || h == v.lookHash)) {
+                if (h == v.lookHash) ++v.lookTries; else v.lookTries = 0;
+                v.lookAtUs = hostNow;
+                LOGI("[PLook] peer %u: rebuild %.1f s after the look arrived, builder %s\n", id, (hostNow - v.lookPendUs) / 1e6,
+                     ready ? "ready" : "not loaded yet (10 s waited)");
+                Despawn(v, id, h != v.lookHash ? "look changed" : "look incomplete");
+                return;
+            }
         }
     }
     if (g_swapHold) {
