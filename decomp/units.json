@@ -1815,6 +1815,15 @@
    "size": 6,
    "status": "unknown"
   },
+  "00A3FBA0": {
+   "addr": "00A3FBA0",
+   "claimed_at": null,
+   "name": "Scimitar.LoadingThread::GetLoadPriority (mov eax,[0x027F6CE4]; ret)",
+   "owner": null,
+   "receipts": [],
+   "size": 6,
+   "status": "unknown"
+  },
   "00A47EA0": {
    "addr": "00A47EA0",
    "claimed_at": null,
