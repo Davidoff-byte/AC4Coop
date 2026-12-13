@@ -12,6 +12,12 @@
 #  every guest crowd body near the host was taken, none left over). Both arms now run with Coop.CivMax=6 (-CivMax), below
 #  the crowd, so the guest keeps unpaired bodies near the host; arm 1 adds check H (civ_judge.py: median hidden >= 1).
 #  V (host ours >= 5) still applies. If arm 0 still reads CONTROL BLIND at CivMax=6, the hiding stays unproven at this spot.
+#  Amendment 2 (2026-12-13, before its first run): the -Animals run civhide-arm2 (0ecd7e0) named 0 animals on both copies
+#  all run (no '[Civ] animal' line, '(animals 0)' in every [Stats] civ line), so the lane never ran. With -Animals,
+#  tools\scenarios\animal_rig.ps1 now teleports both players beside the nearest role-19 entity of the host's world (from
+#  its '[Stats] animal world' line) and civ_judge.py runs with --animals: VA (host named >= 2 animals) replaces V, H is not
+#  applied. "animal_rig: NONE" -> INVALID (no animal loaded, or only in the sea). The '[Stats] animal' line also says where
+#  the scan drops animals (inRange comps skel bhv ai named), for a FAIL or INVALID.
 #   tools\scenarios\S-civ.ps1 -Asi bin\v2\Release\AC4Coop.asi -Ini v2\AC4Coop.ini -SaveFrom <Havana save> -Arm 1 [-Animals]
 param(
   [Parameter(Mandatory)][string]$Asi,
@@ -27,8 +33,13 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = Split-Path $MyInvocation.MyCommand.Path; $tools = Split-Path $here
 $set = @('Pilot.KeepFocus=1', 'Coop.Guards=2', 'Coop.CivilianRelay=1', "Coop.CivHideSurplus=$Arm", 'Log.CivCensus=1', "Coop.CivMax=$CivMax", "Coop.AnimalRelay=$(if ($Animals) { 1 } else { 0 })") + $Extra
+$rigLog = Join-Path $env:TEMP 'sciv_animal_rig.log'
+if ($Animals) { $rig = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'animal_rig.ps1')`"", '-Repo', "`"$(Split-Path $tools)`"") -RedirectStandardOutput $rigLog -WindowStyle Hidden -PassThru }
 $link = & (Join-Path $here 'S-link.ps1') -Asi $Asi -Ini $Ini -Minutes $Minutes -GameDir $GameDir -SaveFrom $SaveFrom -Set ([string[]]$set)
+if ($Animals) { if (-not $rig.WaitForExit(60000)) { $rig | Stop-Process -Force } }
 $link | Select-Object -Last 6
+$rigLine = if ($Animals) { "$(Get-Content $rigLog -ErrorAction SilentlyContinue | Where-Object { $_ -like 'animal_rig:*' } | Select-Object -Last 1)" } else { '' }
+if ($Animals) { $rigLine }
 $m = $link | Select-String '^host (\d+) join (\d+)' | Select-Object -First 1
 if (-not $m) { 'S-civ FAIL (no S-link roles)'; return }
 $hp = $m.Matches[0].Groups[1].Value; $gp = $m.Matches[0].Groups[2].Value
@@ -41,13 +52,18 @@ if (-not $r.L -and $ll -match 'L6=False' -and $ll -notmatch 'L[1-5]=False') {
 }
 $crash = @(Get-ChildItem $GameDir -Filter "AC4Coop_crashctx_*" -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "_($hp|$gp)_" })
 $r.C = $crash.Count -eq 0
-$jargs = @((Join-Path $tools 'civ_judge.py'), $lh, $lj); if ($Arm -eq 0) { $jargs += '--control' }
+$jargs = @((Join-Path $tools 'civ_judge.py'), $lh, $lj); if ($Arm -eq 0) { $jargs += '--control' }; if ($Animals) { $jargs += '--animals' }
 $j = @(& py -3.14 @jargs); $j
+$hl = Get-Content $lh -ErrorAction SilentlyContinue
+"host: $(($hl | Select-String '\[Stats\] animal world' | Select-Object -Last 1).Line)"
+"guest: $((Get-Content $lj -ErrorAction SilentlyContinue | Select-String '\[Stats\] animal world' | Select-Object -Last 1).Line)"
+
 $jv = "$($j | Select-Object -Last 1)"
 $checks = "$($j | Where-Object { $_ -like 'checks: *' })"
 "S-civ arm $Arm$(if ($Animals) { ' (animals)' }) L: L=$($r.L) C=$($r.C) $checks"
 if (-not $r.L -or -not $r.C) { "S-civ arm $Arm FAIL (link or crash)"; return }
-if ($jv -eq 'VERDICT=INVALID') { "S-civ arm $Arm INVALID (the host named under 5 civilians: no crowd at the spawn)"; return }
+if ($Animals -and $rigLine -notlike '*teleported*') { "S-civ arm $Arm INVALID (animal_rig did not place the players: $rigLine)"; return }
+if ($jv -eq 'VERDICT=INVALID') { "S-civ arm $Arm INVALID ($(if ($Animals) { 'the host named under 2 animals' } else { 'the host named under 5 civilians: no crowd at the spawn' }))"; return }
 if ($Arm -eq 0) {
   $relay = $checks -match 'P1=True' -and $checks -match 'P2=True' -and $checks -match 'D=True'
   "S-civ arm 0 " + $(if ($jv -eq 'VERDICT=CONTROL OK') { 'CONTROL OK (X False)' } else { 'CONTROL BLIND (X True with hiding off: the check cannot tell the flag)' }) + " relay P1/P2/D $(if ($relay) { 'True' } else { 'False' })"

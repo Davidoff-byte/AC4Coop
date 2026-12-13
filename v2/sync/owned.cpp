@@ -2231,6 +2231,13 @@ void CivStats(uint64_t nowUs) {
     LOGI("[Stats] civ ours=%d theirs=%d (animals %d) driven=%d noBody=%d hidden=%d alloc=%u far=%u pairSame=%u pairAny=%u tx=%u held=%u hides=%u shows=%u hideFail=%u ~%u B/s\n",
          ours, theirs, animals, driven, noBody, g_civHiddenN, s_civAlloc, s_civFar, s_civPairSame, s_civPairAny, s_civTx, s_civHeld, s_civHides, s_civShows,
          s_civHideFail, civ::BytesPerSecond(ours, 10));
+    if (Cfg().animalRelay) {   // read-only: tells "no animal near" from "the scan drops animals" (S-civ -Animals, 2026-12-13)
+        uint32_t st[7]; engine::npc::AnimalScanStages(st);
+        float me[3] = {}, nearest = -1.0f, at[3] = {};
+        const int all = avatar::LocalPos(me) ? engine::npc::CountRole(19, me, &nearest, at) : engine::npc::CountRole(19, nullptr, nullptr);
+        LOGI("[Stats] animal world role19=%d nearest=%.0f m at %.1f %.1f %.1f updates=%u scan inRange=%u comps=%u skel=%u bhv=%u ai=%u named=%u bhvAnimalOtherRole=%u\n",
+             all, nearest, at[0], at[1], at[2], tick::AnimalUpdates(), st[0], st[1], st[2], st[3], st[4], st[5], st[6]);
+    }
 }
 
 void Tick(void*, uint64_t nowUs) {

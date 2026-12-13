@@ -14,6 +14,11 @@ Amendment 1 (2026-12-13, after the integrator's arm 0 read CONTROL BLIND on c7a1
 so every guest crowd body near the host was taken and none was left over): S-civ runs both arms with CivMax=6, below the
 crowd, so the guest keeps unpaired bodies. New check, arm 1 only:
   H   hiding acted: the median of the guest's '[CivC] loose ... hidden M' after W is >= 1 (else X passes on an empty area)
+Amendment 2 (2026-12-13, after the -Animals run civhide-arm2 on 0ecd7e0 logged '(animals 0)' on both copies all run, so
+the animal lane was never exercised): --animals (S-civ -Animals, players teleported beside the nearest role-19 entity by
+tools/scenarios/animal_rig.ps1) replaces V with
+  VA  the host named >= 2 animals (max '(animals N)' of its '[Stats] civ' lines); else INVALID
+and drops H (the hiding is credited by the civilian arms); P1 P2 X D are unchanged.
 Last line: VERDICT=PASS|FAIL|INVALID. With --control (the CivHideSurplus=0 arm) the last line is CONTROL OK when X is
 False (the extras check sees the guest's own crowd), else CONTROL BLIND.
 --selftest runs the judge on synthetic logs, once passing and once with each check broken.
@@ -26,14 +31,14 @@ import sys
 TICK = re.compile(r"\[CivC\] tick self (\d+) me (\d) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) hostp (\d) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) host (\d+) us")
 ID = re.compile(r"\[CivC\] id ([0-9A-F]{8}) role (\d+) (owner|replica|unowned) body (\d) taken (\d) pos (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) dead (\d+) host (\d+) us")
 LOOSE = re.compile(r"\[CivC\] loose visible (\d+) hidden (\d+) within 30 m of the host host (\d+) us")
-STATS = re.compile(r"\[Stats\] civ ours=(\d+) ")
+STATS = re.compile(r"\[Stats\] civ ours=(\d+) theirs=\d+ \(animals (\d+)\)")
 DELAY_US = 150000
 WARM_US = 30000000
 PAIR_US = 300000
 
 
 def parse(lines):
-    ticks, ids, loose, ours = [], [], [], 0
+    ticks, ids, loose, ours, animals = [], [], [], 0, 0
     for ln in lines:
         m = ID.search(ln)
         if m:
@@ -51,7 +56,8 @@ def parse(lines):
         m = STATS.search(ln)
         if m:
             ours = max(ours, int(m.group(1)))
-    return ticks, ids, loose, ours
+            animals = max(animals, int(m.group(2)))
+    return ticks, ids, loose, ours, animals
 
 
 def d3(a, b):
@@ -65,10 +71,10 @@ def p95(xs):
     return s[min(len(s) - 1, int(0.95 * (len(s) - 1) + 0.5))]
 
 
-def judge(host_lines, guest_lines, control=False):
+def judge(host_lines, guest_lines, control=False, animals=False):
     out = []
-    _, hids, _, hours = parse(host_lines)
-    gticks, gids, gloose, _ = parse(guest_lines)
+    _, hids, _, hours, hanimals = parse(host_lines)
+    gticks, gids, gloose, _, _ = parse(guest_lines)
     owner = {}
     first = {}
     dead_at = {}
@@ -80,7 +86,11 @@ def judge(host_lines, guest_lines, control=False):
         if dead and i not in dead_at:
             dead_at[i] = t
     starts = [v for v in first.values()]
-    if hours < 5 or not starts:
+    if animals and (hanimals < 2 or not starts):
+        out.append(f"VA False: host animals max {hanimals}, owner NetIds {len(owner)}")
+        out.append("VERDICT=INVALID")
+        return out
+    if not animals and (hours < 5 or not starts):
         out.append(f"V False: host ours max {hours}, owner NetIds {len(owner)}")
         out.append("VERDICT=INVALID")
         return out
@@ -147,7 +157,7 @@ def judge(host_lines, guest_lines, control=False):
                 bad += 1
                 break
     r["D"] = bad == 0
-    out.append(f"V True: host ours max {hours}, owner NetIds {len(owner)}, replica NetIds {len(rep)}")
+    out.append(f"{'VA' if animals else 'V'} True: host ours max {hours}, animals max {hanimals}, owner NetIds {len(owner)}, replica NetIds {len(rep)}")
     out.append(f"P1 coverage {num}/{den} = {cov if cov is None else round(cov, 4)}")
     out.append(f"P2 position n={len(errs)} p95={None if e95 is None else round(e95, 3)} m "
                f"p50={None if not errs else round(statistics.median(errs), 3)} m")
@@ -155,7 +165,7 @@ def judge(host_lines, guest_lines, control=False):
     out.append(f"H hidden median={hmed} max={max(hs) if hs else None}")
     out.append(f"D life mismatches {bad} (host deaths {len(dead_at)})")
     out.append("checks: " + " ".join(f"{k}={v}" for k, v in r.items()))
-    if not control:
+    if not control and not animals:
         r["H"] = hmed is not None and hmed >= 1
         out[-1] = "checks: " + " ".join(f"{k}={v}" for k, v in r.items())
     if control:
@@ -172,7 +182,7 @@ def synth(break_=None):
     for step in range(600):
         t = t0 + step * 200000
         g.append(f"[CivC] tick self 1 me 1 0.00 0.00 0.00 hostp 1 1.00 0.00 0.00 host {t} us")
-        h.append(f"[Stats] civ ours=8 theirs=0")
+        h.append(f"[Stats] civ ours=8 theirs=0 (animals {0 if break_ == 'VA' else 3}) driven=0")
         for n in range(8):
             i = f"000000{n:02X}"
             x = 5.0 + n + (t - t0) / 1e6
@@ -209,6 +219,15 @@ def selftest():
     v = judge(*synth("X"), control=True)[-1]
     print("selftest control with extras ->", v)
     ok &= v == "VERDICT=CONTROL OK"
+    v = judge(*synth(), animals=True)[-1]
+    print("selftest animals ->", v)
+    ok &= v == "VERDICT=PASS"
+    v = judge(*synth("VA"), animals=True)[-1]
+    print("selftest animals broken VA ->", v)
+    ok &= v == "VERDICT=INVALID"
+    v = judge(*synth("H"), animals=True)[-1]
+    print("selftest animals with H broken (H not applied) ->", v)
+    ok &= v == "VERDICT=PASS"
     v = judge(*synth(), control=True)[-1]
     print("selftest control without extras ->", v)
     ok &= v == "VERDICT=CONTROL BLIND"
@@ -224,5 +243,5 @@ def read(path):
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
         sys.exit(selftest())
-    for ln in judge(read(sys.argv[1]), read(sys.argv[2]), control="--control" in sys.argv):
+    for ln in judge(read(sys.argv[1]), read(sys.argv[2]), control="--control" in sys.argv, animals="--animals" in sys.argv):
         print(ln)
