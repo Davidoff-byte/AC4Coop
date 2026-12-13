@@ -63,6 +63,7 @@ Snapshot g_snap;
 std::deque<std::string> g_log;
 volatile LONG g_ticks = 0;
 bool g_pump = false;
+bool g_hostPump = false;   // co-op build: the co-op tick calls PumpTick(), no patch of our own
 uintptr_t g_back = 0;
 
 std::string Utf8(const wchar_t* w) {
@@ -387,7 +388,15 @@ void LogLine(const char* fmt, ...) {
     HsFileLog(line);
 }
 
+void UseHostPump() { g_hostPump = true; }
+void PumpTick() { Pump(); }
+
 bool InstallPump() {
+    if (g_hostPump) {
+        g_pump = true;
+        LogLine("pump = co-op game tick (its 0x016FAACD detour calls PumpTick; no second patch)");
+        return true;
+    }
     constexpr uintptr_t kSite = 0x016FAACD;
     static const uint8_t kExpect[6] = {0x8B, 0x8E, 0x08, 0x01, 0x00, 0x00};
     if (memcmp((const void*)kSite, kExpect, 6) != 0) {

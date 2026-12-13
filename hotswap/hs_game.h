@@ -35,6 +35,10 @@ enum class Op { Refresh, Add, Remove, UnlockAll, UnlockOne, Rebuild, AddRebuild 
 
 // Install the game-thread pump (jmp detour at the Human update site 0x016FAACD). Returns false if the site bytes differ.
 bool InstallPump();
+// Co-op build (hs_coop.cpp): call UseHostPump() before Hotswap_Init. InstallPump then patches nothing, and the co-op
+// tick (its own detour at 0x016FAACD, v2 core/tick.cpp) calls PumpTick() on the game thread instead.
+void UseHostPump();
+void PumpTick();
 bool PumpInstalled();
 unsigned PumpTicks();
 
