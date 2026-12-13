@@ -537,3 +537,15 @@ C. Jackdaw look (PeerShipLookDropLast)
    - FAIL: `selector ... refused`, `match 0`, or a crash.
    - Frames: at sea, the guest's view of the host's Jackdaw (side-on, sails up, within 100 m), plus the guest's own
      Jackdaw from the same angle. The difference is in the parts of the 4 dropped keys.
+
+### Count/Max step 2 on foot (d86457e run, toolunlock2; parked)
+
+- Every Count and Max read `steps 2/2`: `sub_12E7CE0(*0x04DEEDDC, &cell)` returned 0 for the cell from `sub_12C20A0`.
+- The same owner lookup runs first inside the hotswap thread's add `sub_17F11E0`. When it returns 0, `sub_17F11E0` does
+  not fail: it takes its second branch, `sub_1031940(cell, &x)`, then x vt+0x50, then
+  `sub_1B19C80(ESS-like +4, slot, count, a4, a5)`. That is a ship/other owner path (`0x17F1233..0x17F1263`).
+- **So "the add was accepted" does not show that `sub_12E7CE0` found an owner.** The outfit change may have gone
+  through the second branch. To tell them apart, the hotswap thread should log `sub_12E7CE0`'s return value next to its
+  add. UNVERIFIED either way.
+- InventoryItemList: 1334 items in 121 groups. Category 32: 2 items (`329B20B6A`, `10DA4FB8E`); category 35: 1 item
+  (`78BAE2610`). All three are locked and initialLocked.
