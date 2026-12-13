@@ -6,6 +6,7 @@
 #include "../core/log.h"
 #include "../core/tick.h"
 #include "../engine/shiplook.h"
+#include "../core/mem.h"
 #include "../net/net.h"
 
 #include <cstring>
@@ -19,11 +20,85 @@ constexpr int      kMaxKeys = 52;
 constexpr int      kHead = 1 + 4 + 8 + 1;   // fmt | ver | builder id | n
 
 struct Peer { bool have = false; uint32_t ver = 0, hash = 0; uint64_t builder = 0; int n = 0; uint32_t keys[kMaxKeys] = {};
-             int nw = 0; uint8_t wtype[8] = {}; uint64_t wmesh[8] = {}; };
+             int nw = 0; uint8_t wtype[8] = {}; uint64_t wmesh[8] = {};
+             // [Coop] PuppetWeaponItems (fmt 2 record): worn type -> ItemSettings id; itemState 0 none, 1 new (references
+             // taken next tick), 2 compared and logged
+             int ni = 0; uint8_t itype[8] = {}; uint64_t item[8] = {}; uint32_t itemHash = 0; int itemState = 0; };
 Peer g_p[net::kMaxPeers];
 engine::puppet::Look g_own; uint32_t g_ownHash = 0, g_ownVer = 0, g_sentHash = 0;
 uint64_t g_lastReadUs = 0, g_lastSendUs = 0, g_lastStatsUs = 0;
 uint32_t s_tx = 0, s_rx = 0, s_builds = 0, s_keys = 0, s_builders = 0, s_missed = 0, s_asks = 0;
+// [Coop] PuppetWeaponItems: our worn weapons' item ids by WeaponType (stable order), and the measurement's counters
+constexpr uint8_t kFmtItems = 2;
+int g_ownNi = 0; uint8_t g_ownIType[8] = {}; uint64_t g_ownItem[8] = {}; uint32_t g_ownItemHash = 0, g_sentItemHash = 0;
+uint64_t g_lastItemSendUs = 0;
+uint32_t s_itemTx = 0, s_itemRx = 0, s_itemSame = 0, s_itemDiff = 0, s_itemLoaded = 0, s_itemNotLoaded = 0;
+
+uint32_t HashItems(int n, const uint8_t* t, const uint64_t* id) {
+    uint32_t h = 0x811C9DC5u;
+    for (int k = 0; k < n; ++k) {
+        h ^= t[k]; h *= 0x01000193u;
+        for (int b = 0; b < 8; ++b) { h ^= (uint32_t)(id[k] >> (8 * b)) & 0xFFu; h *= 0x01000193u; }
+    }
+    return h ? h : 1u;
+}
+
+// fmt 2: fmt u8 (2) | ver u32 | ni u8 (<= 8) | ni x (u8 WeaponType, u64 ItemSettings id). An older build drops it (fmt != 1).
+void OnItems(uint8_t peer, net::Reader& rd, int len) {
+    const uint32_t ver = rd.U32(); (void)ver;
+    const int ni = rd.U8();
+    if (ni > 8 || len != 1 + 4 + 1 + 9 * ni) return;
+    uint8_t t[8] = {}; uint64_t id[8] = {};
+    for (int k = 0; k < ni; ++k) { t[k] = rd.U8(); id[k] = rd.U64(); }
+    if (!rd.ok()) return;
+    ++s_itemRx;
+    Peer& p = g_p[peer];
+    const uint32_t h = HashItems(ni, t, id);
+    if (p.itemState && h == p.itemHash) return;
+    p.ni = ni; memcpy(p.itype, t, sizeof(t)); memcpy(p.item, id, sizeof(id)); p.itemHash = h; p.itemState = 1;
+}
+
+// Tick: the partner's items against ours. A reference of our own per id (engine/puppet HeldResource, vt 0 = any object,
+// never a load request) is taken the tick a set arrives; the next tick reads whether each object is loaded here.
+void CompareItems(uint8_t peer) {
+    Peer& p = g_p[peer];
+    if (p.itemState == 1) {
+        for (int k = 0; k < p.ni; ++k) if (p.item[k]) (void)engine::puppet::HeldResource(p.item[k], 0, false);
+        p.itemState = 3;   // compare on the next tick
+        return;
+    }
+    if (p.itemState != 3) return;
+    p.itemState = 2;
+    for (int k = 0; k < p.ni; ++k) {
+        uint64_t ours = 0;
+        for (int j = 0; j < g_ownNi; ++j) if (g_ownIType[j] == p.itype[k]) ours = g_ownItem[j];
+        void* const* f = p.item[k] ? engine::puppet::HeldResource(p.item[k], 0, false) : nullptr;
+        const void* o = f ? mem::HandleObject(*f) : nullptr;
+        const uint32_t vt = o ? mem::ReadOr<uint32_t>((uintptr_t)o, 0) : 0;
+        const bool same = ours && ours == p.item[k];
+        if (same) ++s_itemSame; else ++s_itemDiff;
+        if (o) ++s_itemLoaded; else ++s_itemNotLoaded;
+        LOGI("[GearItem] partner %u type %u item %016llX ours %016llX same %d loaded here %d vt %08X host %llu us\n", peer, p.itype[k],
+             (unsigned long long)p.item[k], (unsigned long long)ours, same ? 1 : 0, o ? 1 : 0, vt, (unsigned long long)net::HostNowUs());
+    }
+}
+
+void SendItems(uint64_t nowUs) {
+    if (!Cfg().puppetWeaponItems || g_ownNi <= 0 || net::LivePeers() <= 0) return;
+    if (g_ownItemHash == g_sentItemHash && nowUs - g_lastItemSendUs < kSendUs) return;
+    g_sentItemHash = g_ownItemHash; g_lastItemSendUs = nowUs;
+    uint8_t body[net::kMaxDatagram - net::kHeaderBytes];
+    net::Writer w(body, sizeof(body));
+    const size_t off = net::BeginState(w, net::HostNowUs());
+    net::Record r; r.netId = net::MakeNetId(net::SelfId(), 0x70002Au);
+    net::Writer rw(r.data, sizeof(r.data));
+    rw.U8(kFmtItems); rw.U32(g_ownVer); rw.U8((uint8_t)g_ownNi);
+    for (int k = 0; k < g_ownNi; ++k) { rw.U8(g_ownIType[k]); rw.U64(g_ownItem[k]); }
+    r.kind = wire::kPuppetLook; r.mask = 0; r.len = (uint8_t)rw.size();
+    net::AddRecord(w, r);
+    net::EndCount(w, off, 1);
+    if (net::SendState(body, w.size())) ++s_itemTx;
+}
 
 uint32_t HashLook(const uint32_t* keys, int n, uint64_t builder, int nw = 0, const uint8_t* wt = nullptr, const uint64_t* wm = nullptr) {
     uint32_t h = engine::shiplook::Hash(keys, n);
@@ -38,7 +113,9 @@ uint32_t HashLook(const uint32_t* keys, int n, uint64_t builder, int nw = 0, con
 void OnRec(const net::InRecord& r) {
     if (r.rec.kind != wire::kPuppetLook || r.rec.len < kHead || r.peer >= net::kMaxPeers) return;
     net::Reader rd(r.rec.data, r.rec.len);
-    if (rd.U8() != kFmt) return;
+    const uint8_t fmt = rd.U8();
+    if (fmt == kFmtItems) { if (Cfg().puppetWeaponItems) OnItems(r.peer, rd, r.rec.len); return; }
+    if (fmt != kFmt) return;
     const uint32_t ver = rd.U32();
     const uint64_t builder = rd.U64();
     const int n = rd.U8();
@@ -98,6 +175,19 @@ void Tick(void*, uint64_t nowUs) {
                     for (int i = 0; i < nw && k < 8; ++i)
                         if (w[i].type == t && w[i].mesh) { o.wtype[k] = (uint8_t)t; o.wmesh[k] = w[i].mesh; o.nw = ++k; }
             }
+            if (Cfg().puppetWeaponItems) {   // our worn weapons' item ids, by WeaponType
+                engine::gear::Worn w[engine::gear::kMax];
+                const int nw = engine::gear::ReadWorn(w);
+                int ni = 0; uint8_t it[8] = {}; uint64_t id[8] = {};
+                for (int t = 0; t < 256 && ni < 8; ++t)
+                    for (int i = 0; i < nw && ni < 8; ++i)
+                        if (w[i].type == t && w[i].item) { it[ni] = (uint8_t)t; id[ni] = w[i].item; ++ni; }
+                const uint32_t ih = HashItems(ni, it, id);
+                if (ih != g_ownItemHash)
+                    for (int k = 0; k < ni; ++k)
+                        LOGI("[GearItem] self type %u item %016llX\n", it[k], (unsigned long long)id[k]);
+                g_ownNi = ni; memcpy(g_ownIType, it, sizeof(it)); memcpy(g_ownItem, id, sizeof(id)); g_ownItemHash = ih;
+            }
             const uint32_t h = HashLook(o.keys, o.n, o.builderId, o.nw, o.wtype, o.wmesh);
             if (h != g_ownHash) {
                 ++g_ownVer;
@@ -108,10 +198,17 @@ void Tick(void*, uint64_t nowUs) {
         } else g_own.n = -1;
     }
     Send(nowUs);
+    if (Cfg().puppetWeaponItems) {
+        SendItems(nowUs);
+        for (uint8_t i = 0; i < net::kMaxPeers; ++i) CompareItems(i);
+    }
     if (nowUs - g_lastStatsUs >= kStatsUs) {
         g_lastStatsUs = nowUs;
         LOGI("[Stats] puppetlook mode=%d self n=%d hash=%08X tx=%u rx=%u builds=%u keys=%u builders=%u missed=%u asks=%u\n", Cfg().puppetLook,
              g_own.n, g_ownHash, s_tx, s_rx, s_builds, s_keys, s_builders, s_missed, s_asks);
+        if (Cfg().puppetWeaponItems)
+            LOGI("[Stats] gearitem self n=%d tx=%u rx=%u same=%u diff=%u loaded=%u notloaded=%u\n", g_ownNi, s_itemTx, s_itemRx, s_itemSame,
+                 s_itemDiff, s_itemLoaded, s_itemNotLoaded);
     }
 }
 

@@ -81,7 +81,9 @@ uintptr_t MakeSelector(const uint32_t* keys, int n, int* missed) {
     return MakeSelectorFrom(psm + kPsmSel, keys, n, missed);
 }
 
-uintptr_t MakeSelectorFrom(uintptr_t src, const uint32_t* keys, int n, int* missed) {
+uintptr_t MakeSelectorFrom(uintptr_t src, const uint32_t* keys, int n, int* missed) { return MakeSelectorWith(src, 0, keys, n, missed); }
+
+uintptr_t MakeSelectorWith(uintptr_t src, uintptr_t builder, const uint32_t* keys, int n, int* missed) {
     *missed = 0;
     const uintptr_t reg = Registry();
     if (!src || !reg || n < 0 || n > kMaxKeys) return 0;
@@ -96,6 +98,9 @@ uintptr_t MakeSelectorFrom(uintptr_t src, const uint32_t* keys, int n, int* miss
     const uintptr_t data = (uintptr_t)ents;
     const uint16_t cap = (uint16_t)(kNotOwned | (n ? n : 1)), cnt = (uint16_t)n;
     memcpy(tmp + kTags, &data, 4); memcpy(tmp + kTagsCap, &cap, 2); memcpy(tmp + kTagsN, &cnt, 2);
+    // [Coop] ShipLook: +0x10 is the selector's builder handle container (sub_7A3BD0 copies it with a new reference,
+    // sub_A2B760(dup+0x10, src+0x10); sub_46D8E0 builds from params+0x4C = the params' selector +0x3C, its +0x10)
+    if (builder) memcpy(tmp + 0x10, &builder, 4);
     // the engine's own player step (0x01309651..0x01309669): Begin(1,0), Duplicate(src, 0, 0), End
     DuplicationManager::Begin(1, 0);
     RowSelector* rs = reinterpret_cast<RowSelector*>(tmp)->Duplicate(0, 0);

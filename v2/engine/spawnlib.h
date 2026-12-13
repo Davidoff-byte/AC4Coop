@@ -13,6 +13,7 @@
 // Hooks (here): the spec dtor body 0x00501DF0 (a queued request of ours on a dying spec is moved to a live armed spec of
 // the same kind, v1 AV 0x69D0A5) and the request dtor body 0x0079C640 (our request leaving). Both read memory only.
 #include <cstdint>
+#include "../sync/shipstate_wire.h"
 
 namespace v2::engine::spawnlib {
 
@@ -49,7 +50,9 @@ uint32_t TypeFallbacks();   // [Coop] FighterTypeFallback: replica builds from a
 //     after an unbuilt submit;
 //   - our requests (queued and built: [19] = 1 hands built ones back to the client, which reads req -> spec) are re-pointed
 //     to a live armed ship spec when theirs dies (v1 AV 0x69D0A5 / 0x198F274), unless the request owns its spec (+0x31).
-bool WantShip(uint32_t cls, uint32_t tag);       // game tick: one AI ship of class cls for tag (a host ship NetId)
+// game tick: one AI ship of class cls for tag (a host ship NetId). [Coop] ShipLook: with look, the replay clone gets the
+// host's template and row selection when both are resident here (SetAiLook), else it builds by class as before.
+bool WantShip(uint32_t cls, uint32_t tag, const shipwire::Look* look = nullptr);
 bool ShipPending(uint32_t tag);
 void SetShipAvoid(const float pos[3], float radiusM);   // game tick: prefer specs that spawn farther than this from pos
 bool TakeBuiltShip(uint32_t* tag, uint32_t* cls, void** ent);   // game tick: one of our ship builds (cls = built class)
@@ -83,5 +86,14 @@ struct ShipStats { uint32_t lib, libCls, wants, noSpec, throttle, gaveUp, fired,
                    nearSpawn,
                    cloneFail; };                          // private spec clones refused (source/container/clone checks)                          // picks whose learned spawn point was inside the avoid radius (no far one)   // refused busy picks by the slot request's state (1, 2, not ours, other)
 ShipStats GetShips();
+
+// ---- [Coop] ShipLook (docs/v2/design/ship-sync.md) ---------------------------------------------------------------------
+// Every AI ship build (SpawnShipParams vt 0x0270A538) on this copy, read at sub_46D8E0: the template id (params+0x88), the
+// builder id (params+0x4C = selector +0x3C's +0x10), the selector's group-tag keys, and the built entity it returned.
+struct BuiltLook { void* ent = nullptr; uint64_t tplId = 0, selId = 0; int n = -1; uint32_t keys[shipwire::kMaxKeys] = {}; uint16_t c8 = 0, c14 = 0; };
+bool EnableLookCapture();               // init: installs the read-only build detour (shared with PeerShipLook)
+bool TakeBuiltLook(BuiltLook* out);     // game tick: one captured build (64-entry ring; full = dropped and counted)
+struct LookStats { uint32_t captured, dropped, replaySet, replayMiss; };
+LookStats GetLookStats();
 
 }  // namespace v2::engine::spawnlib

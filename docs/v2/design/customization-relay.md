@@ -1,0 +1,117 @@
+# Customization relay: the partner's sword, pistols, tools and ship on its puppet
+
+Static RE 2026-12-13, `AC4BFSP.exe` 1.08 (imagebase 0x400000), IDA 9.3 on an own copy of the shared IDB
+(`D:\AC4-RE\ida-custrelay\AC4BFSP.exe.i64`). Names from the PS3 debug ELF (`scimitar_final.elf`, DWARF; index
+`bf-coop/ops/evidence/ps3_structs/`). Nothing was read on `AC4BFMP.exe`. No claim here was checked live. Each one is
+tagged PROVEN (read in the IDB) or UNVERIFIED.
+
+Goal (krys, 2026-12-12): each player's puppet shows that player's outfit, sword and pistols, plus the tools the test
+save has not unlocked (rope dart, blowpipe) with their effects. The Jackdaw's look is relayed too.
+
+| part | state |
+|---|---|
+| outfit | done: `PuppetLook=3` (s17 worked; journal lesson 149) |
+| ship: sails, figurehead, wheel, upgrade parts | done: `PeerShipLook=1` default (ghost-appearance.md; S-appearance run 4 PASS). Not done: a test with two different ships. Both copies run one save, so this waits for own saves (D1). The ship item types (`sub_15D6340`: 0x33 subtypes 0-19) have no hull colour type. Nothing else needs relaying. |
+| sword / pistols: who wears what | step 1 built: `PuppetWeaponItems` (this doc). It only measures. |
+| sword / pistols on the puppet | step 2: needs the item -> weapon template table; the way to it is still unfound (below) |
+| rope dart / blowpipe | RE notes and a plan only (below) |
+
+## Weapon identity (PROVEN)
+
+- WeaponType enum, string table `sub_1310D00`: 1 Medium, 3 Heavy, 4 Long, 7/8 Dual Wield, 9 Machete, 11 Hidden Blade,
+  14 RightHolsterPistol, 15 Bow, 16 Throwing dagger, 18 Blowpipe, 19/20/21 Normal/Sleep/Berserk dart, 23 Gun,
+  25 RopeDart, 26 LeftHolsterPistol, 27 Explosive, 30 LeftUpHolsterPistol, 31 RightUpHolsterPistol, 33 ShotGun.
+  Live 2026-12-06: the test save wears 26, 7, 8, 30, 14 (two swords, three pistols).
+- WeaponComponent (vt `0x027106A8`), reflection records at `0x2A5DExx` (offset = dword at record+0x10 >> 16, / 4):
+  PickupOffset +0x20, WeaponType +0x30 (matches our live reads), WeaponDesc +0x34, **ItemSettings +0x38**
+  (`Handle<InventoryItemSettings>`, type 0x12; the dtor `sub_19E16E0` releases it as a strong handle), SoundSet +0x3C,
+  RangedWeaponProperties +0x50, OverrideAttachBoneID +0x54, Stats +0x58, UseOverrideAttachBone +0x5D.
+- So the inventory item a worn weapon came from is the object id of the handle container at WeaponComponent+0x38
+  (+0xC lo, +0x10 hi).
+
+## Item -> weapon template (PROVEN layouts, path UNFOUND)
+
+- InventoryItemSettingsEntity (class id `0x630FC49A` = crc32 of the name, size 0x10, no vtable; records at
+  `0x2A7F8D0..`): +0 `Handle<InventoryItemSettings>`, +4 `Reference<Entity>` RefEntity, +8 `Handle<Entity>`
+  HandleEntity, +0xC bool AlwaysLoaded.
+- InventoryItemSettingsRepository (id `0x78623DE1`, size 0x24, vt `0x0271CF3C`, ctor `sub_1B1A580`, dtor
+  `sub_1B16B30`, slot 7 `sub_1B13010` resets every element's RefEntity): +4 InventoryItemList, +0xC
+  InventoryItemSettingsEntities (pointer array, u16 count +0x12), +0x14 PlayerWeaponsInventoryItemSettingsEntities
+  (u16 count +0x1A), +0x1C QuestItemsTotalAmounts.
+- EconomicSystemSettings (vt `0x02729190`, class info `0x02AAC0D4`, id `0xC2F2E93E`, size 0x108, ctor `sub_1C3C940`,
+  clone `sub_1C2F2E0`): repository pointer +0x3C, initial repository +0x9C. The PS3 symbols name
+  `EconomicSystemSettings::GetInventoryItemSettingsRepository`. It is inlined on PC.
+- **How the game reaches the EconomicSystemSettings instance: NOT FOUND.** Method and coverage:
+  - xrefs to the vtable: ctor + one data ref only.
+  - xrefs to the class info: only the class list at `0x2AA75C4`. The factory beside it, `0x1C360D0`, builds class
+    `0xE586297E`, not ESS.
+  - byte search for the class id `3E E9 F2 C2`: 1 hit, the class info itself. No immediate in code, no property
+    record names it.
+  - byte search for `mov r,[r+3Ch]` followed by `movzx [r+12h/1Ah]` or `mov [r+0Ch/14h]`: 0 hits.
+  - all 42 callers of the instantiate `sub_527BA0` read: none takes a template from this table.
+  - read with no result: `sub_10D83F0` (two fixed templates from the settings global `[0x04DE6D48]`), `sub_12E7CE0`,
+    `sub_12E7BC0`, `sub_17F11E0` (add item -> interface call `sub_19DB2C0`, service `[0x04E2705C]`), `sub_12F2D30`.
+  - **UNPROVEN**, not negative. Next leads: the implementer of the `[0x04E2705C]` service (`AddWeaponToInventory`), or
+    the PS3 code for `PlayerProgressionManager::IsInventoryItemEntityNotLoaded` (low_pc in the ELF; PPC disassembly).
+- Ruled out as weapon spawners: EquipmentComponent `0x0271C868` (HUD records), `sub_1B0F650` / `sub_1B0B2F0` (save
+  copies), `sub_13AAE40` / `sub_1310AA0` (selected-equipment queries), `sub_12F36C0` (pistol data), `sub_1459DD0` (grid
+  minigame), `sub_544E90` (debris).
+
+## Step 1: `[Coop] PuppetWeaponItems` (built, default 0; needs `PuppetLook`)
+
+- Each copy reads its worn weapons once a second (`engine/gear` ReadWorn, now with `Worn::item` = the +0x38 id). It
+  sends them as a second `kPuppetLook` record, fmt 2: `fmt u8 (2) | ver u32 | ni u8 (<= 8) | ni x (WeaponType u8,
+  item id u64)`, on change and once a second. A build without this flag drops fmt 2: the fmt 1 parser returns on any
+  other fmt.
+- The other copy compares, per WeaponType, the partner's item with its own. It takes a reference of its own per id
+  (`engine/puppet` HeldResource, vt 0 = any object; never a load request: lesson 150). The next tick it logs
+  `[GearItem] partner P type T item X ours Y same S loaded here L vt V`.
+- `[Stats] gearitem` every 10 s counts same, diff, loaded and notloaded.
+- Nothing on the puppet changes. No new engine call: CreateReference `0xA0BE50` is already in `decomp/units.json` via
+  engine/puppet.
+- What it decides (UNVERIFIED until run):
+  1. The item id is a stable data id: the same weapon gives the same id on both copies (`same 1` with an unchanged
+     save).
+  2. A weapon change shows up as `same 0` on the partner's copy.
+  3. Whether the partner's item object is loaded on a copy that does not wear it (`loaded here`). Step 2 can only use
+     items that are.
+
+## Step 2 (not built): the partner's own sword on the puppet
+
+When the template table is found: find the InventoryItemSettingsEntity whose +0 id is the partner's item (array +0x14,
+then +0xC). If its HandleEntity object is loaded here, instantiate it with `sub_527BA0` (as SmokeBomb_Spawn
+`0x01462DB0` does with its template). Attach it the way `engine/gear` Attach already attaches clones (father kind 0,
+our own Drive). Otherwise keep today's clone of our own weapon. No load requests (s18 crash).
+The PuppetWeapons mesh swap (Visual +0xC) did not change what was drawn (s-run 2026-12-12). Do not repeat it.
+
+## Rope dart / blowpipe (RE notes; nothing built)
+
+- Enums (PS3 DWARF):
+  - AssassinSelectedEquipment: 4 RopeDart, 16/17/18 Blowpipe Normal/Sleep/Berserk darts.
+  - HumanInventorySlotType: 21 RopeDart, 24 Blowpipe, 25-27 darts.
+  - InventoryItemCategory: 32 RopeDarts, 34-36 dart kinds.
+  - WeaponType: 18 Blowpipe, 19-21 darts, 25 RopeDart.
+- Settings: `GamePlaySettings.BlowpipeSettings`; PlayerProgressionManager upgrades `SleepDartDurationExtraUpgrade` /
+  `BerserkDartDurationExtraUpgrade`.
+- Unlock = the item is in the player's inventory. The PS3 symbols have `CSrvPlayerInventoryAccess::AddWeaponToInventory`.
+  On PC, add goes through `sub_17F11E0` -> the `[0x04E2705C]` service. Granting it needs the item's
+  InventoryItemSettings object, which comes from the same repository as step 2. One RE task unblocks both.
+- On the puppet: once unlocked, the worn blowpipe / rope dart are bone-attached weapons like the swords. PuppetGear's
+  clones and step 1 cover them with no extra code.
+- Use relay: throw, projectile, hit, and the sleep/berserk reaction on an NPC. The smoke bomb relay (`engine/smoke`,
+  the reaction table slot `0x026DDB8C`) is the model. The effect on an NPC needs the NPC owner (host-authoritative NPC
+  sync). Not designed further tonight.
+
+## Live test for step 1 (two windows; the coordinator runs it)
+
+Flags on both copies: `PuppetLook=3 PuppetWeaponItems=1` (keep the run flags `CoordGate=1 SaveFollow=0
+SwapKeepsWorld=1 SwapHidePuppet=1`). Same save on both.
+
+1. Load in, both on foot, near each other, 60 s. PASS: each log has `[GearItem] self` lines (5 types: 7, 8, 14, 26, 30)
+   and `[GearItem] partner` lines for the same 5 types with `same 1`. FAIL: `same 0` with an unchanged save (the id is
+   not a stable data id: step 2's key is wrong).
+2. Host changes its sword at a store or chest (or its pistols). PASS: within 2 s the guest's log has a `[GearItem]
+   partner` line for that type with `same 0` and the new item id, and the host's own `[GearItem] self` shows the same
+   id. Write down `loaded here`.
+3. Control: guest changes nothing. Its own `self` ids are unchanged through step 2.
+4. No crash context in either log; `[Stats] gearitem` shows `rx > 0` on both.

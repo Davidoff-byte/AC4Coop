@@ -12,9 +12,11 @@
 #include "../core/crash_ctx.h"
 #include "peership.h"
 #include "shiphit.h"
+#include "shipstate_wire.h"
 #include "../engine/naval.h"
 #include "../engine/pvp.h"
 #include "../engine/ship.h"
+#include "../engine/shipstate.h"
 #include "../engine/spawnkey.h"
 #include "../engine/spawnlib.h"
 #include "../engine/world.h"
@@ -39,6 +41,42 @@ constexpr int64_t  kExtrapUs = 150000;
 
 float Planar2(const float a[3], const float b[3]) { const float dx = a[0] - b[0], dy = a[1] - b[1]; return dx * dx + dy * dy; }
 
+// ---- [Coop] ShipLook: what each ship on this copy was built from (engine/spawnlib BuiltLook, every AI ship build) -------
+constexpr int kLooks = 256;
+struct LookE { void* ent; uint32_t gen; shipwire::Look look; uint16_t c8, c14; };
+LookE    g_lookT[kLooks]; int g_lookNext = 0;
+uint32_t g_lookPumped = 0;
+void PumpLooks() {
+    engine::spawnlib::BuiltLook bl;
+    while (engine::spawnlib::TakeBuiltLook(&bl)) {
+        ++g_lookPumped;
+        LookE* e = nullptr;
+        for (LookE& x : g_lookT) if (x.ent == bl.ent) { e = &x; break; }   // an address reused by a new build: the newest wins
+        if (!e) { e = &g_lookT[g_lookNext]; g_lookNext = (g_lookNext + 1) % kLooks; }
+        e->ent = bl.ent; e->gen = tick::WorldGen(); e->c8 = bl.c8; e->c14 = bl.c14;
+        e->look = shipwire::Look{}; e->look.tplId = bl.tplId; e->look.selId = bl.selId;
+        e->look.n = bl.n < 0 ? 0 : (bl.n > shipwire::kMaxKeys ? shipwire::kMaxKeys : bl.n);
+        memcpy(e->look.keys, bl.keys, 4u * (size_t)e->look.n);
+    }
+}
+const LookE* LookOf(void* ent) {
+    if (!ent) return nullptr;
+    for (const LookE& x : g_lookT) if (x.ent == ent && x.gen == tick::WorldGen()) return &x;
+    return nullptr;
+}
+uint32_t LookHash(const shipwire::Look& l) {
+    uint32_t h = 0x811C9DC5u;
+    auto mix = [&](uint32_t v) { for (int b = 0; b < 4; ++b) { h ^= (v >> (8 * b)) & 0xFFu; h *= 0x01000193u; } };
+    mix((uint32_t)l.tplId); mix((uint32_t)(l.tplId >> 32)); mix((uint32_t)l.selId); mix((uint32_t)(l.selId >> 32));
+    for (int i = 0; i < l.n; ++i) mix(l.keys[i]);
+    return h;
+}
+uint32_t DamageHash(const shipwire::Damage& d) {
+    uint32_t h = d.sig ^ (uint32_t)d.n * 0x9E3779B1u;
+    for (int i = 0; i < d.n; ++i) { h ^= d.stage[i]; h *= 0x01000193u; }
+    return h;
+}
+
 
 
 // ---- host ------------------------------------------------------------------------------------------------------------
@@ -54,12 +92,20 @@ struct HostShip {
     uint64_t boardPeerDownUs = 0;   // review 2026-12-05 (S5): when the boarding guest's link went down (0 = up)
     uint64_t boardCancelUs = 0;     // a guest boarding cancelled here: no "host boards" until Boarded clears (or 30 s)
     bool sinking = false;   // [Coop] Naval: statechart Sinking or Sunk (sent with the hull)
+    uint64_t lookSentUs = 0, dmgSentUs = 0, dmgCheckUs = 0; uint32_t dmgHash = 0;   // [Coop] ShipLook / ShipDamage (0 = send now)
 };
+// [Coop] ShipReentry, host: ships that left the radius but are still on the naval list keep their NetId here.
+struct Remem { void* ent; uint32_t netId; uint8_t cls; uint32_t gen; bool seen; };
+constexpr int kRemem = 96;
+Remem    g_rem[kRemem] = {};
+uint32_t h_reentries = 0, h_remGone = 0;
 // A1 control (2026-11-30, after run 12): the same metric every frame on the host's own engine-driven ships it streams.
 uint32_t h_natFrames = 0, h_natOver = 0, h_natPFrames = 0, h_natPOver = 0;   // P: the read paired with the previous tick's time
 HostShip g_host[kMax];
 
 uint32_t g_counter = 0, h_sent = 0, h_removed = 0, h_full = 0;
+uint32_t h_lookSent = 0, h_lookUnknown = 0, h_dmgSent = 0, h_dmgChanges = 0, h_dmgReadFail = 0;   // [Coop] ShipLook / ShipDamage
+constexpr uint64_t kLookEveryUs = 5000000, kDmgCheckUs = 250000, kDmgEveryUs = 1000000;
 int      h_tracked = 0;
 
 bool NearAnyPlayer(const float p[3], float r) {
@@ -108,9 +154,19 @@ void HostTick(uint64_t nowUs) {
     uint8_t cnt = 0; h_tracked = 0;
     const float R = (float)Cfg().shipSyncRadiusM;
     for (HostShip& x : g_host) { x.cycleSeen = false; x.cycleNear = false; }
+    for (Remem& m : g_rem) m.seen = false;
+    auto add = [&](const net::Record& r) {
+        if (!net::AddRecord(w, r)) {
+            net::EndCount(w, off, cnt); net::SendState(body, w.size());
+            w = net::Writer(body, sizeof(body)); off = net::BeginState(w, stamp); cnt = 0;
+            net::AddRecord(w, r);
+        }
+        ++cnt;
+    };
     for (int i = 0; i < n; ++i) {
         const engine::ship::Hull& s = g_list[i];
         if (s.ent == mine || s.cls == engine::ship::kJackdaw || !s.cls) continue;
+        if (Cfg().shipReentry) for (Remem& m : g_rem) if (m.ent == s.ent) m.seen = true;
         HostShip* h = nullptr;
         for (HostShip& x : g_host) if (x.used && x.ent == s.ent) { h = &x; break; }
         if (h) { h->cycleSeen = true; h->lastSeenUs = nowUs; }
@@ -118,18 +174,43 @@ void HostTick(uint64_t nowUs) {
         if (!h) {
             for (HostShip& x : g_host) if (!x.used) { h = &x; break; }
             if (!h) { ++h_full; continue; }
-            *h = HostShip{ true, s.ent, net::MakeNetId(0, 0x800000u | (++g_counter & 0x7FFFFFu)), s.cls, nowUs, 0, true, false, Jit{}, Jit{} };
+            uint32_t id = 0;
+            if (Cfg().shipReentry) for (Remem& m : g_rem) if (m.ent == s.ent && m.cls == s.cls && m.gen == tick::WorldGen()) {
+                id = m.netId; m.ent = nullptr; ++h_reentries;
+                LOGI("[Ship] reentry host %08X class %u back in the radius host %llu us\n", id, (unsigned)s.cls, (unsigned long long)net::HostNowUs());
+                break;
+            }
+            if (!id) id = net::MakeNetId(0, 0x800000u | (++g_counter & 0x7FFFFFu));
+            *h = HostShip{ true, s.ent, id, s.cls, nowUs, 0, true, false, Jit{}, Jit{} };
             if (Cfg().naval) engine::pvp::SetAi((int)(h - g_host), h->ent, h->netId);
         }
         h->cycleNear = true; h->lastSentUs = nowUs; h->cls = s.cls; ++h_tracked;
         if (Cfg().naval) HostHull(*h, nowUs);
         net::Record r; r.netId = h->netId; Encode(s, Cfg().naval && h->known && h->mx > 0.0f ? h : nullptr, r);
-        if (!net::AddRecord(w, r)) {
-            net::EndCount(w, off, cnt); net::SendState(body, w.size());
-            w = net::Writer(body, sizeof(body)); off = net::BeginState(w, stamp); cnt = 0;
-            net::AddRecord(w, r);
+        add(r); ++h_sent;
+        if (Cfg().shipLook && (!h->lookSentUs || nowUs - h->lookSentUs >= kLookEveryUs)) {   // on (re)track, then every 5 s
+            if (const LookE* le = LookOf(h->ent)) {
+                net::Record lr; lr.netId = h->netId;
+                if (shipwire::EncodeLook(le->look, lr)) { add(lr); ++h_lookSent; h->lookSentUs = nowUs; }
+            } else { ++h_lookUnknown; h->lookSentUs = nowUs; }
         }
-        ++cnt; ++h_sent;
+        if (Cfg().shipDamage && (!h->dmgCheckUs || nowUs - h->dmgCheckUs >= kDmgCheckUs)) {   // read 4 Hz; send on change + 1 Hz
+            h->dmgCheckUs = nowUs;
+            static shipwire::Damage s_d;
+            if (engine::shipstate::Read(h->ent, &s_d)) {
+                const uint32_t dh = DamageHash(s_d);
+                if (dh != h->dmgHash || !h->dmgSentUs || nowUs - h->dmgSentUs >= kDmgEveryUs) {
+                    if (dh != h->dmgHash && h->dmgSentUs) {
+                        ++h_dmgChanges;
+                        static uint32_t s_dl = 0;
+                        if (s_dl++ < 400) LOGI("[ShipDamage] host %08X stages changed: n %d sig %08X hash %08X -> %08X host %llu us\n", h->netId, s_d.n, s_d.sig,
+                                               h->dmgHash, dh, (unsigned long long)net::HostNowUs());
+                    }
+                    net::Record dr; dr.netId = h->netId;
+                    if (shipwire::EncodeDamage(s_d, dr)) { add(dr); ++h_dmgSent; h->dmgSentUs = nowUs; h->dmgHash = dh; }
+                }
+            } else ++h_dmgReadFail;
+        }
     }
     if (cnt) { net::EndCount(w, off, cnt); net::SendState(body, w.size()); }
     for (HostShip& h : g_host) {
@@ -143,9 +224,20 @@ void HostTick(uint64_t nowUs) {
             h.localBoard = false;
         }
         net::Event e; e.type = wire::kShipGone; e.netId = h.netId; e.len = 0;
+        if (Cfg().shipReentry && outOfRange && engine::ship::IsShip(h.ent)) {   // still sails here: keep its NetId
+            Remem* m = nullptr;
+            for (Remem& x : g_rem) if (!x.ent) { m = &x; break; }
+            if (m) { *m = Remem{ h.ent, h.netId, h.cls, tick::WorldGen(), true }; e.len = 1; e.data[0] = shipwire::kGoneRange; }
+        }
         net::PostEvent(net::kAllPeers, e);
         engine::pvp::SetAi((int)(&h - g_host), nullptr, 0);
         h.used = false; ++h_removed;
+    }
+    if (Cfg().shipReentry) for (Remem& m : g_rem) {   // a remembered ship gone from the naval list (or another World): gone now
+        if (!m.ent || (m.seen && m.gen == tick::WorldGen())) continue;
+        net::Event e; e.type = wire::kShipGone; e.netId = m.netId; e.len = 0;
+        net::PostEvent(net::kAllPeers, e);
+        m.ent = nullptr; ++h_remGone;
     }
 }
 
@@ -174,8 +266,16 @@ struct Bound {
     uint64_t gclTryUs = 0;                       // the last GcLShip lookup (retried once a second while it is null)
     // [Coop] Boarding: we board this hull on our copy (boarding: no drive, no mirror, its hits local until the outcome)
     uint32_t st = 0; bool boarding = false, overPending = false; uint64_t overUs = 0;
+    // [Coop] ShipLook / ShipDamage / ShipCripple / ShipReentry
+    bool haveLook = false, pairLogged = false; shipwire::Look look;
+    bool haveDmg = false; shipwire::Damage dmg; uint64_t dmgApplyUs = 0; int dmgLast = -3;
+    bool cripPosted = false;
+    bool parked = false; uint64_t parkUs = 0;
 };
 Bound g_b[kMax];
+uint32_t g_lookPairs = 0, g_lookEq = 0, g_lookNe = 0, g_lookLocalUnknown = 0, g_lookSkip = 0, g_lookRx = 0;
+uint32_t g_dmgRx = 0, g_dmgEq = 0, g_dmgSet = 0, g_dmgStages = 0, g_dmgMis = 0, g_dmgFail = 0, g_dmgNe = 0;
+uint32_t g_cripPosts = 0, g_cripFail = 0, g_parks = 0, g_reentries = 0, g_parkExpired = 0;
 uint32_t g_navMirrors = 0, g_navMirrorFail = 0, g_navMaxSets = 0, g_navMaxFail = 0;
 uint32_t g_gen = 0;
 uint32_t g_rx = 0, g_binds = 0, g_unbinds = 0, g_noClass = 0, g_writes = 0, g_ext = 0, g_driveOff = 0, g_noDrive = 0;
@@ -199,6 +299,7 @@ void Unbind(Bound& b) {
     engine::pvp::SetReplica((int)(&b - g_b), nullptr, nullptr, 0);
     b.ent = nullptr; b.comp = nullptr; b.driveOff = false; b.hist = 0; b.ours = false; b.wj = Jit{}; b.aj = Jit{}; b.oj = Jit{}; b.haveW = false; b.lastWUs = 0;
     b.gcl = nullptr; b.localKnown = false; b.tried = false; b.sinkPosted = false;
+    b.parked = false; b.pairLogged = false; b.cripPosted = false; b.dmgApplyUs = 0; b.dmgLast = -3;
 }
 
 void OnShip(const net::InRecord& r) {
@@ -219,6 +320,11 @@ void OnShip(const net::InRecord& r) {
         if (!b) return;
         *b = Bound{}; b->used = true; b->netId = r.rec.netId;
     }
+    if (b->parked) {   // [Coop] ShipReentry: the same ship back in the radius; its parked hull is driven again
+        b->parked = false; b->buf.Clear(); b->hist = 0; b->haveW = false; b->dmgApplyUs = 0; ++g_reentries;
+        LOGI("[Ship] reentry %08X: hull %p kept %.1f s, driven again host %llu us\n", b->netId, b->ent,
+             (double)(clock::NowUs() - b->parkUs) / 1e6, (unsigned long long)net::HostNowUs());
+    }
     b->cls = cls; memcpy(b->last, p.pos, sizeof(b->last)); b->lastRxUs = net::HostNowUs();
     if (mx > 0.0f) { b->hostHull = hull; b->hostMax = mx; b->hostCrip = crip; b->hostSink = sink; }
     if (r.rec.len == kRecLenSail) b->hostSail = sail;
@@ -228,7 +334,33 @@ void OnShip(const net::InRecord& r) {
 
 void OnGone(const net::InEvent& e) {
     if (net::IsHost() || e.peer != 0) return; // review 2026-12-05 (F1): host authority; a relayed record carries its origin guest, never 0
-    if (Bound* b = ById(e.ev.netId)) { Unbind(*b); b->used = false; }
+    Bound* b = ById(e.ev.netId);
+    if (!b) return;
+    if (Cfg().shipReentry && e.ev.len >= 1 && e.ev.data[0] == shipwire::kGoneRange && b->ent && !b->boarding) {
+        b->parked = true; b->parkUs = clock::NowUs(); ++g_parks;   // [Coop] ShipReentry: keep the hull for this NetId
+        LOGI("[Ship] park %08X: hull %p kept up to %d s host %llu us\n", b->netId, b->ent, Cfg().shipReentryParkSec, (unsigned long long)net::HostNowUs());
+        return;
+    }
+    Unbind(*b); b->used = false;
+}
+
+void OnLook(const net::InRecord& r) {   // [Coop] ShipLook
+    if (net::IsHost() || r.peer != 0 || !Cfg().shipLook) return;
+    shipwire::Look l;
+    if (!shipwire::DecodeLook(r.rec, l)) return;
+    Bound* b = ById(r.rec.netId);
+    if (!b) return;
+    ++g_lookRx;
+    if (!b->haveLook || !shipwire::LookEqual(b->look, l)) b->pairLogged = false;
+    b->look = l; b->haveLook = true;
+}
+
+void OnDamage(const net::InRecord& r) {   // [Coop] ShipDamage
+    if (net::IsHost() || r.peer != 0 || !Cfg().shipDamage) return;
+    Bound* b = ById(r.rec.netId);
+    if (!b) return;
+    if (!shipwire::DecodeDamage(r.rec, b->dmg)) { b->haveDmg = false; return; }
+    b->haveDmg = true; b->dmgApplyUs = 0; ++g_dmgRx;
 }
 
 uint32_t g_sailEq = 0, g_sailNe = 0, g_sailNoComp = 0;   // [Coop] ShipSails: per bound hull and drive tick
@@ -315,11 +447,16 @@ void Bind() {
             bool taken = false;
             for (const Bound& o : g_b) if (o.used && o.ent == h.ent) { taken = true; break; }
             if (taken) continue;
+            if (Cfg().shipLook == 1 && b.haveLook && b.look.tplId) {   // [Coop] ShipLook: not a hull of another template
+                const LookE* le = LookOf(h.ent);
+                if (le && le->look.tplId && le->look.tplId != b.look.tplId) { ++g_lookSkip; continue; }
+            }
             const float d = Planar2(h.pos, b.last);
             if (d < bestD) { bestD = d; best = i; }
         }
         if (best < 0) {
-            if (Cfg().shipReplay && engine::spawnlib::WantShip(b.cls, b.netId)) ++g_wantsAsked;
+            const shipwire::Look* lk = Cfg().shipLook == 1 && b.haveLook && b.look.tplId ? &b.look : nullptr;
+            if (Cfg().shipReplay && engine::spawnlib::WantShip(b.cls, b.netId, lk)) ++g_wantsAsked;
             continue;
         }
         b.res = nullptr;
@@ -351,7 +488,40 @@ void Drive(uint64_t nowUs) {
             engine::ship::Untrack(b.ent);
             engine::ship::ClearSail(b.sailComp); b.sailComp = 0;
             engine::pvp::SetReplica((int)(&b - g_b), nullptr, nullptr, 0);
+            if (b.parked) { b.parked = false; b.used = false; }   // [Coop] ShipReentry: nothing left to keep
+            b.pairLogged = false; b.cripPosted = false;
             b.ent = nullptr; b.driveOff = false; b.ours = false; b.gcl = nullptr; ++g_unbinds; continue;
+        }
+        if (b.parked) continue;   // [Coop] ShipReentry: no drive, no mirror until the ship is back in the radius
+        if (Cfg().shipLook && b.haveLook && !b.pairLogged) {   // [Coop] ShipLook: the pair's oracle line, once per bind / look
+            b.pairLogged = true; ++g_lookPairs;
+            const LookE* le = LookOf(b.ent);
+            const bool eq = le && le->look.tplId == b.look.tplId && le->look.selId == b.look.selId && LookHash(le->look) == LookHash(b.look);
+            if (!le) ++g_lookLocalUnknown; else if (eq) ++g_lookEq; else ++g_lookNe;
+            static uint32_t s_pl = 0;
+            if (s_pl++ < 1000)
+                LOGI("[ShipLook] pair %08X class %u host tpl %016llX sel %016llX keys %d hash %08X | local %s tpl %016llX sel %016llX keys %d hash %08X | eq %d ours %d host %llu us\n",
+                     b.netId, (unsigned)b.cls, (unsigned long long)b.look.tplId, (unsigned long long)b.look.selId, b.look.n, LookHash(b.look),
+                     le ? "known" : "unknown", le ? (unsigned long long)le->look.tplId : 0ull, le ? (unsigned long long)le->look.selId : 0ull,
+                     le ? le->look.n : -1, le ? LookHash(le->look) : 0u, eq ? 1 : 0, b.ours ? 1 : 0, (unsigned long long)net::HostAtLocal(nowUs));
+        }
+        if (Cfg().shipDamage && b.haveDmg && !b.boarding && nowUs - b.dmgApplyUs >= 250000) {   // [Coop] ShipDamage, 4 Hz
+            b.dmgApplyUs = nowUs;
+            int res;
+            if (Cfg().shipDamage == 1) res = engine::shipstate::Write(b.ent, b.dmg);
+            else {   // 2: measure only
+                static shipwire::Damage s_l; static int s_idx[8];
+                res = engine::shipstate::Read(b.ent, &s_l) ? shipwire::DamageDiff(b.dmg, s_l, s_idx, 8) : -2;
+            }
+            if (res == 0) ++g_dmgEq; else if (res > 0) { if (Cfg().shipDamage == 1) { ++g_dmgSet; g_dmgStages += (uint32_t)res; } else ++g_dmgNe; }
+            else if (res == -1) ++g_dmgMis; else ++g_dmgFail;
+            if (res != b.dmgLast || res > 0) {   // every write is logged (the judge pairs it with the host change)
+                static uint32_t s_dl = 0;
+                if (s_dl++ < 1000) LOGI("[ShipDamage] bound %08X: %s %d (host n %d sig %08X) host %llu us\n", b.netId,
+                                        res >= 0 ? (Cfg().shipDamage == 1 ? "wrote" : "differ") : (res == -1 ? "layout differs" : "unreadable"), res,
+                                        b.dmg.n, b.dmg.sig, (unsigned long long)net::HostAtLocal(nowUs));
+                b.dmgLast = res;
+            }
         }
         if (Cfg().shipSails && b.hostSail >= 0) {   // [Coop] ShipSails: check what the last apply left, then (re)register
             engine::ship::Requested q{};
@@ -382,6 +552,16 @@ void Drive(uint64_t nowUs) {
                 if (s_mx++ < 500)
                     LOGI("[Naval] max %08X %.1f -> %.1f (host %.1f) ok %d host %llu us\n", b.netId, lm, nm, b.hostMax, ok ? 1 : 0,
                          (unsigned long long)net::HostAtLocal(nowUs));
+            }
+            if (Cfg().shipCripple && !b.hostCrip) b.cripPosted = false;   // repaired on the host: a new cripple may post again
+            if (Cfg().shipCripple && b.hostCrip == 1 && !b.hostSink && !b.cripPosted) {   // [Coop] ShipCripple (ship-visuals.md R4)
+                b.cripPosted = true;
+                const uint32_t st = engine::naval::States(b.gcl, b.ent);
+                const bool posted = st && !(st & (engine::naval::kCrippled | engine::naval::kSinking | engine::naval::kSunk)) &&
+                                    engine::naval::PostCripple(b.gcl, b.ent);
+                if (posted) ++g_cripPosts; else ++g_cripFail;
+                LOGI("[Naval] bound ship %08X: the host's is crippled, cripple event posted %d (state %02X) host %llu us\n", b.netId, posted ? 1 : 0, st,
+                     (unsigned long long)net::HostAtLocal(nowUs));
             }
             if (b.hostSink && engine::pvp::ShipHull(b.gcl, b.ent, &lh, &lm, &lc)) {
                 // S-naval run 3: a host ship rammed from 900 to -400 sank there, while our setter floored the same value at
@@ -448,7 +628,16 @@ void Drive(uint64_t nowUs) {
 }
 
 void Expire() {
-    for (Bound& b : g_b) if (b.used && net::HostNowUs() - b.lastRxUs > kRxGoneUs) { Unbind(b); b.used = false; }
+    for (Bound& b : g_b) {
+        if (!b.used) continue;
+        if (b.parked) {   // [Coop] ShipReentry: kept until its ship comes back or the park time ends
+            if (clock::NowUs() - b.parkUs < (uint64_t)Cfg().shipReentryParkSec * 1000000ull) continue;
+            ++g_parkExpired;
+            LOGI("[Ship] park %08X over after %d s: hull %p let go\n", b.netId, Cfg().shipReentryParkSec, b.ent);
+            Unbind(b); b.used = false; continue;
+        }
+        if (net::HostNowUs() - b.lastRxUs > kRxGoneUs) { Unbind(b); b.used = false; }
+    }
 }
 
 // ---- measures --------------------------------------------------------------------------------------------------------
@@ -496,6 +685,18 @@ void Stats(uint64_t nowUs) {
         static uint32_t s_lastCleared = 0;
         const uint32_t c = engine::naval::PropCacheCleared();
         if (c != s_lastCleared) { LOGI("[Ship] prop cache guard: %u state-4 releases resolved again\n", c); s_lastCleared = c; }
+    }
+    if (Cfg().shipLook || Cfg().shipDamage || Cfg().shipReentry || Cfg().shipCripple) {
+        const engine::spawnlib::LookStats ls = engine::spawnlib::GetLookStats();
+        if (net::IsHost())
+            LOGI("[Stats] shipstate host look sent=%u unknown=%u captured=%u dropped=%u pumped=%u | damage sent=%u changes=%u readFail=%u | reentry kept=%u back=%u gone=%u\n",
+                 h_lookSent, h_lookUnknown, ls.captured, ls.dropped, g_lookPumped, h_dmgSent, h_dmgChanges, h_dmgReadFail,
+                 [] { int k = 0; for (const Remem& m : g_rem) if (m.ent) ++k; return k; }(), h_reentries, h_remGone);
+        else
+            LOGI("[Stats] shipstate guest look rx=%u pairs=%u eq=%u ne=%u localUnknown=%u skip=%u replaySet=%u replayMiss=%u captured=%u dropped=%u | "
+                 "damage rx=%u eq=%u set=%u stages=%u ne=%u layoutDiff=%u fail=%u | cripple posts=%u fail=%u | reentry parks=%u back=%u expired=%u\n",
+                 g_lookRx, g_lookPairs, g_lookEq, g_lookNe, g_lookLocalUnknown, g_lookSkip, ls.replaySet, ls.replayMiss, ls.captured, ls.dropped,
+                 g_dmgRx, g_dmgEq, g_dmgSet, g_dmgStages, g_dmgNe, g_dmgMis, g_dmgFail, g_cripPosts, g_cripFail, g_parks, g_reentries, g_parkExpired);
     }
     if (net::IsHost()) {
         LOGI("[Stats] ships host tracked=%d sent=%u removed=%u full=%u | natural jitter frames=%u over15=%u (%.2f%%) prevTick frames=%u over15=%u (%.2f%%)\n",
@@ -900,11 +1101,13 @@ void Tick(void*, uint64_t nowUs) {
             if (Cfg().naval && Cfg().boarding) SendBoard(0, b.netId, 2, out, "guest boarding over (reload)");
         }
         for (Bound& b : g_b) { engine::ship::Untrack(b.ent); engine::ship::Untrack(b.res); }
-        for (Bound& b : g_b) { b.ent = nullptr; b.res = nullptr; b.ours = false; b.driveOff = false; b.buf.Clear(); b.gcl = nullptr; b.localKnown = false; b.tried = false; }
+        for (Bound& b : g_b) { b.ent = nullptr; b.res = nullptr; b.ours = false; b.driveOff = false; b.buf.Clear(); b.gcl = nullptr; b.localKnown = false; b.tried = false;
+                               if (b.parked) { b.parked = false; b.used = false; } b.pairLogged = false; b.cripPosted = false; }
         for (int i = 0; i < engine::pvp::kSlots && i < kMax; ++i) engine::pvp::SetReplica(i, nullptr, nullptr, 0);
         g_selfGcl = nullptr; g_selfGclOf = nullptr; engine::pvp::SetSelfGcl(nullptr);
     }
     if (Cfg().shipReplay && !net::IsHost()) engine::spawnlib::Tick(nowUs);   // once per frame (also ticked by sync/owned)
+    if (Cfg().shipLook) PumpLooks();
     // the guest declines its own naval spawns only while it is linked and in world (engine threads read this)
     g_declineOn.store(!net::IsHost() && !Cfg().guestShipTraffic && net::LivePeers() > 0 && tick::InWorld() ? 1 : 0, std::memory_order_release);
     if (net::LivePeers() == 0 || !engine::CurrentWorld()) return;
@@ -941,6 +1144,14 @@ void Init() {
     if (!Cfg().aiShips) return;
     net::OnRecordKind(wire::kShip, &OnShip);
     net::OnEventType(wire::kShipGone, &OnGone);
+    if (Cfg().shipLook) {
+        net::OnRecordKind(wire::kShipLook, &OnLook);
+        if (engine::spawnlib::EnableLookCapture()) LOGI("[ShipLook] on (%d): every AI ship build's template and row selection read at 0x0046D8E0\n", Cfg().shipLook);
+        else LOGE("[ShipLook] build detour refused (0x0046D8E0 differs): no ship looks\n");
+    }
+    if (Cfg().shipDamage) { net::OnRecordKind(wire::kShipDamage, &OnDamage); LOGI("[ShipDamage] on (%d)\n", Cfg().shipDamage); }
+    if (Cfg().shipCripple && !(Cfg().naval && Cfg().boarding)) LOGW("[Naval] ShipCripple needs Naval=1 and Boarding=1 (the statechart reads): off in effect\n");
+    if (Cfg().shipReentry) LOGI("[Ship] reentry on: park %d s\n", Cfg().shipReentryParkSec);
     if (!engine::spawnkey::Install()) LOGW("[Ship] spawn hooks refused: the guest cannot decline its own naval traffic\n");
     engine::spawnkey::SetNavalDecline(&g_declineOn);
     if (Cfg().shipReplay && !engine::spawnlib::Install()) LOGE("[Ship] spawnlib hooks refused: no ship replay\n");
