@@ -136,7 +136,8 @@ char __fastcall DetSubmit(void* reqv, void*) {
     if (!ours && !t_ours && g_navalDecline && g_navalDecline->load(std::memory_order_acquire)) {
         const uintptr_t o = mem::ReadOr<uintptr_t>(req + 0x0C, 0);
         if (o && mem::ReadOr<uint32_t>(o, 0) == 0x02708E80u) {
-            if (Cfg().declineShipsOnly && item && !ShipSpec(item)) { InterlockedIncrement(&s_herderPassed); return g_origSubmit(reqv); }
+            // [Coop] CivilianRelay: the guest needs its own crowd bodies to carry the host's civilians
+            if ((Cfg().declineShipsOnly || (Cfg().civilianRelay && Cfg().guards == 2)) && item && !ShipSpec(item)) { InterlockedIncrement(&s_herderPassed); return g_origSubmit(reqv); }
             InterlockedIncrement(&s_navalDeclined);
             return 0;
         }

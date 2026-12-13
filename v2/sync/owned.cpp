@@ -15,6 +15,7 @@
 //   one writer (the body's own update); a SetLife on it becomes a damage request to the owner; the owner's death kills it.
 // Unkeyed ship crews are paired like anyone else (class and position). Role edges log as "[Own] key <NetId> a -> b".
 #include "owned.h"
+#include "civ_policy.h"
 #include "avatar.h"
 #include "guard_wire.h"
 #include "deck.h"
@@ -76,6 +77,7 @@ struct Entry {
     uint8_t     alloc = 0;                    // the machine that announced it
     uint64_t    key = 0; uint8_t keyKind = 0xFF; uint16_t arch = 0; float annPos[3] = {};   // the announced descriptor
     int8_t      ftype = -1;                   // its owner's body's npc::FighterType ([Coop] FighterType; -1 unknown / gate off)
+    uint8_t     civRole = 0;                  // [Coop] CivilianRelay: its civilian role (civ_policy.h), 0 = not a civilian
     uint8_t     hireRole = 0;                 // [Coop] HiredSync: 4 courtesan / 5 mercenary that left its group spot (0 = a guard)
     bool        annSpot = false;              // HiredSync: annPos is its group spot (the pairing centre)
     uint64_t    dropAtUs = 0;                 // HiredSync: removed by its announcer; dropped once its body is released (or then)
@@ -319,6 +321,49 @@ void PruneQuar() {   // freed by the engine: forget (their addresses get reused)
     g_quarN = n;
 }
 
+
+// ---- [Coop] CivilianRelay (docs/v2/design/civilian-relay.md, civ_policy.h) ---------------------------------------------
+// The host names every civilian within CivRadiusM of a remote player and owns it for good (KeepOwner: no claim, no
+// hand-over on unload); the guest pairs one of its own civilians to each and drives it like a replica guard. The guest's
+// own civilians that no NetId took are hidden inside the shared area (never removed: removal of a civilian's CharacterAI
+// is the R6 crash family, docs/v2/re/r6-statechart.md) and shown again when it is left.
+constexpr uint64_t kCivAnyUs = 3000000;        // a host civilian unpaired this long takes any civilian body, not only its class
+constexpr uint64_t kCivHideGraceUs = 3000000;  // a loose guest civilian is hidden after this long unpaired in the shared area
+constexpr float    kCivShowMarginM = 15.0f;
+constexpr float    kCivKeepMarginM = 10.0f;    // host: a civilian NetId is removed past CivRadiusM + this from every remote player
+bool CivOn() { return Cfg().civilianRelay != 0 && Cfg().guards == 2; }
+int  CivCount() { int n = 0; for (const Entry& e : g_e) if (e.used && e.civRole && e.alloc == g_self) ++n; return n; }
+float    g_remote[net::kMaxPeers][3]; int g_nRemote = 0;   // remote players' positions at the last scan
+uint32_t g_scanNo = 0;
+uint32_t s_civHeld = 0, s_civPairSame = 0, s_civPairAny = 0, s_civLines = 0, s_civAlloc = 0, s_civTx = 0, s_civFar = 0,
+         s_civHides = 0, s_civShows = 0, s_civHideFail = 0;
+struct CivHidden { void* ent; uint32_t handle; uint32_t gen; };
+constexpr int kCivHiddenMax = 128;
+CivHidden g_civHidden[kCivHiddenMax]; int g_civHiddenN = 0;
+// Entity::SetIsHidden with the SafeHide checks (CrewDeck run 2: 0x0050EAF9 on a body whose +0x68 record was bad).
+bool CivSetHidden(void* ent, uint32_t handle, int hidden) {
+    if (!ent || !engine::npc::StillIs(handle, ent)) return false;
+    const uintptr_t w = mem::ReadOr<uintptr_t>((uintptr_t)ent + 0x5C, 0), rec = mem::ReadOr<uintptr_t>((uintptr_t)ent + 0x68, 0);
+    if (!w || !rec || (rec & 3) || !mem::Readable((const void*)rec, 0xC)) return false;
+    CrashCtx::Crumb("civ hide", (uint32_t)(uintptr_t)ent, (uint32_t)hidden);
+    ((Entity*)ent)->SetIsHidden(hidden);
+    return true;
+}
+bool CivIsHidden(void* ent) { for (int i = 0; i < g_civHiddenN; ++i) if (g_civHidden[i].ent == ent) return true; return false; }
+void CivShow(void* ent) {
+    for (int i = 0; i < g_civHiddenN; ++i) {
+        if (g_civHidden[i].ent != ent) continue;
+        if (g_civHidden[i].gen == tick::WorldGen() && CivSetHidden(ent, g_civHidden[i].handle, 0)) ++s_civShows;
+        g_civHidden[i] = g_civHidden[--g_civHiddenN];
+        return;
+    }
+}
+void CivShowAll() {
+    for (int i = 0; i < g_civHiddenN; ++i)
+        if (g_civHidden[i].gen == tick::WorldGen() && CivSetHidden(g_civHidden[i].ent, g_civHidden[i].handle, 0)) ++s_civShows;
+    g_civHiddenN = 0;
+}
+
 void Reset(Entry& e) {
     if (e.deckHidden) SafeHide(e, 0);   // [Coop] CrewDeck: never leave a body hidden
     if (const uintptr_t ac = e.holdAc.exchange(0)) engine::npc::UnholdAc(ac);   // ReplicaDieHold: the NetId ends here
@@ -327,7 +372,7 @@ void Reset(Entry& e) {
         LOGI("[Own] key %016llX %s -> unowned epoch 0 host %llu us (entry dropped)\n", (unsigned long long)e.id, RoleName(e.role),
              (unsigned long long)net::HostNowUs());
     }
-    e.used = false; e.id = 0; e.alloc = 0; e.key = 0; e.keyKind = 0xFF; e.arch = 0; e.ftype = -1; e.hireRole = 0; e.annSpot = false; e.dropAtUs = 0; e.haveDesc = false; e.ent = nullptr;
+    e.used = false; e.id = 0; e.alloc = 0; e.key = 0; e.keyKind = 0xFF; e.arch = 0; e.ftype = -1; e.civRole = 0; e.hireRole = 0; e.annSpot = false; e.dropAtUs = 0; e.haveDesc = false; e.ent = nullptr;
     e.handle = e.svc = 0; e.lastSeenUs = e.lastRxUs = e.createdUs = 0; e.loaded = false; e.pairedBy = 0;
     e.role = own::Role::Unowned; e.haveSnap = false; e.reportedHp = 0xFFFF; e.buf.Clear(); e.haveRx = false; e.deckBuf.Clear(); e.deckRef = deck::Ref{}; e.deckHidden = false; e.deckShipUs = 0; e.deckOwnKind = 0; e.deckOwnUs = 0; e.jackdawCrew = false;
     e.human.store(nullptr); e.want.store(0); e.life.store(0); e.lost.store(0); e.taken = false; e.lastAlias = 0;
@@ -437,6 +482,7 @@ public:
     // detection started on our player within kLatchUs: every claim is refused while it holds.
     bool KeepOwner(own::Key k) override {   // [Coop] CrewKeep: a player's Jackdaw crew stays with its owner (who forgets it)
         const Entry* e = ById((uint32_t)k);
+        if (e && e->civRole && CivOn()) { ++s_civHeld; return true; }   // [Coop] CivilianRelay: the host's for good
         if (!Cfg().crewKeep || !e || !e->jackdawCrew) return false;
         ++s_keepHeld;
         return true;
@@ -513,6 +559,7 @@ void Announce(uint8_t peer, const Entry& e) {
     net::Event ev; ev.type = wire::kGuardSpawned; ev.netId = e.id;
     net::Writer w(ev.data, sizeof(ev.data));
     w.U16(e.arch); for (int k = 0; k < 3; ++k) w.F32(e.annPos[k]); w.U64(e.key); w.U8(e.keyKind); w.U8((uint8_t)e.ftype); w.U8((uint8_t)(e.hireRole | (e.annSpot ? 0x80 : 0)));
+    w.U8(civ::AnnounceByte(e.civRole));   // [Coop] CivilianRelay (byte 26; older builds stop at 25)
     ev.len = (uint8_t)w.size();
     if (net::PostEvent(peer, ev)) ++s_annTx;
 }
@@ -529,17 +576,18 @@ void OnSpawned(const net::InEvent& in) {
     const uint64_t key = rd.U64(); const uint8_t kind = rd.U8();
     const int8_t ftype = in.ev.len >= 24 ? (int8_t)rd.U8() : (int8_t)-1;
     const uint8_t hire = in.ev.len >= 25 ? rd.U8() : 0;
+    const uint8_t civRole = civ::ParseAnnounceByte(in.ev.len, in.ev.len >= 26 ? rd.U8() : (uint8_t)0);
     if (!rd.ok()) return;
     Entry* e = ById(id);
     if (!e) { e = NewEntry(); if (!e) return; Reset(*e); e->used = true; e->id = id; e->alloc = in.peer; e->createdUs = net::HostNowUs(); }
-    e->arch = arch; memcpy(e->annPos, pos, sizeof(pos)); e->key = key; e->keyKind = kind; e->ftype = ftype; e->hireRole = hire & 0x7F; e->annSpot = (hire & 0x80) != 0; e->haveDesc = true;
+    e->arch = arch; memcpy(e->annPos, pos, sizeof(pos)); e->key = key; e->keyKind = kind; e->ftype = ftype; e->hireRole = hire & 0x7F; e->annSpot = (hire & 0x80) != 0; e->civRole = civRole; e->haveDesc = true;
     ++s_annRx;
 }
 
 void OnRemoved(const net::InEvent& in) {
     Entry* e = ById(in.ev.netId);
     if (!e || net::OwnerOf(in.ev.netId) != in.peer) return;
-    if (Cfg().hiredSync && e->hireRole && e->ent && e->taken) {   // back at its spot there: our body goes back to its AI first
+    if (((Cfg().hiredSync && e->hireRole) || e->civRole) && e->ent && e->taken) {   // back at its spot there (CivilianRelay: left the area): our body goes back to its AI first
         e->want.store(2, std::memory_order_release);
         e->dropAtUs = g_lastScanUs + kDropUs;
         return;
@@ -604,6 +652,7 @@ void CheckGen() {
     int n = 0;
     for (Entry& e : g_e) if (e.used && e.ent) { Detach(e, "world reload"); ++n; }
     g_nLoose = 0;
+    g_civHiddenN = 0;   // CivilianRelay: the reload freed them
     ++s_reloads;
     LOGW("[Own] the world was reloaded (gen %u): %d bodies forgotten; their NetIds go to the other player (R-own-7)\n", gen, n);
 }
@@ -640,9 +689,15 @@ void Peers() {
 void Scan(uint64_t nowUs) {
     float centers[1 + net::kMaxPeers][3]; int nc = 0;
     if (avatar::LocalPos(centers[nc])) ++nc;
-    for (uint8_t p = 0; p < net::kMaxPeers; ++p) if (p != g_self && net::PeerLive(p) && avatar::PeerPos(p, centers[nc])) ++nc;
+    g_nRemote = 0;
+    for (uint8_t p = 0; p < net::kMaxPeers; ++p) if (p != g_self && net::PeerLive(p) && avatar::PeerPos(p, centers[nc])) { memcpy(g_remote[g_nRemote++], centers[nc], sizeof(g_remote[0])); ++nc; }
     if (Cfg().hiredSync) RefreshSpots(nowUs);
     g_nScan = nc ? engine::npc::Scan(centers, nc, (float)Cfg().syncRadiusM, true, g_scan, kMax, Cfg().hiredSync != 0) : 0;
+    if (CivOn() && nc && g_nScan < kMax) {   // [Coop] CivilianRelay: civilians after the fighters, so a crowd never crowds out a guard
+        static engine::npc::Guard s_civScan[kMax];
+        const int n = engine::npc::Scan(centers, nc, (float)Cfg().civRadiusM + kCivShowMarginM, true, s_civScan, kMax, false, true);
+        for (int i = 0; i < n && g_nScan < kMax; ++i) if (civ::IsCivilianRole(s_civScan[i].role)) g_scan[g_nScan++] = s_civScan[i];
+    }
     if (Cfg().crewKeep) {   // [Coop] CrewKeep: a built body no replica holds is not ours to see
         PruneQuar();
         int n = 0;
@@ -725,7 +780,7 @@ void Pair(uint64_t nowUs) {
     for (int pass = 1; pass <= 2 && !wave; ++pass)
     for (Entry& e : g_e) {
         if (!e.used || e.ent || !OthersGuard(e) || !e.haveDesc || e.life.load() != 0) continue;
-        if (pass == 1 && !e.key) continue;
+        if (pass == 1 && (!e.key || e.civRole)) continue;   // CivilianRelay: crowd keys are random per copy
         const float* at = e.annSpot || !e.haveRx ? e.annPos : e.last.pos;
         int best = -1, bestTier = 9; float bestD = 1e30f;
         for (int j = 0; j < g_nLoose; ++j) {
@@ -740,6 +795,13 @@ void Pair(uint64_t nowUs) {
                 tier = k == e.key ? 1 : engine::spawnkey::Near(k, e.key) ? 3 : 9;
                 if (tier == 9) continue;
             } else {
+                if (e.civRole) {   // [Coop] CivilianRelay: one of our civilians, same class first, any civilian after 3 s
+                    const int ct = civ::PairTier(e.arch, g->arch, g->role, d, kPosPairM, net::HostNowUs() - e.createdUs >= kCivAnyUs);
+                    if (ct == 9) continue;
+                    if (ct < bestTier || (ct == bestTier && d < bestD)) { bestTier = ct; bestD = d; best = j; }
+                    continue;
+                }
+                if (CivOn() && civ::IsCivilianRole(g->role)) continue;   // a guard NetId never takes a civilian body
                 if (e.hireRole) {   // HiredSync: a body of the same kind still at that spot here
                     if (g->role != e.hireRole || d > kPosPairM * kPosPairM) continue;
                     const engine::coord::Member* sp = Home(g->ent, kAwayM);
@@ -767,6 +829,12 @@ void Pair(uint64_t nowUs) {
         }
         if (best < 0) { if (pass == 2) ++s_pairFail; continue; }
         const engine::npc::Guard* g = ScanRow(g_loose[best].ent);
+        if (e.civRole) {   // CivilianRelay: a hidden body of ours is shown as it becomes the host's civilian
+            CivShow(g->ent);
+            if (bestTier == 4) ++s_civPairAny; else ++s_civPairSame;
+            if (s_civLines < 400) { ++s_civLines; LOGI("[Civ] %08X (role %u, class %04X) paired: body %p here (role %u, class %04X), %s, %.1f m host %llu us\n", e.id, e.civRole, e.arch, g->ent, g->role, g->arch, bestTier == 4 ? "any civilian" : "same class", sqrtf(bestD), (unsigned long long)net::HostNowUs()); }
+            bestTier = 2;
+        }
         if (bestTier == 4) { ++s_typeFbPair; bestTier = 2; }   // FighterTypeFallback: a class + position pair
         Attach(e, *g, (uint8_t)bestTier);
         if (e.hireRole) {
@@ -785,11 +853,11 @@ void Pair(uint64_t nowUs) {
     // of OUR NetIds if that body fits it (its key exactly or one cell away, or the same class within kAbsorbM). Our NetId is
     // retired (kGuardRemoved); only the higher peer id gives way, so the two machines never both retire.
     for (Entry& e : g_e) {
-        if (!e.used || e.ent || e.alloc == g_self || e.alloc > g_self || !e.haveDesc || e.life.load() != 0) continue;
+        if (!e.used || e.ent || e.alloc == g_self || e.alloc > g_self || !e.haveDesc || e.life.load() != 0 || e.civRole) continue;
         const float* at = e.haveRx ? e.last.pos : e.annPos;
         Entry* best = nullptr; int bestTier = 9; float bestD = 1e30f;
         for (Entry& m : g_e) {
-            if (!m.used || !m.ent || m.alloc != g_self || !m.haveSnap || m.life.load() != 0) continue;
+            if (!m.used || !m.ent || m.alloc != g_self || !m.haveSnap || m.life.load() != 0 || m.civRole) continue;
             uint64_t k = 0; uint8_t kind = 0;
             const bool rec = engine::spawnkey::Of(m.ent, &k, &kind);
             const float d = Dist2(m.snap.pos, at);
@@ -834,6 +902,11 @@ void Pair(uint64_t nowUs) {
             if (best) { Attach(*best, *g, 0); memcpy(best->annPos, g->pos, sizeof(best->annPos)); ++s_reattached; g_loose[j] = g_loose[--g_nLoose]; continue; }
         }
         if (Cfg().hiredSync && g && IsHireRole(g->role) && (Home(g->ent, kAwayM) || ReleasedAway(g->ent) || (haveMyPos && Dist2(g->pos, myPos) > kLeashM * kLeashM))) { ++j; continue; }   // at its spot: each copy's own
+        uint8_t civRole = 0;
+        if (CivOn() && g && civ::IsCivilianRole(g->role)) {   // [Coop] CivilianRelay: only the host names civilians, near a remote player
+            if (g_self != 0 || !civ::HostAllocates(g->pos, g_remote, g_nRemote, (float)Cfg().civRadiusM, CivCount(), Cfg().civMax)) { ++j; continue; }
+            civRole = g->role;
+        }
         const uint64_t grace = g_self == 0 ? kGraceHostUs : (g && nearLow(g->pos)) ? kGraceNearLowUs : kGraceUs;
         if (!g || g->dead || nowUs - g_loose[j].firstUs < grace) { ++j; continue; }
         Entry* e = NewEntry();
@@ -844,6 +917,11 @@ void Pair(uint64_t nowUs) {
         if (engine::spawnkey::Of(g->ent, &k, &kind)) { e->key = k; e->keyKind = kind; }
         e->arch = g->arch; memcpy(e->annPos, g->pos, sizeof(e->annPos)); e->haveDesc = true;
         e->ftype = Cfg().fighterType ? (int8_t)engine::npc::FighterType(g->ent) : (int8_t)-1;
+        e->civRole = civRole;
+        if (civRole) {
+            ++s_civAlloc;
+            if (s_civLines < 400) { ++s_civLines; LOGI("[Civ] ours %08X: role %u class %04X body %p at (%.1f, %.1f, %.1f) host %llu us\n", e->id, civRole, g->arch, g->ent, g->pos[0], g->pos[1], g->pos[2], (unsigned long long)net::HostNowUs()); }
+        }
         if (Cfg().hiredSync && IsHireRole(g->role)) {
             e->hireRole = g->role;
             if (const HireMemo* m = MemoOf(g->ent)) { if (m->arch) e->arch = m->arch; memcpy(e->annPos, m->spot, sizeof(e->annPos)); e->annSpot = true; }
@@ -863,7 +941,7 @@ void Pair(uint64_t nowUs) {
         const bool haveMe = avatar::LocalPos(me);
         const uint64_t hostNow = net::HostNowUs();
         for (Entry& e : g_e) {
-            const bool want = haveMe && e.used && !e.ent && OthersGuard(e) && e.haveDesc && e.haveRx && !e.last.dead &&
+            const bool want = haveMe && e.used && !e.ent && !e.civRole && OthersGuard(e) && e.haveDesc && e.haveRx && !e.last.dead &&
                               e.life.load() == 0 && hostNow - e.lastRxUs < 1000000 && Dist2(e.last.pos, me) <= 1600.0f;
             if (!want) { e.noBodyUs = 0; continue; }
             if (!e.noBodyUs) { e.noBodyUs = hostNow; continue; }
@@ -894,6 +972,8 @@ void Stream() {   // owner: every owned body seen by this scan
     uint8_t cnt = 0;
     for (Entry& e : g_e) {
         if (!e.used || !e.ent || !e.haveSnap || e.role != own::Role::Owner || e.lastSeenUs != g_lastScanUs) continue;
+        if (!civ::StreamThisScan(e.civRole != 0, g_scanNo)) continue;   // [Coop] CivilianRelay: 10 Hz
+        if (e.civRole) ++s_civTx;
         net::Record r; r.netId = e.id;
         guardwire::Deck d; deck::Ref ref;
         if (Cfg().crewDeck && deck::FindFor(e.ent, e.snap.pos, e.snap.quat, ref, d.lpos, d.lquat)) {   // [Coop] CrewDeckDrawn: the engine's ship first
@@ -2063,6 +2143,62 @@ void HireTick(uint64_t nowUs) {
     }
 }
 
+// [Coop] CivilianRelay, every bind period (250 ms): the host drops civilians that left the shared area; the guest hides
+// its own civilians no host NetId took, inside the shared area, and shows them again outside it.
+void CivTick(uint64_t nowUs) {
+    if (g_self == 0) {
+        for (Entry& e : g_e) {
+            if (!e.used || !e.civRole || e.alloc != g_self || !e.ent || !e.haveSnap) continue;
+            if (civ::HostKeeps(e.snap.pos, g_remote, g_nRemote, (float)Cfg().civRadiusM + kCivKeepMarginM)) continue;
+            net::Event ev; ev.type = wire::kGuardRemoved; ev.netId = e.id; ev.len = 0; net::PostEvent(net::kAllPeers, ev);
+            Detach(e, "civilian left the shared area");
+            Reset(e);
+            ++s_civFar;
+        }
+        return;
+    }
+    float host[3];
+    const bool hostKnown = net::PeerLive(0) && avatar::PeerPos(0, host);
+    const float r = (float)Cfg().civRadiusM;
+    int n = 0;   // shown again, or freed by the engine (its address may be reused)
+    for (int i = 0; i < g_civHiddenN; ++i) {
+        CivHidden& h = g_civHidden[i];
+        if (h.gen != tick::WorldGen() || !engine::npc::StillIs(h.handle, h.ent)) continue;
+        float p[3];
+        const bool havePos = engine::npc::Position(h.ent, p);
+        if (!Cfg().civHideSurplus || !havePos || civ::GuestShows(hostKnown, hostKnown ? civ::Dist2(p, host) : 0.0f, r, kCivShowMarginM)) {
+            if (CivSetHidden(h.ent, h.handle, 0)) ++s_civShows;
+            continue;
+        }
+        g_civHidden[n++] = h;
+    }
+    g_civHiddenN = n;
+    if (!Cfg().civHideSurplus || !hostKnown) return;
+    for (int j = 0; j < g_nLoose; ++j) {
+        const engine::npc::Guard* g = ScanRow(g_loose[j].ent);
+        if (!g || g->dead || !civ::IsCivilianRole(g->role) || CivIsHidden(g->ent) || g_civHiddenN >= kCivHiddenMax) continue;
+        if (!civ::GuestHides(nowUs - g_loose[j].firstUs, kCivHideGraceUs, true, civ::Dist2(g->pos, host), r)) continue;
+        const uint32_t h = engine::npc::HandleOf(g->ent);
+        if (!CivSetHidden(g->ent, h, 1)) { ++s_civHideFail; continue; }
+        g_civHidden[g_civHiddenN++] = CivHidden{ g->ent, h, tick::WorldGen() };
+        ++s_civHides;
+    }
+}
+
+void CivStats(uint64_t nowUs) {
+    static uint64_t s_last = 0;
+    if (nowUs - s_last < kStatsUs) return;
+    s_last = nowUs;
+    int ours = 0, theirs = 0, driven = 0, noBody = 0;
+    for (const Entry& e : g_e) {
+        if (!e.used || !e.civRole) continue;
+        if (e.alloc == g_self) ++ours; else { ++theirs; if (!e.ent) ++noBody; else if (e.taken) ++driven; }
+    }
+    LOGI("[Stats] civ ours=%d theirs=%d driven=%d noBody=%d hidden=%d alloc=%u far=%u pairSame=%u pairAny=%u tx=%u held=%u hides=%u shows=%u hideFail=%u ~%u B/s\n",
+         ours, theirs, driven, noBody, g_civHiddenN, s_civAlloc, s_civFar, s_civPairSame, s_civPairAny, s_civTx, s_civHeld, s_civHides, s_civShows,
+         s_civHideFail, civ::BytesPerSecond(ours, 10));
+}
+
 void Tick(void*, uint64_t nowUs) {
     CheckGen();
     if (Cfg().logCrowd) CrowdTick(nowUs);
@@ -2074,24 +2210,29 @@ void Tick(void*, uint64_t nowUs) {
     if (Cfg().logDetect) SightTick(engine::LocalPlayerEntity());
     if (Cfg().assassinPair || Cfg().logDetect) AssassinTick();
     Peers();
+    if (g_civHiddenN && (!CivOn() || g_self == own::kNone || net::LivePeers() == 0)) CivShowAll();   // CivilianRelay: nothing stays hidden
     if (g_self == own::kNone || net::LivePeers() == 0) return;
     if (nowUs - g_lastScanUs >= kScanUs) {
         g_lastScanUs = nowUs;
+        ++g_scanNo;
         Scan(nowUs);
         Stream();
         if (Cfg().ownCombat) Track();
     }
-    if (nowUs - g_lastBindUs >= kBindUs) { g_lastBindUs = nowUs; Pair(nowUs); }
+    if (nowUs - g_lastBindUs >= kBindUs) { g_lastBindUs = nowUs; Pair(nowUs); if (CivOn()) CivTick(nowUs); }
+    if (CivOn()) CivStats(nowUs);
     GraceUnloads(nowUs);
-    if (Cfg().hiredSync) {
+    if (Cfg().hiredSync || CivOn()) {
         for (Entry& e : g_e) {   // removed by their announcer: dropped once our body is back with its AI (OwnUpdate released it)
             if (!e.used || !e.dropAtUs || (e.taken && nowUs < e.dropAtUs)) continue;
             if (e.taken) ++s_hireDropLate;
             ++s_hireDrop;
-            if (s_hireLines < 400) { ++s_hireLines; LOGI("[Hire] %08X removed by peer %u: body %p %s host %llu us\n", e.id, e.alloc, e.ent, e.taken ? "still taken after 1.5 s" : "released to its AI", (unsigned long long)net::HostNowUs()); }
-            if (e.ent) { MarkReleased(e.ent); Detach(e, "removed by its announcer"); }
+            if (s_hireLines < 400) { ++s_hireLines; LOGI("%s %08X removed by peer %u: body %p %s host %llu us\n", e.civRole ? "[Civ]" : "[Hire]", e.id, e.alloc, e.ent, e.taken ? "still taken after 1.5 s" : "released to its AI", (unsigned long long)net::HostNowUs()); }
+            if (e.ent) { if (e.hireRole) MarkReleased(e.ent); Detach(e, "removed by its announcer"); }
             Reset(e);
         }
+    }
+    if (Cfg().hiredSync) {
         static uint64_t s_hireStatsUs = 0;
         if (nowUs - s_hireStatsUs >= kStatsUs) {
             s_hireStatsUs = nowUs;

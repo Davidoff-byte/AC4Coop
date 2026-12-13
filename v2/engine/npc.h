@@ -32,7 +32,8 @@ struct Body { void* ent; uint16_t arch; float pos[3]; };
 
 bool IsFighterRole(int role);   // v1 IsFighterRole: 1,3,5,6,15,16,17,23,25,28
 // Host: every BhvGenericNPC human with an AI health service within radius of any centre (fighters only when asked).
-int  Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap, bool courtesans = false);   // courtesans: role 4 counts as a fighter
+int  Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap, bool courtesans = false,
+          bool civilians = false);   // courtesans: role 4 counts as a fighter; civilians: sync/civ_policy.h IsCivilianRole counts too ([Coop] CivilianRelay)
 // Guest: candidate bodies (BhvGenericNPC with a skeleton) within radius of a point.
 int  Bodies(const float center[3], float radius, Body* out, int cap);
 void* HumanOf(void* ent);

@@ -123,6 +123,10 @@ struct Config {
     int  collectCoordEntity;  // CollectCoordEntity: supply drop / domino identity by their entity via the coordinator chain (engine/collect)
     int  writeGuard;          // WriteGuard: refuse a non-finite transform write (core/finite; always logged)
     int  crewDeckDrawn;       // CrewDeckDrawn: CrewDeck uses only a partner ghost that is in the world, and the ship the engine says a body stands on (sync/deck)
+    int  civilianRelay;       // CivilianRelay: host-owned civilians near the guest, driven there (sync/owned, civ_policy.h)
+    int  civRadiusM;          // CivRadiusM: the shared area for civilians (m around a remote player / the host's player)
+    int  civMax;              // CivMax: most civilian NetIds the host keeps at once
+    int  civHideSurplus;      // CivHideSurplus: the guest hides its own unpaired civilians inside the shared area
     int  crewKeep;            // CrewKeep: a player's Jackdaw crew never changes owner; bodies we built are never adopted (sync/owned)
     int  replicaDieOwnAction; // ReplicaDieOwnAction: with ReplicaDie=2, the alias playing at the owner's death report is its death action (sync/owned)
     int  replicaDieHold;      // ReplicaDieHold: with ReplicaDie=2, engine action requests on a dead replica are refused (engine/npc DeadHold)

@@ -1,5 +1,6 @@
 #include "../core/finite.h"
 #include "npc.h"
+#include "../sync/civ_policy.h"
 #include "../core/mem.h"
 #include "scimitar/World.h"
 #include "scimitar/Entity.h"
@@ -121,7 +122,7 @@ bool AwarenessOf(void* ent, Aware& out) {   // pure reads; v1 ops/tools/guardwat
 bool Position(void* ent, float out[3]) { return ent && mem::Read(&((Entity*)ent)->m_GlobalMatrix.M41, out, 12); }
 bool Facing(void* ent, float out[2]) { return ent && mem::Read(&((Entity*)ent)->m_GlobalMatrix.M21, out, 8); }
 
-int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap, bool courtesans) {
+int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnly, Guard* out, int cap, bool courtesans, bool civilians) {
     World* world = World::GetCurrentWorld();
     if (!world || cap <= 0) return 0;
     Entity* player = world->GetPlayer();
@@ -146,7 +147,7 @@ int Scan(const float (*centers)[3], int nCenters, float radius, bool fightersOnl
         uint32_t kr = 0;
         if (!mem::Read(e + 0x9C, &kr)) continue;
         const int kind = (int)(kr & 7u), role = (int)((kr >> 3) & 0x3Fu);
-        if (fightersOnly && !((kind == 2 || kind == 3) && (IsFighterRole(role) || (courtesans && role == 4)))) continue;
+        if (fightersOnly && !((kind == 2 || kind == 3) && (IsFighterRole(role) || (courtesans && role == 4) || (civilians && civ::IsCivilianRole(role))))) continue;
         const uint32_t ai = (uint32_t)(uintptr_t)AIEntityHelper::GetEntityAI((Entity*)(uintptr_t)e);
         if (!ai || !mem::Readable((void*)(uintptr_t)ai, 0xC0)) continue;
         const uint32_t hp = HealthOf(ai);
