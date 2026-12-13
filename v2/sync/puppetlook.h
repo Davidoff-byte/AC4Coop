@@ -9,6 +9,8 @@
 //   engine/shiplook MakeSelectorFrom step), 2 also the partner's builder when it is loaded here, 3 also asks the loading
 //   thread for it (sub_A2A6C0, the engine's own player load call; UNVERIFIED live). A body built with another look than
 //   the partner's latest is rebuilt (sync/avatar), at most every 15 s.
+// [Coop] PuppetWeaponItems (default 0): also a fmt 2 record with the worn weapons' item ids (WeaponComponent+0x38),
+// compared against ours and logged ([GearItem]); a measurement, nothing is applied (docs/v2/design/customization-relay.md).
 // Game tick only.
 #include <cstdint>
 #include "../engine/puppet.h"

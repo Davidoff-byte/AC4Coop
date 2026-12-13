@@ -28,6 +28,8 @@ constexpr uint8_t kPeerPaused = 28;    // sync/pausebeat ([Coop] PauseBeat): a c
                                        // net thread every 500 ms (+ 3 end records): format u8 (1) | paused u8 | world count i16 | tick age ms u32
 constexpr uint8_t kPuppetLook = 29;    // sync/puppetlook ([Coop] PuppetLook): every copy -> every peer, 1 Hz + on change: fmt u8 (1) |
                                        // ver u32 | builder object id u64 | n u8 | selector group-tag keys u32 x n (n <= 52)
+                                       // [Coop] PuppetWeaponItems: a second record, fmt u8 (2) | ver u32 | ni u8 (<= 8) |
+                                       // ni x (WeaponType u8, ItemSettings id u64); a build without it drops fmt 2
 constexpr uint8_t kShipLook = 30;      // sync/ships ([Coop] ShipLook): host -> guests, per streamed AI ship on (re)track + every 5 s:
                                        // the template and row selection it was built from (sync/shipstate_wire.h)
 constexpr uint8_t kShipDamage = 31;    // sync/ships ([Coop] ShipDamage): host -> guests, per streamed AI ship on change + 1 Hz: the

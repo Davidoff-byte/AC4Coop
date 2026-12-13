@@ -42,6 +42,7 @@ struct Worn {
     uint8_t             type, kind, bone, hidden;   // kind: the source's Hierarchy +0x50 (2 = bone)
     HookMath::Transform local;
     uint64_t            mesh = 0;   // [Coop] PuppetWeapons: its Visual's mesh object id (Visual +0xC handle, 0: none)
+    uint64_t            item = 0;   // [Coop] PuppetWeaponItems: its WeaponComponent ItemSettings object id (+0x38 handle, 0: none)
 };
 
 // Tick (local player's update): clone the local player's bone-attached entities onto `puppet`'s world. Logs a self-check per

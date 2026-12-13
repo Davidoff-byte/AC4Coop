@@ -45,6 +45,22 @@ int WeaponTypeOf(uint32_t ent) {
     return -1;
 }
 
+// [Coop] PuppetWeaponItems: the object id of an entity's WeaponComponent ItemSettings handle (+0x38, the reflection record
+// of WeaponComponent at 0x2A5DExx: Handle<InventoryItemSettings>, released as a strong handle by the dtor sub_19E16E0;
+// container +0xC lo / +0x10 hi), 0 when none. Pure reads. IDA 2026-12-13; UNVERIFIED live that the id is the same item
+// on both copies (a data object, not a minted 0xF000xxxx clone id): the [GearItem] measurement decides.
+uint64_t ItemIdOfEnt(uint32_t ent) {
+    uint32_t arr = 0; uint16_t n = 0;
+    if (!ent || !mem::Read(ent + 0x60, &arr) || !arr || !mem::Read(ent + 0x66, &n) || n > 96) return 0;
+    for (uint16_t i = 0; i < n; ++i) {
+        uint32_t c = 0, hc = 0;
+        if (!mem::Read(arr + 4u * i, &c) || !c || mem::Vtable((void*)(uintptr_t)c) != kWeaponVt) continue;
+        if (!mem::Read(c + 0x38, &hc) || !hc) return 0;
+        return ((uint64_t)mem::ReadOr<uint32_t>(hc + 0x10, 0) << 32) | mem::ReadOr<uint32_t>(hc + 0xC, 0);
+    }
+    return 0;
+}
+
 // The local player's bone-attached entities whose owner is themselves (the worn weapons): `src` up to kMax.
 int ScanWorn(World* world, uint32_t player, uint32_t pskel, uint32_t skip, uint32_t src[kMax]) {
     BigArrayData list;
@@ -318,6 +334,7 @@ int ReadWorn(Worn out[kMax]) {
         if (wt < 0) continue;
         w.type = (uint8_t)wt; w.kind = (uint8_t)(kind > 255 ? 255 : kind);
         w.mesh = VisualMeshId(e);
+        w.item = ItemIdOfEnt(e);
         LogSig(e);
         w.hidden = (uint8_t)((mem::ReadOr<uint32_t>(e + 0x50, 0) >> 7) & 1);
         ++n;
