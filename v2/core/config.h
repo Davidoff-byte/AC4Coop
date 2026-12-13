@@ -139,6 +139,7 @@ struct Config {
     int  crewKeep;            // CrewKeep: a player's Jackdaw crew never changes owner; bodies we built are never adopted (sync/owned)
     int  replicaDieOwnAction; // ReplicaDieOwnAction: with ReplicaDie=2, the alias playing at the owner's death report is its death action (sync/owned)
     int  replicaDieHold;      // ReplicaDieHold: with ReplicaDie=2, engine action requests on a dead replica are refused (engine/npc DeadHold)
+    int  replicaDieContext;   // ReplicaDieContext: with ReplicaDie=2, a dead replica is switched to the engine's Dead context, state 2 (engine/npc DeadContext)
     int  sharedCollect;       // SharedCollect: a chest / collectible taken on one copy is taken on the partner's too, reward on both (sync/collect)
     int  puppetDelayMs, guardDelayMs, aiShipDelayMs, peerShipDelayMs;
     int  syncRadiusM, shipSyncRadiusM;

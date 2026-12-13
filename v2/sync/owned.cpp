@@ -34,6 +34,7 @@
 #include "../engine/coord.h"
 #include "../engine/npc.h"
 #include "../engine/crowdload.h"
+#include "../engine/deadctx.h"
 #include "../engine/coordgate.h"
 #include "../engine/assassin.h"
 #include "../engine/spawnkey.h"
@@ -110,6 +111,7 @@ struct Entry {
     std::atomic<int> life{0};                 // 0 alive, 1 kill requested, 2 dying, 3 corpse, 6 dying as its owner (ReplicaDie=2)
     uint64_t    dieUs = 0, dieStableUs = 0; uint32_t dieAlias = 0, deathFrom = 0, dieSeen = 0; int dieMiss = 0; bool dieClip = false;   // ReplicaDie=2
     uint32_t    dieOwn = 0; uint64_t dieOwnUs = 0; int dieReplays = 0;   // ReplicaDie=2: the body's own ended action (RD run 1)
+    int         ctxRc = 0;                    // ReplicaDieContext: npc::DeadContext result at the death report (0 not tried)
     std::atomic<uintptr_t> holdAc{0};         // ReplicaDieHold: the ActionComponent npc::HoldDead holds (0 none); set by its own update
     std::atomic<int> lost{0};
     Plan        plan;
@@ -198,6 +200,7 @@ engine::npc::Guard g_scan[kMax];
 int      g_nScan = 0;
 
 std::atomic<uint32_t> s_dieCopy{0}, s_dieFrozen{0}, s_dieClip{0}, s_dieTimeout{0}, s_dieReplay{0};   // ReplicaDie=2
+std::atomic<uint32_t> s_ctxEntered{0}, s_ctxNotDead{0}, s_ctxRefused{0};   // ReplicaDieContext
 uint32_t s_typeMatch = 0, s_typeMismatch = 0, s_typeRej = 0, s_typeLines = 0, s_typeFbPair = 0;   // [Coop] FighterType (bug 4)
 uint32_t s_edges = 0, s_alloc = 0, s_pairExact = 0, s_pairNear = 0, s_pairPos = 0, s_pairFail = 0, s_tx = 0, s_rx = 0,
          s_rxNotReplica = 0, s_rxWrongSender = 0, s_full = 0, s_dmgReq = 0, s_reported = 0, s_shown = 0, s_unloads = 0,
@@ -1199,6 +1202,20 @@ void OwnUpdate(void* human) {
             // 8E70D171 -> 27CE2279 at the death report), and holds the last frame (time scale 0) once that action is near its end.
             engine::npc::Kill(e.ent, false);   // health -1 and the dead flags, collision off, no clip
             if (!e.taken && engine::npc::Take(e.ent)) e.taken = true;
+            e.ctxRc = 0;
+            if (Cfg().replicaDieContext) {
+                // ReplicaDieContext (2026-12-13, docs/v2/evidence/dead-guards-2026-12-13.md "AI contexts"): the engine's own
+                // Ground -> Dead switch (Kamzik's EnterContext / ExitCurrentContext, AC4BFCommunityPatches) into Dead state 2,
+                // which requests no action: the Ground chart and its state 115 (the idle re-request) are gone; the owner's
+                // relayed death action below is ours and keeps playing.
+                e.ctxRc = engine::npc::DeadContext(e.ent);
+                (e.ctxRc == 1 ? s_ctxEntered : e.ctxRc == 0 ? s_ctxNotDead : s_ctxRefused).fetch_add(1, std::memory_order_relaxed);
+                if (s_killLines < kKillLineCap) {
+                    ++s_killLines;
+                    LOGI("[Own] replica dead context %08X body %p: rc %d (%s) host %llu us\n", e.id, e.ent, e.ctxRc, deadctx::Name(e.ctxRc),
+                         (unsigned long long)net::HostNowUs());
+                }
+            }
             if (Cfg().replicaDieHold) {
                 // ReplicaDieHold (2026-12-13, docs/v2/evidence/dead-guards-2026-12-13.md): Take turns BhvGenericNPC off, but the
                 // Human update (sub_16FA7D0) keeps running this body's Ground chart, which re-requests its idle 0x5BE5AA3E
@@ -1270,9 +1287,9 @@ void OwnUpdate(void* human) {
                 const bool hold = engine::npc::HoldBlocked(e.holdAc.load(std::memory_order_acquire), hb, hbAlias);
                 uint16_t gp[6] = {};   // its Ground chart path now (s6: 115 = the state whose enter sub_1D01A70 requests the idle)
                 const bool gpOk = engine::fight::Path(human, gp);
-                LOGI("[Own] replica corpse %08X: %s, death action %08X%s, current %08X ratio %.2f after %.2f s, %d replays, hold %s blocked %u last %08X path %s%u/%u/%u/%u/%u/%u host %llu us\n", e.id,
+                LOGI("[Own] replica corpse %08X: %s, death action %08X%s, current %08X ratio %.2f after %.2f s, %d replays, hold %s blocked %u last %08X path %s%u/%u/%u/%u/%u/%u ctx %d host %llu us\n", e.id,
                      end ? "held" : own ? "own" : "timeout", want, e.dieClip ? " (recorded clip)" : "", cur, r, el / 1e6, e.dieReplays,
-                     hold ? "on" : "off", hb, hbAlias, gpOk ? "" : "?", gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], (unsigned long long)now);
+                     hold ? "on" : "off", hb, hbAlias, gpOk ? "" : "?", gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], e.ctxRc, (unsigned long long)now);
                 e.life.store(3, std::memory_order_release);   // stays taken: no Release, its AI never resumes
                 return;
             }
@@ -1487,6 +1504,8 @@ void LogStats(uint64_t nowUs) {
         const engine::npc::HoldStats h = engine::npc::HoldCounters();
         LOGI("[Stats] deadhold holds=%u blocked=%u stale=%u full=%u\n", h.holds, h.blocked, h.stale, h.full);
     }
+    if (Cfg().replicaDieContext)
+        LOGI("[Stats] deadctx entered=%u notdead=%u refused=%u\n", s_ctxEntered.load(), s_ctxNotDead.load(), s_ctxRefused.load());
     if (Cfg().fighterTypeFallback)   // own line: the ownedtype line above is judged
         LOGI("[Stats] ownedtypefb fallback pick/pair=%u/%u\n", engine::spawnlib::TypeFallbacks(), s_typeFbPair);
     if (engine::coordgate::Active()) {   // E4 run 1 crash gate (coordgate.h)
@@ -2424,6 +2443,10 @@ void Init() {
         if (Cfg().replicaDie != 2) LOGI("[Own] ReplicaDieHold=1 needs ReplicaDie=2: no dead hold\n");
         else if (engine::npc::InstallActionHold()) LOGI("[Own] ReplicaDieHold on: engine action requests on dead replicas are refused (0x0065DCB0 / 0x0065DC80)\n");
         else LOGE("[Own] ReplicaDieHold: action request hooks refused (bytes differ / overlap): dead replicas may stand up\n");
+    }
+    if (Cfg().replicaDieContext) {
+        if (Cfg().replicaDie != 2) LOGI("[Own] ReplicaDieContext=1 needs ReplicaDie=2: no Dead context switch\n");
+        else LOGI("[Own] ReplicaDieContext on: dead replicas get the engine's Ground -> Dead switch, Dead state 2 (AI-context calls: Kamzik's AC4BFCommunityPatches)\n");
     }
     if (Cfg().coordGate) {
         if (engine::coordgate::Install()) LOGI("[Own] coordinator gate on (crash 0x009FF6B0: deaths / takes wait for AI coordinator updates)\n");

@@ -101,6 +101,14 @@ bool     Kill(void* ent, bool playClip);                   // v1 KillGuardEntity
 // On the body's own update. 1 = Die ran, 0 = Die returned 0, -1 no interface (not Ground), -2 CanDie refused, -3 no Human.
 int      Die(void* ent);
 
+// [Coop] ReplicaDieContext (dead guards standing, 2026-12-13; docs/v2/evidence/dead-guards-2026-12-13.md "AI contexts").
+// The engine's own Ground -> Dead context switch (the Die sequence of sub_1D6FBA0: ExitCurrentContext, Ground teardown,
+// EnterContext(19); Kamzik's AC4BFCommunityPatches names 0x0052DFF0 / 0x0052C330), with the Dead chart's entry parameter 0:
+// Dead state 2 (no action request, no ragdoll, no per-frame work) instead of ReplicaDie=1's state 3 (its own death action;
+// T-pose in play54). The Ground chart, whose state 115 re-requested the idle, is gone afterwards. On the body's own update,
+// under the coordinator gate. Returns deadctx::Rc (1 entered; <= 0 see deadctx.h; nothing changed when < 0).
+int      DeadContext(void* ent);
+
 // [Coop] ReplicaDieHold (dead guards standing, 2026-12-13; docs/v2/evidence/dead-guards-2026-12-13.md). A taken body
 // (BhvGenericNPC off) still runs its Human update (sub_16FA7D0), whose Ground chart re-requests the idle 0x5BE5AA3E
 // through ActionComponent::SetTargetAction 0x006625D0. Every engine action request funnels through 0x0065DCB0 (alias;

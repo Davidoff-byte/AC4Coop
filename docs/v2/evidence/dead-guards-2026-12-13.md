@@ -145,3 +145,54 @@ UNVERIFIED that notoriety max + lifehit produces the s6 pre-state; V says so per
 - Rig v3 per kill: guest 2.5 m from the target, native fight trigger (stim 257) + engagement hit (lifehit 5), wait up
   to 15 s for the host body's Ground path 4/26/27 in the host's `[Combat] near the puppet` lines, kill either way, print
   "path wait ok|timeout". Not `fi enter/attack` (a Guards=1 sync intent, not the engine's fight).
+
+## Addendum 4 — AI contexts (Kamzik's AC4BFCommunityPatches), ReplicaDieContext (2026-12-13, static)
+
+Source: Kamzik's **AC4BFCommunityPatches** (https://github.com/Kamzik123/AC4BFCommunityPatches; krys has permission to
+use it), read through the GitHub API, nothing run. `sdk/AC4/Scimitar/Entity/AI/AIActor.cpp` / `Human.cpp` / `.h`:
+
+| Kamzik name | address | IDA SP 1.08 (AC4BFSP.exe.i64, read 2026-12-13) |
+|---|---|---|
+| `AIActor::EnterContext(int id)` | 0x0052DFF0 | thiscall, `retn 4`. track = actor+8+48*`*(u8*)(actor+0x100)`; ctx = owner vt[8](trackId, id); track+0x14 = ctx; track+0 = 1; ctx vt[12] (Enter). Bytes `0F B6 81 00 01 00 00 8D 04 40 03 C0 56 8D 74 C1 08 8B 45 08 8B 4E 28`: 1 hit |
+| `AIActor::ExitCurrentContext()` | 0x0052C330 | thiscall; current ctx vt[14] (Exit); track+0x10 = its id. Bytes (25): 1 hit |
+| `AIActor::GetCurrentContextID(track)` | 0x0052C2E0 | thiscall, `retn 4`; 2 when no current context |
+| `Human::GetContextByID(track, id)` | 0x016F19E0 | id 19 -> `sub_16E6780(Human+0x744)` = `HumanContextBundle::m_Dead` (bundle base Human+0x720 = m_Ground, index 9) |
+| `class Human : public AIActor` | — | so the actor pointer is the Human; `m_ActorMainTrack` at +0x100 matches `this+256` in the decompile |
+
+The engine's own death uses exactly these (no other route needed): `Die` 0x01D7A930 -> `sub_1D6FBA0` (Ground chart, path
+kind 2, transition 14 in the current state's list fsm+0x100, `sub_15DFE50`), then at 0x01D6FC72: `sub_59AA90(fsm+0xE0)`,
+**ExitCurrentContext**, callback `sub_1B256F0` (gets context 19 with `sub_52C360`, writes the Dead chart's entry parameter:
+slot = `*(dfsm+0x64)`, slot[0] = -11 then **1**, slot[2] = nullsub_26 0x01426100, slot[1] = a3), then
+`sub_1D659D0(fsm, 663)` = Ground teardown `sub_1D621D0` + **EnterContext(663 - 644 = 19)** (disasm 0x01D659F6..0x01D65A0C).
+
+Dead context (vt 0x026E92A0): Enter vt[12] 0x013CF450 -> `sub_13CAB80(1)`; Exit vt[14] 0x013CF4E0; update vt[15]
+0x013CF470 -> `sub_13CD620`. Dead chart (`sub_13CAB80`, stable states from `byte_293F744` = 0x06: 2 and 3):
+
+- state 1 `sub_13B5B60` -> `sub_1394A50`: parameter **1** -> state **3**; parameter **0** -> state **2**; anything else ->
+  next state 0 (out-of-table read: never call Enter without the parameter written).
+- state 3 `sub_13B5C30` (ReplicaDie=1, play54 T-pose): its own death action (`sub_13A05F0`) through SetTargetAction on
+  layer 3, Human+0x110 vt[0](2), ragdoll `sub_573010` when slot[1] != 0 (Die passes 0), event 93; per frame `sub_572F80`.
+- state 2: only `*(sub_52B180(...)+157) = 0` (and, from state 1, Human+0x110 vt[0](0) when its vt[5] is false); **no
+  action request, no per-frame work** (`sub_13CD620` handles states 1 and 3 only).
+
+**Answer to the brief.** Yes: the guest can use Kamzik's enter/exit to put the replica into the real Dead context, and
+the engine's own sequence is the safe way to call them (Exit, parameter, Ground teardown, Enter). With parameter **0**
+the body lands in Dead state 2: the Ground chart (state 115, the 60 ms idle re-request) is torn down and nothing in the
+Dead context requests an action, so the owner's relayed death action (ours, ReplicaDie=2) is the last request standing.
+
+**play54 T-pose.** ReplicaDie=1 ran the identical switch with parameter 1 (state 3). The only differences of the new mode
+are the parameter (state 2 instead of 3: no own death action, no Human+0x110 mode 2, no event 93, no per-frame
+`sub_572F80`) and that the owner's death action is replayed on top. The T-pose cause is **UNVERIFIED**: if it came from
+state 3's work (e.g. `sub_572F80` on a body Kill left without collision), the new mode avoids it; if it came from the
+Ground exit / teardown itself, it does not. The S-deadguards ctx arm separates the two (capture check).
+
+**MP (rule 4).** AC4BFMP.exe.i64: EnterContext / ExitCurrentContext byte patterns (with the +0x100 / +8 displacements
+wildcarded): 0 hits; `"HumanActorContext"` string present (0x013CF850). METHOD find_bytes / COVERED whole image /
+NAMES none. The mod patches SP only; MP has the context system under another layout. [UNPROVEN that MP has no such call.]
+
+**Implementation** (branch fix/dead-guards): `[Coop] ReplicaDieContext` (default 0), needs ReplicaDie=2, combinable
+with ReplicaDieHold. `engine/deadctx.h` (pure preconditions, tests/test_deadctx.cpp, 4 tests; mutation: dropping the
+transition-14 check fails 1), `engine/npc DeadContext` (reads, stage-1 checks, GetContextByID(19), stage-2 slot check,
+then the engine's sequence with parameter 0; result = GetCurrentContextID(mainTrack) == 19). Nothing is changed when a
+check refuses (rc < 0). Log: `[Own] replica dead context <id> body <p>: rc N (...)`, corpse line `... ctx N`,
+`[Stats] deadctx entered= notdead= refused=`. Judge: `ctx=` arm and `CTXFIXED` (pre-registered above, before any run).
