@@ -54,6 +54,15 @@
    "size": 20,
    "status": "unknown"
   },
+  "00431490": {
+   "addr": "00431490",
+   "claimed_at": null,
+   "name": "Entity_SetPosition (thiscall(ent, vec4*): translation row +0x40 = xyz with w kept by mask 0x25DEBD0, then sub_637B40(ent+0x10); v2 engine/objsdk SetPosition; IDA 2026-12-14 size 0x43)",
+   "owner": null,
+   "receipts": [],
+   "size": 67,
+   "status": "unknown"
+  },
   "004314E0": {
    "addr": "004314E0",
    "claimed_at": null,
