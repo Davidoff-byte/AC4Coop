@@ -31,7 +31,7 @@ struct Snapshot {
     unsigned version = 0;
 };
 
-enum class Op { Refresh, Add, Remove, UnlockAll, UnlockOne, Rebuild, AddRebuild };
+enum class Op { Refresh, Add, Remove, UnlockAll, UnlockOne, Rebuild, AddRebuild, Hold };
 
 // Install the game-thread pump (jmp detour at the Human update site 0x016FAACD). Returns false if the site bytes differ.
 bool InstallPump();
@@ -54,6 +54,9 @@ std::vector<std::string> RecentLog();
 void LogLine(const char* fmt, ...);
 
 const char* CategoryName(int cat);
+const char* WeaponTypeName(int weaponType);   // sub_1310D00 spelling; weapons' SubCategory is their WeaponType
+int SelectedFor(int weaponType);              // sub_1310B30; 0 = cannot be put in hand by the select call
+bool HoldableType(int weaponType);
 
 // The latest Equip/give or Remove the game thread ran (any thread): seq counts them; called = an owner resolved and the
 // game call was made; ok = it returned without an exception. player = the entity the owner resolved to.

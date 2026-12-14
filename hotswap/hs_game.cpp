@@ -30,7 +30,20 @@ constexpr uintptr_t kMakeHandle     = 0x00A0BDE0;  // HandleContainer* __thiscal
 constexpr uintptr_t kFreeHandle     = 0x00A094D0;  // void __thiscall(mgr, HandleContainer*) when refs reach 0
 constexpr uintptr_t kInvAdd         = 0x017F11E0;  // void __cdecl(HC** item, HC** owner, int n, int, int, int)
 constexpr uintptr_t kInvRemove      = 0x017F1440;  // void __cdecl(HC** item, HC** owner, int n, int, int)
-constexpr uintptr_t kRespawnPlayer  = 0x012F2D30;  // __stdcall(World* = entity+0x5C, char 1, info+36 | 0): as sub_12F3140 / sub_11C2BE0
+constexpr uintptr_t kRespawnPlayer  = 0x012F2D30;
+// Weapon in hand (AC4BFSP 1.08, read in IDA): sub_13905A0 cdecl(Entity*) -> Human*; sub_16A1000 thiscall(Human*, WeaponType,
+// bool force) retn 8 maps the type through sub_1310B30 and runs the statechart select (the call AC4Weapons uses live);
+// sub_16A11F0 thiscall(Human*) -> AssassinSelectedWeapon. Human+0x10C = weapon interface, vt+0x170 = sub_169A430
+// thiscall(iface, WeaponType) -> slot (pistol types 14/26/30/31 go to vt+0x60, the rest to vt+0x70); the slot holds a
+// handle to the weapon entity. WeaponComponent vt 0x027106A8: +0x30 WeaponType, +0x38 handle of its InventoryItemSettings.
+constexpr uintptr_t kGetHuman       = 0x013905A0;
+constexpr uintptr_t kSelectType     = 0x016A1000;
+constexpr uintptr_t kGetSelected    = 0x016A11F0;
+constexpr uint32_t  kWeaponVt       = 0x027106A8;
+// EconomicSystemSettings [0x04E3C820] (vt 0x02729190, repository vt 0x0271CF3C at +0x3C): +0x40 SmallArray<Handle>
+// InventoryItemList = every item the game knows (co-op v2 engine/itemtable.cpp AllItems / ListSlot).
+constexpr uintptr_t kEssGlobal      = 0x04E3C820;
+constexpr uint32_t  kEssVt          = 0x02729190, kEssRepoVt = 0x0271CF3C;  // __stdcall(World* = entity+0x5C, char 1, info+36 | 0): as sub_12F3140 / sub_11C2BE0
 
 // PlayerProgressionManager fields (reflection descriptors of class info 0x02919EA0)
 constexpr uint32_t kPpmOutfitMap   = 0x16C;  // SmallArray<OutfitItemDataMapping*>: {+0 Handle OutfitItem, +4 Handle Builder}
@@ -130,6 +143,23 @@ bool CallRespawn(uint32_t world, uint32_t infoPlus36) {
     __try { ((void(__stdcall*)(uint32_t, char, uint32_t))kRespawnPlayer)(world, 1, infoPlus36); return true; }
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+uint32_t CallGetHuman(uint32_t ent) {
+    __try { return ent ? ((uint32_t(__cdecl*)(uint32_t))kGetHuman)(ent) : 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+int CallGetSelected(uint32_t human) {
+    __try { return ((int(__thiscall*)(uint32_t))kGetSelected)(human); } __except (EXCEPTION_EXECUTE_HANDLER) { return -99; }
+}
+bool CallSelectType(uint32_t human, int type) {
+    __try { ((int(__thiscall*)(uint32_t, int, int))kSelectType)(human, type, 1); return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+uint32_t CallWeaponSlot(uint32_t human, int type) {
+    __try {
+        const uint32_t iface = human + 0x10C, vt = *(uint32_t*)iface;
+        const uint32_t* r = ((uint32_t*(__thiscall*)(uint32_t, int))(*(uint32_t*)(vt + 0x170)))(iface, type);
+        return r ? *r : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
 bool Wr8(uintptr_t a, uint8_t v) {
     __try { *(volatile uint8_t*)a = v; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -152,6 +182,10 @@ std::string GameText(int id) {
 // inventory add/remove take `HandleContainer**` (sub_17F11E0 / sub_17F1440 read *slot). The full catalogue
 // (EconomicSystemSettings +0x3C InventoryItemSettingsRepository +0x4 InventoryItemList) is not reached yet.
 struct Lists { const char* name; uint32_t off; };
+// Rope dart items (ids from AC4Weapons' ini, given live by it: "give rope darts: item 329B20B6A x3 ... added").
+constexpr uint64_t kRopeDartTool = 0x10DA4FB8Eull;   // ACGA_WR_Player-RopeDart (the tool)
+constexpr uint64_t kRopeDartPouch = 0x9428E04C9ull;  // ACGA_Upgrade_RopeDart_Pouch_1 (capacity)
+constexpr uint64_t kRopeDarts = 0x329B20B6Aull;      // ACGA_Rechargeable_Rope_Darts
 const Lists kPpmHandleLists[] = {
     {"InitialGained", 0xE8}, {"Pending", 0x78}, {"ShipCabin", 0xDC}, {"UncollectedOnMap", 0x200}};
 
@@ -217,6 +251,18 @@ void DoRefresh() {
             }
         // 4. other PPM handle lists
         for (const auto& l : kPpmHandleLists) AddHandleArray(s, seen, mapped, s.ppm + l.off, l.name);
+        // 5. the game's whole item list (EconomicSystemSettings +0x40): weapons and the rope dart items that no list above
+        //    holds yet. Rows whose settings are not loaded are skipped (counted).
+        const uint32_t ess = RdOr<uint32_t>(kEssGlobal, 0);
+        uint32_t ed = 0; uint16_t en = 0;
+        if (ess && RdOr<uint32_t>(ess, 0) == kEssVt && RdOr<uint32_t>(ess + 0x3C, 0) == kEssRepoVt && SmallArray(ess + 0x40, ed, en) && en < 8192)
+            for (uint16_t i = 0; i < en; ++i) {
+                const uint32_t slot = ed + 4u * i, hc = RdOr<uint32_t>(slot, 0);
+                const uint64_t id = hc ? ((uint64_t)RdOr<uint32_t>(hc + 0x10, 0) << 32) | RdOr<uint32_t>(hc + 0xC, 0) : 0;
+                const uint32_t st = HcObject(hc);
+                const bool rope = id == kRopeDartTool || id == kRopeDartPouch || id == kRopeDarts;
+                if (rope || (st && RdOr<int>(st + 0x18, -1) == 2)) AddRow(s, seen, mapped, slot, 0, rope ? "catalogue (rope dart)" : "catalogue");
+            }
         s.ok = true;
     }
     std::lock_guard<std::mutex> l(g_mx);
@@ -335,6 +381,80 @@ void DoRebuild() {
     LogLine("Rebuild: sub_12F2D30(world %08X, 1, %08X) player %08X%s", world, info ? info + 36 : 0, player, ok ? "" : "  -> EXCEPTION");
 }
 
+
+// ---------------------------------------------------------------- weapon in hand
+// "In hand": the item's SubCategory is its WeaponType (InventoryItemSettings Categorization {2, WeaponType}, AC4Weapons
+// survey [V]). If no weapon entity of that type carrying this item is built yet, give the item first and wait for the
+// game to build it; then select the type through the game's own select (sub_16A1000, force = 1). Only types that
+// sub_1310B30 maps to a selectable weapon can be held (pistols, darts and the rope dart are drawn by their own action).
+uint32_t WeaponCompOf(uint32_t ent) {
+    uint32_t arr = 0; uint16_t n = 0;
+    if (!ent || !Rd(ent + 0x60, arr) || !arr || !Rd(ent + 0x66, n) || n > 96) return 0;
+    for (uint16_t i = 0; i < n; ++i) {
+        const uint32_t c = RdOr<uint32_t>(arr + 4u * i, 0);
+        if (c && RdOr<uint32_t>(c, 0) == kWeaponVt) return c;
+    }
+    return 0;
+}
+// The weapon entity in the slot of `type`; *settingsOut = the InventoryItemSettings it was built from.
+uint32_t WeaponInSlot(uint32_t human, int type, uint32_t* settingsOut) {
+    const uint32_t ent = HcObject(CallWeaponSlot(human, type));
+    const uint32_t w = WeaponCompOf(ent);
+    if (settingsOut) *settingsOut = w ? HcObject(RdOr<uint32_t>(w + 0x38, 0)) : 0;
+    return w && RdOr<int>(w + 0x30, -1) == type ? ent : 0;
+}
+struct HoldJob { int phase = 0; uint32_t slot = 0, settings = 0; int type = 0; uint64_t t0 = 0; int before = 0; char label[200] = {}; };
+HoldJob g_hold;
+
+void DoHold(uint32_t slot) {
+    uint32_t settings = 0;
+    if (!StillValid(slot, settings)) { LogLine("In hand: row %08X changed - press Refresh", slot); return; }
+    const int cat = RdOr<int>(settings + 0x18, -1), type = RdOr<int>(settings + 0x1C, -1);
+    ItemLabel(slot, settings, g_hold.label, sizeof g_hold.label);
+    if (cat != 2 || !HoldableType(type)) { LogLine("In hand: %s is not a weapon type the select call takes (%s)", g_hold.label, WeaponTypeName(type)); return; }
+    g_hold.phase = 1; g_hold.slot = slot; g_hold.settings = settings; g_hold.type = type; g_hold.t0 = GetTickCount64();
+}
+
+void TickHold() {
+    if (!g_hold.phase) return;
+    const uint64_t now = GetTickCount64();
+    const uint32_t h = CallGetHuman(CallGetPlayer());
+    if (!h) { if (now - g_hold.t0 > 5000) { LogLine("In hand: no player Human - dropped"); g_hold.phase = 0; } return; }
+    uint32_t built = 0;
+    const uint32_t ent = WeaponInSlot(h, g_hold.type, &built);
+    switch (g_hold.phase) {
+    case 1:
+        if (ent && built == g_hold.settings) { g_hold.phase = 3; break; }
+        LogLine("In hand: %s not built in the %s slot (slot holds %08X) - giving it first", g_hold.label, WeaponTypeName(g_hold.type), ent);
+        DoInventory(true, g_hold.slot, 1);
+        g_hold.phase = 2; g_hold.t0 = now;
+        break;
+    case 2:
+        if (ent && built == g_hold.settings) { LogLine("In hand: built after %llu ms (entity %08X)", (unsigned long long)(now - g_hold.t0), ent); g_hold.phase = 3; }
+        else if (now - g_hold.t0 > 4000) {
+            LogLine("In hand: FAIL - after 4 s the %s slot still holds %08X built from %08X, not this item. Try +Rebuild, then In hand again.",
+                    WeaponTypeName(g_hold.type), ent, built);
+            g_hold.phase = 0;
+        }
+        break;
+    case 3: {
+        g_hold.before = CallGetSelected(h);
+        const bool ok = CallSelectType(h, g_hold.type);
+        LogLine("In hand: select %s (sub_16A1000 type %d, force)%s", WeaponTypeName(g_hold.type), g_hold.type, ok ? "" : "  -> EXCEPTION");
+        g_hold.phase = ok ? 4 : 0; g_hold.t0 = now;
+        break;
+    }
+    case 4:
+        if (now - g_hold.t0 < 1000) break;
+        {
+            const int sel = CallGetSelected(h), want = SelectedFor(g_hold.type);
+            LogLine("In hand: %s - selected weapon %d -> %d (wanted %d)", sel == want ? "PASS" : "FAIL", g_hold.before, sel, want);
+        }
+        g_hold.phase = 0;
+        break;
+    }
+}
+
 void RunReqInner(Op op, uint32_t data, int count) {
     switch (op) {
     case Op::Refresh: break;
@@ -344,6 +464,7 @@ void RunReqInner(Op op, uint32_t data, int count) {
     case Op::UnlockOne: DoUnlock(data); break;
     case Op::Rebuild: DoRebuild(); break;
     case Op::AddRebuild: DoInventory(true, data, count); DoRebuild(); break;
+    case Op::Hold: DoHold(data); return;   // the job refreshes nothing until it ends
     }
     DoRefresh();
 }
@@ -365,6 +486,7 @@ void __cdecl Pump() {
     InterlockedIncrement(&g_ticks);
     Req r{Op::Refresh, 0, 0};
     if (PopReq(r)) RunReq(r.op, r.data, r.count);
+    TickHold();
     if (g_tickHook) {
         const uint64_t now = GetTickCount64() * 1000ull;
         if (now - g_lastHookUs >= 10000ull) { g_lastHookUs = now; g_tickHook(now); }
@@ -492,6 +614,23 @@ void Request(Op op, uint32_t data, int count) {
 AddResult LastAdd() { std::lock_guard<std::mutex> l(g_mx); return g_lastAdd; }
 Snapshot GetSnapshot() { std::lock_guard<std::mutex> l(g_mx); return g_snap; }
 std::vector<std::string> RecentLog() { std::lock_guard<std::mutex> l(g_mx); return std::vector<std::string>(g_log.begin(), g_log.end()); }
+
+// WeaponType names exactly as the game's sub_1310D00 spells them (AC4BFSP 1.08).
+const char* WeaponTypeName(int t) {
+    static const char* const k[] = {"Unarmed", "Medium", "Machete(DLC)", "Heavy", "Long", "Musket", "Blunt", "Dual Wield",
+        "Dual Wield", "Machete", "?", "Hidden Blade", "Medium Blunt", "Crossbow", "RightHolsterPistol", "Bow", "Throwing dagger",
+        "Arrow", "Blowpipe", "BlowpipeNormalDart", "BlowpipeSleepDart", "BlowpipeBerserkDart", "Rock", "Gun", "AppleOfEden",
+        "RopeDart", "LeftHolsterPistol", "Explosive", "LeftHandKnife", "SnitchDrum", "LeftUpHolsterPistol", "RightUpHolsterPistol",
+        "?", "ShotGun"};
+    return t >= 0 && t < (int)(sizeof k / sizeof k[0]) ? k[t] : "?";
+}
+// sub_1310B30: WeaponType -> AssassinSelectedWeapon (0 = none: that type cannot be selected into the hand).
+int SelectedFor(int t) {
+    switch (t) { case 1: return 2; case 2: return 4; case 3: return 3; case 4: return 5; case 5: return 7; case 6: return 8;
+    case 7: case 8: return 9; case 9: return 10; case 13: return 6; case 32: return 11; }
+    return 0;
+}
+bool HoldableType(int t) { return SelectedFor(t) != 0; }
 
 const char* CategoryName(int cat) {
     switch (cat) {   // the values sub_15D6340 names (the rest are shown as numbers)

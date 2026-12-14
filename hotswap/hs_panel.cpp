@@ -22,7 +22,7 @@ struct Tab { const char* label; int cat; };   // cat -1 = all, -2 = other
 const Tab kTabs[] = {{"Outfits", 0x26}, {"Weapons", 2}, {"Ship", 0x33}, {"Upgrades", 6}, {"Collectibles", 9}, {"Other", -2}, {"All", -1}};
 
 const char* SubName(int cat, int sub) {
-    if (cat == 2) switch (sub) { case 2: return "machete"; case 7: return "dual swords"; case 26: return "gun"; }
+    if (cat == 2) return hs::WeaponTypeName(sub);   // a weapon's SubCategory is its WeaponType (sub_1310D00 names)
     if (cat == 9) switch (sub) { case 24: return "art"; case 27: return "map"; }
     if (cat == 0x33) switch (sub) {
         case 0: return "diving bell"; case 1: return "broadside"; case 2: return "bow chasers"; case 4: return "mortars";
@@ -62,6 +62,18 @@ void ItemTable(int cat) {
         return a->name < b->name;
     });
     ImGui::TextDisabled("%d item(s)", (int)rows.size());
+    if (cat == 2) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Give rope dart")) {
+            int n = 0;
+            for (const auto& it : g_snap.items)
+                if (it.objId == 0x10DA4FB8Eull || it.objId == 0x9428E04C9ull) { hs::Request(hs::Op::Add, it.data, 1); ++n; }
+                else if (it.objId == 0x329B20B6Aull) { hs::Request(hs::Op::Add, it.data, 3); ++n; }
+            if (!n) hs::LogLine("Give rope dart: none of its 3 items is in the list (load a save, press Refresh)");
+        }
+        Tip("Gives the rope dart tool (ACGA_WR_Player-RopeDart 0x10DA4FB8E), its pouch (0x9428E04C9) and 3 rope darts\n"
+            "(0x329B20B6A) through the game's inventory add. Filter 'rope' shows the rows.");
+    }
     const ImGuiTableFlags tf = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable;
     if (!ImGui::BeginTable("items", 4, tf, ImVec2(0, ImGui::GetContentRegionAvail().y - ImGui::GetTextLineHeightWithSpacing() * 7))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
@@ -99,6 +111,12 @@ void ItemTable(int cat) {
             ImGui::SameLine();
             if (ImGui::SmallButton("Remove")) hs::Request(hs::Op::Remove, it.data, g_count);
             Tip("Takes it out of the inventory (sub_17F1440).");
+            if (it.cat == 2 && hs::HoldableType(it.sub)) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("In hand")) hs::Request(hs::Op::Hold, it.data);
+                Tip("Puts this weapon in Edward's hand: gives it if it is not built yet, waits up to 4 s for the game to build\n"
+                    "it, then the game's own weapon select (sub_16A1000). The log line says PASS or FAIL.");
+            }
             if (it.cat != 0x26) {
                 ImGui::SameLine();
                 if (ImGui::SmallButton("+Rebuild")) hs::Request(hs::Op::AddRebuild, it.data, g_count);

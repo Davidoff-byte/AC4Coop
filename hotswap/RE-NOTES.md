@@ -210,3 +210,32 @@ The repo has **no license file**. krys has the author's permission to use it (ow
 - Overlays: AC4Main patches the dxgi swap-chain vtable and the dinput device vtables (its strings); ours does the same and chains, whichever goes second calls the first.
   F9 / F10 (AC4Main), L / P (AC4Weapons), Ctrl+F1..F12 (AC4Gfx; our F11 ignores the key while Ctrl is held). F11 is free in all three inis.
 - UNVERIFIED live: all of the above.
+
+## Weapon in hand + rope dart (2026-12-14, static; NOT run live yet)
+Read in IDA (AC4BFSP.exe 1.08, own copy `D:\AC4-RE\ida-hotswap`). AC4BFMP.exe not checked.
+
+| Address | What it is | How it is used |
+|---|---|---|
+| `sub_1310D00` | WeaponType → name (`Unarmed`, `Medium`, … `RopeDart` 25, `LeftHolsterPistol` 26, `ShotGun` 33) | Weapons tab "Kind" column. A weapon's SubCategory is its WeaponType (Categorization {2, WeaponType}; AC4Weapons survey). |
+| `sub_1310B30` | WeaponType → AssassinSelectedWeapon: 1→2, 2→4, 3→3, 4→5, 5→7, 6→8, 7/8→9, 9→10, 13→6, 32→11, else 0 | "In hand" is offered only where this is non-zero. Pistols (14/26/30/31), darts and the rope dart map to 0. |
+| `sub_16A1000` | thiscall(Human*, WeaponType, bool force), retn 8. Uses Human+0x108 statechart (state byte &7 == 1), maps via `sub_1310B30` and selects (`sub_13AB260`, `sub_13AAAF0`) | Called with force = 1. AC4Weapons calls it live. |
+| `sub_16A11F0` | thiscall(Human*) → current AssassinSelectedWeapon | Read 1 s after the select: PASS if it equals `sub_1310B30(type)`. |
+| `sub_169A430` | Human+0x10C iface vt+0x170: thiscall(iface, WeaponType) → slot (types 14/26/30/31 → vt+0x60, else vt+0x70) | The slot handle → weapon entity. WeaponComponent vt 0x027106A8, +0x30 WeaponType, +0x38 ItemSettings handle (AC4Weapons, live). |
+| `sub_13905A0` | cdecl(Entity*) → Human* (component via vt+0x48, minus 0x10C) | |
+
+The `PlayerProgressionCharacterData` +0x78/+0x7C "SelectedWeapon/SelectedEquipment" lead was not used. The class's reflection table at desc 0x0296DF28 does not list those fields by name (dump read, offsets up to +0x50). The game's own select call is the route instead.
+
+**In hand** (`Op::Hold`):
+1. If the type's slot has no entity built from this item, the item is given (`sub_17F11E0`).
+2. It waits up to 4 s for the game to build the entity.
+3. It selects the type.
+4. It logs PASS or FAIL.
+
+If the add does not build the weapon (the open L3/L3b question), it logs FAIL and suggests **+Rebuild** first.
+
+**Rope dart.** The panel's item list now also reads the game's whole item list (EconomicSystemSettings `[0x04E3C820]` +0x40, as co-op `itemtable.cpp`). From it, it adds every weapon (cat 2) and the three rope dart items:
+- `0x10DA4FB8E` ACGA_WR_Player-RopeDart (the tool)
+- `0x9428E04C9` its pouch
+- `0x329B20B6A` rope darts. AC4Weapons gave these live: "give rope darts: item 329B20B6A x3 … added".
+
+**Give rope dart** (Weapons tab) adds the tool and the pouch once, and 3 darts. Rows whose settings are not loaded are skipped and counted.
