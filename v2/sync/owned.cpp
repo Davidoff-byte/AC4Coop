@@ -1209,12 +1209,13 @@ void OwnUpdate(void* human) {
                 // Ground -> Dead switch (Kamzik's EnterContext / ExitCurrentContext, AC4BFCommunityPatches) into Dead state 2,
                 // which requests no action: the Ground chart and its state 115 (the idle re-request) are gone; the owner's
                 // relayed death action below is ours and keeps playing.
-                e.ctxRc = engine::npc::DeadContext(e.ent);
+                int ctxId = -1;   // 2026-12-14: CanDie first (deadctx.h); the main track's context id is logged (rc -2 cases)
+                e.ctxRc = engine::npc::DeadContext(e.ent, &ctxId);
                 (e.ctxRc == 1 ? s_ctxEntered : e.ctxRc == 0 ? s_ctxNotDead : s_ctxRefused).fetch_add(1, std::memory_order_relaxed);
                 if (s_killLines < kKillLineCap) {
                     ++s_killLines;
-                    LOGI("[Own] replica dead context %08X body %p: rc %d (%s) host %llu us\n", e.id, e.ent, e.ctxRc, deadctx::Name(e.ctxRc),
-                         (unsigned long long)net::HostNowUs());
+                    LOGI("[Own] replica dead context %08X body %p: rc %d (%s) ctx %d host %llu us\n", e.id, e.ent, e.ctxRc, deadctx::Name(e.ctxRc),
+                         ctxId, (unsigned long long)net::HostNowUs());
                 }
             }
             if (Cfg().replicaDieHold) {

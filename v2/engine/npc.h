@@ -106,8 +106,11 @@ int      Die(void* ent);
 // EnterContext(19); Kamzik's AC4BFCommunityPatches names 0x0052DFF0 / 0x0052C330), with the Dead chart's entry parameter 0:
 // Dead state 2 (no action request, no ragdoll, no per-frame work) instead of ReplicaDie=1's state 3 (its own death action;
 // T-pose in play54). The Ground chart, whose state 115 re-requested the idle, is gone afterwards. On the body's own update,
-// under the coordinator gate. Returns deadctx::Rc (1 entered; <= 0 see deadctx.h; nothing changed when < 0).
-int      DeadContext(void* ent);
+// under the coordinator gate. Returns deadctx::Rc (1 entered; <= 0 see deadctx.h; nothing changed when < 0, except that
+// CanDie may have added 14 to the chart's requested set, which the engine's own CanDie does every time it is asked).
+// 2026-12-14: CanDie (0x01D281B0) runs first, as in the engine: it is what requests transition 14 (rc -5 before).
+// ctxId (optional): the main track's context id (GetCurrentContextID), afterwards when it ran, else at the read.
+int      DeadContext(void* ent, int* ctxId = nullptr);
 
 // [Coop] ReplicaDieHold (dead guards standing, 2026-12-13; docs/v2/evidence/dead-guards-2026-12-13.md). A taken body
 // (BhvGenericNPC off) still runs its Human update (sub_16FA7D0), whose Ground chart re-requests the idle 0x5BE5AA3E

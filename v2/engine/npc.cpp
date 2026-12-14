@@ -441,7 +441,8 @@ int Die(void* entv) {
 // to use it): EnterContext 0x0052DFF0 (thiscall(actor, id), retn 4), ExitCurrentContext 0x0052C330 (thiscall(actor)),
 // GetCurrentContextID 0x0052C2E0 (thiscall(actor, track), retn 4). The rest is the engine's own Die sequence
 // (sub_1D6FBA0 at 0x01D6FC72, IDA SP 2026-12-13), with the Dead chart's entry parameter 0 instead of 1. See deadctx.h.
-int DeadContext(void* entv) {
+int DeadContext(void* entv, int* ctxId) {
+    if (ctxId) *ctxId = -1;
     Human* h = entv ? AIEntityHelper::GetHuman((Entity*)entv) : nullptr;
     deadctx::Ground g;
     g.human = (h && mem::Readable(h, 0x748)) ? (uintptr_t)h : 0;
@@ -454,9 +455,9 @@ int DeadContext(void* entv) {
     uint8_t track = 0;
     if (mem::Read(g.human + 0x100, &track) && track < 5) mem::Read(g.human + 8 + 48u * track + 0x14, &cur);
     g.current = cur;
+    if (ctxId && track < 5) *ctxId = ((int(__thiscall*)(void*, int))0x0052C2E0)(h, track);   // GetCurrentContextID (read only)
     if (g.fsm && mem::Read(g.fsm, &own) && own && mem::Read(own + 4, &act)) g.fsmActor = act;
-    if (g.path) mem::Read(g.path + 2, &g.kind);
-    if (g.fsm) { int t = 14; g.t14 = ((char(__thiscall*)(void*, int*))0x015DFE50)((void*)(g.fsm + 0x100), &t) != 0; }
+    if (g.path) { mem::Read(g.path + 2, &g.kind); mem::Read(g.path + 6, &g.state); }
     int rc = deadctx::CheckGround(g);
     if (rc) return rc;
     // stage 2: the Dead context (GetContextByID through the track owner, as sub_1B256F0 does; creates it if missing)
@@ -470,13 +471,24 @@ int DeadContext(void* entv) {
     }
     rc = deadctx::CheckDead(d);
     if (rc) return rc;
-    // the engine's sequence from here (0x01D6FC72): nothing below refuses
+    // stage 3: CanDie, as the engine (and npc::Die) does before Die: the Die interface is HumanGround+0x28 (HumanGround
+    // vt[8] 0x01CB8EB0, id 99 -> this+40), whose +0x78 is the chart (== HG+0xA0, read above). Kind 2, state != 135:
+    // sub_1D03E50 only adds 14 to the requested set fsm+0x100 (0x01D03EB1) and answers 2. Then Die's own check.
+    void* i99 = ((void*(__thiscall*)(void*, int))0x0169A120)(h, 99);
+    const bool canDie = i99 == (void*)(uintptr_t)(g.ground + 0x28) &&
+                        ((uint8_t(__thiscall*)(void*, int))0x01D281B0)(i99, 0) != 0;
+    int t = 14;
+    const bool t14 = canDie && ((char(__thiscall*)(void*, int*))0x015DFE50)((void*)(g.fsm + 0x100), &t) != 0;
+    rc = deadctx::CheckRequested(canDie, t14);
+    if (rc) return rc;
+    // the engine's sequence from here (0x01D6FC72): nothing below refuses; sub_59AA90 clears the requested set (our 14)
     ((void(__thiscall*)(void*))0x0059AA90)((void*)(g.fsm + 0xE0));
     ((void(__thiscall*)(void*))0x0052C330)(h);                         // ExitCurrentContext (Ground)
     volatile int32_t* p = (volatile int32_t*)d.slot;                   // sub_13949F0 / sub_1394A10, value 0 (state 2)
     p[0] = -11; p[0] = 0; p[2] = 0x01426100; p[1] = 0;                 // [2] = nullsub_26, [1] = no ragdoll parameter
     ((int(__thiscall*)(void*, int))0x01D659D0)((void*)g.fsm, 663);     // Ground teardown sub_1D621D0 + EnterContext(663-644 = 19)
     const int now = ((int(__thiscall*)(void*, int))0x0052C2E0)(h, track);
+    if (ctxId) *ctxId = now;
     return now == 19 ? deadctx::kEntered : deadctx::kRanNotDead;
 }
 

@@ -123,13 +123,30 @@ function HostPath($ent, $fromLine) {   # the newest path the host logged for bod
   }
   $null
 }
+function AltFighter($fromLine, $skip) {   # rig v4: (guest row, host row, path) of a body the host logs at 4/26, or $null
+  $lines = @(Get-Content $hostLog | Select-Object -Skip $fromLine | Select-String -SimpleMatch '[Combat] near the puppet')
+  if (-not $lines.Count) { return $null }
+  $hits = [regex]::Matches($lines[$lines.Count - 1].Line, '([0-9A-F]{8})@[\d.]+m path (\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)')
+  $cand = @($hits | Where-Object { $_.Groups[1].Value -ne $skip -and [int]$_.Groups[5].Value -eq 4 -and [int]$_.Groups[6].Value -eq 26 })
+  if (-not $cand.Count) { return $null }
+  $hostRows = @(Rows $hostId 40)
+  foreach ($c in $cand) {
+    $hr = $hostRows | Where-Object { $_.Ent -eq $c.Groups[1].Value } | Select-Object -First 1
+    if (-not $hr -or -not (NotCorpse $hr)) { continue }
+    $gr = Live $guestId $hr.X $hr.Y 40 | Where-Object { ($_.X - $hr.X) * ($_.X - $hr.X) + ($_.Y - $hr.Y) * ($_.Y - $hr.Y) -lt 1.0 } | Select-Object -First 1
+    if ($gr) { return @($gr, $hr, @(2..7 | ForEach-Object { [int]$c.Groups[$_].Value })) }
+  }
+  $null
+}
 "phase K at $(Get-Date -Format HH:mm:ss.fff) guestLogLine $(LogLines $guestId) hostLogLine $(LogLines $hostId)"
 $g = Me $guestId
 "host to 4 m from the guest: $(P $hostId teleport ($g[0] + 4) $g[1] (([regex]::Match("$(P $guestId status)", 'pos=\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')).Groups[3].Value) | Select-Object -Last 1)"
 "guest notoriety max: $(P $guestId notoriety max | Select-Object -Last 1)"
 Start-Sleep 8
 $done = 0; $preOk = 0
-for ($k = 0; $k -lt ($Kills + 6) -and $done -lt $Kills; ++$k) {
+# rig v4: up to $MaxKills kills until $Kills are done AND $WantOk of them were path-ok (V needs >= 3 from 4/26/27)
+$MaxKills = 12; $WantOk = 4
+for ($k = 0; $k -lt ($MaxKills + 6) -and $done -lt $MaxKills -and ($done -lt $Kills -or $preOk -lt $WantOk); ++$k) {
   if (Test-Path $stopFile) { "deadguard_rig: stop file"; break }
   $m = Me $guestId
   $b = $null; $o = $null
@@ -142,15 +159,25 @@ for ($k = 0; $k -lt ($Kills + 6) -and $done -lt $Kills; ++$k) {
   if ($p) { Go $guestId $p 'guest' }
   $from = (LogLines $hostId)
   "  fight $($b.Ent) (host body $($o.Ent)): stim $(P $guestId stim $b.Ent --id 257 | Select-Object -Last 1) | provoke $(P $guestId lifehit $b.Ent 5 | Select-Object -Last 1)"
-  $t0 = Get-Date; $path = $null; $ok = $false
+  $t0 = Get-Date; $path = $null; $ok = $false; $swapped = ''
   while (((Get-Date) - $t0).TotalSeconds -lt $PathWaitSec) {
     Start-Sleep 1
     $path = HostPath $o.Ent $from
     if ($path -and $path[3] -eq 4 -and $path[4] -eq 26) { $ok = $true; break }
+    # rig v4 (2026-12-14): the stim + provoke target reached 4/26/27 on 1 of 8 kills in dg-ctx control (hold 0 ctx 0:
+    # 2 x 0/0/0/0/0/0 = not in the Ground context, 5 x not among the host's 4 logged bodies), 5 of 8 and 3 of 8 in the
+    # ctx arms. The soldiers the guest's notoriety pulled in are in that state on their own: after 2 s, take any body the
+    # host's newest "near the puppet" line (after $from) shows at 4/26 that has a live, uncorpsed pair on the guest
+    # within 1 m. The wait still reports the path of the body actually killed.
+    if (((Get-Date) - $t0).TotalSeconds -ge 2) {
+      $alt = AltFighter $from $o.Ent
+      if ($alt) { $b = $alt[0]; $o = $alt[1]; $path = $alt[2]; $ok = $true; $swapped = " (swapped to a body already at 4/26)"; break }
+    }
   }
   $ps6 = if ($path) { $path -join '/' } else { 'none logged' }
-  "  path wait $(if ($ok) { 'ok' } else { 'timeout' }) after $([math]::Round(((Get-Date) - $t0).TotalSeconds, 1)) s: host body $($o.Ent) path $ps6"
+  "  path wait $(if ($ok) { 'ok' } else { 'timeout' }) after $([math]::Round(((Get-Date) - $t0).TotalSeconds, 1)) s: host body $($o.Ent) path $ps6$swapped"
   if ($ok) { $preOk++ }
+  if ($swapped) { $p = GroundNear $guestId $b 2.5; if ($p) { Go $guestId $p 'guest' } }
   $m = Me $guestId
   $now = Live $guestId $b.X $b.Y 40 | Where-Object { $_.Ent -eq $b.Ent } | Select-Object -First 1
   if ($now) { $b = $now }
