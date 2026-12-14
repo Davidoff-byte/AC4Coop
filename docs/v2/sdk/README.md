@@ -5,7 +5,7 @@ ships, the Jackdaw, any placed world object), the NPC AI, moving and animating b
 entity lifetime and the rest of the game state a co-op mod has to touch. The AC4Coop co-op mod is built on it: all 71
 sync files under `v2/sync` reach the engine only through these headers, and a gate keeps it that way.
 
-- **Every name:** [API.md](API.md) (604 names, generated from the headers by `tools/sdk_doc.py`).
+- **Every name:** [API.md](API.md) (614 names, generated from the headers by `tools/sdk_doc.py`).
 - **Design and proofs:** [../design/coop-sdk.md](../design/coop-sdk.md).
 - **Reverse-engineering notes behind it:** `docs/v2/re/` (spawner-system, object-spawning, movement-stack,
   entity-component-tick, npc-spawning).
@@ -48,6 +48,7 @@ Build: Visual Studio 2022+ toolset v143, Win32. `v2/AC4Coop2.vcxproj` (Release o
 | | `sdk::spawn::keys` | the spawn key: an id for a spawned body that two copies of the game compute the same way |
 | | `sdk::spawn::object` | any other world object: instantiate a template or clone a placed object, place, add, remove, list the world |
 | `spawnfeed.h` | `sdk::spawn` | one ordered stream of every finished spawn, any number of readers |
+| `coop.h` | `sdk::coop` | co-op classes: a body becomes a `CoopHuman` / `CoopAnimal`, an engine class of its own whose update the engine calls ([../re/coop-classes.md](../re/coop-classes.md)) |
 | `puppet.h` | `sdk::puppet` | the remote player's body: build with its look and weapons, add and remove, the copy drive |
 | `ai.h` | `sdk::ai` | find NPCs, take and release them, health, kills, death and the Dead AI context, action hold |
 | `drive.h` | `sdk::drive` | write a body's matrix, play an action alias, set the ratio, freeze |
@@ -60,12 +61,23 @@ Build: Visual Studio 2022+ toolset v143, Win32. `v2/AC4Coop2.vcxproj` (Release o
 | `crowd.h` | `sdk::crowd::*` | civilians: the herder keep and the crowd load radius |
 | `env.h` | `sdk::env::weather` | weather and time of day |
 
-The first nine are written by hand and grouped by purpose. `naval`, `combat`, `player`, `crowd` and `env` are generated
+The first ten are written by hand and grouped by purpose. `naval`, `combat`, `player`, `crowd` and `env` are generated
 by `tools/sdk_curate.py`, which gives one sub-namespace per engine module with every public name listed.
 
 Each SDK name is the engine module's own function, re-exported with a `using` declaration. The thread rule, the
 addresses it calls and the run that measured it are written on the declaration in `v2/engine/<module>.h`, and
 [API.md](API.md) copies those notes next to each name.
+
+## Co-op classes
+
+This is Kamzik's "custom co-op classes instead of hooking" step, for the bodies co-op drives. A body becomes a
+`CoopHuman` (or `CoopAnimal`): an engine class derived from Human (AnimalActor) the way the engine's own classes derive,
+with a vtable that is the base's except for the per-frame update. `sdk::coop::Adopt(body)` swaps that one body's vtable
+pointer. From then on the engine itself calls the class's update for it, which runs the engine's update and then the
+body's co-op work. Nothing in the game's code or shared tables is patched for it, and every other body is untouched.
+The partner's puppet, guard copies, owned NPCs and animals are adopted where they are bound. Turn it on with
+`[Coop] CoopClasses=1`. It is built and unit-tested, but has not been run in the game yet. The local player's tick and
+the event hooks still use hooks; replacing them is next. See [../re/coop-classes.md](../re/coop-classes.md).
 
 ## Rules
 
@@ -132,6 +144,7 @@ move onto the SDK were proven by build identity (below), not by play.
 | `drive::nav` | signature gate PASS; as the visual drive of a remote body, rejected (34.9 % animation match on foot) | `docs/v2/evidence/movesdk-gate-2026-12-13.md` |
 | puppet copy drive | yes: animation identity 98.1 % / 94.5 % (one direction under the 98 % bar); ledge desync open | `docs/v2/evidence/sanim-run1-2026-12-14.md` |
 | `ai` Dead context (`ReplicaDieContext`) | **no**: static only | `docs/v2/evidence/dead-guards-2026-12-13.md` |
+| co-op classes (`sdk::coop`) | **no**: static RE, a signature gate (4 / 4 offline), unit tests with a mutation check; live check C1-C5 written | `docs/v2/re/coop-classes.md` |
 | spawn feed | **no**: unit tests (3, a mutation check fails them) | `tests/test_spawnfeed.cpp` |
 | examples and census | **no**: they build (DevTools) and the matcher's selftest passes | `v2/sdk/examples/`, `tools/census_match.py` |
 | move of `v2/sync` onto the SDK | identical machine code: whole `.text` for 24 files, 3137 / 3137 functions for the other 30 | `../design/coop-sdk.md` |
@@ -139,7 +152,8 @@ move onto the SDK were proven by build identity (below), not by play.
 
 The gates run before every commit: `tools/v2_ini_check.py`, `tools/spine_gate.py`, `tools/verify_signatures.py`,
 `tools/movesdk_sigs_check.py`, `tools/objsdk_sigs_check.py`, `tools/sdk_layer_gate.py`, `tools/sdk_curate.py --check`
-and `tools/sdk_doc.py --check`, plus 162 unit tests.
+and `tools/sdk_doc.py --check`, plus 164 unit tests. `tools/coopclass_sigs_check.py`, `movesdk_sigs_check.py` and `objsdk_sigs_check.py` check the
+signature gates offline against the reference exe.
 
 ## Credits
 
@@ -152,6 +166,8 @@ and `tools/sdk_doc.py --check`, plus 162 unit tests.
     `docs/v2/re/entity-component-tick.md` Â§2.
   - His advice to drive co-op bodies through the engine's own movement, rather than hooks or matrix writes, started the
     movement SDK (`sdk::drive::nav`, `docs/v2/design/nav-replica.md`).
+  - His advice to add custom co-op classes instead of hooking existing code is what `sdk::coop` builds (`CoopHuman`,
+    `CoopAnimal`; `docs/v2/re/coop-classes.md`).
   - The co-op repository began from his AC4Coop skeleton, which has since been fully rewritten (see `CREDITS.md`).
 - Everything else, including the RE, the engine modules, the sync layer and the gates, is Davidoff-byte's work on this
   project.

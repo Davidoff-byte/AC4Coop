@@ -21,6 +21,8 @@ against `AC4BFSP.exe` 1.08 before use.
   component study (`docs/v2/re/entity-component-tick.md` §2).
 - His advice to drive co-op bodies through the engine's own movement started the movement SDK (`sdk::drive::nav`,
   `docs/v2/design/nav-replica.md`).
+- His advice to add custom co-op classes into the game instead of hooking existing code is what the co-op classes
+  build (`sdk::coop`, `v2/engine/coopclass.h`, `docs/v2/re/coop-classes.md`).
 
 ## Initial framework: replaced
 

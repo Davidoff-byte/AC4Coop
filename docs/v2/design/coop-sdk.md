@@ -88,6 +88,12 @@ Every SDK name is the engine function itself (a C++ using-declaration), so the m
 measurement). New engine exports for it: `engine::objsdk::WorldEntityList` / `DescribeEntity` (wrappers over existing
 reads, no new engine address).
 
+## Co-op classes (2026-12-14)
+
+`sdk::coop` / `engine/coopclass`: the bodies co-op drives become engine classes of their own (`CoopHuman`,
+`CoopAnimal`: the base vtable with the update overridden, adopted per body), so the engine calls their update instead of
+a shared hook filtering every body. `[Coop] CoopClasses` (default 0). RE and live check: `docs/v2/re/coop-classes.md`.
+
 ## Open
 
 - The movement SDK is still worked on in its own thread (ledge desync, S-anim). Its later commits merge into this branch

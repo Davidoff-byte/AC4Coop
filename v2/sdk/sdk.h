@@ -10,6 +10,7 @@
 //   sdk::drive    moving and animating a body: matrix, action alias / ratio, the engine's own
 //                 navigation and ground intent (drive::nav)                                        (sdk/drive.h)
 //   sdk::avatar   the local player's pose / animation capture and action controllers              (sdk/avatar.h)
+//   sdk::coop     co-op classes: a body becomes CoopHuman / CoopAnimal, the engine calls its update  (sdk/coop.h)
 //   sdk::math     transforms and quaternions (pure)                                                (sdk/math.h)
 //   sdk::naval    ships, naval rules, damage stages, broadsides, Jackdaw look, ship PvP, forts      (sdk/naval.h)
 //   sdk::combat   fight hits, stimuli / sight, hit FX, assassinations, darts, smoke, coordinators  (sdk/combat.h)
@@ -31,6 +32,7 @@
 //
 // Binary: AC4BFSP.exe 1.08 only (BuildGate). AC4BFMP.exe is not covered by any SDK entry.
 #include "ai.h"
+#include "coop.h"
 #include "avatar.h"
 #include "combat.h"
 #include "crowd.h"

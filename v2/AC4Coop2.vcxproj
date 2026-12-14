@@ -159,6 +159,7 @@
     <ClCompile Include="engine\puppet_drive.cpp" />
     <ClCompile Include="engine\movesdk.cpp" />
     <ClCompile Include="engine\objsdk.cpp" />
+    <ClCompile Include="engine\coopclass.cpp" />
     <ClCompile Include="engine\world.cpp" />
     <ClCompile Include="engine\title.cpp" />
     <ClCompile Include="engine\HookMath.cpp" />

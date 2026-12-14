@@ -19,6 +19,7 @@
 #include "avatar.h"
 #include "guard_wire.h"
 #include "deck.h"
+#include "../sdk/coop.h"
 #include "../sdk/combat.h"
 #include "kinds.h"
 #include "owners.h"
@@ -399,6 +400,7 @@ void Attach(Entry& e, const sdk::ai::Guard& g, uint8_t pairedBy) {
     e.snap = g; e.haveSnap = true; e.lastSeenUs = g_lastScanUs;
     e.want.store(e.role == own::Role::Replica ? 1 : 2, std::memory_order_release);
     e.human.store(sdk::entity::HumanOf(g.ent), std::memory_order_release);
+    sdk::coop::Adopt(e.human.load(std::memory_order_relaxed));   // [Coop] CoopClasses (Human or AnimalActor)
     e.unloadAtUs = 0; e.lastBodyHostUs = net::HostNowUs();
     if (!e.loaded) { e.loaded = true; g_tablePtr->Loaded(e.id); }
     if (Cfg().fighterType && e.ftype >= 2 && OthersGuardFwd(e)) {   // the S-ftype oracle: a body here of its owner's type
@@ -1143,6 +1145,7 @@ void AnimalBind(void* actor) {
         void* const had = e.human.load(std::memory_order_acquire);
         if (had == actor) return;
         e.human.store(actor, std::memory_order_release);
+        sdk::coop::Adopt(actor);   // [Coop] CoopClasses: the actor becomes a CoopAnimal
         if (s_lines.fetch_add(1, std::memory_order_relaxed) < 40)
             LOGI("[Civ] animal %08X actor %p bound to body %p via %s; GetHuman gave %p host %llu us\n", e.id, actor, e.ent,
                  ent == c4 && ent == c108 ? "+4 and +0x108" : ent == c4 ? "+4" : "+0x108+4", had, (unsigned long long)net::HostNowUs());

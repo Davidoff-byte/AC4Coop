@@ -17,7 +17,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SDK = ROOT / "v2" / "sdk"
 ENG = ROOT / "v2" / "engine"
 OUT = ROOT / "docs" / "v2" / "sdk" / "API.md"
-ORDER = ["world", "entity", "spawn", "spawnfeed", "puppet", "ai", "drive", "avatar", "math",
+ORDER = ["world", "entity", "spawn", "spawnfeed", "puppet", "coop", "ai", "drive", "avatar", "math",
          "naval", "combat", "player", "crowd", "env"]
 
 USING = re.compile(r"^\s*using\s+engine::((?:\w+::)*)(\w+)\s*;\s*(?://\s*(.*))?$")

@@ -32,6 +32,9 @@ uint64_t TickCount();
 // are the only two code callers of the base update sub_52DF80. Init only; a vtable slot swap (HookManager PointerSlot).
 bool InstallAnimalUpdate();
 uint32_t AnimalUpdates();
+// [Coop] CoopClasses (engine/coopclass.h): the own-update handlers of an adopted body run from its co-op class update
+// instead of the shared Human update detour / AnimalActor slot. Init only, after coopclass::Gate.
+void InstallCoopClasses();
 void SetAnimalPre(OwnUpdateFn fn);   // init only: runs before the own-update handlers in every AnimalActor update   // AnimalActor updates seen by the thunk since boot (diagnostic)
 
 }  // namespace v2::tick

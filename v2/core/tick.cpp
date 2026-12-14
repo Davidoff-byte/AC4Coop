@@ -4,6 +4,7 @@
 #include "log.h"
 #include "config.h"
 #include "../engine/world.h"
+#include "../engine/coopclass.h"
 
 #include <windows.h>
 #include <atomic>
@@ -137,6 +138,11 @@ void RunTick(void* human, bool fallback) {
         LOGI("[Stats] tick hz=%.1f fallback=%llu episodes=%llu maxUs=%llu cmdDropped=%u logDropped=%u\n", g_statTicks / s,
              (unsigned long long)g_statFallback, (unsigned long long)g_statEpisodes, (unsigned long long)g_statMaxUs,
              g_cmdDropped.load(), log::Dropped());
+        if (engine::coopclass::Enabled()) {   // [Coop] CoopClasses (docs/v2/re/coop-classes.md live check C2)
+            const engine::coopclass::Stats c = engine::coopclass::Counters();
+            LOGI("[Stats] coopclass adopts=%u already=%u refused=%u releases=%u updates human=%u animal=%u\n", c.adopts,
+                 c.already, c.refused, c.releases, c.updates[engine::coopclass::kHuman], c.updates[engine::coopclass::kAnimal]);
+        }
         g_statT0 = t1; g_statTicks = g_statFallback = g_statMaxUs = g_statEpisodes = 0;
     }
     g_inTick.store(0);
@@ -169,6 +175,9 @@ void __cdecl OnHumanUpdate(void* human) {
         if (g_witness.compare_exchange_strong(w, human)) { g_witnessUs.store(now); g_witnessFrames.store(0); }
     }
     if (!g_inWorld.load(std::memory_order_acquire)) return;   // a load or reload: the handlers' bodies may be freed
+    // A co-op body (engine/coopclass, [Coop] CoopClasses): its own class update runs the handlers after the engine's
+    // update (OnCoopUpdate), so each body's handlers still run once per update.
+    if (engine::coopclass::KindOf(human) >= 0) return;
     for (int i = 0; i < g_ownN; ++i) g_own[i].fn(human);
 }
 
@@ -232,6 +241,19 @@ __declspec(naked) void AnimalUpdateThunk() {   // thiscall: ecx = the AnimalActo
     }
 }
 }  // namespace
+
+namespace {
+// The co-op classes' update (engine/coopclass): a body the sync layer adopted gets its handlers here, from its own class
+// update, after the engine's update of it; the shared paths above skip it. An AnimalActor that is a co-op body no longer
+// passes through the shared slot thunk, so AnimalPre runs here too.
+void OnCoopUpdate(void* actor, int kind) {
+    if (!actor || !g_ready.load(std::memory_order_acquire) || !g_inWorld.load(std::memory_order_acquire)) return;
+    if (kind == engine::coopclass::kAnimal && g_animalPre) g_animalPre(actor);
+    for (int i = 0; i < g_ownN; ++i) g_own[i].fn(actor);
+}
+}  // namespace
+
+void InstallCoopClasses() { engine::coopclass::SetUpdate(&OnCoopUpdate); }
 
 void SetAnimalPre(OwnUpdateFn fn) { g_animalPre = fn; }
 uint32_t AnimalUpdates() { return g_animalCalls.load(std::memory_order_relaxed); }

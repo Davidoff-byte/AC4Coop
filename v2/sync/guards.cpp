@@ -18,6 +18,7 @@
 #include "../core/interp.h"
 #include "../core/log.h"
 #include "../core/tick.h"
+#include "../sdk/coop.h"
 #include "../sdk/ai.h"
 #include "../sdk/drive.h"
 #include "../sdk/entity.h"
@@ -355,6 +356,7 @@ void Bind(uint64_t nowUs) {
         c.svc = sdk::ai::HealthService(c.ent); c.life.store(0); c.dyingUpdates = 0;
         c.gen = tick::WorldGen();
         c.human.store(sdk::entity::HumanOf(c.ent), std::memory_order_release);
+        sdk::coop::Adopt(c.human.load(std::memory_order_relaxed));   // [Coop] CoopClasses
         ++c_binds;
     }
 }
@@ -395,6 +397,7 @@ void OwnUpdate(void* human) {
         if (c.release.load(std::memory_order_acquire)) {
             if (c.taken) sdk::ai::Release(c.ent);
             c.taken = false;
+            sdk::coop::Release(human);   // alive (StillIs above): back to a plain Human
             c.human.store(nullptr, std::memory_order_release);
             c.release.store(2, std::memory_order_release);   // the tick frees the slot
             return;

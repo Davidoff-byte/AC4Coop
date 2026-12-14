@@ -67,6 +67,7 @@
     <ClCompile Include="test_sigscan.cpp" />
     <ClCompile Include="test_navrep.cpp" />
     <ClCompile Include="test_spawnfeed.cpp" />
+    <ClCompile Include="test_coopclass.cpp" />
     <ClCompile Include="..\net\codec.cpp" />
     <ClCompile Include="..\net\lobbycode.cpp" />
     <ClCompile Include="..\net\stun.cpp" />

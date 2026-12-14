@@ -15,6 +15,7 @@
 #include "../core/log.h"
 #include "../core/mem.h"
 #include "../core/tick.h"
+#include "../sdk/coop.h"
 #include "../sdk/player.h"
 #include "../sdk/combat.h"
 #include "../sdk/entity.h"
@@ -410,6 +411,7 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
         v.gearTried = false; v.gearAtUs = hostNow + 2000000;
         v.drive = sdk::puppet::DriveState{};
         v.human.store(sdk::puppet::HumanOf(ent), std::memory_order_release);
+        sdk::coop::Adopt(v.human.load(std::memory_order_relaxed));   // [Coop] CoopClasses: the puppet becomes a CoopHuman
         g_puppetPub[id].store(ent, std::memory_order_release);
         LOGI("[Avatar] puppet of peer %u spawned: entity %p human %p at (%.1f, %.1f, %.1f)\n", id, ent, v.human.load(),
              p.pos[0], p.pos[1], p.pos[2]);
