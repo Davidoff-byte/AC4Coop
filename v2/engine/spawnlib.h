@@ -32,6 +32,10 @@ struct Stats { uint32_t lib, libArch, wants, refusedNoSpec, refusedThrottle, fir
                unarmed, busy, dying, redirected, redirectFail, reqGone, fallback, blobSkipped,
                placeNull, tryCap; };   // tryCap: Want refused by the 2-tries-per-tag-per-60-s cap (of refusedThrottle)   // placeNull: PlaceNullGuard refused to place a null entity (would have crashed)   // fallback: another fighter class
 Stats Get();
+// World changes (tick::WorldGen moved on): in-flight builds dropped (fly) and finished records never handed out (done),
+// because their bodies belonged to the old world. The Take functions only ever return bodies of the current world.
+struct Stale { uint32_t fly, done; };
+Stale GetStale();
 uint32_t TypeFallbacks();   // [Coop] FighterTypeFallback: replica builds from a spec of another fight type
 
 // ---- ship replay (phase 4a; v1 src/ship_spawn_replay.cpp + the ship path of src/spawn_lib.cpp, evidence
@@ -63,6 +67,7 @@ bool TakeBuiltShip(uint32_t* tag, uint32_t* cls, void** ent);   // game tick: on
 // entity goes to TakeJackdaw, never to the AI-ship binding. Game tick.
 bool  WantJackdaw(uint32_t tag);
 void* TakeJackdaw(uint32_t* tag);
+uint32_t JackdawReady();   // game tick: the tag of the finished Jackdaw waiting for TakeJackdaw (0 = none); does not take it
 // [Coop] PeerShipLook (docs/v2/design/ghost-appearance.md): the template step above frees and clears params+0x14 (the
 // RowSelector that picks the Jackdaw's parts; sub_469CC0 0x00469CEB / 0x00469D02); the engine's player path then sets its
 // own (0x01309671). For a Jackdaw build, `fn(tag)` may return a fresh engine RowSelector (engine/shiplook MakeSelector):

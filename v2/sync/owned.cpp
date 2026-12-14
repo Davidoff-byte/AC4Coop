@@ -371,6 +371,11 @@ void CivShowAll() {
 
 void Reset(Entry& e) {
     if (e.deckHidden) SafeHide(e, 0);   // [Coop] CrewDeck: never leave a body hidden
+    // [Coop] CoopClasses: a body leaves the class when it leaves co-op's table, not at a hand-back (a handed-back body is
+    // still followed: its owner streams it, and Take may drive it again). Only a live body of this world: a freed one went
+    // back to its engine vtable in its own destructor.
+    if (void* h = e.human.load(std::memory_order_acquire); h && e.ent && e.gen == tick::WorldGen() && sdk::entity::StillIs(e.handle, e.ent))
+        sdk::coop::Release(h);
     if (const uintptr_t ac = e.holdAc.exchange(0)) sdk::ai::UnholdAc(ac);   // ReplicaDieHold: the NetId ends here
     if (e.used && e.role != own::Role::Unowned && s_edges < 800) {   // the NetId ends here: close its timeline
         ++s_edges;

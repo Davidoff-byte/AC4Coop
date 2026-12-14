@@ -61,6 +61,7 @@ struct Plan {                                // tick -> the puppet's own update 
 };
 
 struct Remote {
+    void*                 unplaced = nullptr; uint32_t unplacedGen = 0; sdk::puppet::LookUsed unplacedUsed;   // built, but AddToWorld refused (no world): placed on the next try
     uint32_t              lookHash = 0; uint64_t lookAtUs = 0; bool lookFull = true; int lookTries = 0;   // [Coop] PuppetLook
     uint32_t              lookPendHash = 0; uint64_t lookPendUs = 0;   // the look being waited for (its builder) and since when
     uint32_t              blendLerps = 0;   // [Coop] PuppetBlendLerp: plans whose blends were interpolated
@@ -394,13 +395,21 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
         sdk::puppet::Fail why;
         sdk::puppet::Look look; sdk::puppet::LookUsed used;
         const bool haveLook = puppetlook::Get(id, &look);
-        void* ent = sdk::puppet::Build(why, haveLook ? &look : nullptr, &used);
+        void* ent = nullptr;
+        if (v.unplaced && v.unplacedGen == tick::WorldGen()) { ent = v.unplaced; used = v.unplacedUsed; }   // a body built last time
+        else ent = sdk::puppet::Build(why, haveLook ? &look : nullptr, &used);
+        v.unplaced = nullptr;
         if (!ent) {
             ++v.spawnFails; v.lastFail = why; v.retryAtUs = hostNow + kSpawnRetryUs;
             LOGW("[Avatar] puppet of peer %u: %s\n", id, sdk::puppet::FailName(why));
             return;
         }
-        sdk::puppet::AddToWorld(ent, p.pos);
+        if (!sdk::puppet::AddToWorld(ent, p.pos)) {   // no current world: keep the body and place it on the next try (no rebuild)
+            v.unplaced = ent; v.unplacedGen = tick::WorldGen(); v.unplacedUsed = used; ++v.spawnFails; v.retryAtUs = hostNow + kSpawnRetryUs;
+            LOGW("[Avatar] puppet of peer %u: built %p but not added to the world (no current world); next try in %llu ms\n", id, ent,
+                 (unsigned long long)(kSpawnRetryUs / 1000));
+            return;
+        }
         v.ent = ent; v.gen = tick::WorldGen(); v.handle = 0; ++v.spawns;
         if (haveLook) {
             v.lookHash = puppetlook::HashOf(id); v.lookAtUs = hostNow;

@@ -282,6 +282,9 @@ std::atomic<int> g_declineOn{0};
 Bound* ById(uint32_t id) { for (Bound& b : g_b) if (b.used && b.netId == id) return &b; return nullptr; }
 
 uint32_t g_removed = 0, g_engineRemoved = 0;   // engineRemoved: [Coop] RemoveOnce, bound hulls whose removal the engine queued
+uint32_t g_resGot = 0, g_resGiven = 0, g_resOrphan = 0, g_resBound = 0, g_resLost = 0, g_wantsAsked = 0;
+void AddOrphan(void* ent, uint32_t gen, uint64_t tUs);   // below: a built hull no record holds, removed once settled
+
 // A hull our spawner built leaves with its record (the engine's own ship removal, engine/ship Remove): it is no ship of
 // the guest's own traffic, and left alone it would sail on as a guest-only ship (A3). Others get their drive back.
 void Unbind(Bound& b) {
@@ -290,7 +293,12 @@ void Unbind(Bound& b) {
         else if (b.driveOff) sdk::naval::ship::DriveRestore(b.ent, b.comp, b.saved);
     }
     if (b.ent) ++g_unbinds;
+    // A hull built for this record but never bound (its record went first) is ours alone: without this it sailed on as a
+    // guest-only ship (A3). It leaves like any other orphan (same world only; RemoveOnce).
+    if (b.res && b.res != b.ent && b.resGen == tick::WorldGen() && !sdk::naval::ship::RemoveRequested(b.res)) {   // read before Untrack clears it
+        ++g_resOrphan; AddOrphan(b.res, b.resGen, b.resUs); }
     sdk::naval::ship::Untrack(b.ent); sdk::naval::ship::Untrack(b.res);
+    b.res = nullptr;
     sdk::naval::ship::ClearSail(b.sailComp); b.sailComp = 0;
     sdk::naval::pvp::SetReplica((int)(&b - g_b), nullptr, nullptr, 0);
     b.ent = nullptr; b.comp = nullptr; b.driveOff = false; b.hist = 0; b.ours = false; b.wj = Jit{}; b.aj = Jit{}; b.oj = Jit{}; b.haveW = false; b.lastWUs = 0;
@@ -360,7 +368,6 @@ void OnDamage(const net::InRecord& r) {   // [Coop] ShipDamage
 }
 
 uint32_t g_sailEq = 0, g_sailNe = 0, g_sailNoComp = 0;   // [Coop] ShipSails: per bound hull and drive tick
-uint32_t g_resGot = 0, g_resGiven = 0, g_resOrphan = 0, g_resBound = 0, g_resLost = 0, g_wantsAsked = 0;
 
 // Runs 9 and 11 (2026-11-30): the guest crashed 0.5 s after binding a replay hull 0.15-0.19 s after its build (write
 // fault 0x0134E162: a graph handler, sub_134E130, writing the ActionComponent of an entity that has none; our hull was in
@@ -373,6 +380,12 @@ constexpr uint64_t kSettleUs = 0;
 constexpr int kOrphans = 16;
 struct Orphan { void* ent; uint32_t gen; uint64_t tUs; };
 Orphan g_orphan[kOrphans]; int g_orphanN = 0;
+uint32_t g_orphanFull = 0;   // orphans removed at once because the list was full (they were dropped, and sailed on, before)
+void AddOrphan(void* ent, uint32_t gen, uint64_t tUs) {
+    if (g_orphanN < kOrphans) { g_orphan[g_orphanN++] = Orphan{ ent, gen, tUs }; return; }
+    if (++g_orphanFull <= 20) LOGW("[Ship] orphan list full (%d): replay hull %p removed now (%u so far)\n", kOrphans, ent, g_orphanFull);
+    if (gen == tick::WorldGen()) { sdk::naval::rules::RemoveHull(ent, Cfg().shipRemoveByRequest != 0, "replay orphan (list full)", clock::NowUs()); ++g_removed; }
+}
 uint32_t g_settleWaits = 0;
 void RemoveSettledOrphans() {
     const uint64_t now = clock::NowUs();
@@ -398,7 +411,7 @@ void TakeBuilt() {
         }
         if (!to) {   // run 10: 2 class misses sailed on as guest-only ships for ~50 s (A3 2-3): removed once settled
             ++g_resOrphan;
-            if (g_orphanN < kOrphans) g_orphan[g_orphanN++] = Orphan{ ent, tick::WorldGen(), clock::NowUs() };
+            AddOrphan(ent, tick::WorldGen(), clock::NowUs());
             LOGI("[Ship] replay hull %p class %u for %08X: no record of that class wants it, removed in %llu ms\n", ent, cls, tag,
                  (unsigned long long)(kSettleUs / 1000));
             continue;
@@ -455,8 +468,8 @@ void Bind() {
             if (Cfg().shipReplay && sdk::spawn::WantShip(b.cls, b.netId, lk)) ++g_wantsAsked;
             continue;
         }
+        if (b.res && b.res != g_list[best].ent) sdk::naval::ship::Untrack(b.res);
         b.res = nullptr;
-        if (b.res != g_list[best].ent) sdk::naval::ship::Untrack(b.res);
         b.ent = g_list[best].ent; b.gen = tick::WorldGen(); b.hist = 0; ++g_binds;
         sdk::naval::ship::Track(b.ent);   // [Coop] RemoveOnce
         b.wj = Jit{}; b.aj = Jit{}; b.oj = Jit{}; b.haveW = false; b.lastWUs = 0;

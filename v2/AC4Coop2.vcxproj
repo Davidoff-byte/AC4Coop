@@ -62,6 +62,8 @@
   <ItemGroup>
     <ClCompile Include="core\main.cpp" />
     <ClCompile Include="sdk\spawn.cpp" />
+    <ClCompile Include="sdk\plugin.cpp" />
+    <ClCompile Include="sdk\plugins\hello_plugin.cpp" />
     <ClCompile Include="sdk\examples\examples.cpp" />
     <ClCompile Include="sdk\examples\census.cpp" />
     <ClCompile Include="core\log.cpp" />

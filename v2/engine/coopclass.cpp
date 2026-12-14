@@ -149,8 +149,10 @@ bool Adopt(void* actor) {
 
 bool Release(void* actor) {
     if (!actor || !g_ready) return false;
+    uint32_t vt = 0;
+    if (!mem::Read((uintptr_t)actor, &vt)) return false;   // unreadable: never CAS into it
     for (int k = 0; k < kKinds; ++k) {
-        if (g_classVt[k] && SwapVptr(actor, g_classVt[k], kBaseVt[k])) { InterlockedIncrement(&g_releases); return true; }
+        if (g_classVt[k] && vt == g_classVt[k] && SwapVptr(actor, g_classVt[k], kBaseVt[k])) { InterlockedIncrement(&g_releases); return true; }
     }
     return false;
 }

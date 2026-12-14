@@ -32,6 +32,7 @@ TEST(spawnfeed_overrun_reports_lost) {
     f = Feed();
     uint32_t cur = 0, lost = 0;
     Done out[Feed::kCap];
+    CHECK(f.Read(&cur, out, 1, &lost) == 0 && cur == 1);   // reading from the start: the next record it wants is seq 1
     for (uint32_t i = 0; i < Feed::kCap + 10; ++i) f.Push(D(Made::Npc, i, i));
     const int n = f.Read(&cur, out, (int)Feed::kCap, &lost);
     CHECK(lost == 10);                               // seq 1..10 were overwritten
@@ -40,6 +41,17 @@ TEST(spawnfeed_overrun_reports_lost) {
     CHECK(out[n - 1].seq == Feed::kCap + 10);
     CHECK(cur == Feed::kCap + 11);
     CHECK(f.Last() == Feed::kCap + 10);
+}
+
+TEST(spawnfeed_late_reader_lost_nothing) {   // audit 2026-12-14: a reader starting after kCap spawns was told it lost them
+    static Feed f;
+    f = Feed();
+    for (uint32_t i = 0; i < Feed::kCap + 10; ++i) f.Push(D(Made::Npc, i, i));
+    uint32_t cur = 0, lost = 99;
+    Done out[Feed::kCap];
+    const int n = f.Read(&cur, out, (int)Feed::kCap, &lost);
+    CHECK(lost == 0);
+    CHECK(n == (int)Feed::kCap && out[0].seq == 11);   // it still gets every record held
 }
 
 TEST(spawnfeed_names) {

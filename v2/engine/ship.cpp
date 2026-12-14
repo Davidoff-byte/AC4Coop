@@ -387,8 +387,11 @@ bool EnableRemoveWatch() { if (!InstallRemoveHook()) return false; g_watchOn.sto
 bool RemoveWatchOn() { return g_watchOn.load(std::memory_order_acquire); }
 void Track(void* ent) {
     if (!ent || !RemoveWatchOn()) return;
-    int k = SlotOf(ent);
-    if (k < 0) for (int i = 0; i < kWatch; ++i) if (!g_wEnt[i].load(std::memory_order_acquire)) { k = i; break; }
+    // Already tracked (a reserved hull bound, a ghost re-taken): keep its slot and its hit flag. Clearing it let a removal
+    // the engine had already queued be asked for a second time (RemoveRequested read 0 again).
+    if (SlotOf(ent) >= 0) return;
+    int k = -1;
+    for (int i = 0; i < kWatch; ++i) if (!g_wEnt[i].load(std::memory_order_acquire)) { k = i; break; }
     if (k < 0) { g_wFull.fetch_add(1, std::memory_order_relaxed); return; }
     g_wHit[k].store(0, std::memory_order_release);
     g_wEnt[k].store((uintptr_t)ent, std::memory_order_release);

@@ -386,6 +386,11 @@ void Keep(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
     }
     if (g.ent) return;
     uint32_t tag = 0;
+    // One finished-Jackdaw slot serves every peer (3+ players): a build for another peer whose ghost asked for it stays
+    // for that peer's Keep; only a build nobody is waiting for is a stray.
+    if (const uint32_t ready = sdk::spawn::JackdawReady(); ready && ready != TagOf(peer)) {
+        for (uint8_t p = 0; p < net::kMaxPeers; ++p) if (p != peer && ready == TagOf(p) && g_g[p].asked && !g_g[p].ent) return;
+    }
     if (void* e = sdk::spawn::TakeJackdaw(&tag)) {
         if (tag == TagOf(peer)) {
             g.ent = e; g.gen = tick::WorldGen(); g.asked = false; ++s_builds;

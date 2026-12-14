@@ -51,8 +51,11 @@ UNPROVEN. `AC4BFMP.exe`: not covered (Human's table differs there; the classes a
    the own-update handlers (and, for an animal, the AnimalRelay binder) for that body.
 5. The shared Human detour skips a co-op body's handlers (`coopclass::KindOf(human) >= 0`), so each body's handlers
    still run exactly once per update. An adopted AnimalActor never passes the shared slot.
-6. `sdk::coop::Release(body)` puts the base table back (guards, when a body is handed back to its AI). A freed body
-   needs nothing: the engine's destructor stores the base table itself.
+6. `sdk::coop::Release(body)` puts the base table back when a body leaves co-op's table: a guard copy unbound
+   (`guards.cpp`), an owned or replica entry reset while its body is alive (`owned.cpp` `Reset`, 2026-12-14: the audit
+   found owned bodies were never released). A hand-back to the AI (`ai::Release`) keeps the class: the entry still
+   follows the body. `Release` reads the vptr through `mem::Read` first and swaps only our table. A freed body needs
+   nothing: the engine's destructor stores the base table itself.
 
 Adoption sites: the partner's puppet when it is spawned (`avatar.cpp`), a guard copy when bound (`guards.cpp`), an owned
 or replica body when attached and an animal actor when bound (`owned.cpp`).
@@ -82,3 +85,11 @@ Oracle, with control: two copies, `[Coop] CoopClasses=1` on both against a run w
 | C3 | handlers once per update: own-update counts per body (owned `ownUpdates`) match the 0-run within 5 % | same rate as control |
 | C4 | puppet animation identity (S-anim foot_metrics) | not lower than the control run |
 | C5 | a reload and a guard hand-back with adopted bodies | no crash, `releases` > 0 |
+
+Run 1, 2026-12-14 (by hand, two copies from `D:\AC4-SDKRUN\game`, host 1144 / guest 1872, about 3 minutes, build
+7835c89 + DevTools): C1 PASS on both (`gate ok (2 entries, 2 slots, 2 tables, 0 failed)`). C2 PASS on both (adopts=43
+already=0 refused=0, human updates 12,857-12,900 per 5 s on each, so about 2,570 per second; animal 0: no animal near).
+No crash. C3-C5 not judged: no control run, and no reload or hand-back in that run (releases=0, before the owned release
+fix). The partner's stuck-body desync showed again; it is the movement thread's ledge bug, not the classes (the
+stream positions agreed on both copies). `tools/coopclass_judge.py` (C1-C3, with `--selftest`) and
+`tools/scenarios/S-coopclass.ps1` (control run, then classes on) are the automated version.

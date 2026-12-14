@@ -38,10 +38,10 @@ struct Tried { uint32_t tag; uint64_t t0; int n; };
 Tried g_tried[kTried]; int g_triedN = 0;
 
 // The in-flight build. Written by the tick; the dtor detours (any thread) read req/spec and may redirect or clear.
-struct Fly { volatile uintptr_t req; volatile uintptr_t spec; uint32_t tag; uint64_t tUs, goneUs; uintptr_t req0, ent; bool active; };   // req0: tick copy
+struct Fly { volatile uintptr_t req; volatile uintptr_t spec; uint32_t tag, gen; uint64_t tUs, goneUs; uintptr_t req0, ent; bool active; };   // req0: tick copy; gen: WorldGen at fire
 Fly g_fly = {};
 uint64_t g_lastFireUs = 0;
-struct Done { uint32_t tag; void* ent; };
+struct Done { uint32_t tag, gen; void* ent; };   // gen: the world the body was built in
 Done g_done[16]; int g_doneN = 0;
 
 // Live armed NPC specs for the spec-dtor redirect, published by the tick (double buffer).
@@ -279,10 +279,10 @@ struct InfGuard { InfGuard() { while (InterlockedCompareExchange(&g_infLock, 1, 
 struct PendShip { bool on; uintptr_t spec, old, real; uint32_t cls; uint64_t tUs; bool oldDeclined; };
 PendShip g_pendShip = {};
 // Our ship build in flight (tick), the request dtor clears req.
-struct ShipFly { volatile uintptr_t req; uintptr_t req0, spec, src, ent; uint32_t tag, cls; uint64_t tUs, goneUs; bool active; bool jack; };   // spec: our clone of src
+struct ShipFly { volatile uintptr_t req; uintptr_t req0, spec, src, ent; uint32_t tag, cls, gen; uint64_t tUs, goneUs; bool active; bool jack; };   // spec: our clone of src; gen: WorldGen at fire
 ShipFly g_sfly = {};
 struct ShipWant { uint32_t cls, tag; uint64_t tUs; bool jack; bool hasLook; shipwire::Look look; };   // look: [Coop] ShipLook
-uintptr_t g_jackEnt = 0; uint32_t g_jackTag = 0;
+uintptr_t g_jackEnt = 0; uint32_t g_jackTag = 0, g_jackGen = 0;
 // [Coop] PeerShipLook: the selector provider, the clone spec of the Jackdaw build in flight (set on the tick before its
 // submit, read by OnBuiltJob on the job thread) and that build's read-back (written by the job, published by the tick).
 JackLookFn g_jackLook = nullptr;
@@ -292,10 +292,20 @@ int g_jackRbN = -1; uint32_t g_jackRbKeys[shiplook::kMaxKeys] = {};
 bool g_jackSelSet = false; uint32_t g_jackSetHash = 0;
 JackReadback g_jackRb;
 ShipWant g_sq[kShipQ]; int g_sqN = 0;
-struct ShipDone { uint32_t tag, cls; void* ent; };
+struct ShipDone { uint32_t tag, cls, gen; void* ent; };
 ShipDone g_sdone[kShipDone]; int g_sdoneN = 0;
 struct Fail { uint64_t t0; int n; };
 Fail g_sfail[64];
+// Builds and finished records of an older world (tick::WorldGen moved on): dropped, never handed out (the body is gone).
+uint32_t s_staleFly = 0, s_staleDone = 0;
+// A world change: every in-flight build and every finished record not yet taken belongs to the old world.
+void DropStale(uint32_t gen) {
+    if (g_fly.active && g_fly.gen != gen) { ++s_staleFly; g_fly.active = false; g_fly.req = 0; g_fly.ent = 0; }
+    if (g_sfly.active && g_sfly.gen != gen) { ++s_staleFly; g_sfly.active = false; g_sfly.req = 0; g_sfly.ent = 0; }
+    int k = 0; for (int i = 0; i < g_doneN; ++i) { if (g_done[i].gen == gen) g_done[k++] = g_done[i]; else ++s_staleDone; } g_doneN = k;
+    k = 0; for (int i = 0; i < g_sdoneN; ++i) { if (g_sdone[i].gen == gen) g_sdone[k++] = g_sdone[i]; else ++s_staleDone; } g_sdoneN = k;
+    if (g_jackEnt && g_jackGen != gen) { ++s_staleDone; g_jackEnt = 0; g_jackTag = 0; }
+}
 uint64_t g_lastShipFireUs = 0, g_lastShipMaintUs = 0;
 void NoteShipFail(uint32_t cls, uint64_t nowUs) {   // v1 NoteFail / GaveUp: 3 failures of a class in 60 s -> skip it
     if (cls >= 64) return;
@@ -721,13 +731,13 @@ void ShipTick(uint64_t nowUs) {
             const uint32_t got = ship::ClassOf((void*)g_sfly.ent);
             if (got != g_sfly.cls) { ++s_sClassMiss; NoteShipFail(g_sfly.cls, nowUs); }   // v1: a miss counts toward give-up
             if (g_sfly.jack) {   // 4b-E: never to the AI-ship binding
-                g_jackEnt = g_sfly.ent; g_jackTag = g_sfly.tag;
+                g_jackEnt = g_sfly.ent; g_jackTag = g_sfly.tag; g_jackGen = g_sfly.gen;
                 ++g_jackRb.seq; g_jackRb.tag = g_sfly.tag; g_jackRb.ent = (void*)g_sfly.ent; g_jackRb.selSet = g_jackSelSet;
                 g_jackRb.setHash = g_jackSetHash;
                 if (InterlockedExchange(&g_jackRbReady, 0)) { g_jackRb.n = g_jackRbN; if (g_jackRbN > 0) memcpy(g_jackRb.keys, g_jackRbKeys, 4u * (size_t)g_jackRbN); }
                 else g_jackRb.n = -2;   // the build job never saw this clone
             }
-            else if (g_sdoneN < kShipDone) g_sdone[g_sdoneN++] = ShipDone{ g_sfly.tag, got, (void*)g_sfly.ent };
+            else if (g_sdoneN < kShipDone) g_sdone[g_sdoneN++] = ShipDone{ g_sfly.tag, got, g_sfly.gen, (void*)g_sfly.ent };
             ++s_sBuilt; g_sfly.active = false; g_sfly.req = 0;
             ship::WatchShip((void*)g_sfly.ent);
             CrashCtx::Crumb("ship built", (uint32_t)g_sfly.ent, g_sfly.tag);
@@ -835,7 +845,7 @@ void ShipTick(uint64_t nowUs) {
          (uint32_t)clone, e.cls, (uint32_t)e.owner, ok ? 1 : 0, (uint32_t)req);
     if (!ok || !req) { ++s_sSubmitFail; NoteShipFail(w.cls, nowUs); return; }
     g_sfly.spec = clone; g_sfly.src = e.spec; g_sfly.tag = w.tag; g_sfly.cls = w.cls; g_sfly.tUs = nowUs; g_sfly.goneUs = 0; g_sfly.req0 = req;
-    g_sfly.ent = 0; g_sfly.jack = w.jack; g_sfly.active = true; g_sfly.req = req;
+    g_sfly.ent = 0; g_sfly.jack = w.jack; g_sfly.gen = tick::WorldGen(); g_sfly.active = true; g_sfly.req = req;
 }
 
 }  // namespace
@@ -865,11 +875,12 @@ void Tick(uint64_t nowUs) {
     if (s_ticked && nowUs == g_nowUs) return;
     s_ticked = true;
     g_nowUs = nowUs;
+    DropStale(tick::WorldGen());   // before anything reads g_fly.ent / g_sfly.ent: a body of the old world is gone
     Learn(nowUs);
     ShipTick(nowUs);
     if (g_fly.active) {
         if (g_fly.ent) {
-            if (g_doneN < 16) g_done[g_doneN++] = Done{ g_fly.tag, (void*)g_fly.ent };
+            if (g_doneN < 16) g_done[g_doneN++] = Done{ g_fly.tag, g_fly.gen, (void*)g_fly.ent };
             ++s_built; g_fly.active = false; g_fly.req = 0;
         } else if (nowUs - g_fly.tUs > kTimeoutUs) {
             ++s_timeouts; g_fly.active = false; g_fly.req = 0;
@@ -897,7 +908,7 @@ void Tick(uint64_t nowUs) {
              pos ? mem::ReadOr<uint32_t>(pos, 0) : 0u, (unsigned)e.arch, (int)e.ftype, (int)w.ftype, (unsigned long long)e.key, ok ? 1 : 0, (uint32_t)req);
     }
     if (!ok || !req) { ++s_submitFail; return; }
-    g_fly.spec = e.spec; g_fly.tag = w.tag; g_fly.tUs = nowUs; g_fly.goneUs = 0; g_fly.req0 = req; g_fly.ent = 0; g_fly.active = true; g_fly.req = req;
+    g_fly.spec = e.spec; g_fly.tag = w.tag; g_fly.tUs = nowUs; g_fly.goneUs = 0; g_fly.req0 = req; g_fly.ent = 0; g_fly.gen = tick::WorldGen(); g_fly.active = true; g_fly.req = req;
 }
 
 bool Want(uint16_t arch, uint64_t key, uint32_t tag, int8_t ftype) {
@@ -928,6 +939,7 @@ bool TakeBuilt(uint32_t* tag, void** ent) {
 }
 
 uint32_t TypeFallbacks() { return s_typeFallback; }
+Stale GetStale() { return Stale{ s_staleFly, s_staleDone }; }
 Stats Get() {
     int withArch = 0; for (int j = 0; j < g_libN; ++j) if (!g_lib[j].bad && g_lib[j].arch) ++withArch;
     return Stats{ (uint32_t)g_libN, (uint32_t)withArch, s_wants, s_noSpec, s_throttle, s_fired, s_submitFail, s_built, s_timeouts,
@@ -995,6 +1007,8 @@ bool TakeBuiltLook(BuiltLook* out) {
     return true;
 }
 LookStats GetLookStats() { return LookStats{ s_lookCaptured.load(), s_lookDropped.load(), s_sLookSet, s_sLookMiss }; }
+
+uint32_t JackdawReady() { return g_jackEnt ? g_jackTag : 0u; }
 
 void* TakeJackdaw(uint32_t* tag) {
     if (!g_jackEnt) return nullptr;

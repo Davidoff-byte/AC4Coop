@@ -41,6 +41,8 @@ inline bool TakeBuilt(uint32_t* tag, void** ent) {
 using engine::spawnlib::Stats;
 using engine::spawnlib::Get;
 using engine::spawnlib::TypeFallbacks;
+using engine::spawnlib::Stale;      // builds and records of an older world, dropped (never handed out)
+using engine::spawnlib::GetStale;
 // AI ships
 using engine::spawnlib::WantShip;
 using engine::spawnlib::ShipPending;
@@ -61,6 +63,7 @@ inline void* TakeJackdaw(uint32_t* tag) {
     if (e) Note(Made::Jackdaw, *tag, 0, e);
     return e;
 }
+using engine::spawnlib::JackdawReady;   // peek: whose Jackdaw is waiting (several requesters share the one slot)
 using engine::spawnlib::JackLookFn;
 using engine::spawnlib::SetJackLook;
 using engine::spawnlib::JackReadback;

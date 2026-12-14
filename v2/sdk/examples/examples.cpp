@@ -27,7 +27,7 @@ void FeedTick(void*, uint64_t) {
     if (lost) LOGW("[SdkEx] feed: %u record(s) lost (more than %u spawns between two ticks)\n", lost, spawn::Feed::kCap);
     for (int i = 0; i < n; ++i) {
         float p[3] = {};
-        const bool live = d[i].gen == tick::WorldGen() && entity::Alive((void*)d[i].ent);
+        const bool live = d[i].gen == tick::WorldGen() && entity::Ref{ (void*)d[i].ent, d[i].handle }.Valid();   // the handle noted with it: never a reused address
         if (live) entity::Position((void*)d[i].ent, p);
         LOGI("[SdkEx] feed #%u %s tag %08X cls %u ent %p %s (%.1f, %.1f, %.1f)\n", d[i].seq, spawn::MadeName(d[i].made),
              d[i].tag, d[i].cls, (void*)d[i].ent, live ? "alive" : "gone", p[0], p[1], p[2]);

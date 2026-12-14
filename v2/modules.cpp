@@ -37,6 +37,7 @@
 #include "engine/scguard.h"
 #include "engine/ship.h"
 #include "sdk/spawn.h"
+#include "sdk/plugin.h"
 #include "../hotswap/hs_coop.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
@@ -131,6 +132,7 @@ void Init() {
     dev::InitPeerShipTest();
     sdk::examples::Init();   // [Dev] SdkExamples / SdkCensusSec (v2/sdk/examples)
 #endif
+    sdk::plugin::InitAll();  // drop-in plugins (sdk/plugin.h, AC4COOP_PLUGIN), every build: after every module, before tick::Ready
 }
 
 }  // namespace v2::modules
