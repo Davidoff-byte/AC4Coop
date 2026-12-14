@@ -130,6 +130,8 @@ using engine::objsdk::Position;
 using engine::objsdk::ClassName;
 using engine::objsdk::Components;
 using engine::objsdk::HasComponent;
+using engine::objsdk::WorldEntityList;   // every entity of a world (game tick, pure reads)
+using engine::objsdk::DescribeEntity;    // "Class:Component,..."
 }  // namespace object
 
 }  // namespace v2::sdk::spawn

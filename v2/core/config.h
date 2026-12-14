@@ -206,6 +206,8 @@ struct Config {
     int  devGhostFactionAfterSec;   // GhostFactionAfterSec: DevTools, the faction copy waits N s after the ghost appears (A/B)
     int  devObjectProbe;      // [Dev] ObjectProbe: engine/objsdk observe-only hooks list every runtime object the engine makes
     int  devObjectSpawnTest;  // [Dev] ObjectSpawnTest: N s after entering a world, clone nearby placed objects (engine/objsdk); F9/F10
+    int  devSdkExamples;      // [Dev] SdkExamples: bitmask of the SDK example plugins (v2/sdk/examples, DevTools only)
+    int  devSdkCensusSec;     // [Dev] SdkCensusSec: world census snapshot every N s (v2/sdk/examples/census.cpp, DevTools only)
     int  devSmokeWatch;       // SmokeWatch: DevTools, with SmokeSync=0 the smoke throw / daze watches still log (S-smoke arm 0)
     int  devReplicaWave;      // ReplicaWave: DevTools, a joiner pairs / announces none of its own bodies (S-wave: a replica wave)
     int  devShipFireTestSec;  // ShipFireTestSec: DevTools, each copy orders its own Jackdaw's broadside every N s (sides 0-3 in turn)

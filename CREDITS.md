@@ -8,6 +8,20 @@ corpse handling), the guest->host kill/damage relay, identity via `HandleContain
 swim/locomotion driving, the decompilation audit and the planning documents - is original work by
 Davidoff-byte.
 
+## Kamzik123: research the SDK builds on
+
+The co-op SDK (`v2/sdk`, `docs/v2/sdk/README.md`) uses the following work by Kamzik123. Each item was checked in IDA
+against `AC4BFSP.exe` 1.08 before use.
+
+- The AI-context entry points `AIActor::EnterContext` (0x0052DFF0), `AIActor::ExitCurrentContext` (0x0052C330) and
+  `AIActor::GetCurrentContextID` (0x0052C2E0) come from
+  [AC4BFCommunityPatches](https://github.com/Kamzik123/AC4BFCommunityPatches) and are used with permission
+  (`v2/engine/deadctx.h`, `v2/engine/npc.cpp`, `sdk::ai`).
+- The custom-class route in AC4BFCommunityPatches (`CustomClasses.cpp`, `ClassManager::AddClass`) guided the entity and
+  component study (`docs/v2/re/entity-component-tick.md` §2).
+- His advice to drive co-op bodies through the engine's own movement started the movement SDK (`sdk::drive::nav`,
+  `docs/v2/design/nav-replica.md`).
+
 ## Initial framework: replaced
 
 The repository started from the initial commit of Kamzik123/AC4Coop (project skeleton, `Hook`/`HookMath`

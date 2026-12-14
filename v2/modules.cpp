@@ -42,6 +42,7 @@
 #include "dev/pilot.h"
 #include "dev/peership_test.h"
 #include "dev/puppet_stress.h"
+#include "sdk/examples/examples.h"
 #include <windows.h>
 #include <process.h>
 #endif
@@ -128,6 +129,7 @@ void Init() {
     }
     dev::InitPuppetStress();
     dev::InitPeerShipTest();
+    sdk::examples::Init();   // [Dev] SdkExamples / SdkCensusSec (v2/sdk/examples)
 #endif
 }
 

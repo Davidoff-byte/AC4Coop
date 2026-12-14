@@ -21,3 +21,8 @@ py -3.14 tools/sdk_curate.py --check || {
   echo "COMMIT BLOCKED: a generated SDK header is out of date with its engine module: run py -3.14 tools/sdk_curate.py"
   exit 1
 }
+py -3.14 tools/sdk_doc.py --check || {
+  echo ""
+  echo "COMMIT BLOCKED: docs/v2/sdk/API.md is out of date with the SDK headers: run py -3.14 tools/sdk_doc.py"
+  exit 1
+}

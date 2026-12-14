@@ -14,6 +14,7 @@
 // engine makes (caller, template, the new entity's component classes); the tick logs each new (caller, classes) key once
 // and a summary every 30 s. Test ([Dev] ObjectSpawnTest=N): N s after the first in-world tick, clone the nearest placed
 // entity of each wanted class in front of the player and check it (§9 of the doc).
+#include <cstddef>
 #include <cstdint>
 
 namespace v2::engine::objsdk {
@@ -43,6 +44,10 @@ bool  Position(void* ent, float out[3]);
 const char* ClassName(const void* obj);
 int Components(void* ent, void** out, int cap);
 bool HasComponent(void* ent, const char* className);
+// Game tick, pure reads: every entity of world (its list +0x80 / count +0x84 of handle records; sub_562110 reads it the
+// same way), at most cap; -1 unreadable. DescribeEntity: "Class:Component,Component,..." (24 components at most).
+int  WorldEntityList(void* world, uint32_t* out, int cap);
+void DescribeEntity(void* ent, char* out, size_t cap);
 
 // Init thread: [Dev] ObjectProbe / ObjectSpawnTest (both default 0).
 void InitDev();

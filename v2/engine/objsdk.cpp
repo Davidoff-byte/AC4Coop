@@ -371,6 +371,9 @@ void ProbeTick(void*, uint64_t nowUs) { DrainProbe(); Summary(nowUs); }
 
 }  // namespace
 
+int WorldEntityList(void* world, uint32_t* out, int cap) { return WorldEntities(world, out, cap); }
+void DescribeEntity(void* ent, char* out, size_t cap) { if (cap) Describe(ent, out, cap); }
+
 bool Gate() {
     Range code[8];
     const int ncode = CodeRanges(code, 8);
