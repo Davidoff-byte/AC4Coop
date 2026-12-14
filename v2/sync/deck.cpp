@@ -3,7 +3,7 @@
 #include "peership.h"
 #include "ships.h"
 #include "../engine/ship.h"
-#include "../engine/npc.h"
+#include "../sdk/entity.h"
 #include "../core/tick.h"
 #include "../net/net.h"
 #include "../core/config.h"
@@ -105,7 +105,7 @@ void Candidates() {
 // UNVERIFIED: that +0xB30 is cleared when a body leaves a ship (only used when that ship's box also holds the body).
 void* EngineShipOf(void* body) {
     if (!body) return nullptr;
-    void* h = engine::npc::HumanOf(body);
+    void* h = sdk::entity::HumanOf(body);
     if (!h) return nullptr;
     if (!mem::ReadOr<uint8_t>((uintptr_t)h + 0xB2D, 0)) return nullptr;
     const uint32_t rec = mem::ReadOr<uint32_t>((uintptr_t)h + 0xB30, 0);

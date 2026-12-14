@@ -7,7 +7,7 @@
 #include "../core/log.h"
 #include "../core/tick.h"
 #include "../engine/shiplook.h"
-#include "../engine/spawnlib.h"
+#include "../sdk/spawn.h"
 #include "../net/net.h"
 
 #include <cstdio>
@@ -158,7 +158,7 @@ void ReadOwn(uint64_t nowUs) {
 }
 
 void ReadBack() {
-    const engine::spawnlib::JackReadback& rb = engine::spawnlib::LastJackReadback();
+    const sdk::spawn::JackReadback& rb = sdk::spawn::LastJackReadback();
     if (rb.seq == g_rbSeq) return;
     g_rbSeq = rb.seq; ++s_rb;
     const uint32_t peer = rb.tag & 0xFFu;
@@ -217,8 +217,8 @@ void Init() {
     if (!Cfg().peerShipLook) return;
     if (!Cfg().peerShip) { LOGW("[Look] PeerShipLook needs PeerShip: off\n"); return; }
     net::OnRecordKind(wire::kPeerShipLook, &OnRec);
-    engine::spawnlib::SetJackLook(&Provide);
-    if (!engine::spawnlib::InstallLookReadback()) LOGE("[Look] read-back detour NOT installed (0x0046D8E0 differs): read-backs stay -3\n");
+    sdk::spawn::SetJackLook(&Provide);
+    if (!sdk::spawn::InstallLookReadback()) LOGE("[Look] read-back detour NOT installed (0x0046D8E0 differs): read-backs stay -3\n");
     tick::Register("shiplook", 249, &Tick);   // after peership (245): this tick's ghosts
     LOGI("[Look] on (each copy sends its Jackdaw's RowSelector keys; a partner's ghost is built with them)\n");
 }

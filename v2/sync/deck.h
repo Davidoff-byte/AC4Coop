@@ -8,7 +8,7 @@
 // of peer id (the player's own ship on that peer's copy, its ghost elsewhere, sync/peership).
 // Frames are row-vector (world = local x R + t), the ship entity's m_GlobalMatrix (entity +0x10), as walkship uses.
 #include <cstdint>
-#include "../engine/HookMath.h"
+#include "../sdk/math.h"
 
 namespace v2::deck {
 

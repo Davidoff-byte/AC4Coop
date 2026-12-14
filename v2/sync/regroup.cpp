@@ -8,10 +8,11 @@
 #include "../core/config.h"
 #include "../core/log.h"
 #include "../core/tick.h"
-#include "../engine/HookMath.h"
-#include "../engine/npc.h"
+#include "../sdk/math.h"
+#include "../sdk/drive.h"
+#include "../sdk/entity.h"
 #include "../engine/ship.h"
-#include "../engine/world.h"
+#include "../sdk/world.h"
 #include "../net/net.h"
 
 #include <atomic>
@@ -172,9 +173,9 @@ void Go() {
         return;
     }
     if (void* ship = AtHelm()) return GoShip(ship);   // at our wheel: the ship goes (2026-12-01, sea mode)
-    void* me = engine::LocalPlayerEntity();
+    void* me = sdk::world::LocalPlayerEntity();
     float mine[3] = {};
-    if (!me || !engine::npc::Position(me, mine)) return Refuse("no player");
+    if (!me || !sdk::entity::Position(me, mine)) return Refuse("no player");
     if (const int c = avatar::LocalContext(); c != kGroundCtx) return Refuse("you are not on the ground, context", c);
     float p[3] = {}, f[2] = {};
     int ctx = 0; bool aboard = false;
@@ -195,7 +196,7 @@ void Go() {
     int pick = -1; float z = 0.0f;
     for (int i = 0; i < 4 && pick < 0; ++i) {
         float g = 0.0f;
-        if (engine::GroundZ(cand[i][0], cand[i][1], p[2] + kProbeUpM, kProbeHalfM, &g) && fabsf(g - p[2]) <= kFloorTolM) { pick = i; z = g; }
+        if (sdk::world::GroundZ(cand[i][0], cand[i][1], p[2] + kProbeUpM, kProbeHalfM, &g) && fabsf(g - p[2]) <= kFloorTolM) { pick = i; z = g; }
     }
     if (pick < 0) return Refuse("no loaded ground beside the partner here, m", (int)dist);
     // the pilot's teleport frame (dev/pilot.cpp, foot_rig's held teleports): row 1 the facing, row 0 = (fy, -fx), row 2 up
@@ -204,9 +205,9 @@ void Go() {
     m.M21 = fx;  m.M22 = fy;  m.M23 = 0.0f; m.M24 = 0.0f;
     m.M31 = 0.0f; m.M32 = 0.0f; m.M33 = 1.0f; m.M34 = 0.0f;
     m.M41 = cand[pick][0]; m.M42 = cand[pick][1]; m.M43 = z + 0.05f; m.M44 = 1.0f;
-    engine::npc::Drive(me, m, true);
+    sdk::drive::Drive(me, m, true);
     float after[3] = {};
-    engine::npc::Position(me, after);
+    sdk::entity::Position(me, after);
     ++s_done;
     LOGI("[Regroup] moved to peer %d: from (%.2f, %.2f, %.2f) to (%.2f, %.2f, %.2f) spot %d ground %.2f (read %.2f, %.2f, %.2f), "
          "partner at (%.2f, %.2f, %.2f) %.1f m away host %llu us\n", peer, mine[0], mine[1], mine[2], m.M41, m.M42, m.M43, pick, z,

@@ -7,8 +7,8 @@
 #include "../core/tick.h"
 #include "../engine/gear.h"
 #include "../engine/hitfx.h"
-#include "../engine/npc.h"
-#include "../engine/world.h"
+#include "../sdk/entity.h"
+#include "../sdk/world.h"
 #include "../net/net.h"
 
 #include <cstdio>
@@ -65,7 +65,7 @@ void OnHitFx(const net::InEvent& in) {
     const uint8_t a3 = rd.U8(), a4 = rd.U8(), a5 = rd.U8();
     if (!rd.ok()) return;
     ++s_rx;
-    void* me = engine::LocalPlayerEntity();
+    void* me = sdk::world::LocalPlayerEntity();
     void* att = BodyOfRef(aRef, me);
     void* tgt = BodyOfRef(tRef, me);
     Remember(aRef); Remember(tRef);
@@ -76,7 +76,7 @@ void OnHitFx(const net::InEvent& in) {
                                                   RefName(aRef, b1), RefName(tRef, b2), !att ? "attacker" : "target", (unsigned long long)net::HostNowUs()); }
         return;
     }
-    void* weapon = engine::hitfx::WeaponOf(engine::npc::HumanOf(att));
+    void* weapon = engine::hitfx::WeaponOf(sdk::entity::HumanOf(att));
     // 2026-12-07 (polish: no hit sound, S 0/3): the replica attacker holds no weapon here, and the engine's sound set for a
     // weapon type other than 0 / 11 comes from a weapon entity's component (sub_F9DDA0 -> sub_F968F0, IDA): one of our own
     // worn weapons of the same type stands in as the set's source (the sound still plays on the target)
@@ -101,7 +101,7 @@ void OnHitFx(const net::InEvent& in) {
 }
 
 void Tick(void*, uint64_t nowUs) {
-    void* me = engine::LocalPlayerEntity();
+    void* me = sdk::world::LocalPlayerEntity();
     // watch slots: 0 our player, 1-3 the puppets, 4-7 the guards in the newest hits
     engine::hitfx::Watch(0, me);
     int slot = 1;
@@ -133,7 +133,7 @@ void Tick(void*, uint64_t nowUs) {
             ++s_lines;
             LOGI("[FX] blood attacker %s%s target %s wt %u a3 %u a4 %u a5 %u weapon %p (scope) %p (HumanGround+8) sent %d host %llu us\n",
                  RefName(aRef, b1), aNative ? " (native)" : "", RefName(tRef, b2), b.weaponType, b.a3, b.a4, b.a5, b.weapon,
-                 engine::hitfx::WeaponOf(engine::npc::HumanOf(b.attacker)), sent ? 1 : 0, (unsigned long long)net::HostNowUs());
+                 engine::hitfx::WeaponOf(sdk::entity::HumanOf(b.attacker)), sent ? 1 : 0, (unsigned long long)net::HostNowUs());
         }
     }
     if (Cfg().logHitFx && nowUs - g_lastCountUs >= kCountUs) {

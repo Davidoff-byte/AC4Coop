@@ -14,7 +14,7 @@
 //   measured draft, its tilt the plane normal. PeerShipSails: the partner's ShipPhysicComponent RequestedState (sail,
 //   steering, speed) is written into the ghost's every frame. Measured always: deck slip, keel vs our own Jackdaw, sails.
 // Game tick only.
-#include "../engine/HookMath.h"
+#include "../sdk/math.h"
 
 namespace v2::peership {
 void Init();

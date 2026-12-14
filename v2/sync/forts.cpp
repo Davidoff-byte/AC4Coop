@@ -8,7 +8,7 @@
 #include "../core/tick.h"
 #include "../engine/fort.h"
 #include "../engine/ship.h"
-#include "../engine/world.h"
+#include "../sdk/world.h"
 #include "../net/net.h"
 
 #include <cmath>
@@ -87,7 +87,7 @@ float DistTo(const float p[3], void* mine) {
     float q[3], r[4];
     if (mine && engine::ship::Pose(mine, q, r)) return sqrtf((q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1]));
     HookMath::Transform pm;
-    void* pl = engine::LocalPlayerEntity();
+    void* pl = sdk::world::LocalPlayerEntity();
     if (pl && engine::ship::EntityMatrix(pl, &pm)) return sqrtf((pm.M41 - p[0]) * (pm.M41 - p[0]) + (pm.M42 - p[1]) * (pm.M42 - p[1]));
     return -1.0f;
 }
@@ -379,7 +379,7 @@ void Tick(void*, uint64_t nowUs) {
         const bool shipPose = at;
         if (!at) {   // ashore (the land capture): around the player
             HookMath::Transform pm;
-            void* pl = engine::LocalPlayerEntity();
+            void* pl = sdk::world::LocalPlayerEntity();
             if (pl && engine::ship::EntityMatrix(pl, &pm)) { mp[0] = pm.M41; mp[1] = pm.M42; mp[2] = pm.M43; at = true; }
         }
         if (at) nf = engine::fort::Census(mp, 1500.0f, forts, 8, &nt);

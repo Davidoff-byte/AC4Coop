@@ -17,9 +17,8 @@
 #include "../engine/pvp.h"
 #include "../engine/ship.h"
 #include "../engine/shipstate.h"
-#include "../engine/spawnkey.h"
-#include "../engine/spawnlib.h"
-#include "../engine/world.h"
+#include "../sdk/spawn.h"
+#include "../sdk/world.h"
 #include "../net/net.h"
 #include "../net/registry.h"
 
@@ -47,8 +46,8 @@ struct LookE { void* ent; uint32_t gen; shipwire::Look look; uint16_t c8, c14; }
 LookE    g_lookT[kLooks]; int g_lookNext = 0;
 uint32_t g_lookPumped = 0;
 void PumpLooks() {
-    engine::spawnlib::BuiltLook bl;
-    while (engine::spawnlib::TakeBuiltLook(&bl)) {
+    sdk::spawn::BuiltLook bl;
+    while (sdk::spawn::TakeBuiltLook(&bl)) {
         ++g_lookPumped;
         LookE* e = nullptr;
         for (LookE& x : g_lookT) if (x.ent == bl.ent) { e = &x; break; }   // an address reused by a new build: the newest wins
@@ -392,7 +391,7 @@ void RemoveSettledOrphans() {
 // if the class matches, else a pending record of the class built, else a free hull).
 void TakeBuilt() {
     uint32_t tag = 0, cls = 0; void* ent = nullptr;
-    while (engine::spawnlib::TakeBuiltShip(&tag, &cls, &ent)) {
+    while (sdk::spawn::TakeBuiltShip(&tag, &cls, &ent)) {
         ++g_resGot;
         Bound* to = ById(tag);
         if (!to || to->ent || to->res || to->cls != cls) {
@@ -423,7 +422,7 @@ void Bind() {
     const int n = engine::ship::List(g_list, kMax);
     if (Cfg().shipReplay) {
         TakeBuilt(); RemoveSettledOrphans();
-        float me[3]; if (avatar::LocalPos(me)) engine::spawnlib::SetShipAvoid(me, kNearM + 200.0f);   // out of A3's 1 km, with margin
+        float me[3]; if (avatar::LocalPos(me)) sdk::spawn::SetShipAvoid(me, kNearM + 200.0f);   // out of A3's 1 km, with margin
     }
     for (Bound& b : g_b) {
         if (!b.used || b.ent || net::HostNowUs() - b.lastRxUs > 1000000) continue;
@@ -456,7 +455,7 @@ void Bind() {
         }
         if (best < 0) {
             const shipwire::Look* lk = Cfg().shipLook == 1 && b.haveLook && b.look.tplId ? &b.look : nullptr;
-            if (Cfg().shipReplay && engine::spawnlib::WantShip(b.cls, b.netId, lk)) ++g_wantsAsked;
+            if (Cfg().shipReplay && sdk::spawn::WantShip(b.cls, b.netId, lk)) ++g_wantsAsked;
             continue;
         }
         b.res = nullptr;
@@ -675,11 +674,11 @@ void Stats(uint64_t nowUs) {
         if (t != s_lastTaken) { LOGW("[Ship] nav null guard took the null exit %u time(s) (crash 0x01A64ADA avoided)\n", t); s_lastTaken = t; }
     }
     if (Cfg().clientLookupGuard) {
-        engine::spawnkey::LookupSkip k;
-        while (engine::spawnkey::NextLookupSkip(&k))
+        sdk::spawn::keys::LookupSkip k;
+        while (sdk::spawn::keys::NextLookupSkip(&k))
             LOGW("[Ship] client lookup guard skipped request %08X (handle %08X vt %08X owner %08X vt %08X spec %08X state %d type %d owns %d) in client %08X vt %08X (crash 0x005BC9F8 avoided; %u in all)\n",
                  (uint32_t)k.req, (uint32_t)k.h, k.vt, k.owner, k.ownerVt, k.spec, (int)k.state, (int)k.type, (int)k.owns, (uint32_t)k.client, k.clientVt,
-                 engine::spawnkey::LookupSkipped());
+                 sdk::spawn::keys::LookupSkipped());
     }
     if (Cfg().propCacheGuard) {
         static uint32_t s_lastCleared = 0;
@@ -687,7 +686,7 @@ void Stats(uint64_t nowUs) {
         if (c != s_lastCleared) { LOGI("[Ship] prop cache guard: %u state-4 releases resolved again\n", c); s_lastCleared = c; }
     }
     if (Cfg().shipLook || Cfg().shipDamage || Cfg().shipReentry || Cfg().shipCripple) {
-        const engine::spawnlib::LookStats ls = engine::spawnlib::GetLookStats();
+        const sdk::spawn::LookStats ls = sdk::spawn::GetLookStats();
         if (net::IsHost())
             LOGI("[Stats] shipstate host look sent=%u unknown=%u captured=%u dropped=%u pumped=%u | damage sent=%u changes=%u readFail=%u | reentry kept=%u back=%u gone=%u\n",
                  h_lookSent, h_lookUnknown, ls.captured, ls.dropped, g_lookPumped, h_dmgSent, h_dmgChanges, h_dmgReadFail,
@@ -732,7 +731,7 @@ void Stats(uint64_t nowUs) {
     LOGI("[Stats] ships guest entries=%d bound=%d bound1k=%d unbound1k=%d local1k=%d guestOnly1k=%d rx=%u binds=%u unbinds=%u noClass=%u "
          "writes=%u ext=%u driveOff=%u noDrive=%u frames=%u | jitter accFrames=%u over15=%u (%.2f%%) pops=%u | declined=%u herderPassed=%u\n",
          entries, bound, bound1k, unbound1k, local1k, guestOnly1k, g_rx, g_binds, g_unbinds, g_noClass, g_writes, g_ext, g_driveOff, g_noDrive,
-         g_frames, g_accFrames, g_accJit, g_accFrames ? 100.0 * g_accJit / g_accFrames : 0.0, g_pops, engine::spawnkey::NavalDeclined(), engine::spawnkey::HerderPassed());
+         g_frames, g_accFrames, g_accJit, g_accFrames ? 100.0 * g_accJit / g_accFrames : 0.0, g_pops, sdk::spawn::keys::NavalDeclined(), sdk::spawn::keys::HerderPassed());
     g_rx = 0; g_noClass = 0;
     LOGI("[Stats] shipdiag written curve frames=%u over15=%u (%.2f%%) | residual n=%u mean=%.4f m >1mm=%u >5mm=%u >20mm=%u | old pairing frames=%u over15=%u (%.2f%%)\n",
          g_wFrames, g_wOver, g_wFrames ? 100.0 * g_wOver / g_wFrames : 0.0, g_resN, g_resN ? g_resSum / g_resN : 0.0, g_res1, g_res5, g_res20,
@@ -740,7 +739,7 @@ void Stats(uint64_t nowUs) {
     if (Cfg().shipSails && !net::IsHost())
         LOGI("[Stats] shipsails applied=%u eq=%u ne=%u noComp=%u\n", engine::ship::SailApplied(), g_sailEq, g_sailNe, g_sailNoComp);
     if (Cfg().shipReplay) {
-        const engine::spawnlib::ShipStats s = engine::spawnlib::GetShips();
+        const sdk::spawn::ShipStats s = sdk::spawn::GetShips();
         LOGI("[Stats] shipreplay removed=%u engineRemoved=%u watchHits=%u watchFull=%u settleWaits=%u nearSpawn=%u cloneFail=%u lib=%u libCls=%u wants=%u asked=%u noSpec=%u throttle=%u gaveUp=%u fired=%u submitFail=%u built=%u classMiss=%u "
              "timeouts=%u badSpec=%u unarmed=%u busy=%u (st1 %u st2 %u bad %u other %u) declSlot=%u | res got=%u given=%u orphan=%u bound=%u lost=%u | ownerSwap=%u miss=%u late=%u "
              "bw restored=%u decl=%u kept=%u early=%u | redir=%u fail=%u owned=%u | inf live=%u dead=%u reqDtor=%u | fo4=%u fo10=%u fo19=%u\n",
@@ -1106,11 +1105,11 @@ void Tick(void*, uint64_t nowUs) {
         for (int i = 0; i < engine::pvp::kSlots && i < kMax; ++i) engine::pvp::SetReplica(i, nullptr, nullptr, 0);
         g_selfGcl = nullptr; g_selfGclOf = nullptr; engine::pvp::SetSelfGcl(nullptr);
     }
-    if (Cfg().shipReplay && !net::IsHost()) engine::spawnlib::Tick(nowUs);   // once per frame (also ticked by sync/owned)
+    if (Cfg().shipReplay && !net::IsHost()) sdk::spawn::Tick(nowUs);   // once per frame (also ticked by sync/owned)
     if (Cfg().shipLook) PumpLooks();
     // the guest declines its own naval spawns only while it is linked and in world (engine threads read this)
     g_declineOn.store(!net::IsHost() && !Cfg().guestShipTraffic && net::LivePeers() > 0 && tick::InWorld() ? 1 : 0, std::memory_order_release);
-    if (net::LivePeers() == 0 || !engine::CurrentWorld()) return;
+    if (net::LivePeers() == 0 || !sdk::world::CurrentWorld()) return;
     if (net::IsHost()) {
         if (nowUs - g_lastStreamUs >= kStreamUs) { g_lastStreamUs = nowUs; g_lastStreamTickUs = nowUs; HostTick(nowUs); }
         HostJitter(nowUs);
@@ -1146,15 +1145,15 @@ void Init() {
     net::OnEventType(wire::kShipGone, &OnGone);
     if (Cfg().shipLook) {
         net::OnRecordKind(wire::kShipLook, &OnLook);
-        if (engine::spawnlib::EnableLookCapture()) LOGI("[ShipLook] on (%d): every AI ship build's template and row selection read at 0x0046D8E0\n", Cfg().shipLook);
+        if (sdk::spawn::EnableLookCapture()) LOGI("[ShipLook] on (%d): every AI ship build's template and row selection read at 0x0046D8E0\n", Cfg().shipLook);
         else LOGE("[ShipLook] build detour refused (0x0046D8E0 differs): no ship looks\n");
     }
     if (Cfg().shipDamage) { net::OnRecordKind(wire::kShipDamage, &OnDamage); LOGI("[ShipDamage] on (%d)\n", Cfg().shipDamage); }
     if (Cfg().shipCripple && !(Cfg().naval && Cfg().boarding)) LOGW("[Naval] ShipCripple needs Naval=1 and Boarding=1 (the statechart reads): off in effect\n");
     if (Cfg().shipReentry) LOGI("[Ship] reentry on: park %d s\n", Cfg().shipReentryParkSec);
-    if (!engine::spawnkey::Install()) LOGW("[Ship] spawn hooks refused: the guest cannot decline its own naval traffic\n");
-    engine::spawnkey::SetNavalDecline(&g_declineOn);
-    if (Cfg().shipReplay && !engine::spawnlib::Install()) LOGE("[Ship] spawnlib hooks refused: no ship replay\n");
+    if (!sdk::spawn::keys::Install()) LOGW("[Ship] spawn hooks refused: the guest cannot decline its own naval traffic\n");
+    sdk::spawn::keys::SetNavalDecline(&g_declineOn);
+    if (Cfg().shipReplay && !sdk::spawn::Install()) LOGE("[Ship] spawnlib hooks refused: no ship replay\n");
     if (Cfg().shipReplay && engine::ship::InstallDtorProbe()) LOGI("[Ship] dtor probe on (DevTools)\n");
     if (Cfg().propCacheGuard) {
         if (engine::naval::InstallPropCacheGuard()) LOGI("[Ship] prop cache guard on (0x013EE7A0 release and 0x013F8850 set: the +0xB0 component is resolved again on each state-4 call)\n");
@@ -1165,7 +1164,7 @@ void Init() {
         else LOGE("[Ship] nav null guard refused\n");
     }
     if (Cfg().clientLookupGuard) {
-        if (engine::spawnkey::InstallLookupGuard()) LOGI("[Ship] client lookup guard on (0x005BC9D0: a request with no entity handle is skipped)\n");
+        if (sdk::spawn::keys::InstallLookupGuard()) LOGI("[Ship] client lookup guard on (0x005BC9D0: a request with no entity handle is skipped)\n");
         else LOGE("[Ship] client lookup guard refused\n");
     }
     if (Cfg().naval) {

@@ -5,9 +5,9 @@
 #include "../core/config.h"
 #include "../core/log.h"
 #include "../core/tick.h"
-#include "../engine/npc.h"
+#include "../sdk/entity.h"
 #include "../engine/smoke.h"
-#include "../engine/world.h"
+#include "../sdk/world.h"
 #include "../net/net.h"
 
 #include <cmath>
@@ -27,13 +27,13 @@ void OnSmoke(const net::InEvent& in) {
     float p[3] = { rd.F32(), rd.F32(), rd.F32() };
     if (!rd.ok()) return;
     ++s_rx;
-    void* me = engine::LocalPlayerEntity();
+    void* me = sdk::world::LocalPlayerEntity();
     void* pup = avatar::PuppetEntity(in.peer);
     void* via = pup ? pup : me;
     void* r = via ? engine::smoke::Spawn(via, p) : nullptr;
     if (r) ++s_replayed; else ++s_replayFail;
     float pp[3] = {};
-    const bool havePup = pup && engine::npc::Position(pup, pp);
+    const bool havePup = pup && sdk::entity::Position(pup, pp);
     if (s_lines < kLineCap) {
         ++s_lines;
         LOGI("[Smoke] replay from peer %u at %.2f %.2f %.2f via %s -> smoke %p (puppet %.1f m away) host %llu us\n", in.peer, p[0], p[1], p[2],
@@ -43,7 +43,7 @@ void OnSmoke(const net::InEvent& in) {
 }
 
 void Tick(void*, uint64_t nowUs) {
-    void* me = engine::LocalPlayerEntity();
+    void* me = sdk::world::LocalPlayerEntity();
     engine::smoke::Throw t[8];
     const int n = engine::smoke::Drain(t, 8);
     for (int i = 0; i < n; ++i) {
@@ -100,7 +100,7 @@ int DevThrow(void* player, float ahead, const float* at) {
     if (!player) return -1;
     float p[3], f[2];
     if (at) { p[0] = at[0]; p[1] = at[1]; p[2] = at[2]; ahead = 0.0f; }
-    else if (!engine::npc::Position(player, p) || !engine::npc::Facing(player, f)) return -2;
+    else if (!sdk::entity::Position(player, p) || !sdk::entity::Facing(player, f)) return -2;
     else { p[0] += f[0] * ahead; p[1] += f[1] * ahead; }
     // As a throw state does it: the spawn with our player as the thrower (0x01462DB0), through the watch, so Tick sends it.
     alignas(16) float v[4] = { p[0], p[1], p[2], 0.0f };

@@ -5,8 +5,8 @@
 #include "../core/config.h"
 #include "../core/log.h"
 #include "../core/tick.h"
-#include "../engine/npc.h"
-#include "../engine/world.h"
+#include "../sdk/ai.h"
+#include "../sdk/world.h"
 #include "../net/net.h"
 
 namespace v2::status {
@@ -58,12 +58,12 @@ void Send() {
 }
 
 void Tick(void*, uint64_t nowUs) {
-    void* ent = engine::LocalPlayerEntity();
+    void* ent = sdk::world::LocalPlayerEntity();
     Status now = g_self;
     if (ent != g_lastEnt) { if (ent && g_lastEnt) ++now.reloads; g_lastEnt = ent; }
-    const uint32_t svc = ent ? engine::npc::PlayerHealthService(ent) : 0;
-    now.life = (int16_t)(svc ? engine::npc::Life(svc) : -1);
-    now.maxLife = (int16_t)(svc ? engine::npc::MaxLife(svc) : 0);
+    const uint32_t svc = ent ? sdk::ai::PlayerHealthService(ent) : 0;
+    now.life = (int16_t)(svc ? sdk::ai::Life(svc) : -1);
+    now.maxLife = (int16_t)(svc ? sdk::ai::MaxLife(svc) : 0);
     now.flags = (uint8_t)((!ent || !svc ? kNoPlayer : 0) | (svc && now.life <= 0 ? kDead : 0));
     const bool dirty = now.life != g_self.life || now.maxLife != g_self.maxLife || now.flags != g_self.flags || now.reloads != g_self.reloads;
     now.have = true;

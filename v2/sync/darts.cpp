@@ -10,7 +10,7 @@
 #include "../engine/darts.h"
 #include "../engine/itemtable.h"
 #include "../engine/rewards.h"
-#include "../engine/world.h"
+#include "../sdk/world.h"
 #include "../net/net.h"
 
 #include <cstdio>
@@ -89,7 +89,7 @@ bool IsTool(int t) { return t == 18 || t == 19 || t == 20 || t == 21 || t == 25;
 // available) and its category entry, whenever the list changes, plus one line per (category, subcategory) with the loaded
 // WeaponTypes in it, so the unloaded tools can be told apart. No write: Available is not the lock (itemtable.h).
 void ToolUnlockTick() {
-    if (!engine::itemtable::Find() || !engine::LocalPlayerEntity()) return;
+    if (!engine::itemtable::Find() || !sdk::world::LocalPlayerEntity()) return;
     static engine::itemtable::ToolEntry e[160];
     engine::itemtable::ProgressionStats ps{};
     const int n = engine::itemtable::PlayerWeaponEntries(e, 160, &ps);
@@ -207,7 +207,7 @@ void Tick(void*, uint64_t nowUs) {
     }
     engine::darts::Hit h[16];
     const int n = engine::darts::Drain(h, 16);
-    void* me = engine::LocalPlayerEntity();
+    void* me = sdk::world::LocalPlayerEntity();
     for (int i = 0; i < n; ++i) {
         if (h[i].kind == engine::darts::kBerserk) ++s_berserk; else ++s_sleep;
         bool own = false;

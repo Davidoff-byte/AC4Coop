@@ -5,10 +5,10 @@
 #include "../core/config.h"
 #include "../core/log.h"
 #include "../core/tick.h"
-#include "../engine/HookMath.h"
-#include "../engine/npc.h"
+#include "../sdk/math.h"
+#include "../sdk/drive.h"
 #include "../engine/ship.h"
-#include "../engine/world.h"
+#include "../sdk/world.h"
 #include "../net/net.h"
 
 #include <cmath>
@@ -81,7 +81,7 @@ void Tick(void*, uint64_t nowUs) {
     ++s_frames; if (ride >= 0) ++s_ride;
 
     // the probe: our position in the nearest ghost's frame, twice a second within 60 m
-    void* me = engine::LocalPlayerEntity();
+    void* me = sdk::world::LocalPlayerEntity();
     HookMath::Transform pm;
     if (nowUs - g_lastPosUs >= kPosUs && me && engine::ship::EntityMatrix(me, &pm)) {
         const float p[3] = { pm.M41, pm.M42, pm.M43 };
@@ -138,7 +138,7 @@ void AfterGhostWrite(unsigned char peer, void* ghost) {
 
 int TestBoard(int mode, float x, float y, float z) {
     if (!g_on) return -1;
-    void* me = engine::LocalPlayerEntity();
+    void* me = sdk::world::LocalPlayerEntity();
     uint8_t peer = 0;
     void* ghost = FirstGhost(&peer);
     HookMath::Transform pm;
@@ -166,7 +166,7 @@ int TestBoard(int mode, float x, float y, float z) {
     m.M21 = Rw[1][0]; m.M22 = Rw[1][1]; m.M23 = Rw[1][2];
     m.M31 = Rw[2][0]; m.M32 = Rw[2][1]; m.M33 = Rw[2][2];
     m.M41 = w[0]; m.M42 = w[1]; m.M43 = w[2];
-    engine::npc::Drive(me, m, true);
+    sdk::drive::Drive(me, m, true);
     g_boardUs = clock::NowUs(); g_boardMode = mode; ++s_boards;
     LOGI("[WalkShip] board mode %d peer %u ghost %p target local %.2f %.2f %.2f world %.2f %.2f %.2f from %.2f %.2f %.2f\n", mode, peer, ghost,
          l[0], l[1], l[2], w[0], w[1], w[2], p[0], p[1], p[2]);

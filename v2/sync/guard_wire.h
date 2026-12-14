@@ -3,7 +3,7 @@
 //   pos f32x3 | quat f32x4 | hp u16 | maxHp u16 | dead u8 | stage u8 | alias u32 | channel u16 | layer i8 | ratio u16
 //   [Coop] CrewDeck, a body standing on a ship (sync/deck): + ship kind u8 | ship id u32 | local pos f32x3 | local quat f32x4
 #include "kinds.h"
-#include "../engine/npc.h"
+#include "../sdk/ai.h"
 #include "../net/codec.h"
 
 #include <cmath>
@@ -15,7 +15,7 @@ constexpr uint8_t kLenDeck = kLen + 1 + 4 + 12 + 16;
 
 struct Deck { uint8_t kind = 0; uint32_t id = 0; float lpos[3] = {}, lquat[4] = {}; };
 
-inline void Encode(const engine::npc::Guard& g, net::Record& r, const Deck* deck = nullptr) {
+inline void Encode(const sdk::ai::Guard& g, net::Record& r, const Deck* deck = nullptr) {
     net::Writer w(r.data, sizeof(r.data));
     for (float f : g.pos) w.F32(f);
     for (float f : g.quat) w.F32(f);

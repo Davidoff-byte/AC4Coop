@@ -11,7 +11,7 @@
 #include "../core/tick.h"
 #include "../core/mem.h"
 #include "../engine/faction.h"
-#include "../engine/npc.h"
+#include "../sdk/entity.h"
 #include "../engine/pvp.h"
 #include "../engine/ship.h"
 #include "../net/net.h"
@@ -126,7 +126,7 @@ void ProbeTick(void* mine) {
     for (uint32_t s : g_attSeen) if (s == att) return;
     void* ghost = nullptr;
     for (int p = 0; p < 4 && !ghost; ++p) if (p != net::SelfId()) ghost = peership::GhostEntity((unsigned char)p);
-    if (!ghost || !engine::npc::Alive(ghost) || !engine::npc::Alive((void*)(uintptr_t)att)) return;
+    if (!ghost || !sdk::entity::Alive(ghost) || !sdk::entity::Alive((void*)(uintptr_t)att)) return;
     g_attSeen[g_probes % 16] = att; ++g_probes;
     const uint32_t ge = (uint32_t)(uintptr_t)ghost;
     Want w[48]; int nw = 0;
@@ -152,7 +152,7 @@ void ProbeTick(void* mine) {
         bool seen = false;
         for (uint32_t s : g_attSeen) if (s == (uint32_t)(uintptr_t)a) seen = true;
         const float d = hypotf(list[k].pos[0] - me[0], list[k].pos[1] - me[1]);
-        if (!seen && d < bd && engine::npc::Alive(a)) { bd = d; best = a; }
+        if (!seen && d < bd && sdk::entity::Alive(a)) { bd = d; best = a; }
     }
     if (best) ScanShip("control", best, w, nw);
 }

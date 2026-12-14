@@ -12,11 +12,11 @@
 #include "../core/log.h"
 #include "../core/mem.h"
 #include "../core/tick.h"
-#include "../engine/avatar.h"
+#include "../sdk/avatar.h"
 #include "../engine/naval.h"
 #include "../engine/pvp.h"
 #include "../engine/ship.h"
-#include "../engine/spawnlib.h"
+#include "../sdk/spawn.h"
 #include "../net/net.h"
 
 #include <atomic>
@@ -143,7 +143,7 @@ void Send(uint64_t nowUs, void* mine) {
     uint8_t flags = 0;
     float lp[3] = {}, lq[4] = { 0, 0, 0, 1 };
     HookMath::Transform pm;
-    if (engine::avatar::PlayerMatrix(&pm.M11)) {
+    if (sdk::avatar::PlayerMatrix(&pm.M11)) {
         float R[3][3]; RotRows(q, R);
         const float pp[3] = { pm.M41, pm.M42, pm.M43 };
         ToLocal(R, p, pp, lp);
@@ -388,7 +388,7 @@ void Keep(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
     }
     if (g.ent) return;
     uint32_t tag = 0;
-    if (void* e = engine::spawnlib::TakeJackdaw(&tag)) {
+    if (void* e = sdk::spawn::TakeJackdaw(&tag)) {
         if (tag == TagOf(peer)) {
             g.ent = e; g.gen = tick::WorldGen(); g.asked = false; ++s_builds;
             engine::ship::Track(e);   // [Coop] RemoveOnce
@@ -409,12 +409,12 @@ void Keep(uint8_t peer, Ghost& g, uint64_t nowUs, void* mine) {
     if (g.asked && nowUs - g.askUs > kAskTimeoutUs) { g.asked = false; ++s_askFail; LOGW("[PeerShip] ghost of peer %u: no build in 30 s\n", peer); }
     if (!g.asked && mine && g.buf.Size() >= 2 && nowUs - g.askUs > kAskGapUs && g.dist >= 0.0f && g.dist <= AskM()) {   // at sea ourselves, in range
         g.askUs = nowUs;
-        if (engine::spawnlib::WantJackdaw(TagOf(peer))) { g.asked = true; ++s_asks; }
+        if (sdk::spawn::WantJackdaw(TagOf(peer))) { g.asked = true; ++s_asks; }
         else {   // soak run 2: no rebuild for 90+ s after a travel, silently (no live AI ship spec to build from)
             static uint64_t s_refuseLogUs = 0;
             if (nowUs - s_refuseLogUs > 30000000) {
                 s_refuseLogUs = nowUs;
-                const engine::spawnlib::ShipStats ss = engine::spawnlib::GetShips();
+                const sdk::spawn::ShipStats ss = sdk::spawn::GetShips();
                 LOGW("[PeerShip] ghost of peer %u: no build asked (spawnlib refused: lib %u libCls %u noSpec %u throttle %u) dist %.0f\n", peer, ss.lib,
                      ss.libCls, ss.noSpec, ss.throttle, g.dist);
             }
@@ -715,7 +715,7 @@ float FirstGhostDist() {
 }
 
 void Tick(void*, uint64_t nowUs) {
-    engine::spawnlib::Tick(nowUs);   // once per frame whoever calls it first (sync/ships on the guest, sync/owned)
+    sdk::spawn::Tick(nowUs);   // once per frame whoever calls it first (sync/ships on the guest, sync/owned)
     void* mine = engine::ship::PlayerShip();
     if (mine) Send(nowUs, mine);
     if (Cfg().pvpShips) PvpTick(nowUs, mine);
@@ -774,7 +774,7 @@ void Tick(void*, uint64_t nowUs) {
              s_frames ? 100.0 * s_over / s_frames : 0.0, s_pops, s_selfFrames, s_selfOver,
              s_selfFrames ? 100.0 * s_selfOver / s_selfFrames : 0.0, s_framesXY, s_overXY, dist, s_range, s_popsGap, s_holds, s_holdFail, s_heldAlone, s_readds);
         {   // ship spec deaths under our live requests ([Coop] OwnedSpecRedirect; S-capture run 2 crash): logged when they change
-            const engine::spawnlib::ShipStats ss = engine::spawnlib::GetShips();
+            const sdk::spawn::ShipStats ss = sdk::spawn::GetShips();
             static uint32_t s_lastSpec = 0;
             const uint32_t sum = ss.redir + ss.redirFail + ss.redirOwned;
             if (sum != s_lastSpec) {

@@ -6,7 +6,7 @@
 #include "../core/config.h"
 #include "../core/log.h"
 #include "../core/tick.h"
-#include "../engine/world.h"
+#include "../sdk/world.h"
 #include "../net/codec.h"
 #include "../net/net.h"
 #include "../net/registry.h"
@@ -57,7 +57,7 @@ void Beat(uint64_t now) {   // net thread
     const uint64_t age = now - g_tickSeenUs;
     // probe run 1 (pause-2026-12-08.md): World +0x8BC is only a 0.2 s transient at the map's opening, not the pause. The
     // signal is the engine loop still running (its pass counter moved in the last 100 ms) while our tick has stopped.
-    const uint32_t f = engine::EngineFrames();
+    const uint32_t f = sdk::world::EngineFrames();
     const int c = (int)(f - g_frames);
     g_frames = f;
     const bool paused = c > 0 && age >= kStaleUs;

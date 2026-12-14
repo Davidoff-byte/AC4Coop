@@ -32,17 +32,18 @@
 #include "../core/mem.h"
 #include "../core/tick.h"
 #include "../engine/coord.h"
-#include "../engine/npc.h"
+#include "../sdk/ai.h"
+#include "../sdk/drive.h"
+#include "../sdk/entity.h"
 #include "../engine/crowdload.h"
 #include "../engine/deadctx.h"
 #include "../engine/crowdkeep.h"
 #include "../engine/coordgate.h"
 #include "../engine/assassin.h"
-#include "../engine/spawnkey.h"
-#include "../engine/spawnlib.h"
+#include "../sdk/spawn.h"
 #include "../engine/fight.h"
 #include "../engine/stim.h"
-#include "../engine/world.h"
+#include "../sdk/world.h"
 #include "../net/net.h"
 
 #include <algorithm>
@@ -93,7 +94,7 @@ struct Entry {
     uint8_t     pairedBy = 0;                 // 0 our own, 1 exact key, 3 key one cell away, 2 class + position
     own::Role   role = own::Role::Unowned;
     uint64_t    roleSinceUs = 0;
-    engine::npc::Guard snap{};
+    sdk::ai::Guard snap{};
     bool        haveSnap = false;
     uint16_t    reportedHp = 0xFFFF;
     interp::Buffer buf;
@@ -154,7 +155,7 @@ struct Entry {
     uint64_t    detectUs = 0;                 // tick: host time of its last detection start on our player here (OwnNear latch)
     uint32_t    sightN = 0, sightOurs = 0, sightSees = 0;   // tick: sight retargets since the last "[Own] sight" line (Log.Detect)
     uint64_t    sightLogUs = 0;
-    engine::npc::Aware aware{};               // tick: its last awareness markers here (Log.Detect, "[Own] aware" lines)
+    sdk::ai::Aware aware{};               // tick: its last awareness markers here (Log.Detect, "[Own] aware" lines)
     bool        haveAware = false;
     // 3E AssassinPair: 0 none; 1 the victim's half is wanted (its own update releases a taken body); 2 released, the replay
     // runs on the next own update; 3 the pair runs natively here (our player's kill, or the replay answered 1): no drive,
@@ -197,7 +198,7 @@ uint32_t s_deckTx = 0, s_deckPlans = 0, s_deckNoHull = 0, s_deckHides = 0, s_dec
 uint32_t s_holdWrites = 0;              // ReplicaHold: physics writes because the scanned body was > kHoldM off its plan
 constexpr float kHoldM = 0.75f;
 constexpr uint32_t kKeepFails = 3;
-engine::npc::Guard g_scan[kMax];
+sdk::ai::Guard g_scan[kMax];
 int      g_nScan = 0;
 
 std::atomic<uint32_t> s_dieCopy{0}, s_dieFrozen{0}, s_dieClip{0}, s_dieTimeout{0}, s_dieReplay{0};   // ReplicaDie=2
@@ -245,7 +246,7 @@ constexpr float kAwayM = 6.0f, kHomeM = 3.0f, kLeashM = 50.0f;
 const engine::coord::Member* Home(void* ent, float r) {
     const engine::coord::Member* m = AtSpot(ent);
     float p[3];
-    if (!m || !engine::npc::Position(ent, p)) return m;
+    if (!m || !sdk::entity::Position(ent, p)) return m;
     return Dist2(p, m->spot) <= r * r ? m : nullptr;
 }
 // Bodies a peer released (its follower went home or was left behind there): not hired here, so this copy's AI walks them
@@ -270,7 +271,7 @@ void RefreshSpots(uint64_t nowUs) {
         for (int k = 0; k < g_nMemo && !m; ++k) if (g_memo[k].ent == g_spot[i].ent) m = &g_memo[k];
         if (!m) { if (g_nMemo < 96) m = &g_memo[g_nMemo++]; else { memmove(g_memo, g_memo + 1, sizeof(HireMemo) * 95); m = &g_memo[95]; } }
         m->ent = g_spot[i].ent; memcpy(m->spot, g_spot[i].spot, sizeof(m->spot));
-        const uint16_t a = engine::npc::ArchOf(g_spot[i].ent);
+        const uint16_t a = sdk::entity::ArchOf(g_spot[i].ent);
         if (a) m->arch = a;
     }
 }
@@ -279,7 +280,7 @@ void RefreshSpots(uint64_t nowUs) {
 // (0x0050EAF9): S-crewdeck arm 1 run 2 faulted there on a replica built just after a world reload, +0x68 = 0x80000000.
 // Only a body that is still ours (StillIs), of this world, in the world (+0x5C set) and whose +0x68 record is readable.
 bool SafeHide(Entry& e, int hidden) {
-    if (!e.ent || e.gen != tick::WorldGen() || !engine::npc::StillIs(e.handle, e.ent)) return false;
+    if (!e.ent || e.gen != tick::WorldGen() || !sdk::entity::StillIs(e.handle, e.ent)) return false;
     const uintptr_t w = mem::ReadOr<uintptr_t>((uintptr_t)e.ent + 0x5C, 0), rec = mem::ReadOr<uintptr_t>((uintptr_t)e.ent + 0x68, 0);
     if (!w || !rec || (rec & 3) || !mem::Readable((const void*)rec, 0xC)) return false;
     CrashCtx::Crumb("deck hide", (uint32_t)(uintptr_t)e.ent, (uint32_t)hidden);
@@ -301,18 +302,18 @@ void NoteBuilt(void* ent) {
     if (!Cfg().crewKeep || !ent) return;
     for (int i = 0; i < g_builtN; ++i) if (g_built[i].ent == ent) return;
     if (g_builtN == kBuiltMax) { memmove(g_built, g_built + 1, sizeof(Built) * (kBuiltMax - 1)); --g_builtN; }
-    g_built[g_builtN++] = Built{ ent, engine::npc::HandleOf(ent) };
+    g_built[g_builtN++] = Built{ ent, sdk::entity::HandleOf(ent) };
 }
 bool IsBuilt(void* ent) {
     for (int i = 0; i < g_builtN; ++i)
-        if (g_built[i].ent == ent) return engine::npc::StillIs(g_built[i].handle, ent);   // a freed address reused by the engine is not ours
+        if (g_built[i].ent == ent) return sdk::entity::StillIs(g_built[i].handle, ent);   // a freed address reused by the engine is not ours
     return false;
 }
 bool IsQuar(void* ent) { for (int i = 0; i < g_quarN; ++i) if (g_quar[i] == ent) return true; return false; }
 void Quarantine(void* ent) {   // same checks as SafeHide
     if (!ent || IsQuar(ent) || g_quarN == kBuiltMax) return;
-    const uint32_t h = engine::npc::HandleOf(ent);
-    if (!engine::npc::StillIs(h, ent)) return;
+    const uint32_t h = sdk::entity::HandleOf(ent);
+    if (!sdk::entity::StillIs(h, ent)) return;
     const uintptr_t w = mem::ReadOr<uintptr_t>((uintptr_t)ent + 0x5C, 0), rec = mem::ReadOr<uintptr_t>((uintptr_t)ent + 0x68, 0);
     if (w && rec && !(rec & 3) && mem::Readable((const void*)rec, 0xC)) {
         CrashCtx::Crumb("quarantine hide", (uint32_t)(uintptr_t)ent, 1);
@@ -353,7 +354,7 @@ constexpr int kCivHiddenMax = 128;
 CivHidden g_civHidden[kCivHiddenMax]; int g_civHiddenN = 0;
 // Entity::SetIsHidden with the SafeHide checks (CrewDeck run 2: 0x0050EAF9 on a body whose +0x68 record was bad).
 bool CivSetHidden(void* ent, uint32_t handle, int hidden) {
-    if (!ent || !engine::npc::StillIs(handle, ent)) return false;
+    if (!ent || !sdk::entity::StillIs(handle, ent)) return false;
     const uintptr_t w = mem::ReadOr<uintptr_t>((uintptr_t)ent + 0x5C, 0), rec = mem::ReadOr<uintptr_t>((uintptr_t)ent + 0x68, 0);
     if (!w || !rec || (rec & 3) || !mem::Readable((const void*)rec, 0xC)) return false;
     CrashCtx::Crumb("civ hide", (uint32_t)(uintptr_t)ent, (uint32_t)hidden);
@@ -377,7 +378,7 @@ void CivShowAll() {
 
 void Reset(Entry& e) {
     if (e.deckHidden) SafeHide(e, 0);   // [Coop] CrewDeck: never leave a body hidden
-    if (const uintptr_t ac = e.holdAc.exchange(0)) engine::npc::UnholdAc(ac);   // ReplicaDieHold: the NetId ends here
+    if (const uintptr_t ac = e.holdAc.exchange(0)) sdk::ai::UnholdAc(ac);   // ReplicaDieHold: the NetId ends here
     if (e.used && e.role != own::Role::Unowned && s_edges < 800) {   // the NetId ends here: close its timeline
         ++s_edges;
         LOGI("[Own] key %016llX %s -> unowned epoch 0 host %llu us (entry dropped)\n", (unsigned long long)e.id, RoleName(e.role),
@@ -391,25 +392,25 @@ void Reset(Entry& e) {
     e.engagedUs = 0; e.engagedBy = 0; e.seedPending = false; e.guardFocus.store(nullptr); e.fightSeed.store(0); e.seedResult.store(0);
     e.fmStarted = false; e.fmStartOk.store(0); e.engagedNow.store(0); e.deadPathUpdates = 0; e.unstickTries = 0; e.unstickDone.store(0);
     e.stimDue.store(0); e.reactWait = 0; e.trackUntilUs = 0; e.playedAlias.store(0); e.keepMiss = 0; e.keepFails = 0; e.keepAsked = false;
-    e.detectUs = 0; e.sightN = e.sightOurs = e.sightSees = 0; e.sightLogUs = 0; e.aware = engine::npc::Aware{}; e.haveAware = false;
+    e.detectUs = 0; e.sightN = e.sightOurs = e.sightSees = 0; e.sightLogUs = 0; e.aware = sdk::ai::Aware{}; e.haveAware = false;
     if (e.pairFight) avatar::SetPuppetFight(e.pairPeer, false);
     e.pair.store(0); e.pairP = engine::assassin::Params{}; e.pairPeer = 0; e.pairUs = 0; e.pairAnswer.store(0); e.pairLogged = false;
     e.pairBody.store(nullptr); e.pairNoPuppet.store(0); e.pairKillerStep.store(-1); e.pairKillerType.store(0); e.pairFight = false;
 }
 
 bool OthersGuardFwd(const Entry& e);
-void Attach(Entry& e, const engine::npc::Guard& g, uint8_t pairedBy) {
-    if (const uintptr_t ac = e.holdAc.exchange(0)) engine::npc::UnholdAc(ac);   // ReplicaDieHold: a new body is not that corpse
-    e.ent = g.ent; e.handle = engine::npc::HandleOf(g.ent); e.svc = engine::npc::HealthService(g.ent);
+void Attach(Entry& e, const sdk::ai::Guard& g, uint8_t pairedBy) {
+    if (const uintptr_t ac = e.holdAc.exchange(0)) sdk::ai::UnholdAc(ac);   // ReplicaDieHold: a new body is not that corpse
+    e.ent = g.ent; e.handle = sdk::entity::HandleOf(g.ent); e.svc = sdk::ai::HealthService(g.ent);
     e.taken = false; e.lastAlias = 0; e.applies = 0; e.dyingUpdates = 0; e.lost.store(0); e.pairedBy = pairedBy;
     e.gen = tick::WorldGen();
     e.snap = g; e.haveSnap = true; e.lastSeenUs = g_lastScanUs;
     e.want.store(e.role == own::Role::Replica ? 1 : 2, std::memory_order_release);
-    e.human.store(engine::npc::HumanOf(g.ent), std::memory_order_release);
+    e.human.store(sdk::entity::HumanOf(g.ent), std::memory_order_release);
     e.unloadAtUs = 0; e.lastBodyHostUs = net::HostNowUs();
     if (!e.loaded) { e.loaded = true; g_tablePtr->Loaded(e.id); }
     if (Cfg().fighterType && e.ftype >= 2 && OthersGuardFwd(e)) {   // the S-ftype oracle: a body here of its owner's type
-        const int ft = engine::npc::FighterType(g.ent);
+        const int ft = sdk::entity::FighterType(g.ent);
         if (ft >= 2) {
             if (ft == e.ftype) ++s_typeMatch; else ++s_typeMismatch;
             if (ft != e.ftype && s_typeLines < 300) { ++s_typeLines; LOGI("[Own] type mismatch %08X: owner's type %d, body %p here type %d (paired by %u)\n", e.id, e.ftype, g.ent, ft, pairedBy); }
@@ -512,7 +513,7 @@ public:
     int32_t ApplyDamage(own::Key k, int32_t amount, own::Key) override {
         Entry* e = ById((uint32_t)k);
         if (!e || !e->ent || !e->svc) return 0;
-        const int cur = engine::npc::Life(e->svc);
+        const int cur = sdk::ai::Life(e->svc);
         if (cur < 0) return -1;
         if (e->pair.load() == 3) {   // AssassinPair: its paired death runs natively here; the killer's copy's hit is that death
             if (s_killLines < kKillLineCap) {
@@ -530,16 +531,16 @@ public:
         }
         if (next <= 0) {   // a request cannot wait for the next frame: retry the gate up to 2 ms (coordgate.h)
             engine::coordgate::Section g(2000);
-            engine::npc::Kill(e->ent, true);
+            sdk::ai::Kill(e->ent, true);
             return 0;
         }
-        engine::npc::SetLifeOwned(e->svc, next);
+        sdk::ai::SetLifeOwned(e->svc, next);
         return next;
     }
     void ShowLife(own::Key k, int32_t life) override {
         Entry* e = ById((uint32_t)k);
         if (!e || !e->svc || life <= 0 || e->life.load() != 0) return;
-        if (engine::npc::Life(e->svc) != life) { engine::npc::SetLifeOwned(e->svc, life); ++s_shown; }
+        if (sdk::ai::Life(e->svc) != life) { sdk::ai::SetLifeOwned(e->svc, life); ++s_shown; }
     }
     void OnDeath(own::Key k) override {
         // A replica's body is killed by its own update; the owner's already died in its own engine (killing a dead body
@@ -633,7 +634,7 @@ bool LifeFilter(uint32_t svc, int newLife) {
     uint32_t id = 0; bool pass = false;
     { DoubleBuf<SvcMap>::Reader m(g_svcMap); for (int i = 0; i < m->n; ++i) if (m->svc[i] == svc) { id = m->id[i]; pass = m->pass[i] != 0; break; } }
     if (!id) return false;
-    const int cur = engine::npc::Life(svc);
+    const int cur = sdk::ai::Life(svc);
     if (cur < 0 || newLife >= cur) return false;
     const DamageCmd cmd{ id, cur - (newLife < 0 ? 0 : newLife) };
     if (!tick::Post(&ApplyDamageCmd, &cmd, sizeof(cmd))) s_postDropped.fetch_add(1);
@@ -703,10 +704,10 @@ void Scan(uint64_t nowUs) {
     g_nRemote = 0;
     for (uint8_t p = 0; p < net::kMaxPeers; ++p) if (p != g_self && net::PeerLive(p) && avatar::PeerPos(p, centers[nc])) { memcpy(g_remote[g_nRemote++], centers[nc], sizeof(g_remote[0])); ++nc; }
     if (Cfg().hiredSync) RefreshSpots(nowUs);
-    g_nScan = nc ? engine::npc::Scan(centers, nc, (float)Cfg().syncRadiusM, true, g_scan, kMax, Cfg().hiredSync != 0) : 0;
+    g_nScan = nc ? sdk::ai::Scan(centers, nc, (float)Cfg().syncRadiusM, true, g_scan, kMax, Cfg().hiredSync != 0) : 0;
     if (CivOn() && nc && g_nScan < kMax) {   // [Coop] CivilianRelay: civilians after the fighters, so a crowd never crowds out a guard
-        static engine::npc::Guard s_civScan[kMax];
-        const int n = engine::npc::Scan(centers, nc, (float)Cfg().civRadiusM + kCivShowMarginM, true, s_civScan, kMax, false, Cfg().civilianRelay != 0, Cfg().animalRelay != 0);
+        static sdk::ai::Guard s_civScan[kMax];
+        const int n = sdk::ai::Scan(centers, nc, (float)Cfg().civRadiusM + kCivShowMarginM, true, s_civScan, kMax, false, Cfg().civilianRelay != 0, Cfg().animalRelay != 0);
         for (int i = 0; i < n && g_nScan < kMax; ++i) if (Relayed(s_civScan[i].role)) g_scan[g_nScan++] = s_civScan[i];
     }
     if (Cfg().crewKeep) {   // [Coop] CrewKeep: a built body no replica holds is not ours to see
@@ -722,7 +723,7 @@ void Scan(uint64_t nowUs) {
     // loose list: keep those still seen, add the new ones
     Loose keep[kMax]; int nk = 0;
     for (int i = 0; i < g_nScan; ++i) {
-        const engine::npc::Guard& g = g_scan[i];
+        const sdk::ai::Guard& g = g_scan[i];
         if (Entry* e = ByEnt(g.ent)) {
             // S-kills-own: a body's dead flag as this machine's scan reads it (both copies; the judge pairs them by NetId)
             const bool wasDead = e->haveSnap && e->snap.dead != 0;
@@ -740,7 +741,7 @@ void Scan(uint64_t nowUs) {
     for (Entry& e : g_e) {
         if (!e.used || !e.ent) continue;
         if (e.lost.load(std::memory_order_acquire)) Detach(e, "freed (own update)", false);
-        else if (!engine::npc::StillIs(e.handle, e.ent)) Detach(e, "freed (scan)", false);
+        else if (!sdk::entity::StillIs(e.handle, e.ent)) Detach(e, "freed (scan)", false);
         else if (nowUs - e.lastSeenUs > kUnseenUs) Detach(e, "unseen 10 s");
     }
     if (Cfg().hiredSync) {   // ours, back at its spot or left behind: nobody's again
@@ -763,7 +764,7 @@ void Scan(uint64_t nowUs) {
     }
 }
 
-const engine::npc::Guard* ScanRow(void* ent) { for (int i = 0; i < g_nScan; ++i) if (g_scan[i].ent == ent) return &g_scan[i]; return nullptr; }
+const sdk::ai::Guard* ScanRow(void* ent) { for (int i = 0; i < g_nScan; ++i) if (g_scan[i].ent == ent) return &g_scan[i]; return nullptr; }
 
 // A NetId another machine's guard is: announced by another machine, or (OwnRebody) one of ours that another machine owns
 // now. S-kills-own runs 4, 5, 8: the engine freed the host's body of its own 0x1A, the NetId went to the guest ("unloaded
@@ -795,15 +796,15 @@ void Pair(uint64_t nowUs) {
         const float* at = e.annSpot || !e.haveRx ? e.annPos : e.last.pos;
         int best = -1, bestTier = 9; float bestD = 1e30f;
         for (int j = 0; j < g_nLoose; ++j) {
-            const engine::npc::Guard* g = ScanRow(g_loose[j].ent);
+            const sdk::ai::Guard* g = ScanRow(g_loose[j].ent);
             if (!g || g->dead) continue;
             uint64_t k = 0; uint8_t kind = 0;
-            const bool rec = engine::spawnkey::Of(g->ent, &k, &kind);
+            const bool rec = sdk::spawn::keys::Of(g->ent, &k, &kind);
             const float d = Dist2(g->pos, at);
             int tier;
             if (pass == 1) {
                 if (!rec || !k || d > kKeyPairM * kKeyPairM) continue;
-                tier = k == e.key ? 1 : engine::spawnkey::Near(k, e.key) ? 3 : 9;
+                tier = k == e.key ? 1 : sdk::spawn::keys::Near(k, e.key) ? 3 : 9;
                 if (tier == 9) continue;
             } else {
                 if (e.civRole) {   // [Coop] CivilianRelay: one of our civilians, same class first, any civilian after 3 s
@@ -820,7 +821,7 @@ void Pair(uint64_t nowUs) {
                 } else if (g->arch != e.arch || d > kPosPairM * kPosPairM) continue;
                 bool otherType = false;
                 if (Cfg().fighterType && e.ftype >= 2) {   // bug 4: the class tag is shared by soldier types (0x35F7)
-                    const int ft = engine::npc::FighterType(g->ent);
+                    const int ft = sdk::entity::FighterType(g->ent);
                     if (ft >= 2 && ft != e.ftype) {
                         // FighterTypeFallback (two-machine run 2: missing40=6, ftype rej 20): after 4 s near us with no body,
                         // a body of another type (tier 4: any body of its own type still wins)
@@ -831,7 +832,7 @@ void Pair(uint64_t nowUs) {
                 if (rec && k) {   // reserved for the NetId whose key it is
                     bool claimed = false;
                     for (const Entry& o : g_e)
-                        if (&o != &e && o.used && !o.ent && OthersGuard(o) && o.key && (o.key == k || engine::spawnkey::Near(o.key, k))) { claimed = true; break; }
+                        if (&o != &e && o.used && !o.ent && OthersGuard(o) && o.key && (o.key == k || sdk::spawn::keys::Near(o.key, k))) { claimed = true; break; }
                     if (claimed) continue;
                 }
                 tier = otherType ? 4 : 2;
@@ -839,7 +840,7 @@ void Pair(uint64_t nowUs) {
             if (tier < bestTier || (tier == bestTier && d < bestD)) { bestTier = tier; bestD = d; best = j; }
         }
         if (best < 0) { if (pass == 2) ++s_pairFail; continue; }
-        const engine::npc::Guard* g = ScanRow(g_loose[best].ent);
+        const sdk::ai::Guard* g = ScanRow(g_loose[best].ent);
         if (e.civRole) {   // CivilianRelay: a hidden body of ours is shown as it becomes the host's civilian
             CivShow(g->ent);
             if (bestTier == 4) ++s_civPairAny; else ++s_civPairSame;
@@ -870,20 +871,20 @@ void Pair(uint64_t nowUs) {
         for (Entry& m : g_e) {
             if (!m.used || !m.ent || m.alloc != g_self || !m.haveSnap || m.life.load() != 0 || m.civRole) continue;
             uint64_t k = 0; uint8_t kind = 0;
-            const bool rec = engine::spawnkey::Of(m.ent, &k, &kind);
+            const bool rec = sdk::spawn::keys::Of(m.ent, &k, &kind);
             const float d = Dist2(m.snap.pos, at);
             int tier = 9;
-            if (rec && k && e.key && d <= kKeyPairM * kKeyPairM) tier = k == e.key ? 1 : engine::spawnkey::Near(k, e.key) ? 3 : 9;
+            if (rec && k && e.key && d <= kKeyPairM * kKeyPairM) tier = k == e.key ? 1 : sdk::spawn::keys::Near(k, e.key) ? 3 : 9;
             if (tier == 9 && m.snap.arch == e.arch && d <= kAbsorbM * kAbsorbM) tier = 2;
             if (tier == 2 && Cfg().fighterType && e.ftype >= 2) {
-                const int ft = engine::npc::FighterType(m.ent);
+                const int ft = sdk::entity::FighterType(m.ent);
                 if (ft >= 2 && ft != e.ftype) { ++s_typeRej; tier = 9; }
             }
             if (tier == 9) continue;
             if (tier < bestTier || (tier == bestTier && d < bestD)) { bestTier = tier; bestD = d; best = &m; }
         }
         if (!best) continue;
-        const engine::npc::Guard g = best->snap;
+        const sdk::ai::Guard g = best->snap;
         const uint32_t retired = best->id;
         Detach(*best, "merged into a lower peer's NetId");
         net::Event ev; ev.type = wire::kGuardRemoved; ev.netId = retired; ev.len = 0; net::PostEvent(net::kAllPeers, ev);
@@ -903,7 +904,7 @@ void Pair(uint64_t nowUs) {
     const bool haveMyPos = avatar::LocalPos(myPos);   // HiredSync: a follower past kLeashM is not ours to claim (run 65: re-claimed every 4 s)
     int civAllocThisPass = 0;
     for (int j = 0; j < g_nLoose && !wave;) {
-        const engine::npc::Guard* g = ScanRow(g_loose[j].ent);
+        const sdk::ai::Guard* g = ScanRow(g_loose[j].ent);
         if (g && !g->dead) {   // a replacement for one of our NetIds whose body was just freed (same class within 12 m)
             Entry* best = nullptr; float bestD = 12.0f * 12.0f;
             for (Entry& m : g_e) {
@@ -927,9 +928,9 @@ void Pair(uint64_t nowUs) {
         Reset(*e);
         e->used = true; e->id = net::MakeNetId(g_self, ++g_counter); e->alloc = g_self; e->createdUs = net::HostNowUs();
         uint8_t kind = 0xFF; uint64_t k = 0;
-        if (engine::spawnkey::Of(g->ent, &k, &kind)) { e->key = k; e->keyKind = kind; }
+        if (sdk::spawn::keys::Of(g->ent, &k, &kind)) { e->key = k; e->keyKind = kind; }
         e->arch = g->arch; memcpy(e->annPos, g->pos, sizeof(e->annPos)); e->haveDesc = true;
-        e->ftype = Cfg().fighterType ? (int8_t)engine::npc::FighterType(g->ent) : (int8_t)-1;
+        e->ftype = Cfg().fighterType ? (int8_t)sdk::entity::FighterType(g->ent) : (int8_t)-1;
         e->civRole = civRole;
         if (civRole) {
             ++s_civAlloc; ++civAllocThisPass;
@@ -949,7 +950,7 @@ void Pair(uint64_t nowUs) {
     // Replica spawn ([Coop] ReplicaSpawn, coop-model.md 3A): a remote guard streaming within 40 m of our player that has
     // had no body here for 3 s (nothing to pair: this engine did not spawn it) gets one built from one of our own specs
     // of its class. The build is attached in AttachBuilt; the drive moves it onto the owner's guard.
-    if (Cfg().replicaSpawn && engine::spawnlib::Installed()) {
+    if (Cfg().replicaSpawn && sdk::spawn::Installed()) {
         float me[3];
         const bool haveMe = avatar::LocalPos(me);
         const uint64_t hostNow = net::HostNowUs();
@@ -958,8 +959,8 @@ void Pair(uint64_t nowUs) {
                               e.life.load() == 0 && hostNow - e.lastRxUs < 1000000 && Dist2(e.last.pos, me) <= 1600.0f;
             if (!want) { e.noBodyUs = 0; continue; }
             if (!e.noBodyUs) { e.noBodyUs = hostNow; continue; }
-            if (hostNow - e.noBodyUs < 2000000 || hostNow - e.createdUs < 4000000 || engine::spawnlib::Pending(e.id)) continue;   // young NetIds may merge (run 11: 3 s + 6 s left 2 missing at a 20 s mark)
-            if (engine::spawnlib::Want(e.arch, e.key, e.id, Cfg().fighterType ? e.ftype : (int8_t)-1)) ++s_spawnWants;
+            if (hostNow - e.noBodyUs < 2000000 || hostNow - e.createdUs < 4000000 || sdk::spawn::Pending(e.id)) continue;   // young NetIds may merge (run 11: 3 s + 6 s left 2 missing at a 20 s mark)
+            if (sdk::spawn::Want(e.arch, e.key, e.id, Cfg().fighterType ? e.ftype : (int8_t)-1)) ++s_spawnWants;
         }
     }
     // Forget entries with no body here and no stream for a while (the guard left every machine's range).
@@ -1074,7 +1075,7 @@ void PublishPlans(uint64_t hostNow) {
     for (Entry& e : g_e) {
         const int lf = e.life.load();
         if (e.deckHidden && e.used && e.ent && (e.role != own::Role::Replica || !Cfg().crewDeck)) {   // no longer a replica
-            if (SafeHide(e, 0) || !engine::npc::StillIs(e.handle, e.ent)) e.deckHidden = false;
+            if (SafeHide(e, 0) || !sdk::entity::StillIs(e.handle, e.ent)) e.deckHidden = false;
         }
         if (!e.used || !e.ent || e.role != own::Role::Replica || (lf != 0 && lf != 6) || e.pair.load() != 0) continue;
         interp::Pose p;
@@ -1107,10 +1108,10 @@ void PublishPlans(uint64_t hostNow) {
             if (!e.deckShipUs) e.deckShipUs = nowUs;
             deck::Ref at; float alp[3], alq[4];
             const bool aboard = e.haveSnap && deck::Find(e.snap.pos, e.snap.quat, at, alp, alq) && at.kind == e.deckRef.kind && at.id == e.deckRef.id;
-            if ((aboard || nowUs - e.deckShipUs > 10000000) && (SafeHide(e, 0) || !engine::npc::StillIs(e.handle, e.ent))) {
+            if ((aboard || nowUs - e.deckShipUs > 10000000) && (SafeHide(e, 0) || !sdk::entity::StillIs(e.handle, e.ent))) {
                 e.deckHidden = false; e.deckShipUs = 0; if (!aboard) ++s_deckShowLate;
             }
-        } else if (e.deckHidden && (SafeHide(e, 0) || !engine::npc::StillIs(e.handle, e.ent))) { e.deckHidden = false; e.deckShipUs = 0; }
+        } else if (e.deckHidden && (SafeHide(e, 0) || !sdk::entity::StillIs(e.handle, e.ent))) { e.deckHidden = false; e.deckShipUs = 0; }
         bool snap = !e.applies || Dist2(p.pos, e.actual) > kSnapM * kSnapM;
         // ReplicaHold (S-combat-own swap S1): a body that was AI-run until it became a replica crept +x at 0.11 m/s for
         // 35 s (46.4 -> 50.4) while its owner stood still. e.actual is read right after our own write, so it never shows
@@ -1163,14 +1164,14 @@ void OwnUpdate(void* human) {
         if (e.human.load(std::memory_order_acquire) != human) continue;
         if (e.gen != tick::WorldGen()) return;
         e.ownUpdates.fetch_add(1, std::memory_order_relaxed);
-        if (!engine::npc::StillIs(e.handle, e.ent)) { e.human.store(nullptr, std::memory_order_release); e.lost.store(1, std::memory_order_release); return; }
+        if (!sdk::entity::StillIs(e.handle, e.ent)) { e.human.store(nullptr, std::memory_order_release); e.lost.store(1, std::memory_order_release); return; }
         // AssassinPair (3E): the victim's half of another copy's assassination, on this body, by the killer's puppet here
         const int pr = e.pair.load(std::memory_order_acquire);
         if (pr == 1) {   // a taken body has its behaviour off, and the victim's AI answers the request (0x01ABD8F0)
             if (e.taken) {
                 engine::coordgate::Section g;   // E4 run 1: no behaviour switch while an AI coordinator update runs
                 if (!g) return;                 // next update
-                engine::npc::Release(e.ent); e.taken = false;
+                sdk::ai::Release(e.ent); e.taken = false;
             }
             int one = 1; e.pair.compare_exchange_strong(one, 2, std::memory_order_acq_rel);   // the tick's timeout may have reset it
             return;
@@ -1201,8 +1202,8 @@ void OwnUpdate(void* human) {
             // the engine's dying states and ragdolls at once). The body stays ours (behaviour off: the Ground chart never stands
             // it up), keeps copying its owner's stream, which carries the owner's own death action (play54 host: 0000001E went
             // 8E70D171 -> 27CE2279 at the death report), and holds the last frame (time scale 0) once that action is near its end.
-            engine::npc::Kill(e.ent, false);   // health -1 and the dead flags, collision off, no clip
-            if (!e.taken && engine::npc::Take(e.ent)) e.taken = true;
+            sdk::ai::Kill(e.ent, false);   // health -1 and the dead flags, collision off, no clip
+            if (!e.taken && sdk::ai::Take(e.ent)) e.taken = true;
             e.ctxRc = 0;
             if (Cfg().replicaDieContext) {
                 // ReplicaDieContext (2026-12-13, docs/v2/evidence/dead-guards-2026-12-13.md "AI contexts"): the engine's own
@@ -1210,7 +1211,7 @@ void OwnUpdate(void* human) {
                 // which requests no action: the Ground chart and its state 115 (the idle re-request) are gone; the owner's
                 // relayed death action below is ours and keeps playing.
                 int ctxId = -1;   // 2026-12-14: CanDie first (deadctx.h); the main track's context id is logged (rc -2 cases)
-                e.ctxRc = engine::npc::DeadContext(e.ent, &ctxId);
+                e.ctxRc = sdk::ai::DeadContext(e.ent, &ctxId);
                 (e.ctxRc == 1 ? s_ctxEntered : e.ctxRc == 0 ? s_ctxNotDead : s_ctxRefused).fetch_add(1, std::memory_order_relaxed);
                 if (s_killLines < kKillLineCap) {
                     ++s_killLines;
@@ -1225,7 +1226,7 @@ void OwnUpdate(void* human) {
                 // engine makes on this body is refused at the funnel (0x0065DCB0 / 0x0065DC80); ours (the stream copy, the
                 // replays) pass. Kept until the entry resets or another body is attached.
                 uintptr_t ac = 0;
-                const bool held = engine::npc::HoldDead(e.ent, e.handle, &ac);
+                const bool held = sdk::ai::HoldDead(e.ent, e.handle, &ac);
                 if (held) e.holdAc.store(ac, std::memory_order_release);
                 if (s_killLines < kKillLineCap) {
                     ++s_killLines;
@@ -1250,8 +1251,8 @@ void OwnUpdate(void* human) {
             // be past 75 %; if the body's own state takes over meanwhile, the alias is targeted again (it replays and is held).
             const uint64_t now = net::HostNowUs();
             const uint64_t el = now - e.dieUs;
-            const uint32_t cur = engine::npc::CurrentAlias(human);
-            const float r = engine::npc::CurrentRatio(human);
+            const uint32_t cur = sdk::drive::CurrentAlias(human);
+            const float r = sdk::drive::CurrentRatio(human);
             if (e.lastAlias != e.dieSeen) { e.dieSeen = e.lastAlias; e.dieStableUs = now; }
             // Live 2026-12-12 (krys, host log 9292): 5 of 7 corpses fell back to the clip (one death animation for all) and 2 of
             // those never played it (current stayed the idle 5BE5AA3E, 281 replays, timeout). The alias playing at the death
@@ -1259,7 +1260,7 @@ void OwnUpdate(void* human) {
             // ReplicaDieOwnAction it is used when stable 0.6 s, on the owner's channel, like a newly streamed one.
             const bool ownAtReport = Cfg().replicaDieOwnAction && e.deathFrom != 0;
             if (!e.dieClip && !ownAtReport && e.lastAlias == e.deathFrom && el > 1500000) {   // nothing new streamed: the recorded death clip
-                if (engine::npc::PlayAlias(human, 1818493434u, 0xFFFF, 0, 0.0f)) s_dieClip.fetch_add(1, std::memory_order_relaxed);
+                if (sdk::drive::PlayAlias(human, 1818493434u, 0xFFFF, 0, 0.0f)) s_dieClip.fetch_add(1, std::memory_order_relaxed);
                 e.dieClip = true; e.dieMiss = 0;
             }
             const uint32_t want = e.dieClip ? 1818493434u : e.lastAlias;
@@ -1282,11 +1283,11 @@ void OwnUpdate(void* human) {
             const bool own = !end && e.dieOwn && e.dieReplays >= 10 && now - e.dieOwnUs >= 1000000;
             if (end || own || el > 10000000) {
                 e.dieAlias = own ? e.dieOwn : want;
-                if (end && late && r < 0.75f) engine::npc::SetRatio(human, 0.8f);   // caught early in the death action: its fallen end
-                engine::npc::Freeze(human);
+                if (end && late && r < 0.75f) sdk::drive::SetRatio(human, 0.8f);   // caught early in the death action: its fallen end
+                sdk::drive::Freeze(human);
                 if (end) s_dieFrozen.fetch_add(1, std::memory_order_relaxed); else s_dieTimeout.fetch_add(1, std::memory_order_relaxed);   // own counts as a timeout
                 uint32_t hb = 0, hbAlias = 0;
-                const bool hold = engine::npc::HoldBlocked(e.holdAc.load(std::memory_order_acquire), hb, hbAlias);
+                const bool hold = sdk::ai::HoldBlocked(e.holdAc.load(std::memory_order_acquire), hb, hbAlias);
                 uint16_t gp[6] = {};   // its Ground chart path now (s6: 115 = the state whose enter sub_1D01A70 requests the idle)
                 const bool gpOk = engine::fight::Path(human, gp);
                 LOGI("[Own] replica corpse %08X: %s, death action %08X%s, current %08X ratio %.2f after %.2f s, %d replays, hold %s blocked %u last %08X path %s%u/%u/%u/%u/%u/%u ctx %d host %llu us\n", e.id,
@@ -1296,7 +1297,7 @@ void OwnUpdate(void* human) {
                 return;
             }
             if (want && stable && cur != want) {   // its own state took over: target the death action again after 2 updates
-                if (++e.dieMiss >= 2) { e.dieMiss = 0; ++e.dieReplays; if (engine::npc::PlayAlias(human, want, e.dieClip ? 0xFFFF : e.plan.channel, e.dieClip ? 0 : e.plan.layer, 0.0f)) s_dieReplay.fetch_add(1, std::memory_order_relaxed); }
+                if (++e.dieMiss >= 2) { e.dieMiss = 0; ++e.dieReplays; if (sdk::drive::PlayAlias(human, want, e.dieClip ? 0xFFFF : e.plan.channel, e.dieClip ? 0 : e.plan.layer, 0.0f)) s_dieReplay.fetch_add(1, std::memory_order_relaxed); }
             } else e.dieMiss = 0;
             if (e.dieClip) return;   // the clip is ours; the stream would replace it
             // else: the normal drive below (pose and the owner's actions)
@@ -1304,17 +1305,17 @@ void OwnUpdate(void* human) {
         if (life == 1) {   // the owner's death: back to the engine, then killed (v1 GuestKillMirrorEntity)
             engine::coordgate::Section g;   // E4 run 1: see the ReplicaDie=2 branch
             if (!g) return;
-            if (e.taken) engine::npc::Release(e.ent);
+            if (e.taken) sdk::ai::Release(e.ent);
             e.taken = false;
             if (Cfg().replicaDie) {   // bug 1: the engine's own Dead context (it never stands up), its own death action and ragdoll
-                engine::npc::Kill(e.ent, false);
-                const int d = engine::npc::Die(e.ent);
+                sdk::ai::Kill(e.ent, false);
+                const int d = sdk::ai::Die(e.ent);
                 LOGI("[Own] replica die %08X body %p: %d (%s) host %llu us\n", e.id, e.ent, d, d == 1 ? "dead context" : d == 0 ? "die 0" :
                      d == -1 ? "not ground" : d == -2 ? "cannot die" : "no human", (unsigned long long)net::HostNowUs());
                 if (d == 1) { e.life.store(3, std::memory_order_release); return; }   // no Take: the Dead context has no exit
-                if (engine::npc::HumanOf(e.ent)) engine::npc::Kill(e.ent, true);         // the old clip as the fallback
+                if (sdk::entity::HumanOf(e.ent)) sdk::ai::Kill(e.ent, true);         // the old clip as the fallback
             } else {
-                engine::npc::Kill(e.ent, true);
+                sdk::ai::Kill(e.ent, true);
             }
             e.dyingUpdates = 0;
             e.life.store(2, std::memory_order_release);
@@ -1324,7 +1325,7 @@ void OwnUpdate(void* human) {
             if (++e.dyingUpdates >= 8) {
                 engine::coordgate::Section g;
                 if (!g) return;   // dyingUpdates stays >= 8: next update
-                engine::npc::Take(e.ent); e.taken = true; e.life.store(3, std::memory_order_release);
+                sdk::ai::Take(e.ent); e.taken = true; e.life.store(3, std::memory_order_release);
             }
             return;
         }
@@ -1333,7 +1334,7 @@ void OwnUpdate(void* human) {
             if (e.taken) {   // the AI resumes next update
                 engine::coordgate::Section g;
                 if (!g) return;
-                engine::npc::Release(e.ent); e.taken = false; e.releasedUpdates = 0; return;
+                sdk::ai::Release(e.ent); e.taken = false; e.releasedUpdates = 0; return;
             }
             if (Cfg().ownCombat) {
                 uint16_t path[6] = {};
@@ -1385,7 +1386,7 @@ void OwnUpdate(void* human) {
                         engine::coordgate::Section g;   // deferred: deadPathUpdates keeps counting, tried next update
                         if (++e.deadPathUpdates > 45 && e.unstickTries < 2 && g) {
                             ++e.unstickTries; e.deadPathUpdates = 0;
-                            if (engine::npc::Take(e.ent)) e.taken = true;
+                            if (sdk::ai::Take(e.ent)) e.taken = true;
                             e.fmStarted = false; e.stimDue.store(0, std::memory_order_release); e.reactWait = 0;
                             e.fightSeed.store(1, std::memory_order_release);
                             e.unstickDone.fetch_add(1, std::memory_order_acq_rel);
@@ -1407,7 +1408,7 @@ void OwnUpdate(void* human) {
         if (!e.taken) {
             engine::coordgate::Section g;
             if (!g) return;
-            if (!engine::npc::Take(e.ent)) return;
+            if (!sdk::ai::Take(e.ent)) return;
             e.taken = true;
         }
         // Live 2026-12-12 (S-crewkeep arm 1 b, guest 25180, 659.75 s): the plan still named the partner's ghost hull after the
@@ -1419,11 +1420,11 @@ void OwnUpdate(void* human) {
             if (deck::Resolve(e.deckRef) != deckHull) { ++s_deckStaleHull; return; }
             HookMath::Transform dm; if (deck::ToWorld(deckHull, dlp, dlq, dm)) m = dm; else return;   // [Coop] CrewDeck: the hull as drawn now
         }
-        engine::npc::Drive(e.ent, m, physics);
+        sdk::drive::Drive(e.ent, m, physics);
         float now[3];
-        if (engine::npc::Position(e.ent, now)) memcpy(e.actual, now, sizeof(now));
+        if (sdk::entity::Position(e.ent, now)) memcpy(e.actual, now, sizeof(now));
         if (alias && alias != e.lastAlias) {
-            engine::npc::PlayAlias(human, alias, channel, layer, ratio); e.lastAlias = alias;
+            sdk::drive::PlayAlias(human, alias, channel, layer, ratio); e.lastAlias = alias;
             e.keepMiss = 0; e.keepFails = 0; e.keepAsked = false; e.playedAlias.store(alias, std::memory_order_relaxed);
         } else if (alias && Cfg().replicaAliasKeep && e.keepFails < kKeepFails) {
             // ReplicaAliasKeep (S-combat-own run 20): the taken body's own state (ground stage 1 here, 4 on the owner) put stand
@@ -1431,11 +1432,11 @@ void OwnUpdate(void* human) {
             // again, at the owner's ratio, after 2 own updates without it. PlayAlias refuses the alias that is already current.
             // Run 21: some aliases never hold on the taken body (2E69401E: 05923BDB stays), so a try that did not hold 2 updates
             // later is a failure, and after 3 in a row this alias is left until the stream changes it.
-            if (engine::npc::CurrentAlias(human) != alias) {
+            if (sdk::drive::CurrentAlias(human) != alias) {
                 if (++e.keepMiss >= 2) {
                     e.keepMiss = 0;
                     if (e.keepAsked && ++e.keepFails >= kKeepFails) { e.keepAsked = false; g_keepGaveUp.fetch_add(1, std::memory_order_relaxed); }
-                    else if (engine::npc::PlayAlias(human, alias, channel, layer, ratio)) { e.keepAsked = true; g_reasserts.fetch_add(1, std::memory_order_relaxed); }
+                    else if (sdk::drive::PlayAlias(human, alias, channel, layer, ratio)) { e.keepAsked = true; g_reasserts.fetch_add(1, std::memory_order_relaxed); }
                     else ++e.keepFails;   // refused (bad layer / no action component): counts as a try
                 }
             } else { e.keepMiss = 0; e.keepFails = 0; e.keepAsked = false; }
@@ -1482,7 +1483,7 @@ void LogStats(uint64_t nowUs) {
         }
         applies += e.applies; e.applies = 0;
     }
-    if (haveMe) for (int j = 0; j < g_nLoose; ++j) { const engine::npc::Guard* g = ScanRow(g_loose[j].ent); if (g && !g->dead && Dist2(g->pos, me) <= 1600.0f) ++loose40; }
+    if (haveMe) for (int j = 0; j < g_nLoose; ++j) { const sdk::ai::Guard* g = ScanRow(g_loose[j].ent); if (g && !g->dead && Dist2(g->pos, me) <= 1600.0f) ++loose40; }
     const own::Stats& t = g_table.stats();
     LOGI("[Stats] owned self=%u entries=%d mine=%d bodies=%d owner=%d replica=%d unowned=%d owner40=%d replica40=%d driven=%d "
          "untakenReplica=%d replicaNoBody=%d noBody40=%d missing40=%d loose40=%d alloc=%u pair=%u/%u/%u pairFail=%u merged=%u roleSync=%u annTx=%u annRx=%u applies=%u "
@@ -1503,13 +1504,13 @@ void LogStats(uint64_t nowUs) {
          s_typeMatch, s_typeMismatch, s_typeRej, s_dieCopy.load(), s_dieFrozen.load(), s_dieClip.load(), s_dieTimeout.load(),
          s_dieReplay.load());
     if (Cfg().replicaDieHold) {   // own line (lesson 116: the ownedtype line is judged and near the logger's cap)
-        const engine::npc::HoldStats h = engine::npc::HoldCounters();
+        const sdk::ai::HoldStats h = sdk::ai::HoldCounters();
         LOGI("[Stats] deadhold holds=%u blocked=%u stale=%u full=%u\n", h.holds, h.blocked, h.stale, h.full);
     }
     if (Cfg().replicaDieContext)
         LOGI("[Stats] deadctx entered=%u notdead=%u refused=%u\n", s_ctxEntered.load(), s_ctxNotDead.load(), s_ctxRefused.load());
     if (Cfg().fighterTypeFallback)   // own line: the ownedtype line above is judged
-        LOGI("[Stats] ownedtypefb fallback pick/pair=%u/%u\n", engine::spawnlib::TypeFallbacks(), s_typeFbPair);
+        LOGI("[Stats] ownedtypefb fallback pick/pair=%u/%u\n", sdk::spawn::TypeFallbacks(), s_typeFbPair);
     if (engine::coordgate::Active()) {   // E4 run 1 crash gate (coordgate.h)
         const engine::coordgate::Stats g = engine::coordgate::Read();
         LOGI("[Stats] coordgate entered=%llu deferred=%llu forced=%llu coordRuns=%llu waits=%llu timeouts=%llu nested=%llu waitMaxUs=%u\n",
@@ -1563,7 +1564,7 @@ void LogStats(uint64_t nowUs) {
              hc.attackers, c_seedNative);
     }
     if (Cfg().replicaSpawn) {
-        const engine::spawnlib::Stats k = engine::spawnlib::Get();
+        const sdk::spawn::Stats k = sdk::spawn::Get();
         LOGI("[Stats] replicas wants=%u attached=%u reused=%u orphans=%u reattached=%u graceUnloads=%u rebodyPaired=%u | spawnlib lib=%u libArch=%u wants=%u noSpec=%u throttle=%u fired=%u "
              "submitFail=%u built=%u timeouts=%u badSpec=%u unarmed=%u busy=%u dying=%u redirected=%u redirectFail=%u reqGone=%u fallback=%u blobSkipped=%u placeNull=%u\n",
              s_spawnWants, s_spawnAttached, s_spawnReused, s_spawnOrphans, s_reattached, s_graceUnloads, s_rebodyPaired, k.lib, k.libArch, k.wants, k.refusedNoSpec, k.refusedThrottle, k.fired,
@@ -1590,7 +1591,7 @@ void Engaged(Entry& e, uint8_t by) {
 }
 
 void CombatTick() {
-    void* myEnt = engine::LocalPlayerEntity();
+    void* myEnt = sdk::world::LocalPlayerEntity();
     g_myEnt.store(myEnt, std::memory_order_release);
     engine::fight::Watch(1, myEnt);
     void* me = tick::PlayerHuman();
@@ -1722,12 +1723,12 @@ Entry* OtherBodiless(const float at[3]) {
 
 void AttachBuilt() {
     uint32_t tag = 0; void* ent = nullptr;
-    while (engine::spawnlib::TakeBuilt(&tag, &ent)) {
+    while (sdk::spawn::TakeBuilt(&tag, &ent)) {
         Entry* e = ById(tag);
         const char* why = !e ? "its NetId ended" : e->ent ? "its NetId has a body" : e->life.load() != 0 ? "its NetId died" : ByEnt(ent) ? "the body is held" : nullptr;
         if (why && !ByEnt(ent)) {
             float at[3];
-            Entry* o = engine::npc::Position(ent, at) ? OtherBodiless(at) : nullptr;
+            Entry* o = sdk::entity::Position(ent, at) ? OtherBodiless(at) : nullptr;
             if (o) { e = o; why = nullptr; ++s_spawnReused; }
         }
         if (why) {
@@ -1739,19 +1740,19 @@ void AttachBuilt() {
         // crash 0x006F5F88 (S-appearance run 2, 2026-12-06, host: owned::Tick -> AttachBuilt -> Attach -> HealthService ->
         // sub_6F5F70 read *(ent+0xE8) = 3): a body built for us and freed by the engine before this tick took it; the
         // engine calls in Attach need a live body (the same crash in S-fortcapture run 1)
-        if (!engine::npc::Alive(ent)) {
+        if (!sdk::entity::Alive(ent)) {
             ++s_spawnOrphans;
             if (s_edges < 800) { ++s_edges; LOGI("[Own] replica build for %08X dropped: body %p freed before it was taken\n", tag, ent); }
             continue;
         }
-        engine::npc::Guard g{};
-        g.ent = ent; g.arch = engine::npc::ArchOf(ent);
-        if (!engine::npc::Position(ent, g.pos)) { ++s_spawnOrphans; continue; }
+        sdk::ai::Guard g{};
+        g.ent = ent; g.arch = sdk::entity::ArchOf(ent);
+        if (!sdk::entity::Position(ent, g.pos)) { ++s_spawnOrphans; continue; }
         Attach(*e, g, 5);
         NoteBuilt(ent);
         e->noBodyUs = 0;
         ++s_spawnAttached;
-        if (s_edges < 800) { ++s_edges; LOGI("[Own] replica built for %08X: body %p (class %04X, wanted %04X; type %d, wanted %d) at (%.1f, %.1f, %.1f)\n", tag, ent, g.arch, e->arch, Cfg().fighterType ? engine::npc::FighterType(ent) : -1, (int)e->ftype, g.pos[0], g.pos[1], g.pos[2]); }
+        if (s_edges < 800) { ++s_edges; LOGI("[Own] replica built for %08X: body %p (class %04X, wanted %04X; type %d, wanted %d) at (%.1f, %.1f, %.1f)\n", tag, ent, g.arch, e->arch, Cfg().fighterType ? sdk::entity::FighterType(ent) : -1, (int)e->ftype, g.pos[0], g.pos[1], g.pos[2]); }
     }
 }
 
@@ -1811,8 +1812,8 @@ void SightTick(void* myEnt) {
         s_awareUs = now;
         for (Entry& e : g_e) {
             if (!e.used || !e.ent || !e.haveSnap || Dist2(e.snap.pos, me) > 900.0f) continue;
-            engine::npc::Aware a;
-            if (!engine::npc::AwarenessOf(e.ent, a)) continue;
+            sdk::ai::Aware a;
+            if (!sdk::ai::AwarenessOf(e.ent, a)) continue;
             if (e.haveAware && a.s7c == e.aware.s7c && a.s7e == e.aware.s7e && a.react == e.aware.react) continue;
             if (s_awareLines < 3000) {
                 ++s_awareLines;
@@ -1853,7 +1854,7 @@ void* __cdecl BlindChoose(void* obs, void* player, int, void*) {   // engine thr
 }
 
 void DetectTick() {
-    void* myEnt = engine::LocalPlayerEntity();
+    void* myEnt = sdk::world::LocalPlayerEntity();
     const uint32_t head = g_detHead.load(std::memory_order_acquire);
     if (head - g_detTail > kDetectRing) { s_detectDropped += head - g_detTail - kDetectRing; g_detTail = head - kDetectRing; }
     while (g_detTail != head) {
@@ -1933,7 +1934,7 @@ void PairPuppetHook(unsigned char peer, void* ent, void*) {
         int claim = 2;   // the victim's own update may run it alone (the tick set pairNoPuppet meanwhile)
         if (!e.pair.compare_exchange_strong(claim, 5, std::memory_order_acq_rel)) continue;
         void* body = e.pairBody.load(std::memory_order_relaxed);
-        if (!body || !engine::npc::StillIs(e.handle, body)) { e.pairAnswer.store(-2); PairDone(e, 4); continue; }
+        if (!body || !sdk::entity::StillIs(e.handle, body)) { e.pairAnswer.store(-2); PairDone(e, 4); continue; }
         engine::assassin::Params p{};
         int32_t ans = 0;
         const int step = engine::assassin::Assassinate(ent, body, p, ans, Cfg().assassinPairExact ? &e.pairP : nullptr);
@@ -1949,7 +1950,7 @@ void PairPuppetHook(unsigned char peer, void* ent, void*) {
 void AssassinTick() {
     engine::assassin::Seen seen[16];
     const int n = engine::assassin::Drain(seen, 16);
-    void* me = engine::LocalPlayerEntity();
+    void* me = sdk::world::LocalPlayerEntity();
     const uint64_t hostNow = net::HostNowUs();
     for (int i = 0; i < n; ++i) {
         const engine::assassin::Seen& s = seen[i];
@@ -2049,13 +2050,13 @@ void CrowdTick(uint64_t nowUs) {
     float me[3];
     if (!avatar::LocalPos(me)) return;
     float c[1][3] = { { me[0], me[1], me[2] } };
-    static engine::npc::Guard g[96];
-    const int n = engine::npc::Scan(c, 1, 25.0f, false, g, 96);
+    static sdk::ai::Guard g[96];
+    const int n = sdk::ai::Scan(c, 1, 25.0f, false, g, 96);
     Seen next[96]; int nn = 0;
     for (int i = 0; i < n; ++i) {
         bool own = false;
         const uint32_t id = owned::NetIdOf(g[i].ent, &own);
-        const int ft = engine::npc::FighterType(g[i].ent);
+        const int ft = sdk::entity::FighterType(g[i].ent);
         uint32_t sig = 2166136261u;
         const uint32_t parts[6] = { g[i].kind, g[i].role, g[i].arch, (uint32_t)ft, id, g[i].dead };
         for (uint32_t v : parts) sig = (sig ^ v) * 16777619u;
@@ -2066,21 +2067,21 @@ void CrowdTick(uint64_t nowUs) {
         ++s_lines;
         const float d = sqrtf(Dist2(g[i].pos, me));
         uint64_t sk = 0; uint8_t skKind = 0xFF;
-        const bool haveSk = engine::spawnkey::Of(g[i].ent, &sk, &skKind);
+        const bool haveSk = sdk::spawn::keys::Of(g[i].ent, &sk, &skKind);
         LOGI("[Crowd] body %p kind %u role %u%s class %04X type %d hp %u/%u dead %u stage %u alias %08X netId %08X%s %.1f m at (%.1f, %.1f, %.1f) objId %016llX spawnKey %016llX kind %d host %llu us\n",
-             g[i].ent, g[i].kind, g[i].role, engine::npc::IsFighterRole(g[i].role) ? " (fighter)" : "", g[i].arch, ft, g[i].hp, g[i].maxHp, g[i].dead,
+             g[i].ent, g[i].kind, g[i].role, sdk::ai::IsFighterRole(g[i].role) ? " (fighter)" : "", g[i].arch, ft, g[i].hp, g[i].maxHp, g[i].dead,
              g[i].stage, g[i].alias, id, id ? (own ? " ours" : " replica") : "", d, g[i].pos[0], g[i].pos[1], g[i].pos[2],
              (unsigned long long)g[i].objId, (unsigned long long)sk, haveSk ? (int)skKind : -1, (unsigned long long)net::HostNowUs());
     }
     // bodies Scan skips (no AI health service): class tag and +0x9C only
-    static engine::npc::Body b[96];
-    const int nb = engine::npc::Bodies(me, 25.0f, b, 96);
+    static sdk::ai::Body b[96];
+    const int nb = sdk::ai::Bodies(me, 25.0f, b, 96);
     for (int i = 0; i < nb; ++i) {
         bool inScan = false;
         for (int k = 0; k < n && !inScan; ++k) inScan = g[k].ent == b[i].ent;
         if (inScan) continue;
         const uint32_t kr = mem::ReadOr<uint32_t>((uintptr_t)b[i].ent + 0x9C, 0);
-        const int ft = engine::npc::FighterType(b[i].ent);
+        const int ft = sdk::entity::FighterType(b[i].ent);
         uint32_t sig = 2166136261u;
         const uint32_t parts[3] = { kr, b[i].arch, (uint32_t)ft };
         for (uint32_t v : parts) sig = (sig ^ v) * 16777619u;
@@ -2171,7 +2172,7 @@ void HireTick(uint64_t nowUs) {
                 const uint32_t hc = m[2 * j], e = hc ? mem::ReadOr<uint32_t>(hc, 0) : 0;
                 const uint32_t kr = e ? mem::ReadOr<uint32_t>(e + 0x9C, 0) : 0;
                 float p[3] = {};
-                const bool hp = e && engine::npc::Position((void*)(uintptr_t)e, p);
+                const bool hp = e && sdk::entity::Position((void*)(uintptr_t)e, p);
                 ++s_lines;
                 LOGI("[Hire]   member %d: %08X %08X -> ent %08X kind %u role %u at (%.1f, %.1f, %.1f) %.1f m\n", j, m[2 * j], m[2 * j + 1], e, kr & 7u,
                      (kr >> 3) & 0x3Fu, p[0], p[1], p[2], hp ? sqrtf(Dist2(p, me)) : -1.0f);
@@ -2182,12 +2183,12 @@ void HireTick(uint64_t nowUs) {
     struct BSnap { void* ent; uint32_t b[0x40], a[0x40]; bool used; uint64_t seenUs; };
     static BSnap bs[24];
     float c[1][3] = { { me[0], me[1], me[2] } };
-    static engine::npc::Guard g[96];
-    const int n = engine::npc::Scan(c, 1, 40.0f, false, g, 96);
+    static sdk::ai::Guard g[96];
+    const int n = sdk::ai::Scan(c, 1, 40.0f, false, g, 96);
     for (int i = 0; i < n; ++i) {
         if (g[i].role != 4 && g[i].role != 5) continue;
         uint32_t bhv = 0, ai = 0;
-        if (!engine::npc::BhvAi(g[i].ent, bhv, ai) || !bhv) continue;
+        if (!sdk::entity::BhvAi(g[i].ent, bhv, ai) || !bhv) continue;
         uint32_t b[0x40] = {}, a[0x40] = {};
         mem::Read((const void*)(uintptr_t)bhv, b, sizeof(b));
         if (ai) mem::Read((const void*)(uintptr_t)ai, a, sizeof(a));
@@ -2250,9 +2251,9 @@ void CivTick(uint64_t nowUs) {
     int n = 0;   // shown again, or freed by the engine (its address may be reused)
     for (int i = 0; i < g_civHiddenN; ++i) {
         CivHidden& h = g_civHidden[i];
-        if (h.gen != tick::WorldGen() || !engine::npc::StillIs(h.handle, h.ent)) continue;
+        if (h.gen != tick::WorldGen() || !sdk::entity::StillIs(h.handle, h.ent)) continue;
         float p[3];
-        const bool havePos = engine::npc::Position(h.ent, p);
+        const bool havePos = sdk::entity::Position(h.ent, p);
         const bool nearMe = havePos && (!meKnown || civ::Dist2(p, me) < 20.0f * 20.0f);   // hysteresis under kHideMinFromMeM
         if (!Cfg().civHideSurplus || !havePos || atCap || nearMe || civ::GuestShows(hostKnown, hostKnown ? civ::Dist2(p, host) : 0.0f, r, kCivShowMarginM)) {
             if (CivSetHidden(h.ent, h.handle, 0)) { ++s_civShows; if (nearMe) ++s_civShowNearMe; }
@@ -2264,7 +2265,7 @@ void CivTick(uint64_t nowUs) {
     if (!Cfg().civHideSurplus || !hostKnown) return;
     int hidesNow = 0;
     for (int j = 0; j < g_nLoose && hidesNow < kCivHidesPerTick; ++j) {
-        const engine::npc::Guard* g = ScanRow(g_loose[j].ent);
+        const sdk::ai::Guard* g = ScanRow(g_loose[j].ent);
         if (!g || g->dead || !Relayed(g->role) || CivIsHidden(g->ent) || g_civHiddenN >= kCivHiddenMax) continue;
         if (!civ::GuestHides(nowUs - g_loose[j].firstUs, kCivHideGraceUs, true, civ::Dist2(g->pos, host), civ::kHideAroundHostM)) continue;
         if (!civ::GuestMayHide(theirs, Cfg().civMax, meKnown, meKnown ? civ::Dist2(g->pos, me) : 0.0f)) {
@@ -2272,7 +2273,7 @@ void CivTick(uint64_t nowUs) {
             continue;
         }
         ++hidesNow;
-        const uint32_t h = engine::npc::HandleOf(g->ent);
+        const uint32_t h = sdk::entity::HandleOf(g->ent);
         if (!CivSetHidden(g->ent, h, 1)) { ++s_civHideFail; continue; }
         g_civHidden[g_civHiddenN++] = CivHidden{ g->ent, h, tick::WorldGen() };
         ++s_civHides;
@@ -2302,7 +2303,7 @@ void CivCensus(uint64_t nowUs) {
     if (haveHost) {   // the guest's own civilians a player can see in the shared area: loose (no NetId) and not hidden
         int vis = 0, hid = 0;
         for (int j = 0; j < g_nLoose; ++j) {
-            const engine::npc::Guard* g = ScanRow(g_loose[j].ent);
+            const sdk::ai::Guard* g = ScanRow(g_loose[j].ent);
             if (!g || g->dead || !Relayed(g->role) || civ::Dist2(g->pos, hp) > 30.0f * 30.0f) continue;
             if (CivIsHidden(g->ent)) ++hid; else ++vis;
         }
@@ -2344,7 +2345,7 @@ void CivStats(uint64_t nowUs) {
         const uint32_t bps = (s_civTx - s_lastTx) * (43u + 8u) / (uint32_t)(kStatsUs / 1000000);
         s_lastTx = s_civTx;
         float me[3]; int lane = 0;
-        const float ext = avatar::LocalPos(me) ? engine::npc::LaneExtent(Cfg().civilianRelay != 0, Cfg().animalRelay != 0, me, &lane) : -1.0f;
+        const float ext = avatar::LocalPos(me) ? sdk::ai::LaneExtent(Cfg().civilianRelay != 0, Cfg().animalRelay != 0, me, &lane) : -1.0f;
         if (g_self != 0) {
             const engine::crowdkeep::Stats k = engine::crowdkeep::Get();
             LOGI("[Stats] civ keep: CivKeepPaired %d crowd despawns %u, of paired bodies %u; kept %u (now %u) noSeam %u restored %u restoreSkipped %u vtCopies %u; noBody within 40 m %d\n",
@@ -2360,9 +2361,9 @@ void CivStats(uint64_t nowUs) {
              bps, s_civTxNear, s_civTxMid, s_civTxFar, s_civAllocBurst, s_civNoHideCap, s_civNoHideNearMe, s_civShowNearMe, lane, ext, Cfg().civRadiusM, Cfg().civMax);
     }
     if (Cfg().animalRelay) {   // read-only: tells "no animal near" from "the scan drops animals" (S-civ -Animals, 2026-12-13)
-        uint32_t st[7]; engine::npc::AnimalScanStages(st);
+        uint32_t st[7]; sdk::ai::AnimalScanStages(st);
         float me[3] = {}, nearest = -1.0f, at[3] = {};
-        const int all = avatar::LocalPos(me) ? engine::npc::CountRole(19, me, &nearest, at) : engine::npc::CountRole(19, nullptr, nullptr);
+        const int all = avatar::LocalPos(me) ? sdk::ai::CountRole(19, me, &nearest, at) : sdk::ai::CountRole(19, nullptr, nullptr);
         LOGI("[Stats] animal world role19=%d nearest=%.0f m at %.1f %.1f %.1f updates=%u scan inRange=%u comps=%u skel=%u bhv=%u ai=%u named=%u bhvAnimalOtherRole=%u\n",
              all, nearest, at[0], at[1], at[2], tick::AnimalUpdates(), st[0], st[1], st[2], st[3], st[4], st[5], st[6]);
     }
@@ -2373,11 +2374,11 @@ void Tick(void*, uint64_t nowUs) {
     if (Cfg().civLoadRadiusM > 0 || Cfg().civLoadKeepM > 0) FrameSample(nowUs);
     if (Cfg().logCrowd) CrowdTick(nowUs);
     if (Cfg().logHire) HireTick(nowUs);
-    engine::spawnkey::Drain();
-    if (Cfg().replicaSpawn) { engine::spawnlib::Tick(nowUs); AttachBuilt(); }
+    sdk::spawn::keys::Drain();
+    if (Cfg().replicaSpawn) { sdk::spawn::Tick(nowUs); AttachBuilt(); }
     if (g_self != own::kNone) CombatTick();   // the hit count runs in both arms (the S-combat-own control); engagement only with OwnCombat
     if (Cfg().ownNear || Cfg().logDetect) DetectTick();
-    if (Cfg().logDetect) SightTick(engine::LocalPlayerEntity());
+    if (Cfg().logDetect) SightTick(sdk::world::LocalPlayerEntity());
     if (Cfg().assassinPair || Cfg().logDetect) AssassinTick();
     Peers();
     if (g_civHiddenN && (!CivOn() || g_self == own::kNone || net::LivePeers() == 0)) CivShowAll();   // CivilianRelay: nothing stays hidden
@@ -2432,14 +2433,14 @@ uint32_t NetIdOf(void* ent, bool* owner) {
 void* BodyOf(uint32_t netId) {
     // review 2026-12-05 (S1): a body from before a reload (or one the engine already took) is no body
     Entry* e = netId ? ById(netId) : nullptr;
-    if (!e || !e->ent || e->gen != tick::WorldGen() || !engine::npc::Alive(e->ent)) return nullptr;
+    if (!e || !e->ent || e->gen != tick::WorldGen() || !sdk::entity::Alive(e->ent)) return nullptr;
     return e->ent;
 }
 
 void Init() {
     if (Cfg().guards != 2) return;
     if (!Cfg().guardKeyBind) { LOGE("[Own] Guards=2 needs GuardKeyBind=1 (spawn keys): owned guards off\n"); return; }
-    if (!engine::spawnkey::Install()) { LOGE("[Own] spawn-key hooks refused: owned guards off\n"); return; }
+    if (!sdk::spawn::keys::Install()) { LOGE("[Own] spawn-key hooks refused: owned guards off\n"); return; }
     g_tablePtr = &g_table;
     { own::Policy pol; pol.nearOn = Cfg().ownNear != 0; g_table.SetPolicy(pol); }   // R-own-3b (phase 3D)
     if (Cfg().replicaBlind) {   // before the observers: the chooser decides, they see its answer
@@ -2457,10 +2458,10 @@ void Init() {
     net::OnEventType(wire::kGuardRemoved, &OnRemoved);
     for (uint16_t t = wire::kOwnAnnounce; t <= wire::kOwnOutcome; ++t) net::OnEventType(t, &OnOwnEvent);
     net::OnEventType(wire::kOwnHello, &OnHello);   // OnHello drops it unless [Coop] OwnJoinResync
-    if (!engine::npc::InstallLifeHook(&LifeFilter)) LOGE("[Own] SetLife hook refused: hits on replicas stay local\n");
+    if (!sdk::ai::InstallLifeHook(&LifeFilter)) LOGE("[Own] SetLife hook refused: hits on replicas stay local\n");
     if (Cfg().replicaDieHold) {
         if (Cfg().replicaDie != 2) LOGI("[Own] ReplicaDieHold=1 needs ReplicaDie=2: no dead hold\n");
-        else if (engine::npc::InstallActionHold()) LOGI("[Own] ReplicaDieHold on: engine action requests on dead replicas are refused (0x0065DCB0 / 0x0065DC80)\n");
+        else if (sdk::ai::InstallActionHold()) LOGI("[Own] ReplicaDieHold on: engine action requests on dead replicas are refused (0x0065DCB0 / 0x0065DC80)\n");
         else LOGE("[Own] ReplicaDieHold: action request hooks refused (bytes differ / overlap): dead replicas may stand up\n");
     }
     if (Cfg().replicaDieContext) {
@@ -2471,7 +2472,7 @@ void Init() {
         if (engine::coordgate::Install()) LOGI("[Own] coordinator gate on (crash 0x009FF6B0: deaths / takes wait for AI coordinator updates)\n");
         else LOGE("[Own] coordinator gate refused (0x0059BD50 / 0x0059BCA0 differ): deaths / takes run ungated\n");
     }
-    if (Cfg().replicaSpawn && !engine::spawnlib::Install()) LOGE("[Own] spawnlib hooks refused: no replica spawns\n");
+    if (Cfg().replicaSpawn && !sdk::spawn::Install()) LOGE("[Own] spawnlib hooks refused: no replica spawns\n");
     if (!engine::fight::InstallHitWatch()) LOGE("[Own] hit watch not installed: S-combat-own cannot count hits\n");
     else if (Cfg().deadListenerGuard) {
         engine::fight::SetDeadReceiverGuard(true);
@@ -2486,7 +2487,7 @@ void Init() {
     if (Cfg().civLoadRadiusM > 0 || Cfg().civLoadKeepM > 0)   // [Coop] CivLoadRadiusM / CivLoadKeepM: the crowd's own radii
         engine::crowdload::Install((float)Cfg().civLoadRadiusM, (float)Cfg().civLoadKeepM);
     if (Cfg().animalRelay) {   // [Coop] AnimalRelay: BhvAnimal bodies and AnimalActor updates
-        engine::npc::SetAnimalBodies(true);
+        sdk::ai::SetAnimalBodies(true);
         tick::SetAnimalPre(&AnimalBind);
         if (tick::InstallAnimalUpdate()) LOGI("[Own] AnimalRelay on: AnimalActor updates run the replica drive (0x0272CB28)\n");
         else LOGE("[Own] AnimalRelay: AnimalActor update slot refused (0x0272CB28 differs): animal replicas are not driven\n");

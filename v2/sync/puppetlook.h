@@ -13,13 +13,13 @@
 // compared against ours and logged ([GearItem]); a measurement, nothing is applied (docs/v2/design/customization-relay.md).
 // Game tick only.
 #include <cstdint>
-#include "../engine/puppet.h"
+#include "../sdk/puppet.h"
 
 namespace v2::puppetlook {
 void     Init();
-bool     Get(uint8_t peer, engine::puppet::Look* out);   // false: no record from that peer (or the module is off)
+bool     Get(uint8_t peer, sdk::puppet::Look* out);   // false: no record from that peer (or the module is off)
 uint32_t HashOf(uint8_t peer);                           // 0: none
-void     NoteBuilt(uint8_t peer, const engine::puppet::LookUsed& u);   // stats and the log line of a build
+void     NoteBuilt(uint8_t peer, const sdk::puppet::LookUsed& u);   // stats and the log line of a build
 // [Coop] PuppetWeaponItems: the partner's worn weapons (WeaponType, ItemSettings id), n <= 8; 0 when none received
 int      Items(uint8_t peer, uint8_t types[8], uint64_t items[8]);
 bool     OwnItemsKnown();                                // our own worn weapons were read (else every compare is unknown)

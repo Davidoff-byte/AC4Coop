@@ -26,7 +26,7 @@ struct Peer { bool have = false; uint32_t ver = 0, hash = 0; uint64_t builder = 
              // taken next tick), 2 compared and logged
              int ni = 0; uint8_t itype[8] = {}; uint64_t item[8] = {}; uint32_t itemHash = 0; int itemState = 0; };
 Peer g_p[net::kMaxPeers];
-engine::puppet::Look g_own; uint32_t g_ownHash = 0, g_ownVer = 0, g_sentHash = 0;
+sdk::puppet::Look g_own; uint32_t g_ownHash = 0, g_ownVer = 0, g_sentHash = 0;
 uint64_t g_lastReadUs = 0, g_lastSendUs = 0, g_lastStatsUs = 0;
 uint32_t s_tx = 0, s_rx = 0, s_builds = 0, s_keys = 0, s_builders = 0, s_missed = 0, s_asks = 0;
 // [Coop] PuppetWeaponItems: our worn weapons' item ids by WeaponType (stable order), and the measurement's counters
@@ -66,7 +66,7 @@ void OnItems(uint8_t peer, net::Reader& rd, int len) {
 void CompareItems(uint8_t peer) {
     Peer& p = g_p[peer];
     if (p.itemState == 1) {
-        for (int k = 0; k < p.ni; ++k) if (p.item[k]) (void)engine::puppet::HeldResource(p.item[k], 0, false);
+        for (int k = 0; k < p.ni; ++k) if (p.item[k]) (void)sdk::puppet::HeldResource(p.item[k], 0, false);
         p.itemState = 3;   // compare on the next tick
         return;
     }
@@ -75,7 +75,7 @@ void CompareItems(uint8_t peer) {
     for (int k = 0; k < p.ni; ++k) {
         uint64_t ours = 0;
         for (int j = 0; j < g_ownNi; ++j) if (g_ownIType[j] == p.itype[k]) ours = g_ownItem[j];
-        void* const* f = p.item[k] ? engine::puppet::HeldResource(p.item[k], 0, false) : nullptr;
+        void* const* f = p.item[k] ? sdk::puppet::HeldResource(p.item[k], 0, false) : nullptr;
         const void* o = f ? mem::HandleObject(*f) : nullptr;
         const uint32_t vt = o ? mem::ReadOr<uint32_t>((uintptr_t)o, 0) : 0;
         // ours 0 with no own read yet = unknown, not different (integrator run 2026-12-13: the guest compared at 150 s,
@@ -172,8 +172,8 @@ void Send(uint64_t nowUs) {
 void Tick(void*, uint64_t nowUs) {
     if (nowUs - g_lastReadUs >= kReadUs) {
         g_lastReadUs = nowUs;
-        engine::puppet::Look o;
-        if (engine::puppet::OwnLook(&o) >= 0 && o.n <= kMaxKeys) {
+        sdk::puppet::Look o;
+        if (sdk::puppet::OwnLook(&o) >= 0 && o.n <= kMaxKeys) {
             if (Cfg().puppetWeapons) {   // our worn weapons' meshes, in a stable order (by WeaponType)
                 engine::gear::Worn w[engine::gear::kMax];
                 const int nw = engine::gear::ReadWorn(w);
@@ -254,7 +254,7 @@ void Tick(void*, uint64_t nowUs) {
 
 }  // namespace
 
-bool Get(uint8_t peer, engine::puppet::Look* out) {
+bool Get(uint8_t peer, sdk::puppet::Look* out) {
     if (!Cfg().puppetLook || peer >= net::kMaxPeers || !g_p[peer].have) return false;
     const Peer& p = g_p[peer];
     out->n = p.n; memcpy(out->keys, p.keys, 4u * (size_t)p.n); out->builderId = p.builder; out->mode = Cfg().puppetLook;
@@ -285,7 +285,7 @@ uint64_t OwnItem(uint8_t type) {
     return 0;
 }
 
-void NoteBuilt(uint8_t peer, const engine::puppet::LookUsed& u) {
+void NoteBuilt(uint8_t peer, const sdk::puppet::LookUsed& u) {
     ++s_builds; if (u.keys) ++s_keys; if (u.builder) ++s_builders; if (u.missed) ++s_missed; if (u.loadAsked) ++s_asks;
     LOGI("[PLook] body for peer %u: keys %d (missed %d) builder %d load asked %d hash %08X host %llu us\n", peer, u.keys ? 1 : 0, u.missed,
          u.builder ? 1 : 0, u.loadAsked ? 1 : 0, HashOf(peer), (unsigned long long)net::HostNowUs());

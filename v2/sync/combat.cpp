@@ -27,10 +27,11 @@
 #include "../core/spsc.h"
 #include "../core/tick.h"
 #include "../engine/fight.h"
-#include "../engine/npc.h"
+#include "../sdk/ai.h"
+#include "../sdk/entity.h"
 #include "../engine/sense.h"
 #include "../engine/stim.h"
-#include "../engine/world.h"
+#include "../sdk/world.h"
 #include "../net/net.h"
 
 #include <windows.h>
@@ -190,7 +191,7 @@ void OnFightIntent(const net::InEvent& e) {   // game tick
         LOGW("[FI] rx %s guard=%08X: no live host guard (%s)\n", OpName(op), e.ev.netId, why);
         return;
     }
-    if (!g_fiq.Push(FiOp{ op, body, clock::NowUs(), tick::WorldGen(), engine::npc::HandleOf(body) })) { ++g_fiDropped; return; }
+    if (!g_fiq.Push(FiOp{ op, body, clock::NowUs(), tick::WorldGen(), sdk::entity::HandleOf(body) })) { ++g_fiDropped; return; }
     if (op != kExit) ArmEngage(clock::NowUs());
     LOGI("[FI] rx %s guard=%08X body=%p\n", OpName(op), e.ev.netId, body);
 }
@@ -218,7 +219,7 @@ void PuppetOwnUpdate(void* human) {
     const uint32_t gen = tick::WorldGen();
     if (gp_gen != gen) { gp_gen = gen; gp_pfsTarget = nullptr; gp_enterUs = gp_lastInFightUs = 0; }   // a reload freed them
     while (FiOp* f = g_fiq.Front()) {   // ops resolved before a reload, or whose guard the engine freed since, name freed bodies
-        if (f->gen == gen && (f->op == kExit || engine::npc::StillIs(f->handle, f->body))) break;
+        if (f->gen == gen && (f->op == kExit || sdk::entity::StillIs(f->handle, f->body))) break;
         g_fiStale.fetch_add(1, std::memory_order_relaxed);
         g_fiq.Pop();
     }
@@ -273,7 +274,7 @@ void PuppetOwnUpdate(void* human) {
         avatar::SetPuppetFight(1, false);
         gp_pfsTarget = nullptr;
     }
-    if (gp_pfsTarget && !engine::npc::StillIs(gp_pfsHandle, gp_pfsTarget)) gp_pfsTarget = nullptr;   // freed since
+    if (gp_pfsTarget && !sdk::entity::StillIs(gp_pfsHandle, gp_pfsTarget)) gp_pfsTarget = nullptr;   // freed since
     if (gp_pfsTarget && inFight && now >= gp_pfsNextUs) Pfs(pup, gp_pfsTarget, "repost");   // v1 PFS repost
     static uint64_t s_pathLogUs = 0;   // the puppet's path around a fight, 1/s (run 3: its updates stopped ~15 s after one)
     if (gp_enterUs && now - gp_lastInFightUs < 20000000 && now - s_pathLogUs >= 1000000) {
@@ -287,7 +288,7 @@ void Tick(void*, uint64_t) {
     const uint64_t now = clock::NowUs();
     if (Cfg().combat && !net::IsHost()) { GuestFightTick(); GuestLoudTick(now); }
     engine::fight::Watch(0, net::IsHost() ? avatar::PuppetEntity(1) : nullptr);
-    engine::fight::Watch(1, engine::LocalPlayerEntity());   // the context control: is anyone here fighting at all?
+    engine::fight::Watch(1, sdk::world::LocalPlayerEntity());   // the context control: is anyone here fighting at all?
     const engine::fight::HitCounts hc = engine::fight::Counts(0);
     if (hc.fde != g_fdeSeen) { g_fdeSeen = hc.fde; g_lastFdeUs = now; }
     if (g_pending && hc.firstFdeUs >= g_engT0) {
@@ -311,21 +312,21 @@ void Tick(void*, uint64_t) {
         void* pup = avatar::PuppetEntity(1);
         float pq[3];
         if (pup && engine::stim::EntityPos(pup, pq)) {
-            static engine::npc::Body bodies[64];
-            const int n = engine::npc::Bodies(pq, 12.0f, bodies, 64);
+            static sdk::ai::Body bodies[64];
+            const int n = sdk::ai::Bodies(pq, 12.0f, bodies, 64);
             for (int i = 1; i < n; ++i) {   // nearest first (run 18: the soldier 3 m away was not among the 4 shown)
-                const engine::npc::Body b = bodies[i];
+                const sdk::ai::Body b = bodies[i];
                 const float d = D2(b.pos, pq);
                 int j = i - 1;
                 while (j >= 0 && D2(bodies[j].pos, pq) > d) { bodies[j + 1] = bodies[j]; --j; }
                 bodies[j + 1] = b;
             }
-            void* me = engine::LocalPlayerEntity();
+            void* me = sdk::world::LocalPlayerEntity();
             char line[640]; int len = 0, shown = 0, fighting = 0;
             line[0] = 0;
             for (int i = 0; i < n && shown < 4; ++i) {
                 if (bodies[i].ent == pup) continue;
-                void* hu = engine::npc::HumanOf(bodies[i].ent);
+                void* hu = sdk::entity::HumanOf(bodies[i].ent);
                 uint16_t gp[6] = {};
                 if (!hu || !engine::fight::Path(hu, gp)) continue;
                 void* f = engine::fight::FocusTarget(hu);

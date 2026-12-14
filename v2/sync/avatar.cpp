@@ -19,10 +19,10 @@
 #include "../engine/fight.h"
 #include "../engine/gear.h"
 #include "../engine/itemtable.h"
-#include "../engine/npc.h"
-#include "../engine/puppet.h"
+#include "../sdk/entity.h"
+#include "../sdk/puppet.h"
 #include "../engine/ship.h"
-#include "../engine/world.h"
+#include "../sdk/world.h"
 #include "../net/net.h"
 
 #include <atomic>
@@ -45,12 +45,12 @@ constexpr uint64_t kStableUs = 1000000;     // v1: stable > 60 frames before the
 // which the engine drops a far body's components; the crash case was 2 km).
 constexpr float    kFarM = 800.0f, kNearM = 700.0f;
 
-struct AnimSnap { int64_t stampUs; engine::avatar::Anim anim; };
+struct AnimSnap { int64_t stampUs; sdk::avatar::Anim anim; };
 
 struct Plan {                                // tick -> the puppet's own update (seqlock)
     std::atomic<uint32_t> seq{0};
     HookMath::Transform   m;
-    engine::avatar::Anim  anim;
+    sdk::avatar::Anim  anim;
     int32_t               ctx = 0;
     uint8_t               valid = 0;
     // [Coop] PeerShipDeck (sync/peership DeckPlan): the partner aboard; this update writes its ghost (gm) and then the
@@ -66,7 +66,7 @@ struct Remote {
     uint32_t              lookPendHash = 0; uint64_t lookPendUs = 0;   // the look being waited for (its builder) and since when
     uint32_t              blendLerps = 0;   // [Coop] PuppetBlendLerp: plans whose blends were interpolated
     // [Coop] PuppetPauseIdle (tick): the last anim the peer showed standing still on foot, and the silence episode state
-    engine::avatar::Anim  idleAnim{};
+    sdk::avatar::Anim  idleAnim{};
     bool                  haveIdle = false, pauseIdle = false;
     float                 stillPos[3] = {};
     uint64_t              stillSinceUs = 0, pauseSinceUs = 0;
@@ -95,7 +95,7 @@ struct Remote {
     uint32_t             stallApplies = 0;    // own-update stall detector (tick)
     uint64_t             stallSinceUs = 0;
     bool                 stallLogged = false;
-    engine::puppet::Fail lastFail = engine::puppet::Fail::None;
+    sdk::puppet::Fail lastFail = sdk::puppet::Fail::None;
     engine::gear::Set    gear;                // [Coop] PuppetGear: the local player's worn weapons cloned onto ent (tick only)
     uint64_t             gearAtUs = 0;        // when to try the clone (2 s after the spawn, its skeleton posed)
     bool                 gearTried = false;
@@ -115,7 +115,7 @@ struct Remote {
     std::atomic<uint32_t> deckSeq{0};         // odd while the own update writes the ghost and the body (torn-read guard)
     std::atomic<int>     bhvSeen{-1};         // the own update -> sync/combat: 1 fight mode on and settled, 0 off, -1 not yet
     // the puppet's own update
-    engine::puppet::DriveState drive;
+    sdk::puppet::DriveState drive;
     uint16_t             lastPath[6] = {};    // its HumanGround path at the last change log (S-combat runs 4/6/7: it read
     uint64_t             pathLogUs = 0;       // 0/0/0/0/0/0 at every enter; logged on change, <= 2/s, <= 300 lines)
     uint32_t             pathLogs = 0;
@@ -136,7 +136,7 @@ bool     g_localHave = false;
 uint64_t g_swapBuilder = 0, g_swapHoldUntilUs = 0; uint32_t g_swapSeen = 0, g_swapHides = 0;
 bool SwapHold(uint64_t nowUs) {
     if (!Cfg().swapHidePuppet) return false;
-    const uint64_t b = engine::puppet::OwnBuilderId();
+    const uint64_t b = sdk::puppet::OwnBuilderId();
     if (b && g_swapBuilder && b != g_swapBuilder) {
         g_swapHoldUntilUs = nowUs + 4000000;
         LOGI("[Avatar] local player swap: builder %016llX -> %016llX, puppets held until the swap ends\n",
@@ -173,7 +173,7 @@ int32_t  g_localCtx = -1;
 
 void OnPose(const net::InRecord& r) {
     if (r.peer >= net::kMaxPeers) return;
-    engine::avatar::Pose p;
+    sdk::avatar::Pose p;
     if (!avatarwire::DecodePose(r.rec, p)) { ++g_decodeFail; return; }
     Remote& v = g_remote[r.peer];
     const uint64_t now = net::HostNowUs();
@@ -191,7 +191,7 @@ void OnPose(const net::InRecord& r) {
 
 void OnAnim(const net::InRecord& r) {
     if (r.peer >= net::kMaxPeers) return;
-    engine::avatar::Anim a;
+    sdk::avatar::Anim a;
     if (!avatarwire::DecodeAnim(r.rec, a)) { ++g_decodeFail; return; }
     Remote& v = g_remote[r.peer];
     if (a.alias != v.lastAlias) ++v.aliasChanges;
@@ -224,7 +224,7 @@ void OnGear(const net::InRecord& r) {
 }
 
 // The newest anim stamped at or before T (the one the delayed pose shows); the oldest when T is before all of them.
-const engine::avatar::Anim* AnimAt(const Remote& v, int64_t T) {
+const sdk::avatar::Anim* AnimAt(const Remote& v, int64_t T) {
     if (!v.animN) return nullptr;
     const AnimSnap* oldest = nullptr;
     for (int k = 0; k < v.animN; ++k) {
@@ -238,7 +238,7 @@ const engine::avatar::Anim* AnimAt(const Remote& v, int64_t T) {
 // [Coop] PuppetBlendLerp (pistol aim, play56: "not completely accurate, can't handle high speed turns"): the blend factors
 // (the aim grid weights of 1E8A301F / 6E447019, [Aim] self) between the two anims around T, as the pose is splined; the
 // newer one's when the alias or the count differs. Everything else is the at-or-before anim's.
-bool AnimLerp(const Remote& v, int64_t T, engine::avatar::Anim& out) {
+bool AnimLerp(const Remote& v, int64_t T, sdk::avatar::Anim& out) {
     const AnimSnap* before = nullptr; const AnimSnap* after = nullptr;
     for (int k = 0; k < v.animN; ++k) {
         const AnimSnap& s = v.anims[(v.animHead - k + 16) % 16];
@@ -246,7 +246,7 @@ bool AnimLerp(const Remote& v, int64_t T, engine::avatar::Anim& out) {
         after = &s;
     }
     if (!before || !after || after->stampUs <= before->stampUs) return false;
-    const engine::avatar::Anim& a0 = before->anim; const engine::avatar::Anim& a1 = after->anim;
+    const sdk::avatar::Anim& a0 = before->anim; const sdk::avatar::Anim& a1 = after->anim;
     if (a0.alias != a1.alias || a0.blendCount != a1.blendCount) return false;
     const float f = (float)(T - before->stampUs) / (float)(after->stampUs - before->stampUs);
     out = a0;
@@ -256,7 +256,7 @@ bool AnimLerp(const Remote& v, int64_t T, engine::avatar::Anim& out) {
     return true;
 }
 
-void Publish(Remote& v, const HookMath::Transform& m, const engine::avatar::Anim& a, int32_t ctx, void* ghost = nullptr,
+void Publish(Remote& v, const HookMath::Transform& m, const sdk::avatar::Anim& a, int32_t ctx, void* ghost = nullptr,
              const HookMath::Transform* gm = nullptr, uint64_t planUs = 0, int64_t sampleT = 0) {
     const uint32_t s = v.plan.seq.load(std::memory_order_relaxed);
     v.plan.seq.store(s + 1, std::memory_order_release);       // odd: being written
@@ -272,7 +272,7 @@ void Despawn(Remote& v, uint8_t id, const char* why) {
     g_puppetPub[id].store(nullptr, std::memory_order_release);
     v.fightWant.store(0); v.bhvSeen.store(-1);
     engine::gear::Release(v.gear, false); v.gearTried = false;
-    engine::puppet::Remove(v.ent);                           // deferred by the engine to the next frame
+    sdk::puppet::Remove(v.ent);                           // deferred by the engine to the next frame
     LOGI("[Avatar] puppet of peer %u removed (%s)\n", id, why);
     v.ent = nullptr; ++v.despawns;   // v.drive is reset at the next spawn (an own update may still be inside Drive now)
 }
@@ -296,8 +296,8 @@ void Forget(Remote& v, uint8_t id, uint64_t hostNow, bool reload) {
 
 void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     if (v.ent && v.gen != tick::WorldGen()) Forget(v, id, hostNow, true);
-    if (v.ent && !v.handle) v.handle = engine::npc::HandleOf(v.ent);   // from the first tick its handle decodes to it
-    if (v.ent && v.handle && !engine::npc::StillIs(v.handle, v.ent)) Forget(v, id, hostNow, false);
+    if (v.ent && !v.handle) v.handle = sdk::entity::HandleOf(v.ent);   // from the first tick its handle decodes to it
+    if (v.ent && v.handle && !sdk::entity::StillIs(v.handle, v.ent)) Forget(v, id, hostNow, false);
     if (!v.have) return;
     // A short silence (the peer's reload or load screen, ~5 s) keeps the body where it stands: S-combat run 16's guest
     // crashed in BuildEntityWithSelector rebuilding the host's body 4 s after removing it for the host's reload (the
@@ -319,8 +319,8 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     const interp::How how = v.poses.Sample(T, kExtrapUs, p);
     if (how == interp::How::Empty) return;
     ++v.how[(int)how];
-    const engine::avatar::Anim* a = AnimAt(v, T);
-    engine::avatar::Anim lerped;
+    const sdk::avatar::Anim* a = AnimAt(v, T);
+    sdk::avatar::Anim lerped;
     if (a && Cfg().puppetBlendLerp && AnimLerp(v, T, lerped)) { a = &lerped; ++v.blendLerps; }
     if (Cfg().puppetPauseIdle && a) {
         if (!silent && v.ctx == 4) {   // learn the idle anim from fresh poses only (a held pose is still by construction)
@@ -369,12 +369,12 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     if (v.ent && Cfg().puppetLook) {
         const uint32_t h = puppetlook::HashOf(id);
         if (h && (h != v.lookHash || (!v.lookFull && v.lookTries < 6))) {
-            engine::puppet::Look lk;
+            sdk::puppet::Look lk;
             const bool hv = puppetlook::Get(id, &lk);
-            const bool ready = !hv || lk.mode < 2 || engine::puppet::BuilderReady(lk.builderId, lk.mode >= 3) == 1;
+            const bool ready = !hv || lk.mode < 2 || sdk::puppet::BuilderReady(lk.builderId, lk.mode >= 3) == 1;
             if (h != v.lookPendHash) { v.lookPendHash = h; v.lookPendUs = hostNow; }
             // an incomplete body whose missing part was the partner's builder, now loaded: also within 2 s
-            const bool builderNow = ready && hv && lk.builderId && lk.builderId != engine::puppet::OwnBuilderId();
+            const bool builderNow = ready && hv && lk.builderId && lk.builderId != sdk::puppet::OwnBuilderId();
             const uint64_t gap = h != v.lookHash || builderNow ? 2000000ull : 15000000ull;
             if (hostNow - v.lookAtUs >= gap && (ready || hostNow - v.lookPendUs >= 10000000ull || h == v.lookHash)) {
                 if (h == v.lookHash) ++v.lookTries; else v.lookTries = 0;
@@ -392,26 +392,26 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
     }
     if (!v.ent) {
         if (!g_localWorld || hostNow - v.firstRxUs < kStableUs || hostNow < v.retryAtUs) return;
-        engine::puppet::Fail why;
-        engine::puppet::Look look; engine::puppet::LookUsed used;
+        sdk::puppet::Fail why;
+        sdk::puppet::Look look; sdk::puppet::LookUsed used;
         const bool haveLook = puppetlook::Get(id, &look);
-        void* ent = engine::puppet::Build(why, haveLook ? &look : nullptr, &used);
+        void* ent = sdk::puppet::Build(why, haveLook ? &look : nullptr, &used);
         if (!ent) {
             ++v.spawnFails; v.lastFail = why; v.retryAtUs = hostNow + kSpawnRetryUs;
-            LOGW("[Avatar] puppet of peer %u: %s\n", id, engine::puppet::FailName(why));
+            LOGW("[Avatar] puppet of peer %u: %s\n", id, sdk::puppet::FailName(why));
             return;
         }
-        engine::puppet::AddToWorld(ent, p.pos);
+        sdk::puppet::AddToWorld(ent, p.pos);
         v.ent = ent; v.gen = tick::WorldGen(); v.handle = 0; ++v.spawns;
         if (haveLook) {
             v.lookHash = puppetlook::HashOf(id); v.lookAtUs = hostNow;
             // the partner's builder is our own (one save, one outfit): built with it, complete (b43ca37: 'look incomplete' every 15 s)
-            v.lookFull = used.keys && (look.mode < 2 || used.builder || look.builderId == 0 || look.builderId == engine::puppet::OwnBuilderId());
+            v.lookFull = used.keys && (look.mode < 2 || used.builder || look.builderId == 0 || look.builderId == sdk::puppet::OwnBuilderId());
             puppetlook::NoteBuilt(id, used);
         } else { v.lookHash = 0; v.lookFull = true; }
         v.gearTried = false; v.gearAtUs = hostNow + 2000000;
-        v.drive = engine::puppet::DriveState{};
-        v.human.store(engine::puppet::HumanOf(ent), std::memory_order_release);
+        v.drive = sdk::puppet::DriveState{};
+        v.human.store(sdk::puppet::HumanOf(ent), std::memory_order_release);
         g_puppetPub[id].store(ent, std::memory_order_release);
         LOGI("[Avatar] puppet of peer %u spawned: entity %p human %p at (%.1f, %.1f, %.1f)\n", id, ent, v.human.load(),
              p.pos[0], p.pos[1], p.pos[2]);
@@ -433,7 +433,7 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
         if (!firstUs[id]) firstUs[id] = hostNow;
         const uint64_t from = firstUs[id] + (uint64_t)at * 1000000ull, to = from + (uint64_t)(Cfg().devShowPartnerSecs > 0 ? Cfg().devShowPartnerSecs : 40) * 1000000ull;
         HookMath::Transform me;
-        void* self = engine::LocalPlayerEntity();
+        void* self = sdk::world::LocalPlayerEntity();
         if (hostNow >= from && hostNow < to && self && mem::Read((uintptr_t)self + 0x10, &me)) {
             // c697c62: "3 m along (M21, M22)" put the puppet at x - 3 (row 2 = (-1, 0)) and no frame showed it, so which matrix
             // row is our facing is UNVERIFIED: the window cycles 4 placements of 10 s each (+row 2, -row 2, +row 1, -row 1),
@@ -456,7 +456,7 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
             }
         } else if (hostNow >= to && !logged[id][1]) { logged[id][1] = true; LOGI("[Show] partner %u's puppet back at its own pose\n", id); }
     }
-    static const engine::avatar::Anim kNone{};
+    static const sdk::avatar::Anim kNone{};
     v.target[0] = p.pos[0]; v.target[1] = p.pos[1]; v.target[2] = p.pos[2];
     v.facing[0] = m.M21; v.facing[1] = m.M22; v.aboard = ghost != nullptr;
     Publish(v, m, a ? *a : kNone, v.ctx, ghost, ghost ? &gm : nullptr, planUs, T);
@@ -469,7 +469,7 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
             engine::gear::Release(v.gear, false); v.gearTried = false; v.gearAtUs = hostNow;
         }
         if (!v.gearTried && hostNow >= v.gearAtUs) {
-            engine::puppet::Look lk;
+            sdk::puppet::Look lk;
             const bool meshes = Cfg().puppetWeapons && puppetlook::Get(id, &lk) && lk.nw > 0;
             // [Coop] PuppetWeaponTemplates: per partner weapon type, its own template entity when its item differs from ours
             // and the game's item table has it loaded here (engine/itemtable; never a load request)
@@ -485,8 +485,8 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
                     const uint64_t lid = !tp[k] && inTable ? engine::itemtable::LoadIdOf(it[k], &al) : 0;
                     char tail[96] = "";
                     if (lid && Cfg().puppetWeaponLoad) {   // ask the loading thread for it, as sub_12FA080 does; used at a later attach
-                        const engine::puppet::WeaponLoad wl = engine::puppet::AskWeaponEntity(lid, hostNow);
-                        if (wl.state == engine::puppet::WeaponLoad::Loaded) {
+                        const sdk::puppet::WeaponLoad wl = sdk::puppet::AskWeaponEntity(lid, hostNow);
+                        if (wl.state == sdk::puppet::WeaponLoad::Loaded) {
                             // our slot has it; the item table's own handle may be another container (UNVERIFIED): use the
                             // object only when its vtable is that of our own loaded template of this type
                             // (at sea our own worn items read 0: any loaded player weapon template's vtable)
@@ -497,9 +497,9 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
                                  tp[k] ? "template attach" : "not used (vtable differs or no loaded template)");
                         } else {
                             LOGI("[WeaponLoad] peer %u type %u item %016llX entity %016llX (AlwaysLoaded %d): %s%s\n", id, ty[k],
-                                 (unsigned long long)it[k], (unsigned long long)lid, al ? 1 : 0, engine::puppet::WeaponLoadName(wl.state),
-                                 wl.state == engine::puppet::WeaponLoad::Asked ? " (sub_A2A6C0, the args of sub_12FA080 0x012FA3D7; our slot, no callback)" : "");
-                            if (wl.state != engine::puppet::WeaponLoad::NoSlot && v.wloadTries < 12) v.wloadRetryUs = hostNow + 5000000;
+                                 (unsigned long long)it[k], (unsigned long long)lid, al ? 1 : 0, sdk::puppet::WeaponLoadName(wl.state),
+                                 wl.state == sdk::puppet::WeaponLoad::Asked ? " (sub_A2A6C0, the args of sub_12FA080 0x012FA3D7; our slot, no callback)" : "");
+                            if (wl.state != sdk::puppet::WeaponLoad::NoSlot && v.wloadTries < 12) v.wloadRetryUs = hostNow + 5000000;
                         }
                     }
                     if (lid && !Cfg().puppetWeaponLoad) sprintf_s(tail, sizeof(tail), "; the game's build would load entity %016llX (AlwaysLoaded %d, sub_12FA080), not asked", (unsigned long long)lid, al ? 1 : 0);
@@ -577,8 +577,8 @@ void GearSend(uint64_t nowUs) {
 uint32_t g_ctlSig[net::kMaxPeers + 1] = {};
 std::atomic<uint32_t> g_ctlLines{0};
 void CtlLog(void* human, int slot, const char* who, uint8_t peer) {
-    engine::avatar::Ctl c[24];
-    const int n = engine::avatar::Controllers(human, c, 24);
+    sdk::avatar::Ctl c[24];
+    const int n = sdk::avatar::Controllers(human, c, 24);
     if (n < 0) return;
     uint32_t sig = 2166136261u;
     for (int i = 0; i < n; ++i) { sig = (sig ^ c[i].key) * 16777619u; sig = (sig ^ c[i].alias) * 16777619u; }
@@ -591,7 +591,7 @@ void CtlLog(void* human, int slot, const char* who, uint8_t peer) {
 
 // [Aim] pup (Log.Ctl): after the drive, the puppet's own blend factors 0..3 on (0,0) and (1,1) beside the ones it was given,
 // on change, with the plan's host time: the differential against the owner's [Aim] self lines (same host time - delay).
-void AimPup(void* human, uint8_t id, const engine::avatar::Anim& a) {
+void AimPup(void* human, uint8_t id, const sdk::avatar::Anim& a) {
     static float s_last[net::kMaxPeers][4] = {}; static uint32_t s_lines = 0;
     float b[4] = {};
     for (int i = 0; i < 4 && i < a.blendCount; ++i) b[i] = a.blends[i];
@@ -600,7 +600,7 @@ void AimPup(void* human, uint8_t id, const engine::avatar::Anim& a) {
     if (!moved || s_lines >= 3000) return;
     ++s_lines; memcpy(s_last[id], b, sizeof(b));
     float p0[4] = {}, p1[4] = {}; uint32_t c0 = 0, c1 = 0;
-    engine::puppet::BlendsOf(human, 0, 0, p0, &c0); engine::puppet::BlendsOf(human, 1, 1, p1, &c1);
+    sdk::puppet::BlendsOf(human, 0, 0, p0, &c0); sdk::puppet::BlendsOf(human, 1, 1, p1, &c1);
     LOGI("[Aim] pup peer=%u given %08X %.3f %.3f %.3f %.3f | (0,0) %08X %.3f %.3f %.3f %.3f | (1,1) %08X %.3f %.3f %.3f %.3f delay %d ms host %llu us\n", id,
          a.alias, b[0], b[1], b[2], b[3], c0, p0[0], p0[1], p0[2], p0[3], c1, p1[0], p1[1], p1[2], p1[3], Cfg().puppetDelayMs,
          (unsigned long long)net::HostNowUs());
@@ -615,7 +615,7 @@ void OwnUpdate(void* human) {
         const uint32_t s1 = v.plan.seq.load(std::memory_order_acquire);
         if (s1 & 1) return;
         HookMath::Transform m = v.plan.m;
-        engine::avatar::Anim a = v.plan.anim;
+        sdk::avatar::Anim a = v.plan.anim;
         const int32_t ctx = v.plan.ctx;
         const uint8_t valid = v.plan.valid;
         void* const ghost = v.plan.ghost;
@@ -634,7 +634,7 @@ void OwnUpdate(void* human) {
         v.drive.navReplica = Cfg().navReplica != 0;
         v.drive.retargetFrames = Cfg().puppetRetarget;   // movement SDK phase 4 PoC (default 0)
         v.drive.stale = v.silent.load(std::memory_order_acquire) != 0;
-        engine::puppet::Drive(v.ent, human, m, a, ctx, v.drive);
+        sdk::puppet::Drive(v.ent, human, m, a, ctx, v.drive);
         {   // what was applied, from which sample (S-freerun)
             const uint32_t q = v.appSeq.load(std::memory_order_relaxed);
             v.appSeq.store(q + 1, std::memory_order_release);
@@ -643,7 +643,7 @@ void OwnUpdate(void* human) {
             v.appSeq.store(q + 2, std::memory_order_release);
         }
         if (v.drive.ovRel.ready) {   // [Coop] PuppetOverlay: one line per peer overlay release (DriveState::OvRel)
-            const engine::puppet::DriveState::OvRel& r = v.drive.ovRel;
+            const sdk::puppet::DriveState::OvRel& r = v.drive.ovRel;
             static const char* const kOut[] = { "empty", "still playing", "overlay back" };
             LOGI("[Aim] ovrel peer=%u was %08X: %s after %llu ms / %u frames, stops %u ctrls %u, blocked %u frames (primary %08X ly=%u), cur %08X\n",
                  id, r.wasAlias, kOut[r.outcome], (unsigned long long)r.ms, r.frames, r.stops, r.ctrls, r.blocked, r.blockAlias, r.blockLayer, r.cur);
@@ -652,7 +652,7 @@ void OwnUpdate(void* human) {
         if (Cfg().logCtl) CtlLog(human, id, "pup", id);
         if (Cfg().logCtl && a.alias && a.blendCount) AimPup(human, id, a);
         if (deck) { v.deckAppliedUs.store(planUs, std::memory_order_release); v.deckSeq.fetch_add(1, std::memory_order_acq_rel); }
-        if (Cfg().puppetNav) engine::puppet::NavTick(v.ent, v.drive);   // after the matrix write: the nav location follows it
+        if (Cfg().puppetNav) sdk::puppet::NavTick(v.ent, v.drive);   // after the matrix write: the nav location follows it
         v.bhvSeen.store(v.drive.fight && v.drive.lastFight && v.drive.switchCd == 0 ? 1 : v.drive.fight ? -1 : 0,
                         std::memory_order_release);
         if (PuppetHook fn = g_puppetHook.load(std::memory_order_acquire)) fn(id, v.ent, human);   // 3E AssassinPair
@@ -672,8 +672,8 @@ void OwnUpdate(void* human) {
 }
 
 void Tick(void*, uint64_t nowUs) {
-    engine::avatar::Pose p; engine::avatar::Anim a;
-    const bool captured = engine::avatar::CaptureLocal(p, a);
+    sdk::avatar::Pose p; sdk::avatar::Anim a;
+    const bool captured = sdk::avatar::CaptureLocal(p, a);
     { void* me = tick::PlayerHuman(); if (!me || !engine::fight::Path(me, g_localPath)) memset(g_localPath, 0, sizeof(g_localPath)); }
     g_localWorld = captured ? p.worldId : 0;
     g_localHave = captured;
@@ -681,12 +681,12 @@ void Tick(void*, uint64_t nowUs) {
     if (captured) memcpy(g_localPos, p.pos, sizeof(g_localPos));
     if (Cfg().logCtl && captured) CtlLog(tick::PlayerHuman(), net::kMaxPeers, "self", net::SelfId());
     if (Cfg().logCtl && captured && a.ovAlias) {   // [Aim]: our overlay's blend factors (the pistol aim direction, play54)
-        static uint32_t s_aimAlias = 0, s_aimLines = 0; static float s_aim[engine::avatar::kOvBlends] = {};
+        static uint32_t s_aimAlias = 0, s_aimLines = 0; static float s_aim[sdk::avatar::kOvBlends] = {};
         bool moved = a.ovAlias != s_aimAlias;
         for (int i = 0; i < a.ovBlendN && !moved; ++i) moved = fabsf(a.ovBlends[i] - s_aim[i]) > 0.05f;
         if (moved && s_aimLines < 3000) {
             ++s_aimLines; s_aimAlias = a.ovAlias;
-            for (int i = 0; i < engine::avatar::kOvBlends; ++i) s_aim[i] = i < a.ovBlendN ? a.ovBlends[i] : 0.0f;
+            for (int i = 0; i < sdk::avatar::kOvBlends; ++i) s_aim[i] = i < a.ovBlendN ? a.ovBlends[i] : 0.0f;
             LOGI("[Aim] self ov=%08X ch=%u ly=%d blends %u of %u: %.3f %.3f %.3f %.3f | primary %08X (0,0) %.3f %.3f %.3f %.3f host %llu us\n", a.ovAlias, a.ovChannel, a.ovLayer, a.ovBlendN,
                  a.ovBlendTotal, s_aim[0], s_aim[1], s_aim[2], s_aim[3], a.alias, a.blendCount > 0 ? a.blends[0] : 0.0f, a.blendCount > 1 ? a.blends[1] : 0.0f,
                  a.blendCount > 2 ? a.blends[2] : 0.0f, a.blendCount > 3 ? a.blends[3] : 0.0f, (unsigned long long)net::HostNowUs());
@@ -791,7 +791,7 @@ void Tick(void*, uint64_t nowUs) {
         v.poseN = v.animRx = v.aliasChanges = 0;
         memset(v.how, 0, sizeof(v.how));
         for (int c = 0; c < 32; ++c) {
-            engine::puppet::DriveState::Match q = v.drive.match[c];
+            sdk::puppet::DriveState::Match q = v.drive.match[c];
             if (!q.frames) continue;
             v.drive.match[c] = {};
             const uint32_t scored = q.frames - q.rxZero;
@@ -813,7 +813,7 @@ void Tick(void*, uint64_t nowUs) {
 
 void* PuppetEntity(unsigned char peer) {   // review 2026-12-05 (S1): between a reload and the tick's Forget the pointer is stale
     void* p = peer < net::kMaxPeers ? g_puppetPub[peer].load(std::memory_order_acquire) : nullptr;
-    return p && engine::npc::Alive(p) ? p : nullptr;   // pure reads (any thread)
+    return p && sdk::entity::Alive(p) ? p : nullptr;   // pure reads (any thread)
 }
 unsigned DeckSeq(unsigned char peer) { return peer < net::kMaxPeers ? g_remote[peer].deckSeq.load(std::memory_order_acquire) : 0u; }
 uint64_t DeckAppliedUs(unsigned char peer) { return peer < net::kMaxPeers ? g_remote[peer].deckAppliedUs.load(std::memory_order_acquire) : 0; }
@@ -860,7 +860,7 @@ void Init() {
     net::OnRecordKind(wire::kAvatarGear, &OnGear);
     tick::Register("avatar", 300, &Tick);
     if (mode >= 2) {
-        if (!engine::puppet::InstallPadGuard()) { LOGE("[Avatar] pad guard refused - no puppet (stream only)\n"); return; }
+        if (!sdk::puppet::InstallPadGuard()) { LOGE("[Avatar] pad guard refused - no puppet (stream only)\n"); return; }
         if (Cfg().buildLock) LOGI("[Avatar] build lock %s\n", engine::buildlock::Install() ? "on" : "REFUSED (puppet builds unguarded)");
         tick::RegisterOwnUpdate("avatar-puppet", &OwnUpdate);
     }

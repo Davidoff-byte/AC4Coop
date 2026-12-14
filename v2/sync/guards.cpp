@@ -18,8 +18,10 @@
 #include "../core/interp.h"
 #include "../core/log.h"
 #include "../core/tick.h"
-#include "../engine/npc.h"
-#include "../engine/spawnkey.h"
+#include "../sdk/ai.h"
+#include "../sdk/drive.h"
+#include "../sdk/entity.h"
+#include "../sdk/spawn.h"
 #include "../net/net.h"
 
 #include <atomic>
@@ -58,7 +60,7 @@ uint32_t  g_counter = 0;
 uint64_t  g_lastScanUs = 0;
 uint32_t  h_scanned = 0, h_sent = 0, h_spawned = 0, h_removed = 0, h_full = 0, h_killed = 0, h_dmgApplied = 0, h_dmgKills = 0,
           h_dmgUnresolved = 0, h_dmgDead = 0, h_keyLate = 0;
-engine::npc::Guard g_scan[kMax];
+sdk::ai::Guard g_scan[kMax];
 int g_scanN = 0;   // rows of g_scan filled by the last scan (audit 2026-12-08: PoseLog read stale rows past it)
 
 HostGuard* HostFind(uint64_t objId) { for (HostGuard& h : g_host) if (h.used && h.objId == objId) return &h; return nullptr; }
@@ -80,14 +82,14 @@ void PostSpawned(uint8_t peer, const HostGuard& h, uint16_t arch, const float po
 
 void HostTick(uint64_t nowUs) {
     CheckGen();
-    if (Cfg().guardKeyBind) engine::spawnkey::Drain();
+    if (Cfg().guardKeyBind) sdk::spawn::keys::Drain();
     if (nowUs - g_lastScanUs < kScanUs) return;
     g_lastScanUs = nowUs;
     float centers[1 + net::kMaxPeers][3]; int nc = 0;
     if (avatar::LocalPos(centers[nc])) ++nc;
     for (uint8_t p = 1; p < net::kMaxPeers; ++p) if (net::PeerLive(p) && avatar::PeerPos(p, centers[nc])) ++nc;
     if (!nc) return;
-    const int n = engine::npc::Scan(centers, nc, (float)Cfg().syncRadiusM, true, g_scan, kMax);
+    const int n = sdk::ai::Scan(centers, nc, (float)Cfg().syncRadiusM, true, g_scan, kMax);
     g_scanN = n;
     h_scanned += n;
     for (uint8_t p = 1; p < net::kMaxPeers; ++p) {   // a new peer: announce every guard already in sync
@@ -104,23 +106,23 @@ void HostTick(uint64_t nowUs) {
     size_t off = net::BeginState(w, net::HostNowUs());
     uint8_t cnt = 0;
     for (int i = 0; i < n; ++i) {
-        const engine::npc::Guard& g = g_scan[i];
+        const sdk::ai::Guard& g = g_scan[i];
         if (!g.objId) continue;
         HostGuard* h = HostFind(g.objId);
         if (!h) {
             for (HostGuard& s : g_host) if (!s.used) { h = &s; break; }
             if (!h) { ++h_full; continue; }
             *h = HostGuard{ true, g.objId, net::MakeNetId(0, ++g_counter), nowUs, g.ent, g.dead, 0, 0 };
-            if (Cfg().guardKeyBind) h->keyFound = engine::spawnkey::Of(g.ent, &h->key, &h->keyKind);
+            if (Cfg().guardKeyBind) h->keyFound = sdk::spawn::keys::Of(g.ent, &h->key, &h->keyKind);
             PostSpawned(net::kAllPeers, *h, g.arch, g.pos);
             ++h_spawned;
         } else if (Cfg().guardKeyBind && (!h->keyFound || h->ent != g.ent)) {   // the record arrived late, or a new body
             const bool was = h->keyFound; const uint64_t k0 = h->key;
-            h->keyFound = engine::spawnkey::Of(g.ent, &h->key, &h->keyKind);
+            h->keyFound = sdk::spawn::keys::Of(g.ent, &h->key, &h->keyKind);
             if (h->keyFound && (!was || h->key != k0)) { PostSpawned(net::kAllPeers, *h, g.arch, g.pos); ++h_keyLate; }
         }
         h->lastSeenUs = nowUs;
-        h->ent = g.ent; h->handle = engine::npc::HandleOf(g.ent);
+        h->ent = g.ent; h->handle = sdk::entity::HandleOf(g.ent);
         if (g.dead && !h->dead) {   // host death -> every guest's copy dies (v1 PushHostDeath, 17/17)
             net::Event e; e.type = wire::kGuardKilled; e.netId = h->netId; e.len = 0;
             net::PostEvent(net::kAllPeers, e);
@@ -151,23 +153,23 @@ void OnDamage(const net::InEvent& e) {
     for (HostGuard& s : g_host) if (s.used && s.netId == e.ev.netId) { h = &s; break; }
     net::Reader rd(e.ev.data, e.ev.len);
     const uint32_t total = rd.U32(); (void)rd.U32();
-    if (!h || !h->ent || !engine::npc::StillIs(h->handle, h->ent) || !rd.ok()) { ++h_dmgUnresolved; return; }
+    if (!h || !h->ent || !sdk::entity::StillIs(h->handle, h->ent) || !rd.ok()) { ++h_dmgUnresolved; return; }
     if (total <= h->dmgTotal) return;                                   // replayed or older: nothing new
     h->dmgTotal = total;
-    const uint32_t svc = engine::npc::HealthService(h->ent);
-    const int cur = engine::npc::Life(svc), maxL = engine::npc::MaxLife(svc);
+    const uint32_t svc = sdk::ai::HealthService(h->ent);
+    const int cur = sdk::ai::Life(svc), maxL = sdk::ai::MaxLife(svc);
     if (!svc || cur < 0 || maxL < 1) { ++h_dmgDead; return; }          // already dead here
     const int target = (int)(((uint64_t)total * (uint32_t)maxL + 500) / 1000);   // 64-bit: total is off the wire
     const int dmg = target - h->dmgApplied;
     if (dmg <= 0) return;
     h->dmgApplied = target;
     if (cur - dmg <= 0) {
-        engine::npc::Kill(h->ent, true);                                // the scan sees it dead and tells every guest
+        sdk::ai::Kill(h->ent, true);                                // the scan sees it dead and tells every guest
         ++h_dmgKills;
         combat::GuestHit(h->ent, false);
         LOGI("[Guards] host kill id=%08X by guest damage (life %d, +%u permille)\n", h->netId, cur, total);
     } else {
-        engine::npc::SetLifeOwned(svc, cur - dmg);
+        sdk::ai::SetLifeOwned(svc, cur - dmg);
         ++h_dmgApplied;
         combat::GuestHit(h->ent, true);
     }
@@ -259,7 +261,7 @@ bool LifeFilter(uint32_t svc, int newLife) {
     uint32_t netId = 0;
     { DoubleBuf<SvcMap>::Reader m(g_svcMap); for (int i = 0; i < m->n; ++i) if (m->svc[i] == svc) { netId = m->netId[i]; break; } }
     if (!netId) return false;
-    const int cur = engine::npc::Life(svc), maxL = engine::npc::MaxLife(svc);
+    const int cur = sdk::ai::Life(svc), maxL = sdk::ai::MaxLife(svc);
     if (cur < 0 || maxL < 1 || newLife >= cur) return false;           // a corpse, not a health service, or a heal
     const int dmg = cur - (newLife < 0 ? -1 : newLife);                 // a kill asks for the whole remaining life
     uint32_t pm = (uint32_t)((dmg * 1000 + maxL / 2) / maxL); if (pm < 1) pm = 1;   // v1 OwnerDamageShouldBlock
@@ -307,7 +309,7 @@ void OnGuard(const net::InRecord& r) {
 void Bind(uint64_t nowUs) {
     if (nowUs - g_lastBindUs < kBindEveryUs) return;
     g_lastBindUs = nowUs;
-    static engine::npc::Body bodies[256];
+    static sdk::ai::Body bodies[256];
     const bool kb = Cfg().guardKeyBind != 0;
     // Pairing (identity = the host's NetId; coop-model.md R-own-1 after S-identity runs 3-4, Havana): the spawn key is the
     // best hint, not an id (BulkAI-style blob specs differ between copies). Pass 1: a keyed copy takes the local body of
@@ -317,23 +319,23 @@ void Bind(uint64_t nowUs) {
     for (Copy& c : g_copy) {
         if (!c.used || c.ent || c.release.load() || !c.haveRx || c.last.dead || c.life.load() != 0) continue;
         if (pass == 1 && !c.key) continue;
-        const int n = engine::npc::Bodies(c.last.pos, pass == 1 ? kKeyBindM : kBindWideM, bodies, 256);
+        const int n = sdk::ai::Bodies(c.last.pos, pass == 1 ? kKeyBindM : kBindWideM, bodies, 256);
         int best = -1, bestTier = 9; float bestD = 1e30f;
         for (int i = 0; i < n; ++i) {
             if (BodyTaken(bodies[i].ent)) continue;
             uint64_t k = 0; uint8_t kind = 0;
-            const bool rec = kb && engine::spawnkey::Of(bodies[i].ent, &k, &kind);
+            const bool rec = kb && sdk::spawn::keys::Of(bodies[i].ent, &k, &kind);
             int tier;
             if (pass == 1) {
                 if (!rec || !k) continue;
-                tier = k == c.key ? 1 : engine::spawnkey::Near(k, c.key) ? 3 : 9;
+                tier = k == c.key ? 1 : sdk::spawn::keys::Near(k, c.key) ? 3 : 9;
                 if (tier == 9) continue;
             } else {
                 if (bodies[i].arch != c.arch) continue;
                 if (rec && k) {   // reserved: the body of another copy's key
                     bool claimed = false;
                     for (const Copy& o : g_copy)
-                        if (&o != &c && o.used && o.key && !o.release.load() && (o.key == k || engine::spawnkey::Near(o.key, k))) { claimed = true; break; }
+                        if (&o != &c && o.used && o.key && !o.release.load() && (o.key == k || sdk::spawn::keys::Near(o.key, k))) { claimed = true; break; }
                     if (claimed) continue;
                 }
                 tier = 2;
@@ -346,13 +348,13 @@ void Bind(uint64_t nowUs) {
         if (pass == 2 && bestD > kBindRadiusM * kBindRadiusM) ++c_wideBinds;
         c.boundBy = (uint8_t)bestTier;
         if (bestTier == 1) ++c_keyBinds; else if (bestTier == 3) ++c_nearBinds; else if (c.key) ++c_posBindsKeyed;
-        const uint32_t hd = engine::npc::HandleOf(bodies[best].ent);
+        const uint32_t hd = sdk::entity::HandleOf(bodies[best].ent);
         if (!hd) { ++c_bindFails; continue; }
         c.ent = bodies[best].ent; c.handle = hd; c.lost.store(0);
         c.taken = false; c.lastAlias = 0; c.applies = c.aliasSet = c.kept = c.keptScored = 0;
-        c.svc = engine::npc::HealthService(c.ent); c.life.store(0); c.dyingUpdates = 0;
+        c.svc = sdk::ai::HealthService(c.ent); c.life.store(0); c.dyingUpdates = 0;
         c.gen = tick::WorldGen();
-        c.human.store(engine::npc::HumanOf(c.ent), std::memory_order_release);
+        c.human.store(sdk::entity::HumanOf(c.ent), std::memory_order_release);
         ++c_binds;
     }
 }
@@ -385,13 +387,13 @@ void OwnUpdate(void* human) {
     for (Copy& c : g_copy) {
         if (c.human.load(std::memory_order_acquire) != human) continue;
         if (c.gen != tick::WorldGen()) return;   // bound before a reload: this address may be another body now
-        if (!engine::npc::StillIs(c.handle, c.ent)) {   // the engine freed the bound body (run 14): this is another one
+        if (!sdk::entity::StillIs(c.handle, c.ent)) {   // the engine freed the bound body (run 14): this is another one
             c.human.store(nullptr, std::memory_order_release);
             c.lost.store(1, std::memory_order_release);
             return;
         }
         if (c.release.load(std::memory_order_acquire)) {
-            if (c.taken) engine::npc::Release(c.ent);
+            if (c.taken) sdk::ai::Release(c.ent);
             c.taken = false;
             c.human.store(nullptr, std::memory_order_release);
             c.release.store(2, std::memory_order_release);   // the tick frees the slot
@@ -406,24 +408,24 @@ void OwnUpdate(void* human) {
         if (c.plan.seq.load(std::memory_order_relaxed) != s1 || !valid) return;
         const int life = c.life.load(std::memory_order_acquire);
         if (life == 1) {            // the host's kill: give the body back to the engine and kill it (v1 GuestKillMirrorEntity)
-            if (c.taken) engine::npc::Release(c.ent);
+            if (c.taken) sdk::ai::Release(c.ent);
             c.taken = false;
-            if (engine::npc::Kill(c.ent, true)) ++c_killsOk; else ++c_killsFailed;
+            if (sdk::ai::Kill(c.ent, true)) ++c_killsOk; else ++c_killsFailed;
             c.dyingUpdates = 0;
             c.life.store(2, std::memory_order_release);
             return;
         }
         if (life == 2) {            // v1 corpse latch: after ~8 updates the AI is turned off again so it never re-poses the corpse
-            if (++c.dyingUpdates >= 8) { engine::npc::Take(c.ent); c.life.store(3, std::memory_order_release); }
+            if (++c.dyingUpdates >= 8) { sdk::ai::Take(c.ent); c.life.store(3, std::memory_order_release); }
             return;
         }
         if (life == 3) return;      // a corpse: nothing more to drive
-        if (!c.taken) { if (!engine::npc::Take(c.ent)) return; c.taken = true; }
-        if (c.lastAlias) { ++c.keptScored; if (engine::npc::CurrentAlias(human) == c.lastAlias) ++c.kept; }
-        engine::npc::Drive(c.ent, m, physics);
+        if (!c.taken) { if (!sdk::ai::Take(c.ent)) return; c.taken = true; }
+        if (c.lastAlias) { ++c.keptScored; if (sdk::drive::CurrentAlias(human) == c.lastAlias) ++c.kept; }
+        sdk::drive::Drive(c.ent, m, physics);
         float now[3];   // where the body really is after the write (the drive metric, not the commanded matrix)
-        if (engine::npc::Position(c.ent, now)) memcpy(c.actual, now, sizeof(now));
-        if (alias && alias != c.lastAlias) { if (engine::npc::PlayAlias(human, alias, channel, layer, ratio)) ++c.aliasSet; c.lastAlias = alias; }
+        if (sdk::entity::Position(c.ent, now)) memcpy(c.actual, now, sizeof(now));
+        if (alias && alias != c.lastAlias) { if (sdk::drive::PlayAlias(human, alias, channel, layer, ratio)) ++c.aliasSet; c.lastAlias = alias; }
         ++c.applies;
         return;
     }
@@ -457,12 +459,12 @@ void CheckGen() {
 
 void GuestTick(uint64_t nowUs) {
     CheckGen();
-    if (Cfg().guardKeyBind) engine::spawnkey::Drain();
+    if (Cfg().guardKeyBind) sdk::spawn::keys::Drain();
     const uint64_t hostNow = net::HostNowUs();
     // A bound body the engine freed (Havana's population comes and goes; S-combat run 14 crashed driving one): unbind it
     // with no engine call, so Bind finds the copy a new body. Its own update also checks, for an address reused meanwhile.
     for (Copy& c : g_copy) {
-        if (!c.used || !c.ent || (!c.lost.load(std::memory_order_acquire) && engine::npc::StillIs(c.handle, c.ent))) continue;
+        if (!c.used || !c.ent || (!c.lost.load(std::memory_order_acquire) && sdk::entity::StillIs(c.handle, c.ent))) continue;
         c.human.store(nullptr, std::memory_order_release);
         c.ent = nullptr; c.handle = 0; c.taken = false; c.svc = 0; c.dyingUpdates = 0; c.lost.store(0);
         ++c_lost;
@@ -504,25 +506,25 @@ void IdentityStats(bool haveMe, const float me[3]) {
             ++keyed40;
             if (c.ent && c.boundBy == 1) {
                 uint64_t k = 0; uint8_t kind = 0;
-                if (engine::spawnkey::Of(c.ent, &k, &kind) && k == c.key) ++keyBound40; else ++keyWrong40;
+                if (sdk::spawn::keys::Of(c.ent, &k, &kind) && k == c.key) ++keyBound40; else ++keyWrong40;
             }
-        } else if (c.keyKind == engine::spawnkey::kOtherAnchor) ++crew40;
+        } else if (c.keyKind == sdk::spawn::keys::kOtherAnchor) ++crew40;
         else if (c.keyKind == 0xFF) ++unknown40;
         else ++other40;
         if (c.ent && c.boundBy == 2) ++posBound40;
     }
-    static engine::npc::Guard mine[kMax];
+    static sdk::ai::Guard mine[kMax];
     const float centre[1][3] = { { me[0], me[1], me[2] } };
-    const int n = engine::npc::Scan(centre, 1, 40.0f, true, mine, kMax);
+    const int n = sdk::ai::Scan(centre, 1, 40.0f, true, mine, kMax);
     int extra40 = 0, extraKeyed40 = 0, extraCrew40 = 0, localKeyed40 = 0;
     for (int i = 0; i < n; ++i) {
         if (mine[i].dead) continue;
         uint64_t k = 0; uint8_t kind = 0;
-        const bool rec = engine::spawnkey::Of(mine[i].ent, &k, &kind);
+        const bool rec = sdk::spawn::keys::Of(mine[i].ent, &k, &kind);
         if (rec && k) ++localKeyed40;
         if (BodyTaken(mine[i].ent)) continue;
         ++extra40;
-        if (rec && k) ++extraKeyed40; else if (rec && kind == engine::spawnkey::kOtherAnchor) ++extraCrew40;
+        if (rec && k) ++extraKeyed40; else if (rec && kind == sdk::spawn::keys::kOtherAnchor) ++extraCrew40;
     }
     // Diagnostics for an unmatched key (S-identity run 3, Havana: I1 54 %): every 15 s, up to 6 host keys near the guest with
     // no local body of that key, and up to 6 of the guest's own keyed fighters no copy holds, with where each is.
@@ -542,13 +544,13 @@ void IdentityStats(bool haveMe, const float me[3]) {
         shown = 0;
         for (int i = 0; i < n && shown < 6; ++i) {
             uint64_t kk = 0; uint8_t kind = 0; uint32_t seq = 0;
-            if (mine[i].dead || BodyTaken(mine[i].ent) || !engine::spawnkey::Of(mine[i].ent, &kk, &kind, &seq) || !kk) continue;
+            if (mine[i].dead || BodyTaken(mine[i].ent) || !sdk::spawn::keys::Of(mine[i].ent, &kk, &kind, &seq) || !kk) continue;
             LOGI("[KeyDiag] local key %016llX (seq %u) unbound, body at (%.1f, %.1f, %.1f)\n", (unsigned long long)kk, seq, mine[i].pos[0],
                  mine[i].pos[1], mine[i].pos[2]);
             ++shown;
         }
     }
-    const engine::spawnkey::Stats k = engine::spawnkey::Get();
+    const sdk::spawn::keys::Stats k = sdk::spawn::keys::Get();
     LOGI("[Stats] identity guest near40=%d keyed40=%d keyBound40=%d keyWrong40=%d crew40=%d unknown40=%d otherKind40=%d "
          "posBound40=%d nearBound40=%d bound40=%d unbound40=%d localFighters40=%d localKeyed40=%d extra40=%d extraKeyed40=%d "
          "extraCrew40=%d keyBinds=%u nearBinds=%u posBindsKeyed=%u keyNoLocal=%u | spawnkey req=%u reqKeyed=%u built=%u "
@@ -565,7 +567,7 @@ void LogStats(uint64_t nowUs) {
         for (const HostGuard& h : g_host) {
             if (!h.used) continue;
             ++live;
-            if (!h.keyFound) ++norec; else if (h.key) ++keyed; else if (h.keyKind == engine::spawnkey::kOtherAnchor) ++crew; else ++other;
+            if (!h.keyFound) ++norec; else if (h.key) ++keyed; else if (h.keyKind == sdk::spawn::keys::kOtherAnchor) ++crew; else ++other;
         }
         int shared = 0;   // keyed live guards whose key another live guard also has (one spawner, several bodies)
         for (int i = 0; i < kMax; ++i) {
@@ -576,7 +578,7 @@ void LogStats(uint64_t nowUs) {
              "dmgUnresolved=%u dmgDead=%u reloads=%u\n", live, h_scanned, h_sent, h_spawned, h_removed, h_full, h_killed, h_dmgApplied,
              h_dmgKills, h_dmgUnresolved, h_dmgDead, g_reloads);
         if (Cfg().guardKeyBind) {
-            const engine::spawnkey::Stats k = engine::spawnkey::Get();
+            const sdk::spawn::keys::Stats k = sdk::spawn::keys::Get();
             LOGI("[Stats] guardkeys host live=%d keyed=%d shared=%d crew=%d otherKind=%d noRecord=%d keyLate=%u | spawnkey fac=%u req=%u "
                  "reqKeyed=%u reqOther=%u built=%u builtNoReq=%u table=%u overwrites=%u clears=%u cls=%u/%u/%u/%u/%u/%u kind=%u/%u/%u/%u/%u\n",
                  live, keyed, shared, crew, other, norec, h_keyLate, k.fac, k.req, k.reqKeyed, k.reqOther, k.built, k.builtNoReq, k.table,
@@ -651,7 +653,7 @@ void* HostBody(uint32_t netId) {
     if (!net::IsHost() || !netId) return nullptr;
     CheckGen();
     for (const HostGuard& h : g_host)
-        if (h.used && h.netId == netId) return h.dead || !engine::npc::StillIs(h.handle, h.ent) ? nullptr : h.ent;
+        if (h.used && h.netId == netId) return h.dead || !sdk::entity::StillIs(h.handle, h.ent) ? nullptr : h.ent;
     return nullptr;
 }
 
@@ -659,7 +661,7 @@ void DescribeHost(uint32_t netId, char* out, unsigned outLen) {
     if (!out || !outLen) return;
     for (const HostGuard& h : g_host) {
         if (!h.used || h.netId != netId) continue;
-        const uint32_t now = engine::npc::HandleOf(h.ent);
+        const uint32_t now = sdk::entity::HandleOf(h.ent);
         const void* obj = h.handle ? mem::HandleObject((const void*)(uintptr_t)h.handle) : nullptr;
         uint32_t w2 = 0; if (h.handle) mem::Read((uintptr_t)h.handle + 8, &w2);
         snprintf(out, outLen, "ent %p handle %08X handle now %08X (+8 %08X) decodes to %p dead %u seen %llu ms ago", h.ent,
@@ -676,12 +678,12 @@ void Init() {
     net::OnEventType(wire::kGuardRemoved, &OnRemoved);
     net::OnEventType(wire::kGuardKilled, &OnKilled);
     net::OnEventType(wire::kGuardDamage, &OnDamage);
-    if (!engine::npc::InstallLifeHook(&LifeFilter)) LOGE("[Guards] SetLife hook refused: guest hits on copies stay local\n");
+    if (!sdk::ai::InstallLifeHook(&LifeFilter)) LOGE("[Guards] SetLife hook refused: guest hits on copies stay local\n");
     tick::Register("guards", 250, &Tick);
     tick::RegisterOwnUpdate("guards-copy", &OwnUpdate);
-    if (Cfg().guardKeyBind && !engine::spawnkey::Install()) LOGE("[Guards] spawn-key hooks refused: copies bind by position only\n");
+    if (Cfg().guardKeyBind && !sdk::spawn::keys::Install()) LOGE("[Guards] spawn-key hooks refused: copies bind by position only\n");
     LOGI("[Guards] on (SyncRadiusM %d, GuardDelayMs %d, GuardKeyBind %d%s)\n", Cfg().syncRadiusM, Cfg().guardDelayMs, Cfg().guardKeyBind,
-         Cfg().guardKeyBind && !engine::spawnkey::Installed() ? ", hooks refused" : "");
+         Cfg().guardKeyBind && !sdk::spawn::keys::Installed() ? ", hooks refused" : "");
 }
 
 }  // namespace v2::guards
