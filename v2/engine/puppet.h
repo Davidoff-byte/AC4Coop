@@ -77,6 +77,12 @@ struct DriveState {
     int      blendFixWait = 0;    // frames left to apply the blend-in fix (v1 10)
     avatar::Anim fix{};           // the blend-in descriptor to apply
     uint32_t applies = 0, aliasSet = 0, blendFixes = 0, keyRejects = 0;
+    // [Coop] PuppetRetarget (S-anim 2026-12-14: the owner went 0374405A -> 6E447019, the target was set once, the engine
+    // kept looping 0374405A for 4+ s and nothing re-issued it): re-issue the peer's action every N frames while the
+    // puppet plays something else. Set by the owner of this state before Drive; 0 = off.
+    int      retargetFrames = 0;
+    int      retargetCd = 0;
+    uint32_t retargets = 0, retargetTook = 0;
     // v1 ActMatchNote (phase1.cpp:3239-3283): per peer context, frames where the puppet's layer-0 action equals the
     // alias we were given (rxZero = frames with no alias to match). Read and reset by the tick every 5 s.
     // kept: at the start of an apply, the puppet still plays the alias we targeted last time (the engine kept it for a

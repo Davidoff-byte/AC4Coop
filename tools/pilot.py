@@ -94,9 +94,14 @@ class Pilot:
 
     def _map(self, kind, size):
         name = f'Local\\ac4pilot-{kind}-{self.pid}'
-        m = k.OpenFileMappingW(0x000F001F, False, name)
+        m = None
+        for _ in range(120):   # the ASI creates it ~0.2 s after it loads, which can be seconds after process start
+            m = k.OpenFileMappingW(0x000F001F, False, name)
+            err = 0 if m else k.GetLastError()
+            if m or err != 2:
+                break
+            time.sleep(0.5)
         if not m:
-            err = k.GetLastError()
             sys.exit(f'{name} not opened (error {err}; 2 = no such section, 5 = access denied, e.g. the game runs elevated '
                      f'and this script does not): is [Pilot] Enabled=1 and is pid {self.pid} the real game?')
         p = k.MapViewOfFile(m, 0x000F001F, 0, 0, size)

@@ -292,6 +292,20 @@ void Drive(void* entv, void* humanv, HookMath::Transform& m, const avatar::Anim&
             }
         }
         st.lastAlias = a.alias;
+        st.retargetCd = st.retargetFrames;
+    } else if (st.retargetFrames > 0 && a.alias && a.alias == st.lastAlias && KeyValid((int)a.channel, (int)a.layer)) {
+        // Same peer action, but the engine did not take our target: try again (never while it already plays it, the
+        // re-force crash rule above).
+        unsigned char mir = 0;
+        const uint32_t cur = AliasOf((uint32_t)(uintptr_t)ac->GetCurrentAction(&mir, 0, a.layer));
+        if (cur == a.alias) {
+            if (st.retargetCd < st.retargetFrames) ++st.retargetTook;   // took after at least one retry window
+            st.retargetCd = st.retargetFrames;
+        } else if (--st.retargetCd <= 0) {
+            ac->SetTargetAction((int)a.alias, 0, 0, (int)a.channel, (int)a.layer);
+            ++st.retargets; ++st.aliasSet;
+            st.retargetCd = st.retargetFrames;
+        }
     }
     // Blend-in fix (v1 3107-3178): once the current evaluator plays the targeted action, give it the peer's descriptor.
     if (st.blendFixWait > 0) {
