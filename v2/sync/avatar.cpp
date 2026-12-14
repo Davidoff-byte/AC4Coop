@@ -618,6 +618,7 @@ void OwnUpdate(void* human) {
         }
         v.drive.fight = v.fightWant.load(std::memory_order_acquire) != 0;
         v.drive.overlay = Cfg().puppetOverlay != 0;
+        v.drive.navReplica = Cfg().navReplica != 0;   // movement SDK phase 4 PoC (default 0)
         v.drive.stale = v.silent.load(std::memory_order_acquire) != 0;
         engine::puppet::Drive(v.ent, human, m, a, ctx, v.drive);
         {   // what was applied, from which sample (S-freerun)
@@ -700,8 +701,8 @@ void Tick(void*, uint64_t nowUs) {
     // S-foot inputs (tools/foot_metrics.py), 10 Hz, host time: our own position, and each puppet's target and actual.
     if (net::LivePeers() > 0 && nowUs - g_lastPoseLogUs >= 100000) {
         g_lastPoseLogUs = nowUs;
-        if (captured) LOGI("[Pose] self t=%llu pos=%.3f,%.3f,%.3f ctx=%d alias=%08X\n", (unsigned long long)hostNow, p.pos[0], p.pos[1],
-                           p.pos[2], p.contextId, a.alias);
+        if (captured) LOGI("[Pose] self t=%llu pos=%.3f,%.3f,%.3f ctx=%d alias=%08X ratio=%.3f\n", (unsigned long long)hostNow, p.pos[0],
+                           p.pos[1], p.pos[2], p.contextId, a.alias, a.ratio);
         for (uint8_t id = 0; id < net::kMaxPeers; ++id) {
             const Remote& v = g_remote[id];
             if (!v.ent || !v.drive.applies) continue;   // actual is only known after the first apply
@@ -714,9 +715,9 @@ void Tick(void*, uint64_t nowUs) {
                 if (v.appSeq.load(std::memory_order_relaxed) == q) break;
                 at = 0;
             }
-            LOGI("[Pose] pup peer=%u t=%llu target=%.3f,%.3f,%.3f actual=%.3f,%.3f,%.3f ctx=%d rx=%08X applied=%.3f,%.3f,%.3f at=%lld\n", id,
+            LOGI("[Pose] pup peer=%u t=%llu target=%.3f,%.3f,%.3f actual=%.3f,%.3f,%.3f ctx=%d rx=%08X applied=%.3f,%.3f,%.3f at=%lld cur=%08X cr=%.3f\n", id,
                  (unsigned long long)hostNow, v.target[0], v.target[1], v.target[2], v.drive.actual[0], v.drive.actual[1], v.drive.actual[2],
-                 v.ctx, v.lastAlias, ap[0], ap[1], ap[2], (long long)at);   // rx: 3E S-assassin; applied / at: S-freerun
+                 v.ctx, v.lastAlias, ap[0], ap[1], ap[2], (long long)at, v.drive.curAlias, v.drive.curRatio);   // rx: 3E S-assassin; applied / at: S-freerun
         }
     }
     // The puppet's own update can go silent while its plan is still published (S-combat run 3, 2026-11-29: applies

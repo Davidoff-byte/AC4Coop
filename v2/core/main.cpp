@@ -1,5 +1,7 @@
 // AC4Coop v2 entry (docs/v2/ARCHITECTURE.md). DllMain does only what must happen before WinMain: config, logger, build
 // gate, launcher arm check, the two pre-WinMain patches, the crash recorder; everything else runs on the init thread.
+#include "../engine/movesdk.h"
+#include "../engine/objsdk.h"
 #include "build_gate.h"
 #include "build_info.h"
 #include "clock.h"
@@ -57,6 +59,9 @@ unsigned __stdcall InitThread(void*) {
     v2::LogConfig();
     v2::boot::InstallLate();
     v2::tick::Install();
+    v2::engine::movesdk::Gate();    // movement SDK entry checks (engine/movesdk.h); off on any mismatch
+    v2::engine::objsdk::Gate();     // object SDK entry checks (engine/objsdk.h); off on any mismatch
+    v2::engine::objsdk::InitDev();  // [Dev] ObjectProbe / ObjectSpawnTest (default off)
     v2::modules::Init();            // feature modules register their ticks / own-updates / hooks here
     v2::tick::Ready();              // the HumanUpdate hook runs nothing before this (the tables are complete)
     v2::hooks::LogManifest();

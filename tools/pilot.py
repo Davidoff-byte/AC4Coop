@@ -96,7 +96,9 @@ class Pilot:
         name = f'Local\\ac4pilot-{kind}-{self.pid}'
         m = k.OpenFileMappingW(0x000F001F, False, name)
         if not m:
-            sys.exit(f'{name} not found: is [Pilot] Enabled=1 and is pid {self.pid} the real game?')
+            err = k.GetLastError()
+            sys.exit(f'{name} not opened (error {err}; 2 = no such section, 5 = access denied, e.g. the game runs elevated '
+                     f'and this script does not): is [Pilot] Enabled=1 and is pid {self.pid} the real game?')
         p = k.MapViewOfFile(m, 0x000F001F, 0, 0, size)
         if not p:
             sys.exit(f'MapViewOfFile({name}) failed')

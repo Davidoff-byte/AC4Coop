@@ -89,6 +89,28 @@ struct DriveState {
     // NavTick ([Coop] PuppetNav)
     void*    navSvc = nullptr;    // the CSrvNavigation started (once per service)
     uint32_t navStarts = 0, navTicks = 0, navSkips = 0;
+    // [Coop] NavReplica (movement SDK phase 4 PoC, docs/v2/design/nav-replica.md): on the ground (ctx 4) the body walks
+    // itself through engine/movesdk NavigateTo; set by the owner before Drive.
+    bool     navReplica = false;
+    // What the puppet's primary layer plays at the start of this Drive (read on its own update, for [Pose] pup cur= / cr=:
+    // tools/anim_identity.py compares them with the owner's [Pose] self alias / ratio).
+    uint32_t curAlias = 0;
+    float    curRatio = -1.0f;
+    struct NavRep {
+        bool     on = false;          // the nav drive owned the last frame
+        float    lastT[3] = {};       // the peer target of the last frame (velocity estimate)
+        float    lastA[3] = {};       // our body's position of the last frame (own speed)
+        float    vel[2] = {};         // smoothed peer planar velocity, m/s
+        float    ownSpd = 0;          // smoothed own planar speed, m/s
+        uint64_t lastMs = 0;
+        float    sent[3] = {};        // goal of the last NavigateTo
+        int      sentSpeed = 0;
+        uint64_t sentMs = 0;
+        float    err = 0;             // last planar error, m
+        float    blendM = 0;          // metres moved by blend writes (not by the engine), for the judge
+        int      speed = 0;           // last speed class
+        uint32_t frames = 0, calls = 0, snaps = 0, blends = 0, skips = 0, notReady = 0, entries = 0;
+    } nav;
     // [Coop] PuppetOverlay (bugs 2 and 7): the peer's layer-1 overlay (Anim::ovAlias) on the puppet's (1, 1) controller,
     // and every layer-1 controller stopped (sub_4C7700, the engine's per-controller stop) when the peer's layer 1 is idle.
     bool     overlay = false;     // set by the owner of this state before Drive
