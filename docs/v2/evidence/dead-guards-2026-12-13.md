@@ -196,3 +196,31 @@ transition-14 check fails 1), `engine/npc DeadContext` (reads, stage-1 checks, G
 then the engine's sequence with parameter 0; result = GetCurrentContextID(mainTrack) == 19). Nothing is changed when a
 check refuses (rc < 0). Log: `[Own] replica dead context <id> body <p>: rc N (...)`, corpse line `... ctx N`,
 `[Stats] deadctx entered= notdead= refused=`. Judge: `ctx=` arm and `CTXFIXED` (pre-registered above, before any run).
+
+## Addendum 5 — rc -5 root cause and fix (2026-12-14, static; live pending)
+
+Live on 6fd7da7 (`local/live-2026-12-13/dg-ctx`, `dg-ctx-hold1`): every Ground body refused with rc -5 (no Die
+transition), 10 of 10 (6 + 4); the others rc -2 (path 0/0/0/0/0/0); deadctx entered=0.
+
+**Root cause (V, IDA SP 1.08).** fsm+0x100 is not the state's static transition list: it is the chart's
+*requested-transition set*, a SmallArray at fsm+0xE0+0x20. `sub_59C660(fsm+0xE0, id)` appends (bytes at 0x0059C660:
+Contains, grow, append), `sub_59AA90(fsm+0xE0)` empties it. CanDie 0x01D281B0 -> `sub_1D03E50(fsm, a2)` is what
+requests 14: path kind 2, state (path+6) != 135 -> 0x01D03EB1 `push 0Eh; lea ecx,[edi+0E0h]; call sub_59C660`, answer 2;
+state 135 asks `sub_1699A20` and may request 350 (-> `sub_1CD1900`) instead. Die `sub_1D6FBA0` only consumes it. The
+engine always asks CanDie before Die; ReplicaDie=1 (`npc::Die`) did too (play54: 5/5). DeadContext never called CanDie,
+so the set was empty on every body. The fsm pointer was right: HumanGround vt[8] `0x01CB8EB0` maps id 99 to this+0x28, and
+Die / CanDie use iface+0x78 = HG+0xA0, the pointer DeadContext reads. Not lazy population, not Take, not timing.
+
+**Fix** (`engine/npc DeadContext`, `engine/deadctx.h`): stage 1 adds the state (path+6) and refuses 135 (rc -9, fight
+state: CanDie there may request 350, whose callback is not the Dead entry); stage 2 unchanged; stage 3 calls CanDie on
+the Die interface (QueryInterface 99, must equal HG+0x28; rc -10 when it answers false), then Die's own check of 14
+(rc -5 now means CanDie ran and 14 is still missing). Then the engine sequence, whose `sub_59AA90` clears our 14.
+The death log line now carries the main track's context id (`ctx N`) so the rc -2 bodies' context is known next run.
+Units: 0x0169A120, 0x01D281B0, 0x015DFE50 already in `decomp/units.json` (015DFE50 text corrected). Tests: 153, 0 failed
+(`deadctx_requested` new). spine_gate VERDICT OK. MP: not re-checked for CanDie (the mod patches SP only) [UNPROVEN].
+
+**Rig v4** (`deadguard_rig.ps1`): the control arm's stim 257 + lifehit 5 brought the target to 4/26/27 on 1 of 8 kills
+(5 of 8 and 3 of 8 in the ctx arms; the misses were 0/0/0/0/0/0 = not in Ground, or not among the host's 4 logged
+bodies). Now, after 2 s of waiting, the rig takes any body the host's newest `near the puppet` line shows at 4/26 that has
+a live pair on the guest within 1 m (logged "swapped to a body already at 4/26"), and keeps killing (cap 12) until 8 kills
+and 4 path-ok. The judge is unchanged.
