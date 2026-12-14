@@ -3,6 +3,7 @@
 // partner's look when its resources are loaded here), added to the world behind the pad guard, driven on its own Human
 // update by the copy drive (action alias / ratio / blends / overlay, optional nav replica). Game tick / own update only.
 #include "../engine/puppet.h"
+#include "spawn.h"
 
 namespace v2::sdk::puppet {
 
@@ -21,7 +22,12 @@ using engine::puppet::OwnLook;
 using engine::puppet::OwnBuilderId;
 // lifecycle
 using engine::puppet::Build;
-using engine::puppet::AddToWorld;
+// Pad-guard marker, World::AddEntity, place at pos; a placed puppet is noted in the spawn feed. Game tick.
+inline bool AddToWorld(void* ent, const float pos[3]) {
+    const bool ok = engine::puppet::AddToWorld(ent, pos);
+    if (ok) spawn::Note(spawn::Made::Puppet, 0, 0, ent);
+    return ok;
+}
 using engine::puppet::Remove;
 using engine::puppet::HumanOf;
 using engine::puppet::DupDepth;

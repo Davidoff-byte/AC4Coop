@@ -8,7 +8,7 @@
 #include "../core/log.h"
 #include "../core/tick.h"
 #include "../engine/ship.h"
-#include "../engine/spawnlib.h"
+#include "../sdk/spawn.h"
 #include "../net/net.h"
 
 #include <cstdint>
@@ -55,7 +55,7 @@ void Tick(void*, uint64_t nowUs) {
         return;
     case St::Asked: {
         uint32_t tag = 0;
-        void* e = engine::spawnlib::TakeJackdaw(&tag);
+        void* e = sdk::spawn::TakeJackdaw(&tag);
         if (!e) {
             if (nowUs - g_tAsk > 30000000) { LOGW("[Ghost] build %d: no Jackdaw built in 30 s\n", g_n + 1); g_st = St::Done; }
             return;

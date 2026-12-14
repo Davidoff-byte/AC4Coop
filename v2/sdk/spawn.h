@@ -13,8 +13,17 @@
 #include "../engine/objsdk.h"
 #include "../engine/spawnkey.h"
 #include "../engine/spawnlib.h"
+#include "spawnfeed.h"
 
 namespace v2::sdk::spawn {
+
+// ---- the spawn feed (sdk/spawnfeed.h): every finished spawn of any kind, in order -----------------------------------
+// The Take functions below (and sdk::puppet::AddToWorld, sdk::spawn::object::Spawn) note each spawn they hand out. Game
+// tick only, like the Take functions themselves. Read with your own cursor (start at 0); nothing is taken from others.
+void        Note(Made made, uint32_t tag, uint32_t cls, void* ent);
+int         ReadDone(uint32_t* cursor, Done* out, int cap, uint32_t* lost = nullptr);
+const Feed& Fed();
+void        InstallFeedStats();   // init: a [Stats] spawnfeed line every 30 s while the feed grows
 
 // ---- spawn library ----
 using engine::spawnlib::Install;            // init only, after keys::Install
@@ -23,7 +32,12 @@ using engine::spawnlib::Tick;               // game tick; once per frame whoever
 // NPC replicas
 using engine::spawnlib::Want;
 using engine::spawnlib::Pending;
-using engine::spawnlib::TakeBuilt;
+// Game tick: one of our finished NPC builds (engine/spawnlib TakeBuilt), noted in the feed.
+inline bool TakeBuilt(uint32_t* tag, void** ent) {
+    if (!engine::spawnlib::TakeBuilt(tag, ent)) return false;
+    Note(Made::Npc, *tag, 0, *ent);
+    return true;
+}
 using engine::spawnlib::Stats;
 using engine::spawnlib::Get;
 using engine::spawnlib::TypeFallbacks;
@@ -31,12 +45,22 @@ using engine::spawnlib::TypeFallbacks;
 using engine::spawnlib::WantShip;
 using engine::spawnlib::ShipPending;
 using engine::spawnlib::SetShipAvoid;
-using engine::spawnlib::TakeBuiltShip;
+// Game tick: one of our ship builds (cls = built class), noted in the feed.
+inline bool TakeBuiltShip(uint32_t* tag, uint32_t* cls, void** ent) {
+    if (!engine::spawnlib::TakeBuiltShip(tag, cls, ent)) return false;
+    Note(Made::Ship, *tag, *cls, *ent);
+    return true;
+}
 using engine::spawnlib::ShipStats;
 using engine::spawnlib::GetShips;
 // Jackdaws
 using engine::spawnlib::WantJackdaw;
-using engine::spawnlib::TakeJackdaw;
+// Game tick: a Jackdaw the engine's spawner built for us, noted in the feed.
+inline void* TakeJackdaw(uint32_t* tag) {
+    void* e = engine::spawnlib::TakeJackdaw(tag);
+    if (e) Note(Made::Jackdaw, *tag, 0, e);
+    return e;
+}
 using engine::spawnlib::JackLookFn;
 using engine::spawnlib::SetJackLook;
 using engine::spawnlib::JackReadback;
@@ -94,7 +118,12 @@ using engine::objsdk::Instantiate;
 using engine::objsdk::SetPosition;
 using engine::objsdk::AddToWorld;
 using engine::objsdk::RemoveFromWorld;
-using engine::objsdk::Spawn;             // Instantiate + SetPosition + AddToWorld
+// Instantiate + SetPosition + AddToWorld; a spawned object is noted in the feed. Game tick.
+inline void* Spawn(void* templ, void* world, float x, float y, float z) {
+    void* e = engine::objsdk::Spawn(templ, world, x, y, z);
+    if (e) Note(Made::Object, 0, 0, e);
+    return e;
+}
 using engine::objsdk::WorldOf;
 using engine::objsdk::MemberCount;
 using engine::objsdk::Position;

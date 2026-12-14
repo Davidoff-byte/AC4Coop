@@ -61,6 +61,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="core\main.cpp" />
+    <ClCompile Include="sdk\spawn.cpp" />
     <ClCompile Include="core\log.cpp" />
     <ClCompile Include="core\hooks.cpp" />
     <ClCompile Include="core\config.cpp" />

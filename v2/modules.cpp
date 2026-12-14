@@ -36,6 +36,7 @@
 #include "engine/actguard.h"
 #include "engine/scguard.h"
 #include "engine/ship.h"
+#include "sdk/spawn.h"
 #include "../hotswap/hs_coop.h"
 #ifdef AC4COOP_DEVTOOLS
 #include "dev/pilot.h"
@@ -84,6 +85,7 @@ void Init() {
             });
         } else LOGE("[Guard] action null guard refused (0x00681AC9 differs)\n");
     }
+    sdk::spawn::InstallFeedStats();   // [Stats] spawnfeed: every finished spawn of any kind (sdk/spawnfeed.h)
     hs_coop::Init();   // [Hotswap] F11 item panel (Enabled=1 default): tick order 990, own Present hook
     if (net::Start()) {
         tick::Register("net-in", 100, [](void*, uint64_t) { net::TickDrain(); });   // every received record and event

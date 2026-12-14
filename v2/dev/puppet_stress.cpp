@@ -7,7 +7,7 @@
 #include "../core/log.h"
 #include "../core/tick.h"
 #include "../engine/avatar.h"
-#include "../engine/puppet.h"
+#include "../sdk/puppet.h"
 
 #include <cstdint>
 
@@ -42,7 +42,7 @@ void Tick(void*, uint64_t nowUs) {
     if (!ent) { ++g_failed; LOGW("[Puppet] stress build failed: %s (depth %d -> %d)\n", engine::puppet::FailName(why), d0, d1); return; }
     ++g_built;
     const float pos[3] = { p.pos[0] + 2.0f, p.pos[1], p.pos[2] };   // v1 g_offset (phase1.cpp:143)
-    engine::puppet::AddToWorld(ent, pos);
+    sdk::puppet::AddToWorld(ent, pos);
     LOGI("[Puppet] stress build %d ok: %p, depth %d -> %d, %d left\n", g_built, ent, d0, d1, g_left);
     g_body = ent;
 }
