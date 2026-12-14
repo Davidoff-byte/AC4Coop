@@ -139,6 +139,24 @@ float Dist(const HookMath::Transform& a, const HookMath::Transform& b) {
 
 }  // namespace
 
+// [Coop] PuppetSkinDiag (krys 2026-12-14: on a ledge the partner's body stood still while its swords and pistols moved
+// with the player). Read in IDA 2026-12-14: the weapons ride the skeleton's pose root, which the on-demand refresh
+// sub_43ACE0 rebuilds from the entity's global matrix; the pose is triple-buffered (skeleton +0x13C/+0x140/+0x144, current
+// at +0x138) and sub_42B970 swaps it once per frame (frame stamp at +0x2C4) and only then hands the new pose to the
+// renderer (a per-frame record of sub_423260: +100 = pose, +116 |= 4). So a body drawn still while the weapons move would
+// be a pose that is no longer swapped / handed over. Read-only snapshot, taken before our own refresh.
+bool SkinProbe(void* ent, SkinSnap& out) {
+    const uint32_t skel = SkeletonOf((uint32_t)(uintptr_t)ent);
+    if (!skel || !mem::Read(skel + 0x335, &out.flags) || !mem::Read(skel + 0x2C4, &out.stamp) || !mem::Read(skel + 0x138, &out.pose)) return false;
+    float r[4] = {};
+    if (!out.pose || !mem::Read((const void*)(uintptr_t)out.pose, r, sizeof(r))) return false;
+    out.root[0] = r[0]; out.root[1] = r[1]; out.root[2] = r[2];
+    HookMath::Transform em;
+    if (!mem::Read(&((Entity*)ent)->m_GlobalMatrix, &em, sizeof(em))) return false;
+    out.ent[0] = em.M41; out.ent[1] = em.M42; out.ent[2] = em.M43;
+    return true;
+}
+
 bool BoneOf(void* ent, uint8_t bone, HookMath::Transform& out) {
     return BoneWorld(SkeletonOf((uint32_t)(uintptr_t)ent), bone, out);
 }

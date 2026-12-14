@@ -52,6 +52,7 @@ struct Config {
     int  puppetBlendLerp;     // PuppetBlendLerp: the puppet's blend factors interpolated between the two anims around T
     int  puppetOverlay;       // PuppetOverlay: the peer's layer-1 overlay on its puppet, stopped when idle (bugs 2 and 7)
     int  puppetNav;           // PuppetNav: start the guest's body's CSrvNavigation (v1 PuppetNavService)
+    int  puppetSkinDiag;      // PuppetSkinDiag: 10 Hz [Skin] lines: the puppet skeleton pose root vs its entity (read-only)
     int  puppetRetarget;      // PuppetRetarget: frames between re-issues of the peer action the puppet did not take (0 off)
     int  navReplica;          // NavReplica: on the ground the partner's body walks itself via engine/movesdk (phase 4 PoC)
     int  puppetGear;          // PuppetGear: the local player's worn weapons cloned onto the puppet's bones (bug 7 remainder)

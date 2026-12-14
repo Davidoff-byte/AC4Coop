@@ -101,6 +101,7 @@ struct Remote {
     bool                 gearTried = false;
     uint64_t             wloadRetryUs = 0; int wloadTries = 0;   // [Coop] PuppetWeaponLoad: re-attach while a template loads
     uint32_t             gearDrives = 0, gearMisses = 0;
+    uint32_t             skinDiagN = 0, skinLastPose = 0, skinLastStamp = 0, skinSwaps = 0;   // [Coop] PuppetSkinDiag
     engine::gear::Worn   worn[engine::gear::kMax];   // [Coop] PuppetGear=2: the peer's last worn state (kAvatarGear)
     int                  wornN = 0;
     bool                 wornNew = false;
@@ -515,6 +516,18 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
         if (Cfg().puppetGear >= 2 && v.wornNew && v.gear.n) {   // the peer's draw / sheath / hide, matched by WeaponType
             const int m = engine::gear::Apply(v.gear, v.worn, v.wornN);
             ++v.wornApplies; v.wornUnmatched += (uint32_t)(v.wornN - m); v.wornNew = false;
+        }
+        if (Cfg().puppetSkinDiag && v.ent && (++v.skinDiagN % 6) == 0) {   // ~10 Hz at 60 fps, before our own pose refresh
+            engine::gear::SkinSnap sn;
+            if (engine::gear::SkinProbe(v.ent, sn)) {
+                const float* e = sn.ent;
+                if (sn.pose != v.skinLastPose || sn.stamp != v.skinLastStamp) ++v.skinSwaps;
+                v.skinLastPose = sn.pose; v.skinLastStamp = sn.stamp;
+                LOGI("[Skin] peer %u t=%llu ent=%.3f,%.3f,%.3f root=%.3f,%.3f,%.3f d=%.3f flags=%02X pose=%08X stamp=%u swaps=%u ctx=%d\n", id,
+                     (unsigned long long)hostNow, e[0], e[1], e[2], sn.root[0], sn.root[1], sn.root[2],
+                     sqrtf((e[0] - sn.root[0]) * (e[0] - sn.root[0]) + (e[1] - sn.root[1]) * (e[1] - sn.root[1]) +
+                           (e[2] - sn.root[2]) * (e[2] - sn.root[2])), sn.flags, sn.pose, sn.stamp, v.skinSwaps, v.ctx);
+            }
         }
         if (v.gear.n) { if (engine::gear::Drive(v.ent, v.gear) == v.gear.n) ++v.gearDrives; else ++v.gearMisses; }
     }
