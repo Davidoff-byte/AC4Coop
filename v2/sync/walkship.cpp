@@ -7,7 +7,7 @@
 #include "../core/tick.h"
 #include "../sdk/math.h"
 #include "../sdk/drive.h"
-#include "../engine/ship.h"
+#include "../sdk/naval.h"
 #include "../sdk/world.h"
 #include "../net/net.h"
 
@@ -24,7 +24,7 @@ constexpr float    kNearM = 60.0f;
 struct Frame { float R[3][3]; float t[3]; };
 bool FrameOf(void* ent, Frame& f) {
     HookMath::Transform m;
-    if (!engine::ship::EntityMatrix(ent, &m)) return false;
+    if (!sdk::naval::ship::EntityMatrix(ent, &m)) return false;
     f.R[0][0] = m.M11; f.R[0][1] = m.M12; f.R[0][2] = m.M13;
     f.R[1][0] = m.M21; f.R[1][1] = m.M22; f.R[1][2] = m.M23;
     f.R[2][0] = m.M31; f.R[2][1] = m.M32; f.R[2][2] = m.M33;
@@ -50,7 +50,7 @@ uint32_t s_frames = 0, s_ride = 0, s_rideOn = 0, s_rideOff = 0, s_native = 0, s_
          s_kickFail = 0, s_boards = 0, s_pos = 0;
 float    s_maxLag = 0.0f;
 
-int RideOf(const engine::ship::Support& s, void** ghost) {   // the peer whose ghost is in our father's owner chain
+int RideOf(const sdk::naval::ship::Support& s, void** ghost) {   // the peer whose ghost is in our father's owner chain
     *ghost = nullptr;
     if (!s.father) return -1;
     for (uint8_t peer = 0; peer < net::kMaxPeers; ++peer) {
@@ -68,8 +68,8 @@ void* FirstGhost(uint8_t* peerOut) {
 }
 
 void Tick(void*, uint64_t nowUs) {
-    engine::ship::Support s;
-    const bool have = engine::ship::LocalSupport(&s);
+    sdk::naval::ship::Support s;
+    const bool have = sdk::naval::ship::LocalSupport(&s);
     void* ghost = nullptr;
     const int ride = have ? RideOf(s, &ghost) : -1;
     if (ride != g_ride) {
@@ -83,7 +83,7 @@ void Tick(void*, uint64_t nowUs) {
     // the probe: our position in the nearest ghost's frame, twice a second within 60 m
     void* me = sdk::world::LocalPlayerEntity();
     HookMath::Transform pm;
-    if (nowUs - g_lastPosUs >= kPosUs && me && engine::ship::EntityMatrix(me, &pm)) {
+    if (nowUs - g_lastPosUs >= kPosUs && me && sdk::naval::ship::EntityMatrix(me, &pm)) {
         const float p[3] = { pm.M41, pm.M42, pm.M43 };
         uint8_t best = 0; void* gh = nullptr; float bestD = kNearM; Frame bf{};
         for (uint8_t peer = 0; peer < net::kMaxPeers; ++peer) {
@@ -102,7 +102,7 @@ void Tick(void*, uint64_t nowUs) {
                 sp = sqrtf(dx * dx + dy * dy) / ((float)(nowUs - g_prevGUs) / 1e6f);
             }
             g_prevGhost = gh; memcpy(g_prevG, bf.t, sizeof(g_prevG)); g_prevGUs = nowUs;
-            void* onShip = engine::ship::OnShipRaw();
+            void* onShip = sdk::naval::ship::OnShipRaw();
             LOGI("[WalkShip] pos peer %u ride %d tb %lld local %.2f %.2f %.2f world %.2f %.2f %.2f ghost %.2f %.2f %.2f gspeed %.2f onShip %d father %p vt %08X owner %p n %d hier %d\n",
                  best, ride == best ? 1 : 0, g_boardUs ? (long long)((nowUs - g_boardUs) / 1000) : -1LL, l[0], l[1], l[2], p[0], p[1], p[2],
                  bf.t[0], bf.t[1], bf.t[2], sp, onShip == gh ? 1 : (onShip ? 2 : 0), s.father, s.fatherVt, s.owner, s.n, s.hier ? 1 : 0);
@@ -113,7 +113,7 @@ void Tick(void*, uint64_t nowUs) {
         g_lastStatsUs = nowUs;
         LOGI("[Stats] walkship frames=%u ride=%u on=%u off=%u | writes native=%u kick=%u unknown=%u noHier=%u fail=%u maxLag=%.3f | "
              "pos=%u boards=%u exclusions=%u riding=%d\n", s_frames, s_ride, s_rideOn, s_rideOff, s_native, s_kick, s_kickUnknown, s_noHier,
-             s_kickFail, s_maxLag, s_pos, s_boards, engine::ship::GhostExclusions(), g_ride);
+             s_kickFail, s_maxLag, s_pos, s_boards, sdk::naval::ship::GhostExclusions(), g_ride);
     }
 }
 
@@ -123,14 +123,14 @@ bool Riding(unsigned char peer) { return g_on && g_ride >= 0 && g_ride == (int)p
 
 void AfterGhostWrite(unsigned char peer, void* ghost) {
     if (!g_on || !ghost) return;
-    engine::ship::Support s;
-    if (!engine::ship::LocalSupport(&s) || !s.father) return;
+    sdk::naval::ship::Support s;
+    if (!sdk::naval::ship::LocalSupport(&s) || !s.father) return;
     void* g = nullptr;
     if (RideOf(s, &g) != (int)peer || g != ghost) return;
     if (!s.hier) { ++s_noHier; return; }
     float lag = -1.0f;
-    const bool known = engine::ship::HierarchyLag(s.father, &lag);   // before: did slot 47's own update already run for it?
-    if (!engine::ship::HierarchyUpdate(s.father)) { ++s_kickFail; return; }
+    const bool known = sdk::naval::ship::HierarchyLag(s.father, &lag);   // before: did slot 47's own update already run for it?
+    if (!sdk::naval::ship::HierarchyUpdate(s.father)) { ++s_kickFail; return; }
     if (!known) ++s_kickUnknown;
     else if (lag > 0.001f) { ++s_kick; if (lag > s_maxLag) s_maxLag = lag; }
     else ++s_native;
@@ -143,13 +143,13 @@ int TestBoard(int mode, float x, float y, float z) {
     void* ghost = FirstGhost(&peer);
     HookMath::Transform pm;
     Frame G;
-    if (!me || !ghost || !engine::ship::EntityMatrix(me, &pm) || !FrameOf(ghost, G)) return -1;
+    if (!me || !ghost || !sdk::naval::ship::EntityMatrix(me, &pm) || !FrameOf(ghost, G)) return -1;
     const float p[3] = { pm.M41, pm.M42, pm.M43 };
     const float Rp[3][3] = { { pm.M11, pm.M12, pm.M13 }, { pm.M21, pm.M22, pm.M23 }, { pm.M31, pm.M32, pm.M33 } };
     Frame S;   // the frame our spot and rotation are read in: our own ship (mode 2) or the ghost (mode 3)
     float l[3];
     if (mode == 2) {
-        void* mine = engine::ship::PlayerShip();
+        void* mine = sdk::naval::ship::PlayerShip();
         if (!mine || !FrameOf(mine, S)) return -1;
         ToLocal(S, p, l);
         l[0] += x; l[1] += y; l[2] += z;
@@ -177,7 +177,7 @@ void Init() {
     g_on = Cfg().walkPartnerShip != 0;
     if (!g_on) return;
     if (!Cfg().peerShip) { LOGE("[WalkShip] needs PeerShip=1 - off\n"); g_on = false; return; }
-    engine::ship::ExcludeGhosts(true);
+    sdk::naval::ship::ExcludeGhosts(true);
     tick::Register("walkship", 250, &Tick);   // after peership (245): its ghost write of this tick is done
     LOGI("[WalkShip] on: our own Jackdaw stays ours (ghosts excluded), a ghost we ride is written by this tick only, then its "
          "father's hierarchy update (0x0074F750) runs once more\n");

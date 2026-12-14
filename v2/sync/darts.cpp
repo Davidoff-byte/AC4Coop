@@ -7,9 +7,8 @@
 #include "../core/log.h"
 #include "../core/mem.h"
 #include "../core/tick.h"
-#include "../engine/darts.h"
-#include "../engine/itemtable.h"
-#include "../engine/rewards.h"
+#include "../sdk/combat.h"
+#include "../sdk/player.h"
 #include "../sdk/world.h"
 #include "../net/net.h"
 
@@ -43,7 +42,7 @@ bool AlreadyGranted(uint64_t id) { for (int i = 0; i < g_grantedN; ++i) if (g_gr
 
 void LogSelector(const char* when) {
     int t, w, st, sw;
-    if (!engine::rewards::Selector(&t, &w, &st, &sw)) { LOGI("[ToolGrant] selector %s: no player owner\n", when); return; }
+    if (!sdk::player::rewards::Selector(&t, &w, &st, &sw)) { LOGI("[ToolGrant] selector %s: no player owner\n", when); return; }
     LOGI("[ToolGrant] selector %s: current tool %d (status %d; 4 RopeDart, 16-18 Blowpipe darts, 0 Nothing) weapon %d (status %d) host %llu us\n",
          when, t, st, w, sw, (unsigned long long)net::HostNowUs());
 }
@@ -53,9 +52,9 @@ void ToolGrantPress() {
     ++s_grantPress;
     const int cat = Cfg().devToolGrantCat;
     if (cat == 2 || cat <= 0) { LOGW("[ToolGrant] press %u refused: ToolGrantCat %d (2 = every weapon, never granted)\n", s_grantPress, cat); return; }
-    static engine::itemtable::ListItem all[2048];
+    static sdk::player::items::ListItem all[2048];
     int total = 0;
-    const int na = engine::itemtable::AllItems(all, 2048, &total);
+    const int na = sdk::player::items::AllItems(all, 2048, &total);
     int seen = 0;
     for (int i = 0; i < na; ++i) {
         if (!all[i].loaded || (int)all[i].category != cat) continue;
@@ -63,16 +62,16 @@ void ToolGrantPress() {
         for (int j = 0; j < i; ++j) if (all[j].id == all[i].id) { dup = true; break; }
         if (dup) continue;
         ++seen;
-        const uint32_t* slot = engine::itemtable::ListSlot(all[i].id);
-        const int before = engine::rewards::HasItem(slot);
+        const uint32_t* slot = sdk::player::items::ListSlot(all[i].id);
+        const int before = sdk::player::rewards::HasItem(slot);
         if (AlreadyGranted(all[i].id) || before != 0 || g_grantedN >= 16) {
             LOGI("[ToolGrant] item %016llX cat %u sub %u name %08X: have %d, %s; not added\n", (unsigned long long)all[i].id, all[i].category,
                  all[i].subCategory, all[i].itemName, before, AlreadyGranted(all[i].id) ? "granted already this session" : before ? "held" : "cap 16");
             continue;
         }
         g_granted[g_grantedN++] = all[i].id;
-        const bool ok = engine::rewards::GrantItem(slot, 1);
-        const int after = engine::rewards::HasItem(slot);
+        const bool ok = sdk::player::rewards::GrantItem(slot, 1);
+        const int after = sdk::player::rewards::HasItem(slot);
         if (ok) ++s_grantAdd;
         LOGI("[ToolGrant] item %016llX cat %u sub %u name %08X locked %u: have %d -> add (sub_17F11E0 slot %p) %s -> have %d host %llu us\n",
              (unsigned long long)all[i].id, all[i].category, all[i].subCategory, all[i].itemName, all[i].locked, before, (const void*)slot,
@@ -89,10 +88,10 @@ bool IsTool(int t) { return t == 18 || t == 19 || t == 20 || t == 21 || t == 25;
 // available) and its category entry, whenever the list changes, plus one line per (category, subcategory) with the loaded
 // WeaponTypes in it, so the unloaded tools can be told apart. No write: Available is not the lock (itemtable.h).
 void ToolUnlockTick() {
-    if (!engine::itemtable::Find() || !sdk::world::LocalPlayerEntity()) return;
-    static engine::itemtable::ToolEntry e[160];
-    engine::itemtable::ProgressionStats ps{};
-    const int n = engine::itemtable::PlayerWeaponEntries(e, 160, &ps);
+    if (!sdk::player::items::Find() || !sdk::world::LocalPlayerEntity()) return;
+    static sdk::player::items::ToolEntry e[160];
+    sdk::player::items::ProgressionStats ps{};
+    const int n = sdk::player::items::PlayerWeaponEntries(e, 160, &ps);
     if (n <= 0) return;
     uint32_t sig = 2166136261u;
     for (int i = 0; i < n; ++i) {
@@ -127,10 +126,10 @@ void ToolUnlockTick() {
         // The inventory count of this category (sub_19DB9B0 via engine/rewards, live-proven for 1 and 56): the inventory type is
         // the settings' Category (sub_1B0E010 tests settings+0x18 == 51 / 56; ActionSavePirates grants type 56 = crew).
         uint32_t have = 0, max = 0;
-        const bool hc = engine::rewards::Count(e[i].category, &have);
-        const int sc = engine::rewards::LastQueryStep();
-        const bool hm = engine::rewards::Max(e[i].category, &max);
-        const int sm = engine::rewards::LastQueryStep();
+        const bool hc = sdk::player::rewards::Count(e[i].category, &have);
+        const int sc = sdk::player::rewards::LastQueryStep();
+        const bool hm = sdk::player::rewards::Max(e[i].category, &max);
+        const int sm = sdk::player::rewards::LastQueryStep();
         LOGI("[ToolUnlock] group cat %u sub %u: %d entries, %d loaded (types%s), %d locked | inventory count %s%u max %s%u (steps %d/%d)\n",
              e[i].category, e[i].subCategory, cnt, ld, o ? types : " none", lk, hc ? "" : "?", have, hm ? "" : "?", max, sc, sm);
     }
@@ -138,9 +137,9 @@ void ToolUnlockTick() {
          "mgr %08X +0x218 %08X count %u, category list +0x20C %08X count %u\n", n, unloaded, noSettings, locked, entries, ps.mgr, ps.list,
          ps.count, ps.catList, ps.catCount);
     // every item (InventoryItemList), grouped by (category, subcategory), with a few item ids and name ids per group
-    static engine::itemtable::ListItem all[2048];
+    static sdk::player::items::ListItem all[2048];
     int total = 0;
-    const int na = engine::itemtable::AllItems(all, 2048, &total);
+    const int na = sdk::player::items::AllItems(all, 2048, &total);
     static bool adone[2048];
     for (int i = 0; i < na; ++i) adone[i] = false;
     int groups = 0;
@@ -154,10 +153,10 @@ void ToolUnlockTick() {
         }
         ++groups;
         uint32_t have = 0;
-        const bool hc = all[i].loaded && engine::rewards::Count(all[i].category, &have);
+        const bool hc = all[i].loaded && sdk::player::rewards::Count(all[i].category, &have);
         LOGI("[ToolUnlock] list cat %u sub %u%s: %d items, %d locked, %d initialLocked | count %s%u (step %d) | e.g.%s\n", all[i].category,
              all[i].subCategory, all[i].loaded ? "" : " (settings NOT loaded)", cnt, lk, il, hc ? "" : "?", have,
-             all[i].loaded ? engine::rewards::LastQueryStep() : -1, ex);
+             all[i].loaded ? sdk::player::rewards::LastQueryStep() : -1, ex);
     }
     LOGI("[ToolUnlock] InventoryItemList (ESS+0x40): %d items, %d read, %d groups\n", total, na, groups);
     if (g_unlock >= 2 && !g_unlockDone) {
@@ -166,7 +165,7 @@ void ToolUnlockTick() {
     }
 }
 
-const char* KindName(uint8_t k) { return k == engine::darts::kBerserk ? "berserk" : k == engine::darts::kSleep ? "sleep" : "?"; }
+const char* KindName(uint8_t k) { return k == sdk::combat::darts::kBerserk ? "berserk" : k == sdk::combat::darts::kSleep ? "sleep" : "?"; }
 
 void OnHit(const net::InEvent& in) {
     net::Reader rd(in.ev.data, in.ev.len);
@@ -187,7 +186,7 @@ void Tick(void*, uint64_t nowUs) {
     if (g_unlock) ToolUnlockTick();
     if (const int at = Cfg().devToolGrantAt; at > 0) {   // unattended once-per-session trigger (restored save copy)
         static uint64_t firstUs = 0, firedUs = 0; static bool fired = false, late = false;
-        if (!firstUs) { int tot = 0; engine::itemtable::ListItem one[1]; if (engine::itemtable::AllItems(one, 1, &tot) > 0) { firstUs = nowUs;
+        if (!firstUs) { int tot = 0; sdk::player::items::ListItem one[1]; if (sdk::player::items::AllItems(one, 1, &tot) > 0) { firstUs = nowUs;
             LOGI("[ToolGrant] item list read (%d items): the press runs in %d s\n", tot, at); } }
         if (firstUs && !fired && nowUs - firstUs >= (uint64_t)at * 1000000ull) { fired = true; firedUs = nowUs; LOGI("[ToolGrant] ToolGrantAt %d s: press\n", at); ToolGrantPress(); }
         if (fired && !late && nowUs - firedUs >= 5000000ull) { late = true; LogSelector("5 s after"); }
@@ -198,18 +197,18 @@ void Tick(void*, uint64_t nowUs) {
         g_grantDown = down;
     }
     if (!g_observe) return;
-    const engine::darts::EventStats es = engine::darts::Events();
+    const sdk::combat::darts::EventStats es = sdk::combat::darts::Events();
     if (es.poisonDart != g_lastPoison && s_lines < kLineCap) {
         ++s_lines;
         LOGI("[Dart] PoisonDartEvent built x%u (total %u), last from %08X host %llu us\n", es.poisonDart - g_lastPoison, es.poisonDart,
              (unsigned)es.lastCaller, (unsigned long long)net::HostNowUs());
         g_lastPoison = es.poisonDart;
     }
-    engine::darts::Hit h[16];
-    const int n = engine::darts::Drain(h, 16);
+    sdk::combat::darts::Hit h[16];
+    const int n = sdk::combat::darts::Drain(h, 16);
     void* me = sdk::world::LocalPlayerEntity();
     for (int i = 0; i < n; ++i) {
-        if (h[i].kind == engine::darts::kBerserk) ++s_berserk; else ++s_sleep;
+        if (h[i].kind == sdk::combat::darts::kBerserk) ++s_berserk; else ++s_sleep;
         bool own = false;
         const uint32_t id = h[i].body ? owned::NetIdOf(h[i].body, &own) : 0;
         const bool fromUs = me && h[i].source == me;
@@ -244,7 +243,7 @@ void Tick(void*, uint64_t nowUs) {
 void Init() {
     g_unlock = Cfg().devToolUnlock;
     g_observe = Cfg().dartObserve != 0;
-    if (g_observe && !engine::darts::InstallWatch()) {
+    if (g_observe && !sdk::combat::darts::InstallWatch()) {
         LOGE("[Dart] both reaction hooks refused (0x01986CC0 / 0x01763900 differ): DartObserve off\n");
         g_observe = false;
     }

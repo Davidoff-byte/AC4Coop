@@ -13,7 +13,7 @@
 #include "../core/log.h"
 #include "../core/mem.h"
 #include "../core/tick.h"
-#include "../engine/ship.h"
+#include "../sdk/naval.h"
 #include "../net/net.h"
 
 #include <atomic>
@@ -55,7 +55,7 @@ uint64_t g_lastUs = 0;
 void Tick(void*, uint64_t nowUs) {
     if (nowUs - g_lastUs < 5000000) return;
     g_lastUs = nowUs;
-    void* mine = engine::ship::PlayerShip();
+    void* mine = sdk::naval::ship::PlayerShip();
     for (Row& r : g_rows) {
         const uintptr_t e = r.ent.load(std::memory_order_acquire);
         if (!e) continue;

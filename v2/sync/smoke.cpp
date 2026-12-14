@@ -6,7 +6,7 @@
 #include "../core/log.h"
 #include "../core/tick.h"
 #include "../sdk/entity.h"
-#include "../engine/smoke.h"
+#include "../sdk/combat.h"
 #include "../sdk/world.h"
 #include "../net/net.h"
 
@@ -30,7 +30,7 @@ void OnSmoke(const net::InEvent& in) {
     void* me = sdk::world::LocalPlayerEntity();
     void* pup = avatar::PuppetEntity(in.peer);
     void* via = pup ? pup : me;
-    void* r = via ? engine::smoke::Spawn(via, p) : nullptr;
+    void* r = via ? sdk::combat::smoke::Spawn(via, p) : nullptr;
     if (r) ++s_replayed; else ++s_replayFail;
     float pp[3] = {};
     const bool havePup = pup && sdk::entity::Position(pup, pp);
@@ -44,8 +44,8 @@ void OnSmoke(const net::InEvent& in) {
 
 void Tick(void*, uint64_t nowUs) {
     void* me = sdk::world::LocalPlayerEntity();
-    engine::smoke::Throw t[8];
-    const int n = engine::smoke::Drain(t, 8);
+    sdk::combat::smoke::Throw t[8];
+    const int n = sdk::combat::smoke::Drain(t, 8);
     for (int i = 0; i < n; ++i) {
         const bool ours = me && t[i].thrower == me;
         if (!ours) {
@@ -62,8 +62,8 @@ void Tick(void*, uint64_t nowUs) {
         if (sent) ++s_tx;
         if (s_lines < kLineCap) { ++s_lines; LOGI("[Smoke] ours at %.2f %.2f %.2f smoke %p sent %d host %llu us\n", t[i].pos[0], t[i].pos[1], t[i].pos[2], t[i].smoke, sent ? 1 : 0, (unsigned long long)net::HostNowUs()); }
     }
-    engine::smoke::Daze d[16];
-    const int nd = engine::smoke::DrainDazes(d, 16);
+    sdk::combat::smoke::Daze d[16];
+    const int nd = sdk::combat::smoke::DrainDazes(d, 16);
     for (int i = 0; i < nd; ++i) {
         bool own = false;
         const uint32_t id = d[i].victim ? owned::NetIdOf(d[i].victim, &own) : 0;
@@ -74,7 +74,7 @@ void Tick(void*, uint64_t nowUs) {
     if (nowUs - g_lastStatsUs >= kStatsUs && (s_ours || s_rx || s_others || s_dazeOwn || s_dazeReplica || s_dazeOther)) {
         g_lastStatsUs = nowUs;
         LOGI("[Stats] smoke ours=%u others=%u tx=%u rx=%u replayed=%u replayFail=%u spawned=%u daze own=%u replica=%u unsynced=%u\n", s_ours, s_others,
-             s_tx, s_rx, s_replayed, s_replayFail, engine::smoke::Spawned(), s_dazeOwn, s_dazeReplica, s_dazeOther);
+             s_tx, s_rx, s_replayed, s_replayFail, sdk::combat::smoke::Spawned(), s_dazeOwn, s_dazeReplica, s_dazeOther);
     }
 }
 
@@ -87,8 +87,8 @@ void Init() {
     watchOnly = !s_sync && Cfg().devSmokeWatch;   // S-smoke arm 0: see the throws and dazes without syncing them
 #endif
     if (!s_sync && !watchOnly) return;
-    if (!engine::smoke::InstallWatch()) { LOGE("[Smoke] spawn watch refused (0x01462DB0 differs): SmokeSync off\n"); return; }
-    if (!engine::smoke::InstallDazeWatch()) LOGW("[Smoke] daze watch refused (0x0163E5E0 differs): no daze lines\n");
+    if (!sdk::combat::smoke::InstallWatch()) { LOGE("[Smoke] spawn watch refused (0x01462DB0 differs): SmokeSync off\n"); return; }
+    if (!sdk::combat::smoke::InstallDazeWatch()) LOGW("[Smoke] daze watch refused (0x0163E5E0 differs): no daze lines\n");
     if (s_sync) net::OnEventType(wire::kSmoke, &OnSmoke);
     tick::Register("smoke", 265, &Tick);
     if (s_sync) LOGI("[Smoke] on: our smoke bombs go to every peer and theirs are spawned here (0x01462DB0)\n");

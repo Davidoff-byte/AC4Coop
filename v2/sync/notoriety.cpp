@@ -4,13 +4,13 @@
 #include "../core/config.h"
 #include "../core/log.h"
 #include "../core/tick.h"
-#include "../engine/notoriety.h"
+#include "../sdk/player.h"
 #include "../net/net.h"
 
 namespace v2::notoriety {
 namespace {
 
-namespace en = engine::notoriety;
+namespace en = sdk::player::notoriety;
 
 constexpr int      kKinds = 2;                       // en::kLand, en::kNaval
 constexpr uint64_t kTickUs = 100000, kSendUs = 500000, kStatsUs = 5000000, kStormWindowUs = 5000000;

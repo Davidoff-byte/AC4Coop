@@ -7,13 +7,13 @@
 #include "../core/config.h"
 #include "../core/log.h"
 #include "../core/tick.h"
-#include "../engine/mission.h"
+#include "../sdk/player.h"
 #include "../net/net.h"
 
 namespace v2::mission {
 namespace {
 
-namespace em = engine::mission;
+namespace em = sdk::player::mission;
 
 constexpr uint64_t kSendUs = 1000000, kStatsUs = 5000000;
 constexpr uint8_t  kFormat = 1;

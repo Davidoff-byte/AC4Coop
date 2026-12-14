@@ -6,7 +6,7 @@
 #include "../core/config.h"
 #include "../core/log.h"
 #include "../core/tick.h"
-#include "../engine/shiplook.h"
+#include "../sdk/naval.h"
 #include "../sdk/spawn.h"
 #include "../net/net.h"
 
@@ -16,7 +16,7 @@
 namespace v2::shiplook {
 namespace {
 
-namespace look = engine::shiplook;
+namespace look = sdk::naval::look;
 constexpr uint64_t kReadUs = 1000000, kSendUs = 1000000, kStatsUs = 5000000, kRebuildGapUs = 20000000;
 constexpr uint8_t  kFmt = 1;
 constexpr uint32_t kTagBase = 0x7A100000u;   // sync/peership TagOf(peer)

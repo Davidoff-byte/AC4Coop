@@ -7,9 +7,8 @@
 #include "../core/log.h"
 #include "../core/mem.h"
 #include "../core/tick.h"
-#include "../engine/pvp.h"
-#include "../engine/rewards.h"
-#include "../engine/ship.h"
+#include "../sdk/naval.h"
+#include "../sdk/player.h"
 #include "../net/net.h"
 
 #include <atomic>
@@ -21,7 +20,7 @@
 namespace v2::rewards {
 namespace {
 
-namespace er = engine::rewards;
+namespace er = sdk::player::rewards;
 
 constexpr int      kItemsPerEvent = 9;   // seq u32 | flags u8 | n u8 | n x (type u16 | count u32) <= kMaxEventPayload 64
 constexpr uint64_t kStatsUs = 5000000;
@@ -32,8 +31,8 @@ uint32_t s_plunders = 0, s_sent = 0, s_noShip = 0, s_rx = 0, s_granted = 0, s_du
 
 // The drop gate's policy (any thread): a partner's ghost counts as us when our own player hit the ship within the window.
 bool Policy(void* gcl, void* ent, int, uint32_t* ageMs) {
-    const uint32_t id = engine::pvp::NetIdOf(gcl, ent);
-    *ageMs = id ? engine::pvp::LocalHitAgeMs(id) : 0xFFFFFFFFu;
+    const uint32_t id = sdk::naval::pvp::NetIdOf(gcl, ent);
+    *ageMs = id ? sdk::naval::pvp::LocalHitAgeMs(id) : 0xFFFFFFFFu;
     return id && *ageMs <= g_windowMs.load(std::memory_order_acquire);
 }
 
@@ -47,7 +46,7 @@ void DrainGates() {
         if (r.rolled) ++s_rolled;
         if (r.att == er::kAttGhost && !r.swapped) ++s_ghostNoHit;
         if (r.att == er::kAttLocal) ++s_local; else if (r.att == er::kAttNone) ++s_none; else if (r.att == er::kAttOther) ++s_other;
-        const uint32_t id = engine::pvp::NetIdOf(r.gcl, r.ent);
+        const uint32_t id = sdk::naval::pvp::NetIdOf(r.gcl, r.ent);
         char age[24]; if (r.ageMs == 0xFFFFFFFFu) strcpy_s(age, "none"); else sprintf_s(age, "%u ms ago", r.ageMs);
         LOGI("[Rewards] gate %s ship %08X att %s peer %d our hit %s swapped %u rolled %u roll %.4f p %.3f host %llu us\n",
              r.kind == er::kSupply ? "supply" : "survivors", id, AttName(r.att), (int)r.peer, age, (unsigned)r.swapped, (unsigned)r.rolled,
@@ -133,7 +132,7 @@ void OnReward(const net::InEvent& in) {
              (unsigned long long)net::HostNowUs());
         return;
     }
-    const uint32_t age = engine::pvp::LocalHitAgeMs(id);
+    const uint32_t age = sdk::naval::pvp::LocalHitAgeMs(id);
     const bool eligible = id && age <= g_windowMs.load(std::memory_order_acquire);
     char ages[24]; if (age == 0xFFFFFFFFu) strcpy_s(ages, "none"); else sprintf_s(ages, "%u ms ago", age);
     if (!eligible) {
@@ -183,22 +182,22 @@ void CheckLandings(uint64_t nowUs) {
 #ifdef AC4COOP_DEVTOOLS
 struct Target { uint32_t netId; uint32_t index; bool hostHits; };
 Target   g_tgt[96]; int g_tgtN = 0;
-void*    g_gcl[engine::pvp::kSlots] = {}; void* g_gclOf[engine::pvp::kSlots] = {}; uint64_t g_gclTry[engine::pvp::kSlots] = {};
+void*    g_gcl[sdk::naval::pvp::kSlots] = {}; void* g_gclOf[sdk::naval::pvp::kSlots] = {}; uint64_t g_gclTry[sdk::naval::pvp::kSlots] = {};
 uint64_t g_hostHitUs = 0, g_plTestUs = 0; uint32_t g_hostHits = 0, g_plTests = 0;
 
 Target* FindTarget(uint32_t id) { for (int i = 0; i < g_tgtN; ++i) if (g_tgt[i].netId == id) return &g_tgt[i]; return nullptr; }
 
 void* GclOf(int slot, void* ent, uint64_t nowUs) {
     if (g_gclOf[slot] != ent) { g_gclOf[slot] = ent; g_gcl[slot] = nullptr; g_gclTry[slot] = 0; }
-    if (!g_gcl[slot] && nowUs - g_gclTry[slot] >= 1000000) { g_gclTry[slot] = nowUs; g_gcl[slot] = engine::ship::Logic(ent); }
+    if (!g_gcl[slot] && nowUs - g_gclTry[slot] >= 1000000) { g_gclTry[slot] = nowUs; g_gcl[slot] = sdk::naval::ship::Logic(ent); }
     return g_gcl[slot];
 }
 
 // Host: a target is an AI ship whose last attacker is a partner's ghost (the guest's relayed hit); targets are numbered in
 // the order seen and the host hits the even ones only (the odd ones are the rule's control arm).
 void TrackTargets(uint64_t nowUs) {
-    for (int s = 0; s < engine::pvp::kSlots; ++s) {
-        uint32_t id = 0; void* ent = engine::pvp::AiEntity(s, &id);
+    for (int s = 0; s < sdk::naval::pvp::kSlots; ++s) {
+        uint32_t id = 0; void* ent = sdk::naval::pvp::AiEntity(s, &id);
         if (!ent || !id || FindTarget(id)) continue;
         void* gcl = GclOf(s, ent, nowUs);
         if (!gcl) continue;
@@ -211,8 +210,8 @@ void TrackTargets(uint64_t nowUs) {
     }
 }
 
-engine::pvp::Hit DevHit(const float at[3], const float from[3], float damage, uint32_t volley) {   // as sync/ships TestHit
-    engine::pvp::Hit t{};
+sdk::naval::pvp::Hit DevHit(const float at[3], const float from[3], float damage, uint32_t volley) {   // as sync/ships TestHit
+    sdk::naval::pvp::Hit t{};
     float d[3] = { at[0] - from[0], at[1] - from[1], 0.0f };
     const float l = sqrtf(d[0] * d[0] + d[1] * d[1]);
     for (int k = 0; k < 3; ++k) { t.pos[k] = at[k]; t.dir[k] = l > 0.5f ? d[k] / l : 0.0f; t.normal[k] = -t.dir[k]; }
@@ -231,14 +230,14 @@ void GuestHit(uint64_t nowUs) {
     if (!g_guestHitUs) g_guestHitUs = nowUs;
     if (nowUs - g_guestHitUs < (uint64_t)sec * 1000000) return;
     g_guestHitUs = nowUs;
-    void* mine = engine::ship::PlayerShip();
+    void* mine = sdk::naval::ship::PlayerShip();
     float me[3], q[4];
-    if (!mine || !engine::ship::Pose(mine, me, q)) return;
+    if (!mine || !sdk::naval::ship::Pose(mine, me, q)) return;
     void* best = nullptr; void* bestGcl = nullptr; uint32_t bestId = 0; float bestD = 1000.0f * 1000.0f, bp[3] = {}, bmx = 0.0f, bhp = 0.0f;
-    for (int s = 0; s < engine::pvp::kSlots; ++s) {
-        void* gcl = nullptr; uint32_t id = 0; void* ent = engine::pvp::ReplicaShip(s, &gcl, &id);
+    for (int s = 0; s < sdk::naval::pvp::kSlots; ++s) {
+        void* gcl = nullptr; uint32_t id = 0; void* ent = sdk::naval::pvp::ReplicaShip(s, &gcl, &id);
         float hp = -1.0f, mx = -1.0f, p[3], pq[4];
-        if (!ent || !gcl || !engine::pvp::ShipHull(gcl, ent, &hp, &mx, nullptr) || hp <= 0.0f || mx <= 0.0f || !engine::ship::Pose(ent, p, pq)) continue;
+        if (!ent || !gcl || !sdk::naval::pvp::ShipHull(gcl, ent, &hp, &mx, nullptr) || hp <= 0.0f || mx <= 0.0f || !sdk::naval::ship::Pose(ent, p, pq)) continue;
         const float d = (p[0] - me[0]) * (p[0] - me[0]) + (p[1] - me[1]) * (p[1] - me[1]);
         if (id == g_guestTarget) { best = ent; bestGcl = gcl; bestId = id; memcpy(bp, p, sizeof(bp)); bmx = mx; bhp = hp; break; }   // sticky
         if (d < bestD) { bestD = d; best = ent; bestGcl = gcl; bestId = id; memcpy(bp, p, sizeof(bp)); bmx = mx; bhp = hp; }
@@ -248,7 +247,7 @@ void GuestHit(uint64_t nowUs) {
     // 100 % of the host's max (amendment 1, S-rewards run 1: our bound hull's own max read 10.0 where the host's is 350.0,
     // so the hits did 10 and no ship sank by a ghost hit in S)
     if (const float hm = ships::HostMaxHull(bestId); hm > 0.0f) bmx = hm;
-    const bool ok = engine::pvp::Apply(best, mine, DevHit(bp, me, bmx, 0x7E5D0000u + (++g_guestHits)), false);
+    const bool ok = sdk::naval::pvp::Apply(best, mine, DevHit(bp, me, bmx, 0x7E5D0000u + (++g_guestHits)), false);
     LOGI("[Rewards] dev guest hit ship %08X hull %.1f/%.1f ok %d host %llu us\n", bestId, bhp, bmx, ok ? 1 : 0, (unsigned long long)net::HostNowUs());
     (void)bestGcl;
 }
@@ -262,18 +261,18 @@ void DevTick(uint64_t nowUs) {
         if (!g_hostHitUs) g_hostHitUs = nowUs;
         if (nowUs - g_hostHitUs >= (uint64_t)sec * 1000000) {
             g_hostHitUs = nowUs;
-            void* mine = engine::ship::PlayerShip();
+            void* mine = sdk::naval::ship::PlayerShip();
             float me[3], q[4];
-            for (int i = g_tgtN - 1; i >= 0 && mine && engine::ship::Pose(mine, me, q); --i) {
+            for (int i = g_tgtN - 1; i >= 0 && mine && sdk::naval::ship::Pose(mine, me, q); --i) {
                 if (!g_tgt[i].hostHits) continue;
                 void* ent = nullptr; void* gcl = nullptr;
-                for (int s = 0; s < engine::pvp::kSlots && !ent; ++s) {
-                    uint32_t id = 0; void* e = engine::pvp::AiEntity(s, &id);
+                for (int s = 0; s < sdk::naval::pvp::kSlots && !ent; ++s) {
+                    uint32_t id = 0; void* e = sdk::naval::pvp::AiEntity(s, &id);
                     if (e && id == g_tgt[i].netId) { ent = e; gcl = GclOf(s, e, nowUs); }
                 }
                 float hp = -1.0f, mx = -1.0f, p[3], pq[4];
-                if (!ent || !gcl || !engine::pvp::ShipHull(gcl, ent, &hp, &mx, nullptr) || hp <= 0.0f || !engine::ship::Pose(ent, p, pq)) continue;
-                const bool ok = engine::pvp::Apply(ent, mine, DevHit(p, me, 0.01f * mx, 0x7E5C0000u + (++g_hostHits)));
+                if (!ent || !gcl || !sdk::naval::pvp::ShipHull(gcl, ent, &hp, &mx, nullptr) || hp <= 0.0f || !sdk::naval::ship::Pose(ent, p, pq)) continue;
+                const bool ok = sdk::naval::pvp::Apply(ent, mine, DevHit(p, me, 0.01f * mx, 0x7E5C0000u + (++g_hostHits)));
                 LOGI("[Rewards] dev host hit ship %08X (target #%u) hull %.1f/%.1f ok %d host %llu us\n", g_tgt[i].netId, g_tgt[i].index, hp, mx,
                      ok ? 1 : 0, (unsigned long long)net::HostNowUs());
                 break;
@@ -288,11 +287,11 @@ void DevTick(uint64_t nowUs) {
         g_plTestUs = nowUs;
         const uint32_t type[1] = { 1 }, count[1] = { 100 };
         uint32_t id = 0;
-        if (!host) { uint32_t age = 0; id = engine::pvp::NewestLocalHit(&age); }
+        if (!host) { uint32_t age = 0; id = sdk::naval::pvp::NewestLocalHit(&age); }
         else if (g_plTests % 2 == 0) { if (g_tgtN) id = g_tgt[g_tgtN - 1].netId; }
         else {
-            for (int s = 0; s < engine::pvp::kSlots && !id; ++s) {
-                uint32_t sid = 0; void* e = engine::pvp::AiEntity(s, &sid);
+            for (int s = 0; s < sdk::naval::pvp::kSlots && !id; ++s) {
+                uint32_t sid = 0; void* e = sdk::naval::pvp::AiEntity(s, &sid);
                 if (e && sid && !FindTarget(sid)) id = sid;
             }
         }
@@ -326,8 +325,8 @@ void Init() {
     if (!Cfg().sharedRewards) return;
     if (!Cfg().naval) { LOGW("[Rewards] SharedRewards needs Naval=1 (the hit relay names who hit which ship): off\n"); return; }
     g_windowMs.store((uint32_t)(Cfg().sharedRewardsWindowSec > 0 ? Cfg().sharedRewardsWindowSec : 180) * 1000u, std::memory_order_release);
-    if (!engine::pvp::InstallOnce()) { LOGE("[Rewards] ship damage handler detour refused: no hit record, off\n"); return; }
-    engine::pvp::SetNoteHits(true);
+    if (!sdk::naval::pvp::InstallOnce()) { LOGE("[Rewards] ship damage handler detour refused: no hit record, off\n"); return; }
+    sdk::naval::pvp::SetNoteHits(true);
     if (er::InstallDropGates(&Policy)) LOGI("[Rewards] sink: a partner's ghost counts as us in the drop gates (0x01205B30 / 0x01205E20) when we hit the ship within %d s\n",
                                             g_windowMs.load() / 1000);
     else LOGE("[Rewards] drop state enters refused: no shared sink drops\n");

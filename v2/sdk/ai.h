@@ -2,6 +2,7 @@
 // sdk::ai - NPC control (engine/npc.h; engine calls, receipts and the measured runs are written there). Threads: Scan /
 // Bodies on the game tick; Take / Release / Kill / Die / DeadContext / HoldDead on the body's own update; the life hook
 // filter on any thread.
+#include "../engine/deadctx.h"   // v2::deadctx: DeadContext's result codes (pure)
 #include "../engine/npc.h"
 
 namespace v2::sdk::ai {

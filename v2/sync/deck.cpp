@@ -2,7 +2,7 @@
 #include "deck.h"
 #include "peership.h"
 #include "ships.h"
-#include "../engine/ship.h"
+#include "../sdk/naval.h"
 #include "../sdk/entity.h"
 #include "../core/tick.h"
 #include "../net/net.h"
@@ -19,7 +19,7 @@ struct Frame { float R[3][3]; float t[3]; };
 
 bool FrameOf(void* ent, Frame& f) {
     HookMath::Transform m;
-    if (!ent || !engine::ship::EntityMatrix(ent, &m)) return false;
+    if (!ent || !sdk::naval::ship::EntityMatrix(ent, &m)) return false;
     f.R[0][0] = m.M11; f.R[0][1] = m.M12; f.R[0][2] = m.M13;
     f.R[1][0] = m.M21; f.R[1][1] = m.M22; f.R[1][2] = m.M23;
     f.R[2][0] = m.M31; f.R[2][1] = m.M32; f.R[2][2] = m.M33;
@@ -52,7 +52,7 @@ void PointToLocal(const Frame& f, const float p[3], float l[3]) {
 
 bool RefOf(void* hull, Ref& ref) {
     if (!hull) return false;
-    if (hull == engine::ship::PlayerShip()) { ref.kind = kJackdaw; ref.id = net::SelfId(); return ref.id < net::kMaxPeers; }
+    if (hull == sdk::naval::ship::PlayerShip()) { ref.kind = kJackdaw; ref.id = net::SelfId(); return ref.id < net::kMaxPeers; }
     for (uint8_t p = 0; p < net::kMaxPeers; ++p)
         if (p != net::SelfId() && peership::GhostEntity(p) == hull) { ref.kind = kJackdaw; ref.id = p; return true; }
     if (const uint32_t id = ships::NetIdOfHull(hull)) { ref.kind = kAiShip; ref.id = id; return true; }
@@ -66,8 +66,8 @@ bool RefOf(void* hull, Ref& ref) {
 std::atomic<uint32_t> g_undrawn{0};
 bool Drawn(void* hull, const Ref& ref) {
     if (!Cfg().crewDeckDrawn || !hull) return hull != nullptr;
-    if (engine::ship::RemoveRequested(hull)) { g_undrawn.fetch_add(1, std::memory_order_relaxed); return false; }
-    if (ref.kind == kJackdaw && ref.id != net::SelfId() && engine::ship::WorldAdds(hull) <= 0) { g_undrawn.fetch_add(1, std::memory_order_relaxed); return false; }
+    if (sdk::naval::ship::RemoveRequested(hull)) { g_undrawn.fetch_add(1, std::memory_order_relaxed); return false; }
+    if (ref.kind == kJackdaw && ref.id != net::SelfId() && sdk::naval::ship::WorldAdds(hull) <= 0) { g_undrawn.fetch_add(1, std::memory_order_relaxed); return false; }
     return true;
 }
 
@@ -81,11 +81,11 @@ void Candidates() {
     if (t == g_cTick) return;
     g_cTick = t; g_cn = 0;
     void* cand[100]; int n = 0;
-    if (void* mine = engine::ship::PlayerShip()) cand[n++] = mine;
+    if (void* mine = sdk::naval::ship::PlayerShip()) cand[n++] = mine;
     for (uint8_t p = 0; p < net::kMaxPeers && n < 100; ++p)
         if (p != net::SelfId()) if (void* g = peership::GhostEntity(p)) cand[n++] = g;
-    engine::ship::Hull h[96];
-    const int k = engine::ship::List(h, 96);
+    sdk::naval::ship::Hull h[96];
+    const int k = sdk::naval::ship::List(h, 96);
     for (int i = 0; i < k && n < 100; ++i) {
         bool dup = false;
         for (int j = 0; j < n; ++j) if (cand[j] == h[i].ent) { dup = true; break; }
@@ -93,7 +93,7 @@ void Candidates() {
     }
     for (int i = 0; i < n; ++i) {
         Cand c{}; c.ent = cand[i];
-        if (!c.ent || !FrameOf(c.ent, c.f) || !engine::ship::HalfExtent(c.ent, &c.hx, &c.hy) || !RefOf(c.ent, c.ref)) continue;
+        if (!c.ent || !FrameOf(c.ent, c.f) || !sdk::naval::ship::HalfExtent(c.ent, &c.hx, &c.hy) || !RefOf(c.ent, c.ref)) continue;
         if (!Drawn(c.ent, c.ref)) continue;   // [Coop] CrewDeckDrawn
         g_c[g_cn++] = c;
     }
@@ -156,7 +156,7 @@ void* Resolve(const Ref& ref) {
     void* hull = nullptr;
     if (ref.kind == kJackdaw) {
         if (ref.id >= net::kMaxPeers) return nullptr;
-        hull = ref.id == net::SelfId() ? engine::ship::PlayerShip() : peership::GhostEntity((uint8_t)ref.id);
+        hull = ref.id == net::SelfId() ? sdk::naval::ship::PlayerShip() : peership::GhostEntity((uint8_t)ref.id);
     } else if (ref.kind == kAiShip) hull = ships::HullOfNetId(ref.id);
     return Drawn(hull, ref) ? hull : nullptr;   // [Coop] CrewDeckDrawn: an undrawn ghost is no hull (its crew is hidden)
 }

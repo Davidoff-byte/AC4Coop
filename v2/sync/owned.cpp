@@ -19,8 +19,7 @@
 #include "avatar.h"
 #include "guard_wire.h"
 #include "deck.h"
-#include "../engine/scguard.h"
-#include "../engine/scimitar/Entity.h"
+#include "../sdk/combat.h"
 #include "kinds.h"
 #include "owners.h"
 #include "../core/clock.h"
@@ -31,18 +30,11 @@
 #include "../core/crash_ctx.h"
 #include "../core/mem.h"
 #include "../core/tick.h"
-#include "../engine/coord.h"
 #include "../sdk/ai.h"
 #include "../sdk/drive.h"
 #include "../sdk/entity.h"
-#include "../engine/crowdload.h"
-#include "../engine/deadctx.h"
-#include "../engine/crowdkeep.h"
-#include "../engine/coordgate.h"
-#include "../engine/assassin.h"
+#include "../sdk/crowd.h"
 #include "../sdk/spawn.h"
-#include "../engine/fight.h"
-#include "../engine/stim.h"
 #include "../sdk/world.h"
 #include "../net/net.h"
 
@@ -161,13 +153,13 @@ struct Entry {
     // runs on the next own update; 3 the pair runs natively here (our player's kill, or the replay answered 1): no drive,
     // no generic kill, no damage request applied; 4 the replay was refused (the tick logs it and resumes the normal path)
     std::atomic<int> pair{0};                 // review 2026-12-05 (S7): 5 = one thread claimed 2 (CAS) and runs it; it ends 3 or 4
-    engine::assassin::Params pairP{};
+    sdk::combat::assassin::Params pairP{};
     uint8_t     pairPeer = 0;                 // the killer's machine (its puppet is the killer here)
     uint64_t    pairUs = 0;                   // host time the pair began here
     std::atomic<int> pairAnswer{0};           // its own update -> tick: 1 replayed, -1 no puppet, other = the victim AI's answer
     bool        pairLogged = false;
     // S-assassin run 5: the victim's half alone held its body in the pose (stage 9) and never died: the killer's half deals
-    // the death. So the killer's puppet runs the engine's whole sequence (engine::assassin::Assassinate) in fight mode.
+    // the death. So the killer's puppet runs the engine's whole sequence (sdk::combat::assassin::Assassinate) in fight mode.
     std::atomic<void*> pairBody{nullptr};     // tick -> the puppet's own update: the released victim body
     std::atomic<int> pairNoPuppet{0};         // tick: 1 = no puppet in fight mode within 1 s, the victim's half alone
     std::atomic<int> pairKillerStep{-1};      // the puppet's own update: Assassinate's step (-1 not run)
@@ -233,18 +225,18 @@ float Dist2(const float a[3], const float b[3]) { const float dx = a[0] - b[0], 
 // its own body of that spot (same role, same fight type, within 40 m of the spot) and drives it. Back at its spot on the
 // owner, the NetId is removed and the other copy releases its body to its AI.
 constexpr uint64_t kSpotUs = 500000, kDropUs = 1500000;
-engine::coord::Member g_spot[128]; int g_nSpot = 0; uint64_t g_spotUs = 0;
+sdk::combat::coord::Member g_spot[128]; int g_nSpot = 0; uint64_t g_spotUs = 0;
 struct HireMemo { void* ent; uint16_t arch; float spot[3]; };
 HireMemo g_memo[96]; int g_nMemo = 0;
 uint32_t s_hireAlloc = 0, s_hireBack = 0, s_hireBehind = 0, s_hirePaired = 0, s_hireDrop = 0, s_hireDropLate = 0, s_hireHeld = 0, s_hireLines = 0;
 bool IsHireRole(uint8_t role) { return role == 4 || role == 5; }
-const engine::coord::Member* AtSpot(void* ent) { for (int i = 0; i < g_nSpot; ++i) if (g_spot[i].ent == ent) return &g_spot[i]; return nullptr; }
+const sdk::combat::coord::Member* AtSpot(void* ent) { for (int i = 0; i < g_nSpot; ++i) if (g_spot[i].ent == ent) return &g_spot[i]; return nullptr; }
 // At home = in a member list and near that spot (2026-12-06, run 63: a plain hire keeps the dancers in the member list while
 // they follow the player 45 m away; play60's list emptied only when the group dissolved, state 0003004A). Claimed past
 // kAwayM, released within kHomeM: the gap keeps a follower standing near its spot from flapping.
 constexpr float kAwayM = 6.0f, kHomeM = 3.0f, kLeashM = 50.0f;
-const engine::coord::Member* Home(void* ent, float r) {
-    const engine::coord::Member* m = AtSpot(ent);
+const sdk::combat::coord::Member* Home(void* ent, float r) {
+    const sdk::combat::coord::Member* m = AtSpot(ent);
     float p[3];
     if (!m || !sdk::entity::Position(ent, p)) return m;
     return Dist2(p, m->spot) <= r * r ? m : nullptr;
@@ -265,7 +257,7 @@ const HireMemo* MemoOf(void* ent) { for (int i = 0; i < g_nMemo; ++i) if (g_memo
 void RefreshSpots(uint64_t nowUs) {
     if (nowUs - g_spotUs < kSpotUs) return;
     g_spotUs = nowUs;
-    g_nSpot = engine::coord::Members(g_spot, 128);
+    g_nSpot = sdk::combat::coord::Members(g_spot, 128);
     for (int i = 0; i < g_nSpot; ++i) {   // remember each member's spot and its tag there (the tag goes 0 when it leaves)
         HireMemo* m = nullptr;
         for (int k = 0; k < g_nMemo && !m; ++k) if (g_memo[k].ent == g_spot[i].ent) m = &g_memo[k];
@@ -394,7 +386,7 @@ void Reset(Entry& e) {
     e.stimDue.store(0); e.reactWait = 0; e.trackUntilUs = 0; e.playedAlias.store(0); e.keepMiss = 0; e.keepFails = 0; e.keepAsked = false;
     e.detectUs = 0; e.sightN = e.sightOurs = e.sightSees = 0; e.sightLogUs = 0; e.aware = sdk::ai::Aware{}; e.haveAware = false;
     if (e.pairFight) avatar::SetPuppetFight(e.pairPeer, false);
-    e.pair.store(0); e.pairP = engine::assassin::Params{}; e.pairPeer = 0; e.pairUs = 0; e.pairAnswer.store(0); e.pairLogged = false;
+    e.pair.store(0); e.pairP = sdk::combat::assassin::Params{}; e.pairPeer = 0; e.pairUs = 0; e.pairAnswer.store(0); e.pairLogged = false;
     e.pairBody.store(nullptr); e.pairNoPuppet.store(0); e.pairKillerStep.store(-1); e.pairKillerType.store(0); e.pairFight = false;
 }
 
@@ -530,7 +522,7 @@ public:
                  next <= 0 ? " (kill)" : "", e->ent, (unsigned long long)net::HostNowUs());
         }
         if (next <= 0) {   // a request cannot wait for the next frame: retry the gate up to 2 ms (coordgate.h)
-            engine::coordgate::Section g(2000);
+            sdk::combat::coordgate::Section g(2000);
             sdk::ai::Kill(e->ent, true);
             return 0;
         }
@@ -816,7 +808,7 @@ void Pair(uint64_t nowUs) {
                 if (Relayed(g->role)) continue;   // a guard NetId never takes a civilian or animal body
                 if (e.hireRole) {   // HiredSync: a body of the same kind still at that spot here
                     if (g->role != e.hireRole || d > kPosPairM * kPosPairM) continue;
-                    const engine::coord::Member* sp = Home(g->ent, kAwayM);
+                    const sdk::combat::coord::Member* sp = Home(g->ent, kAwayM);
                     if (!sp || (e.annSpot && Dist2(sp->spot, e.annPos) > 9.0f)) continue;
                 } else if (g->arch != e.arch || d > kPosPairM * kPosPairM) continue;
                 bool otherType = false;
@@ -1169,7 +1161,7 @@ void OwnUpdate(void* human) {
         const int pr = e.pair.load(std::memory_order_acquire);
         if (pr == 1) {   // a taken body has its behaviour off, and the victim's AI answers the request (0x01ABD8F0)
             if (e.taken) {
-                engine::coordgate::Section g;   // E4 run 1: no behaviour switch while an AI coordinator update runs
+                sdk::combat::coordgate::Section g;   // E4 run 1: no behaviour switch while an AI coordinator update runs
                 if (!g) return;                 // next update
                 sdk::ai::Release(e.ent); e.taken = false;
             }
@@ -1182,7 +1174,7 @@ void OwnUpdate(void* human) {
             if (!e.pair.compare_exchange_strong(claim, 5, std::memory_order_acq_rel)) return;
             void* killer = avatar::PuppetEntity(e.pairPeer);
             int32_t ans = 0;
-            const int r = killer ? engine::assassin::Replay(killer, e.ent, e.pairP, ans) : 1;
+            const int r = killer ? sdk::combat::assassin::Replay(killer, e.ent, e.pairP, ans) : 1;
             e.pairAnswer.store(r == 0 ? 1 : r == 1 ? -1 : (ans ? ans : -4), std::memory_order_release);
             PairDone(e, r == 0 ? 3 : 4);
             return;
@@ -1196,7 +1188,7 @@ void OwnUpdate(void* human) {
         if (life == 1 && Cfg().replicaDie == 2) {
             // E4 run 1 (crash 0x009FF6B0): Kill's death event and Take's behaviour switch reach the guard's AI coordinator's
             // statechart; not while a coordinator update runs on another thread (coordgate.h). Deferred = next update.
-            engine::coordgate::Section g;
+            sdk::combat::coordgate::Section g;
             if (!g) return;
             // ReplicaDie=2 (play54: the Dead-context jump of ReplicaDie=1 left the bodies in a T-pose, 5/5 Die calls ok; it skips
             // the engine's dying states and ragdolls at once). The body stays ours (behaviour off: the Ground chart never stands
@@ -1239,7 +1231,7 @@ void OwnUpdate(void* human) {
             e.life.store(6, std::memory_order_release);
             s_dieCopy.fetch_add(1, std::memory_order_relaxed);
             uint16_t gp[6] = {};   // dead-guards 2026-12-13: its Ground chart path (s6: the bodies that idled were in 4/26/27, then 115)
-            const bool gpOk = engine::fight::Path(human, gp);
+            const bool gpOk = sdk::combat::fight::Path(human, gp);
             LOGI("[Own] replica dies as its owner %08X body %p (playing %08X) path %s%u/%u/%u/%u/%u/%u host %llu us\n", e.id, e.ent, e.deathFrom,
                  gpOk ? "" : "?", gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], (unsigned long long)net::HostNowUs());
             return;
@@ -1289,7 +1281,7 @@ void OwnUpdate(void* human) {
                 uint32_t hb = 0, hbAlias = 0;
                 const bool hold = sdk::ai::HoldBlocked(e.holdAc.load(std::memory_order_acquire), hb, hbAlias);
                 uint16_t gp[6] = {};   // its Ground chart path now (s6: 115 = the state whose enter sub_1D01A70 requests the idle)
-                const bool gpOk = engine::fight::Path(human, gp);
+                const bool gpOk = sdk::combat::fight::Path(human, gp);
                 LOGI("[Own] replica corpse %08X: %s, death action %08X%s, current %08X ratio %.2f after %.2f s, %d replays, hold %s blocked %u last %08X path %s%u/%u/%u/%u/%u/%u ctx %d host %llu us\n", e.id,
                      end ? "held" : own ? "own" : "timeout", want, e.dieClip ? " (recorded clip)" : "", cur, r, el / 1e6, e.dieReplays,
                      hold ? "on" : "off", hb, hbAlias, gpOk ? "" : "?", gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], e.ctxRc, (unsigned long long)now);
@@ -1303,7 +1295,7 @@ void OwnUpdate(void* human) {
             // else: the normal drive below (pose and the owner's actions)
         }
         if (life == 1) {   // the owner's death: back to the engine, then killed (v1 GuestKillMirrorEntity)
-            engine::coordgate::Section g;   // E4 run 1: see the ReplicaDie=2 branch
+            sdk::combat::coordgate::Section g;   // E4 run 1: see the ReplicaDie=2 branch
             if (!g) return;
             if (e.taken) sdk::ai::Release(e.ent);
             e.taken = false;
@@ -1323,7 +1315,7 @@ void OwnUpdate(void* human) {
         }
         if (life == 2) {
             if (++e.dyingUpdates >= 8) {
-                engine::coordgate::Section g;
+                sdk::combat::coordgate::Section g;
                 if (!g) return;   // dyingUpdates stays >= 8: next update
                 sdk::ai::Take(e.ent); e.taken = true; e.life.store(3, std::memory_order_release);
             }
@@ -1332,15 +1324,15 @@ void OwnUpdate(void* human) {
         if (life == 3) return;
         if (e.want.load(std::memory_order_acquire) != 1) {   // owner, unowned or leaving: its own AI
             if (e.taken) {   // the AI resumes next update
-                engine::coordgate::Section g;
+                sdk::combat::coordgate::Section g;
                 if (!g) return;
                 sdk::ai::Release(e.ent); e.taken = false; e.releasedUpdates = 0; return;
             }
             if (Cfg().ownCombat) {
                 uint16_t path[6] = {};
-                const bool readable = engine::fight::Path(human, path);
-                const bool fighting = readable && path[2] == engine::fight::kPathFight;
-                e.guardFocus.store(fighting ? engine::fight::FocusTarget(human) : nullptr, std::memory_order_release);
+                const bool readable = sdk::combat::fight::Path(human, path);
+                const bool fighting = readable && path[2] == sdk::combat::fight::kPathFight;
+                e.guardFocus.store(fighting ? sdk::combat::fight::FocusTarget(human) : nullptr, std::memory_order_release);
                 e.guardPath.store(readable ? ((uint32_t)path[2] << 16) | path[4] : 0u, std::memory_order_release);
                 if (e.releasedUpdates < 100000) ++e.releasedUpdates;
                 // R-own-5 seed, after the stimuli: a guard not yet fighting enters a fight with our player once its state machine
@@ -1362,8 +1354,8 @@ void OwnUpdate(void* human) {
                             if (e.releasedUpdates >= 2) { e.reactWait = 0; e.stimDue.store(1, std::memory_order_release); }
                             else if (e.releasedUpdates > 90) res = 4;
                         } else if (sd == 2) {
-                            engine::fight::LogicInfo li;
-                            if (engine::fight::Logic(e.ent, li) && li.bit4 && li.vt == engine::fight::kVtCLReaction) res = 5;
+                            sdk::combat::fight::LogicInfo li;
+                            if (sdk::combat::fight::Logic(e.ent, li) && li.bit4 && li.vt == sdk::combat::fight::kVtCLReaction) res = 5;
                             else if (++e.reactWait > 60) direct = true;
                         }
                     }
@@ -1371,9 +1363,9 @@ void OwnUpdate(void* human) {
                     // but sat at 0.8 m without attacking; the FM coordinates attacks only around its target record and
                     // gives order 2 only to status 1, neither of which the stimuli + EnterFight set)
                     if (direct && !res) {
-                        if (readable && path[2] != 0 && !e.fmStarted) { e.fmStarted = true; e.fmStartOk.store(engine::fight::StartFightFM(e.ent, me) ? 1 : 2); }
+                        if (readable && path[2] != 0 && !e.fmStarted) { e.fmStarted = true; e.fmStartOk.store(sdk::combat::fight::StartFightFM(e.ent, me) ? 1 : 2); }
                         if (fighting) res = 2;
-                        else if (readable && path[2] != 0) res = engine::fight::EnterFight(human, me) ? 1 : 3;
+                        else if (readable && path[2] != 0) res = sdk::combat::fight::EnterFight(human, me) ? 1 : 3;
                         else if (e.releasedUpdates > 90) res = 4;
                     }
                     if (res) { e.seedResult.store(res, std::memory_order_release); e.fightSeed.store(2, std::memory_order_release); e.deadPathUpdates = 0; }
@@ -1383,7 +1375,7 @@ void OwnUpdate(void* human) {
                 // seed is taken for one update and released again, then seeded again; at most 2 tries per engagement.
                 if (e.fightSeed.load(std::memory_order_acquire) == 2 && e.engagedNow.load(std::memory_order_acquire)) {
                     if (!readable || path[2] == 0) {
-                        engine::coordgate::Section g;   // deferred: deadPathUpdates keeps counting, tried next update
+                        sdk::combat::coordgate::Section g;   // deferred: deadPathUpdates keeps counting, tried next update
                         if (++e.deadPathUpdates > 45 && e.unstickTries < 2 && g) {
                             ++e.unstickTries; e.deadPathUpdates = 0;
                             if (sdk::ai::Take(e.ent)) e.taken = true;
@@ -1406,7 +1398,7 @@ void OwnUpdate(void* human) {
         std::atomic_thread_fence(std::memory_order_acquire);
         if (e.plan.seq.load(std::memory_order_relaxed) != s1 || !valid) return;
         if (!e.taken) {
-            engine::coordgate::Section g;
+            sdk::combat::coordgate::Section g;
             if (!g) return;
             if (!sdk::ai::Take(e.ent)) return;
             e.taken = true;
@@ -1511,8 +1503,8 @@ void LogStats(uint64_t nowUs) {
         LOGI("[Stats] deadctx entered=%u notdead=%u refused=%u\n", s_ctxEntered.load(), s_ctxNotDead.load(), s_ctxRefused.load());
     if (Cfg().fighterTypeFallback)   // own line: the ownedtype line above is judged
         LOGI("[Stats] ownedtypefb fallback pick/pair=%u/%u\n", sdk::spawn::TypeFallbacks(), s_typeFbPair);
-    if (engine::coordgate::Active()) {   // E4 run 1 crash gate (coordgate.h)
-        const engine::coordgate::Stats g = engine::coordgate::Read();
+    if (sdk::combat::coordgate::Active()) {   // E4 run 1 crash gate (coordgate.h)
+        const sdk::combat::coordgate::Stats g = sdk::combat::coordgate::Read();
         LOGI("[Stats] coordgate entered=%llu deferred=%llu forced=%llu coordRuns=%llu waits=%llu timeouts=%llu nested=%llu waitMaxUs=%u\n",
              (unsigned long long)g.entered, (unsigned long long)g.deferred, (unsigned long long)g.forced,
              (unsigned long long)g.coordRuns, (unsigned long long)g.coordWaits, (unsigned long long)g.coordTimeouts,
@@ -1536,7 +1528,7 @@ void LogStats(uint64_t nowUs) {
              (unsigned long long)t.nearClaims, (unsigned long long)t.nearGrants, (unsigned long long)t.claimsHeld, s_detects, s_detectOurs,
              s_detectLatched, s_detectNoEntry, s_detectDropped);
     LOGI("[Stats] ownedfar owner40=%d replica40=%d aliasKeep=%u keepGaveUp=%u holdWrites=%u how hold/lin/spl/step/ext=%u/%u/%u/%u/%u deadRecv=%u\n", farOwner40, farReplica40, g_reasserts.load(std::memory_order_relaxed),
-         g_keepGaveUp.load(std::memory_order_relaxed), s_holdWrites, s_how[1], s_how[2], s_how[3], s_how[4], s_how[5], engine::fight::DeadReceivers());
+         g_keepGaveUp.load(std::memory_order_relaxed), s_holdWrites, s_how[1], s_how[2], s_how[3], s_how[4], s_how[5], sdk::combat::fight::DeadReceivers());
     if (Cfg().crewKeep) LOGI("[Stats] crewkeep held=%u built=%d quarantined=%d hidden=%u skipped=%u\n", s_keepHeld, g_builtN, g_quarN, s_quarHidden, s_quarSkipped);
     if (Cfg().logDeck) {   // live s7 (4 Adewales): owned bodies standing on one spot (< 0.3 m apart); who are they?
         int shown = 0, stacked = 0;
@@ -1555,9 +1547,9 @@ void LogStats(uint64_t nowUs) {
     }
     if (Cfg().crewDeck) LOGI("[Stats] crewdeck tx=%u plans=%u noHull=%u hides=%u showLate=%u claimHeld=%u staleHull=%u\n", s_deckTx, s_deckPlans, s_deckNoHull, s_deckHides, s_deckShowLate, s_deckClaimHeld, s_deckStaleHull);
     if (Cfg().crewDeck && Cfg().crewDeckDrawn) { const deck::DrawnStats ds = deck::Stats(); LOGI("[Stats] crewdeckdrawn undrawn=%u engPick=%u engOverride=%u\n", ds.undrawn, ds.engPick, ds.engOverride); }
-    if (Cfg().statechartGuard) LOGI("[Stats] scguard calls=%u skipped=%u\n", engine::scguard::Calls(), engine::scguard::Skipped());
+    if (Cfg().statechartGuard) LOGI("[Stats] scguard calls=%u skipped=%u\n", sdk::combat::scguard::Calls(), sdk::combat::scguard::Skipped());
     {
-        const engine::fight::HitCounts hc = engine::fight::Counts(1);
+        const sdk::combat::fight::HitCounts hc = sdk::combat::fight::Counts(1);
         LOGI("[Stats] owncombat engaged hit/focus/theirs=%u/%u/%u claims=%u held=%llu seeds=%u stim=%u enterOk=%u fighting=%u refused=%u noFsm=%u "
              "playerFde=%u playerHits=%u attackers=%u native=%u\n", c_engHit, c_engFocus, c_engTheirs, c_engClaims,
              (unsigned long long)g_table.stats().claimsHeld, c_seeds, c_seedStim, c_seedOk, c_seedFighting, c_seedRefused, c_seedNoFsm, hc.fde, hc.hits,
@@ -1593,11 +1585,11 @@ void Engaged(Entry& e, uint8_t by) {
 void CombatTick() {
     void* myEnt = sdk::world::LocalPlayerEntity();
     g_myEnt.store(myEnt, std::memory_order_release);
-    engine::fight::Watch(1, myEnt);
+    sdk::combat::fight::Watch(1, myEnt);
     void* me = tick::PlayerHuman();
     uint16_t path[6];
-    if (Cfg().ownCombat && me && engine::fight::Path(me, path) && path[2] == engine::fight::kPathFight) {   // our fight's focus
-        if (Entry* e = ByEnt(engine::fight::FocusTarget(me))) Engaged(*e, 2);
+    if (Cfg().ownCombat && me && sdk::combat::fight::Path(me, path) && path[2] == sdk::combat::fight::kPathFight) {   // our fight's focus
+        if (Entry* e = ByEnt(sdk::combat::fight::FocusTarget(me))) Engaged(*e, 2);
     }
     for (Entry& e : g_e) {
         if (!e.used || !e.ent || !Cfg().ownCombat) continue;
@@ -1610,7 +1602,7 @@ void CombatTick() {
             if (Cfg().ownConflict) {
                 if (s_edges < 800) { ++s_edges; LOGI("[Own] seed %08X: stimuli once its AI runs after the release, then its own reaction\n", e.id); }
             } else {
-                const bool a = engine::stim::PostStim(myEnt, e.ent, 8), b = engine::stim::PostStim(myEnt, e.ent, 257);
+                const bool a = sdk::combat::stim::PostStim(myEnt, e.ent, 8), b = sdk::combat::stim::PostStim(myEnt, e.ent, 257);
                 if (a || b) ++c_seedStim;
                 if (s_edges < 800) { ++s_edges; LOGI("[Own] seed %08X from our player: stim 8 %d, 257 %d; fight entry on its own update\n", e.id, a ? 1 : 0, b ? 1 : 0); }
             }
@@ -1618,9 +1610,9 @@ void CombatTick() {
             ++c_seeds;
         }
         if (Cfg().ownConflict && myEnt && e.role == own::Role::Owner && e.stimDue.load(std::memory_order_acquire) == 1) {
-            engine::fight::LogicInfo li;
-            engine::fight::Logic(e.ent, li);
-            const bool a = engine::stim::PostStim(myEnt, e.ent, 8), b = engine::stim::PostStim(myEnt, e.ent, 257);
+            sdk::combat::fight::LogicInfo li;
+            sdk::combat::fight::Logic(e.ent, li);
+            const bool a = sdk::combat::stim::PostStim(myEnt, e.ent, 8), b = sdk::combat::stim::PostStim(myEnt, e.ent, 257);
             if (a || b) ++c_seedStim;
             e.stimDue.store(2, std::memory_order_release);
             if (s_edges < 800) {
@@ -1657,10 +1649,10 @@ void CombatTick() {
             void* pup = nullptr;   // the focus when it is a partner's body (N players: any partner, n-players.md s3)
             for (uint8_t p = 0; p < net::kMaxPeers && f && !pup; ++p) if (p != g_self && f == avatar::PuppetEntity(p)) pup = f;
             float me3[3]; const bool hm = avatar::LocalPos(me3);
-            engine::fight::FmInfo fi;
-            engine::fight::FmState(e.ent, myEnt, fi);
-            engine::fight::LogicInfo li;
-            engine::fight::Logic(e.ent, li);
+            sdk::combat::fight::FmInfo fi;
+            sdk::combat::fight::FmState(e.ent, myEnt, fi);
+            sdk::combat::fight::LogicInfo li;
+            sdk::combat::fight::Logic(e.ent, li);
             const uint32_t updNow = e.ownUpdates.load(std::memory_order_relaxed), upd = updNow - e.ownUpdatesLogged;
             e.ownUpdatesLogged = updNow;
             LOGI("[Own] fight %08X path %u/%u focus %s (%p) dist %.1f m | fm %08X target %08X%s rec %08X status %u recTarget %08X%s "
@@ -1671,17 +1663,17 @@ void CombatTick() {
                  fi.fmTarget && fi.fmTarget == fi.otherRec ? " (our player)" : "", fi.rec, fi.status, fi.recTarget,
                  fi.recTarget && fi.recTarget == fi.otherRec ? " (our player)" : "", fi.token, fi.otherRec, (unsigned)e.snap.stage,
                  li.ai, (unsigned)li.bit4, li.slot4, li.vt,
-                 li.vt == engine::fight::kVtCLConflict ? "CLConflict" : li.vt == engine::fight::kVtCLReaction ? "CLReaction" : li.vt ? "other" : "none",
+                 li.vt == sdk::combat::fight::kVtCLConflict ? "CLConflict" : li.vt == sdk::combat::fight::kVtCLReaction ? "CLReaction" : li.vt ? "other" : "none",
                  (unsigned)li.childOff, li.childVt ? "CLConflict" : "-", upd, (unsigned)e.snap.hp, (unsigned)e.snap.dead, (unsigned long long)net::HostNowUs());
         }
     }
-    const engine::fight::HitCounts hc = engine::fight::Counts(1);   // hits on our player: who
+    const sdk::combat::fight::HitCounts hc = sdk::combat::fight::Counts(1);   // hits on our player: who
     if (hc.hits != g_lastHits) {
         g_lastHits = hc.hits;
-        Entry* a = ByEnt(engine::fight::LastAttacker(1));
+        Entry* a = ByEnt(sdk::combat::fight::LastAttacker(1));
         if (c_hitLogs < 200) {
             ++c_hitLogs;
-            LOGI("[Own] our player hit (%u) by %p = %08X (%s) host %llu us\n", hc.hits, engine::fight::LastAttacker(1), a ? a->id : 0u,
+            LOGI("[Own] our player hit (%u) by %p = %08X (%s) host %llu us\n", hc.hits, sdk::combat::fight::LastAttacker(1), a ? a->id : 0u,
                  a ? RoleName(a->role) : "no entry", (unsigned long long)net::HostNowUs());
         }
     }
@@ -1769,7 +1761,7 @@ constexpr uint32_t kDetectLineCap = 400;
 void __cdecl OnDetect(void* obs, void* target, void* los) {   // engine threads
     const uint32_t i = g_detHead.fetch_add(1, std::memory_order_acq_rel);
     DetectRec& d = g_det[i % kDetectRing];
-    d.obs = obs; d.target = target; d.stim = engine::stim::DetectTarget(los);   // +0x74 before the engine overwrites it: the stimulus's target
+    d.obs = obs; d.target = target; d.stim = sdk::combat::stim::DetectTarget(los);   // +0x74 before the engine overwrites it: the stimulus's target
     d.seq.store(i + 1, std::memory_order_release);
 }
 const char* BodyName(void* b, void* myEnt) {
@@ -1790,7 +1782,7 @@ constexpr uint32_t kSightLineCap = 1500;
 void __cdecl OnRetarget(void* obs, void* target, void* los) {   // engine threads
     const uint32_t i = g_sightHead.fetch_add(1, std::memory_order_acq_rel);
     SightRec& d = g_sight[i % kSightRing];
-    d.obs = obs; d.target = target; d.flags = engine::stim::SightFlags(los);
+    d.obs = obs; d.target = target; d.flags = sdk::combat::stim::SightFlags(los);
     d.seq.store(i + 1, std::memory_order_release);
 }
 void SightTick(void* myEnt) {
@@ -1882,13 +1874,13 @@ void DetectTick() {
 // Our player's assassination (engine/assassin's watch on 0x01411E80: a real request, answered 1 or 2, killer = our player)
 // of a guard with a NetId: that body runs the pair natively here (pair 3: no drive, no generic kill, our hit's request goes
 // to the owner but the write is not blocked), and every peer gets kAssassin. A peer's body of that NetId (replica or
-// owner) is released and plays the victim's half with our puppet as the killer (engine::assassin::Replay).
+// owner) is released and plays the victim's half with our puppet as the killer (sdk::combat::assassin::Replay).
 constexpr uint64_t kPairUs = 10000000;   // a pair that has not killed its body in 10 s goes back to the normal path
 
 void OnAssassin(const net::InEvent& in) {
     if (!Cfg().assassinPair) return;
     net::Reader rd(in.ev.data, in.ev.len);
-    engine::assassin::Params p{};
+    sdk::combat::assassin::Params p{};
     for (float& f : p.a) f = rd.F32();
     for (float& f : p.b) f = rd.F32();
     p.type = rd.U32(); p.side = rd.U32(); p.f9 = rd.F32(); p.b8 = rd.U8();
@@ -1935,25 +1927,25 @@ void PairPuppetHook(unsigned char peer, void* ent, void*) {
         if (!e.pair.compare_exchange_strong(claim, 5, std::memory_order_acq_rel)) continue;
         void* body = e.pairBody.load(std::memory_order_relaxed);
         if (!body || !sdk::entity::StillIs(e.handle, body)) { e.pairAnswer.store(-2); PairDone(e, 4); continue; }
-        engine::assassin::Params p{};
+        sdk::combat::assassin::Params p{};
         int32_t ans = 0;
-        const int step = engine::assassin::Assassinate(ent, body, p, ans, Cfg().assassinPairExact ? &e.pairP : nullptr);
+        const int step = sdk::combat::assassin::Assassinate(ent, body, p, ans, Cfg().assassinPairExact ? &e.pairP : nullptr);
         e.pairKillerStep.store(step); e.pairKillerType.store(p.type);
         if (step == 0) { e.pairAnswer.store(1); PairDone(e, 3); continue; }
         if (step == 4) { e.pairAnswer.store(ans ? ans : -4); PairDone(e, 4); continue; }   // the victim said no
-        const int r = engine::assassin::Replay(ent, body, e.pairP, ans);   // the puppet cannot assassinate: the victim's half
+        const int r = sdk::combat::assassin::Replay(ent, body, e.pairP, ans);   // the puppet cannot assassinate: the victim's half
         e.pairAnswer.store(r == 0 ? 1 : (ans ? ans : -4));
         PairDone(e, r == 0 ? 3 : 4);
     }
 }
 
 void AssassinTick() {
-    engine::assassin::Seen seen[16];
-    const int n = engine::assassin::Drain(seen, 16);
+    sdk::combat::assassin::Seen seen[16];
+    const int n = sdk::combat::assassin::Drain(seen, 16);
     void* me = sdk::world::LocalPlayerEntity();
     const uint64_t hostNow = net::HostNowUs();
     for (int i = 0; i < n; ++i) {
-        const engine::assassin::Seen& s = seen[i];
+        const sdk::combat::assassin::Seen& s = seen[i];
         ++s_asnSeen;
         if (s.p.b11) { ++s_asnTests; continue; }   // a test (the AssassinTask asks while it shows the prompt): counted only
         Entry* e = ByEnt(s.victim);
@@ -2097,7 +2089,7 @@ void CrowdTick(uint64_t nowUs) {
 }
 
 // [Log] Hire (2026-12-05, dancers / brutes): what the engine changes when a group is hired or dismissed. Once a second:
-// (1) once, a histogram of every coordinator logic class near and far (engine::coord::Collect); (2) every
+// (1) once, a histogram of every coordinator logic class near and far (sdk::combat::coord::Collect); (2) every
 // GcLGroupManipulation (0x02725CF0, size 0x1E0): a dump of its nonzero dwords when first seen, then the dwords that changed,
 // and its member list (+0x198 array of 8-byte entries, u16 count +0x19E, per its destructor sub_1BE2630 -> sub_128E040),
 // each entry's first dword read as a handle (*hc = object) and matched to a nearby body; (3) courtesan / mercenary bodies
@@ -2111,10 +2103,10 @@ void HireTick(uint64_t nowUs) {
     float me[3];
     if (!avatar::LocalPos(me)) return;
     const unsigned long long hostNow = (unsigned long long)net::HostNowUs();
-    static engine::coord::Logic L[256];
+    static sdk::combat::coord::Logic L[256];
     static bool s_hist = false;
     if (!s_hist) {
-        const int n = engine::coord::Collect(L, 256, 0);
+        const int n = sdk::combat::coord::Collect(L, 256, 0);
         if (n > 0) {
             s_hist = true;
             uint32_t vts[64], cnt[64]; int d = 0;
@@ -2129,7 +2121,7 @@ void HireTick(uint64_t nowUs) {
     }
     struct Snap { void* logic; uint32_t d[0x78]; uint32_t mem[16]; int nmem; bool used; };
     static Snap s[16];
-    const int ng = engine::coord::Collect(L, 64, engine::coord::kVtGroupManipulation);
+    const int ng = sdk::combat::coord::Collect(L, 64, sdk::combat::coord::kVtGroupManipulation);
     for (int i = 0; i < ng; ++i) {
         int k = 0;
         while (k < 16 && !(s[k].used && s[k].logic == L[i].logic)) ++k;
@@ -2244,7 +2236,7 @@ void CivTick(uint64_t nowUs) {
             if (e.ent && e.gen == tick::WorldGen()) { if (np < kMax) s_paired[np++] = e.ent; }
             else if (meKnown && e.haveRx && civ::Dist2(e.last.pos, me) < 40.0f * 40.0f) ++nb40;
         }
-        engine::crowdkeep::SetPaired(s_paired, np, tick::WorldGen());
+        sdk::crowd::keep::SetPaired(s_paired, np, tick::WorldGen());
         g_civNoBody40 = nb40;
     }
     const bool atCap = theirs >= Cfg().civMax;   // the host is at CivMax: our spare bodies are its unnamed ones
@@ -2347,13 +2339,13 @@ void CivStats(uint64_t nowUs) {
         float me[3]; int lane = 0;
         const float ext = avatar::LocalPos(me) ? sdk::ai::LaneExtent(Cfg().civilianRelay != 0, Cfg().animalRelay != 0, me, &lane) : -1.0f;
         if (g_self != 0) {
-            const engine::crowdkeep::Stats k = engine::crowdkeep::Get();
+            const sdk::crowd::keep::Stats k = sdk::crowd::keep::Get();
             LOGI("[Stats] civ keep: CivKeepPaired %d crowd despawns %u, of paired bodies %u; kept %u (now %u) noSeam %u restored %u restoreSkipped %u vtCopies %u; noBody within 40 m %d\n",
                  Cfg().civKeepPaired, k.despawns, k.lostPaired, k.kept, k.keptNow, k.noSeam, k.restored, k.restoreSkipped, k.vtCopies, g_civNoBody40);
         }
         if (Cfg().civLoadRadiusM > 0 || Cfg().civLoadKeepM > 0) {
             float p50, p95; int fn; FrameStats(p50, p95, fn);
-            const engine::crowdload::Seen sn = engine::crowdload::Last();
+            const sdk::crowd::load::Seen sn = sdk::crowd::load::Last();
             LOGI("[Stats] civ2 load: outer %.0f -> %.0f m keep %.0f -> %.0f m (getter calls %u) frame ms p50 %.1f p95 %.1f (n %d)\n",
                  sn.outerOrig, sn.outerNow, sn.innerOrig, sn.innerNow, sn.calls, p50, p95, fn);
         }
@@ -2445,13 +2437,13 @@ void Init() {
     { own::Policy pol; pol.nearOn = Cfg().ownNear != 0; g_table.SetPolicy(pol); }   // R-own-3b (phase 3D)
     if (Cfg().replicaBlind) {   // before the observers: the chooser decides, they see its answer
         if (Cfg().combat) LOGW("[Own] ReplicaBlind off: [Coop] Combat=1 owns the sight chooser\n");
-        else if (engine::stim::InstallSight(&BlindChoose)) LOGI("[Own] ReplicaBlind on: replica bodies see no player\n");
+        else if (sdk::combat::stim::InstallSight(&BlindChoose)) LOGI("[Own] ReplicaBlind on: replica bodies see no player\n");
         else LOGE("[Own] ReplicaBlind: sight hooks refused (a call site differs)\n");
     }
     if (Cfg().ownNear || Cfg().logDetect) {   // observe-only: the engine's own player stays the answer unless [Coop] Combat=1 chooses
-        engine::stim::SetDetectObserver(&OnDetect);
-        if (Cfg().logDetect) engine::stim::SetRetargetObserver(&OnRetarget);
-        if (!engine::stim::InstallSight(nullptr)) LOGE("[Own] sight hooks refused (a call site differs): no detection starts seen, no OwnNear latch\n");
+        sdk::combat::stim::SetDetectObserver(&OnDetect);
+        if (Cfg().logDetect) sdk::combat::stim::SetRetargetObserver(&OnRetarget);
+        if (!sdk::combat::stim::InstallSight(nullptr)) LOGE("[Own] sight hooks refused (a call site differs): no detection starts seen, no OwnNear latch\n");
     }
     net::OnRecordKind(wire::kGuard, &OnGuard);
     net::OnEventType(wire::kGuardSpawned, &OnSpawned);
@@ -2469,23 +2461,23 @@ void Init() {
         else LOGI("[Own] ReplicaDieContext on: dead replicas get the engine's Ground -> Dead switch, Dead state 2 (AI-context calls: Kamzik's AC4BFCommunityPatches)\n");
     }
     if (Cfg().coordGate) {
-        if (engine::coordgate::Install()) LOGI("[Own] coordinator gate on (crash 0x009FF6B0: deaths / takes wait for AI coordinator updates)\n");
+        if (sdk::combat::coordgate::Install()) LOGI("[Own] coordinator gate on (crash 0x009FF6B0: deaths / takes wait for AI coordinator updates)\n");
         else LOGE("[Own] coordinator gate refused (0x0059BD50 / 0x0059BCA0 differ): deaths / takes run ungated\n");
     }
     if (Cfg().replicaSpawn && !sdk::spawn::Install()) LOGE("[Own] spawnlib hooks refused: no replica spawns\n");
-    if (!engine::fight::InstallHitWatch()) LOGE("[Own] hit watch not installed: S-combat-own cannot count hits\n");
+    if (!sdk::combat::fight::InstallHitWatch()) LOGE("[Own] hit watch not installed: S-combat-own cannot count hits\n");
     else if (Cfg().deadListenerGuard) {
-        engine::fight::SetDeadReceiverGuard(true);
+        sdk::combat::fight::SetDeadReceiverGuard(true);
         LOGI("[Own] dead listener guard on (0x0064A080 skips a freed receiver: crash 0x00519E66)\n");
     }
     if (Cfg().assassinPair || Cfg().logDetect) {   // 3E: the watch is observe-only; the pair needs it
-        if (!engine::assassin::InstallWatch()) LOGE("[Own] assassination watch refused (0x01411E80 differs): no AssassinPair\n");
+        if (!sdk::combat::assassin::InstallWatch()) LOGE("[Own] assassination watch refused (0x01411E80 differs): no AssassinPair\n");
         net::OnEventType(wire::kAssassin, &OnAssassin);
         if (Cfg().assassinPair) avatar::SetPuppetHook(&PairPuppetHook);
     }
-    if (CivOn()) engine::crowdkeep::Install(Cfg().civKeepPaired != 0);   // [Coop] CivKeepPaired + the crowd-despawn observer
+    if (CivOn()) sdk::crowd::keep::Install(Cfg().civKeepPaired != 0);   // [Coop] CivKeepPaired + the crowd-despawn observer
     if (Cfg().civLoadRadiusM > 0 || Cfg().civLoadKeepM > 0)   // [Coop] CivLoadRadiusM / CivLoadKeepM: the crowd's own radii
-        engine::crowdload::Install((float)Cfg().civLoadRadiusM, (float)Cfg().civLoadKeepM);
+        sdk::crowd::load::Install((float)Cfg().civLoadRadiusM, (float)Cfg().civLoadKeepM);
     if (Cfg().animalRelay) {   // [Coop] AnimalRelay: BhvAnimal bodies and AnimalActor updates
         sdk::ai::SetAnimalBodies(true);
         tick::SetAnimalPre(&AnimalBind);

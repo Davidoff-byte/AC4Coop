@@ -7,8 +7,7 @@
 #include "../core/config.h"
 #include "../core/log.h"
 #include "../core/tick.h"
-#include "../engine/mapicon.h"
-#include "../engine/travel.h"
+#include "../sdk/player.h"
 #include "../net/net.h"
 
 #include <windows.h>
@@ -19,7 +18,7 @@
 namespace v2::travel {
 namespace {
 
-namespace et = engine::travel;
+namespace et = sdk::player::travel;
 
 constexpr uint64_t kStatsUs = 5000000, kFollowTtlUs = 60000000, kKeyCooldownUs = 2000000, kWaitLogUs = 5000000;
 constexpr uint8_t  kIconIndex = 0x7D;   // sync/marker keys 0x7F (the body) and 0x7E (the ship) on its own entities
@@ -46,7 +45,7 @@ Chain    g_chain;
 constexpr uint64_t kChainUs = 90000000, kChainSettleUs = 3000000;
 bool     g_keyDown = false, g_elsewhere[net::kMaxPeers] = {};
 uint64_t g_lastKeyUs = 0, g_lastStatsUs = 0, g_world = 0, g_peerWorld[net::kMaxPeers] = {};
-engine::mapicon::Key g_icon{};
+sdk::player::mapicon::Key g_icon{};
 void*    g_iconEnt = nullptr;
 uint32_t g_iconGen = 0;
 uint32_t s_seen = 0, s_sentTick = 0, s_rx = 0, s_go = 0, s_refused = 0, s_expired = 0, s_keys = 0, s_notices = 0, s_icons = 0;
@@ -181,12 +180,12 @@ void Icon(int peer, uint64_t pw) {
     }
     if (want == g_iconEnt && (!want || g_iconGen == tick::WorldGen())) return;
     if (g_icon.cell) {
-        engine::mapicon::Remove(&g_icon);
+        sdk::player::mapicon::Remove(&g_icon);
         LOGI("[Travel] destination icon removed (entity %p)\n", g_iconEnt);
     }
     g_iconEnt = nullptr;
     if (!want) return;
-    if (engine::mapicon::Add(&g_icon, want, kIconIndex, kIconType)) {
+    if (sdk::player::mapicon::Add(&g_icon, want, kIconIndex, kIconType)) {
         g_iconEnt = want; g_iconGen = tick::WorldGen(); ++s_icons;
         LOGI("[Travel] destination icon on the partner's fast-travel point (entity %p) host %llu us\n", want, (unsigned long long)net::HostNowUs());
     }

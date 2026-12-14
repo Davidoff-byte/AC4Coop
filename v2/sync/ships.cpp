@@ -13,10 +13,7 @@
 #include "peership.h"
 #include "shiphit.h"
 #include "shipstate_wire.h"
-#include "../engine/naval.h"
-#include "../engine/pvp.h"
-#include "../engine/ship.h"
-#include "../engine/shipstate.h"
+#include "../sdk/naval.h"
 #include "../sdk/spawn.h"
 #include "../sdk/world.h"
 #include "../net/net.h"
@@ -114,12 +111,12 @@ bool NearAnyPlayer(const float p[3], float r) {
     return false;
 }
 
-void Encode(const engine::ship::Hull& h, const HostShip* hs, net::Record& r) {
+void Encode(const sdk::naval::ship::Hull& h, const HostShip* hs, net::Record& r) {
     net::Writer w(r.data, sizeof(r.data));
     w.U8(h.cls); for (float f : h.pos) w.F32(f); for (float f : h.quat) w.F32(f);
     if (hs) {
         w.F32(hs->hull); w.F32(hs->mx); w.U8((uint8_t)((hs->crip > 0 ? 1 : 0) | (hs->sinking ? 2 : 0)));
-        if (Cfg().shipSails) { engine::ship::Requested q{}; w.U8(engine::ship::GetRequested(h.ent, &q) ? (uint8_t)q.sail : (uint8_t)0xFF); }
+        if (Cfg().shipSails) { sdk::naval::ship::Requested q{}; w.U8(sdk::naval::ship::GetRequested(h.ent, &q) ? (uint8_t)q.sail : (uint8_t)0xFF); }
     }
     r.kind = wire::kShip; r.mask = 0; r.len = (uint8_t)w.size();
 }
@@ -127,25 +124,25 @@ void Encode(const engine::ship::Hull& h, const HostShip* hs, net::Record& r) {
 // [Coop] Naval, host: the streamed ship's hull, max and cripple flag (its GcLShip, looked up at most once a second)
 void HostHull(HostShip& h, uint64_t nowUs) {
     float hp = -1.0f, mx = -1.0f; int c = -1;
-    if (!engine::pvp::ShipHull(h.gcl, h.ent, &hp, &mx, &c)) {
+    if (!sdk::naval::pvp::ShipHull(h.gcl, h.ent, &hp, &mx, &c)) {
         h.gcl = nullptr;
         if (nowUs - h.gclTryUs < 1000000) return;
-        h.gclTryUs = nowUs; h.gcl = engine::ship::Logic(h.ent);
-        if (!engine::pvp::ShipHull(h.gcl, h.ent, &hp, &mx, &c)) return;
+        h.gclTryUs = nowUs; h.gcl = sdk::naval::ship::Logic(h.ent);
+        if (!sdk::naval::pvp::ShipHull(h.gcl, h.ent, &hp, &mx, &c)) return;
     }
     if (h.known && c != h.crip)
         LOGI("[Naval] host ship %08X crippled %d -> %d hull %.1f/%.1f host %llu us\n", h.netId, h.crip, c, hp, mx, (unsigned long long)net::HostNowUs());
     if (h.known && hp <= 0.0f && h.hull > 0.0f)
         LOGI("[Naval] host ship %08X hull %.1f -> %.1f (sinking) host %llu us\n", h.netId, h.hull, hp, (unsigned long long)net::HostNowUs());
     h.hull = hp; h.mx = mx; h.crip = c; h.known = true;
-    h.sinking = (engine::naval::States(h.gcl, h.ent) & (engine::naval::kSinking | engine::naval::kSunk)) != 0 || hp <= 0.0f;
+    h.sinking = (sdk::naval::rules::States(h.gcl, h.ent) & (sdk::naval::rules::kSinking | sdk::naval::rules::kSunk)) != 0 || hp <= 0.0f;
 }
 
-engine::ship::Hull g_list[kMax];
+sdk::naval::ship::Hull g_list[kMax];
 
 void HostTick(uint64_t nowUs) {
-    const int n = engine::ship::List(g_list, kMax);
-    void* mine = engine::ship::PlayerShip();
+    const int n = sdk::naval::ship::List(g_list, kMax);
+    void* mine = sdk::naval::ship::PlayerShip();
     uint8_t body[net::kMaxDatagram - net::kHeaderBytes];
     net::Writer w(body, sizeof(body));
     const uint64_t stamp = net::HostAtLocal(nowUs);
@@ -163,8 +160,8 @@ void HostTick(uint64_t nowUs) {
         ++cnt;
     };
     for (int i = 0; i < n; ++i) {
-        const engine::ship::Hull& s = g_list[i];
-        if (s.ent == mine || s.cls == engine::ship::kJackdaw || !s.cls) continue;
+        const sdk::naval::ship::Hull& s = g_list[i];
+        if (s.ent == mine || s.cls == sdk::naval::ship::kJackdaw || !s.cls) continue;
         if (Cfg().shipReentry) for (Remem& m : g_rem) if (m.ent == s.ent) m.seen = true;
         HostShip* h = nullptr;
         for (HostShip& x : g_host) if (x.used && x.ent == s.ent) { h = &x; break; }
@@ -181,7 +178,7 @@ void HostTick(uint64_t nowUs) {
             }
             if (!id) id = net::MakeNetId(0, 0x800000u | (++g_counter & 0x7FFFFFu));
             *h = HostShip{ true, s.ent, id, s.cls, nowUs, 0, true, false, Jit{}, Jit{} };
-            if (Cfg().naval) engine::pvp::SetAi((int)(h - g_host), h->ent, h->netId);
+            if (Cfg().naval) sdk::naval::pvp::SetAi((int)(h - g_host), h->ent, h->netId);
         }
         h->cycleNear = true; h->lastSentUs = nowUs; h->cls = s.cls; ++h_tracked;
         if (Cfg().naval) HostHull(*h, nowUs);
@@ -196,7 +193,7 @@ void HostTick(uint64_t nowUs) {
         if (Cfg().shipDamage && (!h->dmgCheckUs || nowUs - h->dmgCheckUs >= kDmgCheckUs)) {   // read 4 Hz; send on change + 1 Hz
             h->dmgCheckUs = nowUs;
             static shipwire::Damage s_d;
-            if (engine::shipstate::Read(h->ent, &s_d)) {
+            if (sdk::naval::state::Read(h->ent, &s_d)) {
                 const uint32_t dh = DamageHash(s_d);
                 if (dh != h->dmgHash || !h->dmgSentUs || nowUs - h->dmgSentUs >= kDmgEveryUs) {
                     if (dh != h->dmgHash && h->dmgSentUs) {
@@ -223,13 +220,13 @@ void HostTick(uint64_t nowUs) {
             h.localBoard = false;
         }
         net::Event e; e.type = wire::kShipGone; e.netId = h.netId; e.len = 0;
-        if (Cfg().shipReentry && outOfRange && engine::ship::IsShip(h.ent)) {   // still sails here: keep its NetId
+        if (Cfg().shipReentry && outOfRange && sdk::naval::ship::IsShip(h.ent)) {   // still sails here: keep its NetId
             Remem* m = nullptr;
             for (Remem& x : g_rem) if (!x.ent) { m = &x; break; }
             if (m) { *m = Remem{ h.ent, h.netId, h.cls, tick::WorldGen(), true }; e.len = 1; e.data[0] = shipwire::kGoneRange; }
         }
         net::PostEvent(net::kAllPeers, e);
-        engine::pvp::SetAi((int)(&h - g_host), nullptr, 0);
+        sdk::naval::pvp::SetAi((int)(&h - g_host), nullptr, 0);
         h.used = false; ++h_removed;
     }
     if (Cfg().shipReentry) for (Remem& m : g_rem) {   // a remembered ship gone from the naval list (or another World): gone now
@@ -288,14 +285,14 @@ uint32_t g_removed = 0, g_engineRemoved = 0;   // engineRemoved: [Coop] RemoveOn
 // A hull our spawner built leaves with its record (the engine's own ship removal, engine/ship Remove): it is no ship of
 // the guest's own traffic, and left alone it would sail on as a guest-only ship (A3). Others get their drive back.
 void Unbind(Bound& b) {
-    if (b.ent && b.gen == tick::WorldGen() && !engine::ship::RemoveRequested(b.ent)) {   // RemoveOnce: not again
-        if (b.ours) { engine::naval::RemoveHull(b.ent, Cfg().shipRemoveByRequest != 0, "replay (record gone)", clock::NowUs()); ++g_removed; }
-        else if (b.driveOff) engine::ship::DriveRestore(b.ent, b.comp, b.saved);
+    if (b.ent && b.gen == tick::WorldGen() && !sdk::naval::ship::RemoveRequested(b.ent)) {   // RemoveOnce: not again
+        if (b.ours) { sdk::naval::rules::RemoveHull(b.ent, Cfg().shipRemoveByRequest != 0, "replay (record gone)", clock::NowUs()); ++g_removed; }
+        else if (b.driveOff) sdk::naval::ship::DriveRestore(b.ent, b.comp, b.saved);
     }
     if (b.ent) ++g_unbinds;
-    engine::ship::Untrack(b.ent); engine::ship::Untrack(b.res);
-    engine::ship::ClearSail(b.sailComp); b.sailComp = 0;
-    engine::pvp::SetReplica((int)(&b - g_b), nullptr, nullptr, 0);
+    sdk::naval::ship::Untrack(b.ent); sdk::naval::ship::Untrack(b.res);
+    sdk::naval::ship::ClearSail(b.sailComp); b.sailComp = 0;
+    sdk::naval::pvp::SetReplica((int)(&b - g_b), nullptr, nullptr, 0);
     b.ent = nullptr; b.comp = nullptr; b.driveOff = false; b.hist = 0; b.ours = false; b.wj = Jit{}; b.aj = Jit{}; b.oj = Jit{}; b.haveW = false; b.lastWUs = 0;
     b.gcl = nullptr; b.localKnown = false; b.tried = false; b.sinkPosted = false;
     b.parked = false; b.pairLogged = false; b.cripPosted = false; b.dmgApplyUs = 0; b.dmgLast = -3;
@@ -382,7 +379,7 @@ void RemoveSettledOrphans() {
     for (int i = 0; i < g_orphanN; ) {
         Orphan& o = g_orphan[i];
         if (now - o.tUs < kSettleUs) { ++i; continue; }
-        if (o.gen == tick::WorldGen()) { engine::naval::RemoveHull(o.ent, Cfg().shipRemoveByRequest != 0, "replay orphan", now); ++g_removed; }
+        if (o.gen == tick::WorldGen()) { sdk::naval::rules::RemoveHull(o.ent, Cfg().shipRemoveByRequest != 0, "replay orphan", now); ++g_removed; }
         g_orphan[i] = g_orphan[--g_orphanN];
     }
 }
@@ -407,7 +404,7 @@ void TakeBuilt() {
             continue;
         }
         to->res = ent; to->resGen = tick::WorldGen(); to->resUs = clock::NowUs();
-        engine::ship::Track(ent);   // [Coop] RemoveOnce
+        sdk::naval::ship::Track(ent);   // [Coop] RemoveOnce
     }
 }
 
@@ -418,8 +415,8 @@ bool IsResOther(void* ent, const Bound* self) {   // reserved for another record
 }
 
 void Bind() {
-    void* mine = engine::ship::PlayerShip();
-    const int n = engine::ship::List(g_list, kMax);
+    void* mine = sdk::naval::ship::PlayerShip();
+    const int n = sdk::naval::ship::List(g_list, kMax);
     if (Cfg().shipReplay) {
         TakeBuilt(); RemoveSettledOrphans();
         float me[3]; if (avatar::LocalPos(me)) sdk::spawn::SetShipAvoid(me, kNearM + 200.0f);   // out of A3's 1 km, with margin
@@ -432,8 +429,8 @@ void Bind() {
             if (clock::NowUs() - b.resUs < kSettleUs) { ++g_settleWaits; continue; }
             for (int i = 0; i < n && b.resGen == tick::WorldGen(); ++i) if (g_list[i].ent == b.res) { best = i; bestD = Planar2(g_list[i].pos, b.last); break; }
             if (best < 0) {   // not (yet) on the naval list: kept while it is still a ship of this world
-                if (b.resGen != tick::WorldGen() || !engine::ship::IsShip(b.res) || engine::ship::RemoveRequested(b.res)) {
-                    engine::ship::Untrack(b.res); b.res = nullptr; ++g_resLost;
+                if (b.resGen != tick::WorldGen() || !sdk::naval::ship::IsShip(b.res) || sdk::naval::ship::RemoveRequested(b.res)) {
+                    sdk::naval::ship::Untrack(b.res); b.res = nullptr; ++g_resLost;
                 }
                 continue;
             }
@@ -441,8 +438,8 @@ void Bind() {
             b.ours = true;
         }
         if (best < 0) for (int i = 0; i < n; ++i) {   // no reservation: the nearest free hull of the class
-            const engine::ship::Hull& h = g_list[i];
-            if (h.ent == mine || h.cls != b.cls || h.cls == engine::ship::kJackdaw || IsResOther(h.ent, &b)) continue;
+            const sdk::naval::ship::Hull& h = g_list[i];
+            if (h.ent == mine || h.cls != b.cls || h.cls == sdk::naval::ship::kJackdaw || IsResOther(h.ent, &b)) continue;
             bool taken = false;
             for (const Bound& o : g_b) if (o.used && o.ent == h.ent) { taken = true; break; }
             if (taken) continue;
@@ -459,19 +456,19 @@ void Bind() {
             continue;
         }
         b.res = nullptr;
-        if (b.res != g_list[best].ent) engine::ship::Untrack(b.res);
+        if (b.res != g_list[best].ent) sdk::naval::ship::Untrack(b.res);
         b.ent = g_list[best].ent; b.gen = tick::WorldGen(); b.hist = 0; ++g_binds;
-        engine::ship::Track(b.ent);   // [Coop] RemoveOnce
+        sdk::naval::ship::Track(b.ent);   // [Coop] RemoveOnce
         b.wj = Jit{}; b.aj = Jit{}; b.oj = Jit{}; b.haveW = false; b.lastWUs = 0;
-        b.driveOff = engine::ship::DriveOff(b.ent, &b.comp, &b.saved);
+        b.driveOff = sdk::naval::ship::DriveOff(b.ent, &b.comp, &b.saved);
         if (b.driveOff) ++g_driveOff; else ++g_noDrive;
         static uint32_t s_lines = 0;
         if (s_lines++ < 200) LOGI("[Ship] bind %08X class %u -> hull %p at %.0f m from its host ship, drive off %d host %llu us\n", b.netId,
                                   (unsigned)b.cls, b.ent, sqrtf(bestD), b.driveOff ? 1 : 0, (unsigned long long)net::HostNowUs());
         CrashCtx::Crumb("ship bind", (uint32_t)(uintptr_t)b.ent, b.netId);
         if (Cfg().naval) {   // the bound hull is the host's ship: its damage goes there (engine/pvp detour)
-            b.gcl = engine::ship::Logic(b.ent);
-            if (b.gcl) engine::pvp::SetReplica((int)(&b - g_b), b.gcl, b.ent, b.netId);
+            b.gcl = sdk::naval::ship::Logic(b.ent);
+            if (b.gcl) sdk::naval::pvp::SetReplica((int)(&b - g_b), b.gcl, b.ent, b.netId);
         }
     }
 }
@@ -480,13 +477,13 @@ void Drive(uint64_t nowUs) {
     const int64_t T = (int64_t)net::HostAtLocal(nowUs) - (int64_t)Cfg().aiShipDelayMs * 1000;
     for (Bound& b : g_b) {
         if (!b.used || !b.ent) continue;
-        const bool engineRemoved = engine::ship::RemoveRequested(b.ent);   // [Coop] RemoveOnce: a travel's World sweep
-        if (!engine::ship::IsShip(b.ent) || b.gen != tick::WorldGen() || engineRemoved) {   // freed: no restore
+        const bool engineRemoved = sdk::naval::ship::RemoveRequested(b.ent);   // [Coop] RemoveOnce: a travel's World sweep
+        if (!sdk::naval::ship::IsShip(b.ent) || b.gen != tick::WorldGen() || engineRemoved) {   // freed: no restore
             CrashCtx::Crumb("hull lost", (uint32_t)(uintptr_t)b.ent, b.netId);
             if (engineRemoved) { ++g_engineRemoved; LOGI("[Ship] bound hull %p of %08X: the engine queued its removal; forgotten, not removed again\n", b.ent, b.netId); }
-            engine::ship::Untrack(b.ent);
-            engine::ship::ClearSail(b.sailComp); b.sailComp = 0;
-            engine::pvp::SetReplica((int)(&b - g_b), nullptr, nullptr, 0);
+            sdk::naval::ship::Untrack(b.ent);
+            sdk::naval::ship::ClearSail(b.sailComp); b.sailComp = 0;
+            sdk::naval::pvp::SetReplica((int)(&b - g_b), nullptr, nullptr, 0);
             if (b.parked) { b.parked = false; b.used = false; }   // [Coop] ShipReentry: nothing left to keep
             b.pairLogged = false; b.cripPosted = false;
             b.ent = nullptr; b.driveOff = false; b.ours = false; b.gcl = nullptr; ++g_unbinds; continue;
@@ -507,10 +504,10 @@ void Drive(uint64_t nowUs) {
         if (Cfg().shipDamage && b.haveDmg && !b.boarding && nowUs - b.dmgApplyUs >= 250000) {   // [Coop] ShipDamage, 4 Hz
             b.dmgApplyUs = nowUs;
             int res;
-            if (Cfg().shipDamage == 1) res = engine::shipstate::Write(b.ent, b.dmg);
+            if (Cfg().shipDamage == 1) res = sdk::naval::state::Write(b.ent, b.dmg);
             else {   // 2: measure only
                 static shipwire::Damage s_l; static int s_idx[8];
-                res = engine::shipstate::Read(b.ent, &s_l) ? shipwire::DamageDiff(b.dmg, s_l, s_idx, 8) : -2;
+                res = sdk::naval::state::Read(b.ent, &s_l) ? shipwire::DamageDiff(b.dmg, s_l, s_idx, 8) : -2;
             }
             if (res == 0) ++g_dmgEq; else if (res > 0) { if (Cfg().shipDamage == 1) { ++g_dmgSet; g_dmgStages += (uint32_t)res; } else ++g_dmgNe; }
             else if (res == -1) ++g_dmgMis; else ++g_dmgFail;
@@ -523,10 +520,10 @@ void Drive(uint64_t nowUs) {
             }
         }
         if (Cfg().shipSails && b.hostSail >= 0) {   // [Coop] ShipSails: check what the last apply left, then (re)register
-            engine::ship::Requested q{};
-            if (engine::ship::GetRequested(b.ent, &q)) { if ((int)q.sail == b.hostSail) ++g_sailEq; else ++g_sailNe; }
+            sdk::naval::ship::Requested q{};
+            if (sdk::naval::ship::GetRequested(b.ent, &q)) { if ((int)q.sail == b.hostSail) ++g_sailEq; else ++g_sailNe; }
             if (Cfg().shipSails == 1) {   // 2 = measure only (the control)
-                b.sailComp = engine::ship::SetSail(b.ent, (uint32_t)b.hostSail);
+                b.sailComp = sdk::naval::ship::SetSail(b.ent, (uint32_t)b.hostSail);
                 if (!b.sailComp) ++g_sailNoComp;
             }
         }
@@ -535,16 +532,16 @@ void Drive(uint64_t nowUs) {
         // host (150 -> -1250) never reached it: the lookup is retried once a second
         if (Cfg().naval && !b.gcl && nowUs - b.gclTryUs >= 1000000) {
             b.gclTryUs = nowUs;
-            b.gcl = engine::ship::Logic(b.ent);
-            if (b.gcl) engine::pvp::SetReplica((int)(&b - g_b), b.gcl, b.ent, b.netId);
+            b.gcl = sdk::naval::ship::Logic(b.ent);
+            if (b.gcl) sdk::naval::pvp::SetReplica((int)(&b - g_b), b.gcl, b.ent, b.netId);
         }
         if (Cfg().naval && b.gcl && b.hostMax > 0.0f) {   // the host's hull, through our hull's own setter (cripple, sink)
             float lh = -1.0f, lm = -1.0f; int lc = -1;
             // [Coop] NavalMaxMirror: the host's max first, so the setter's cripple floor (settings+0x58 x max) and the hull
             // ratio match the host's; re-checked every tick (the ship's data setter sub_1226A70 may reset it)
-            if (Cfg().navalMaxMirror && engine::pvp::ShipHull(b.gcl, b.ent, &lh, &lm, &lc) && fabsf(lm - b.hostMax) > 0.01f) {
-                const bool ok = engine::pvp::SetMaxHullEngine(b.gcl, b.ent, b.hostMax);
-                float nm = -1.0f; engine::pvp::ShipHull(b.gcl, b.ent, nullptr, &nm, nullptr);
+            if (Cfg().navalMaxMirror && sdk::naval::pvp::ShipHull(b.gcl, b.ent, &lh, &lm, &lc) && fabsf(lm - b.hostMax) > 0.01f) {
+                const bool ok = sdk::naval::pvp::SetMaxHullEngine(b.gcl, b.ent, b.hostMax);
+                float nm = -1.0f; sdk::naval::pvp::ShipHull(b.gcl, b.ent, nullptr, &nm, nullptr);
                 if (ok) ++g_navMaxSets; else ++g_navMaxFail;
                 b.tried = false;   // the hull goes through the setter again against the new max
                 static uint32_t s_mx = 0;
@@ -555,37 +552,37 @@ void Drive(uint64_t nowUs) {
             if (Cfg().shipCripple && !b.hostCrip) b.cripPosted = false;   // repaired on the host: a new cripple may post again
             if (Cfg().shipCripple && b.hostCrip == 1 && !b.hostSink && !b.cripPosted) {   // [Coop] ShipCripple (ship-visuals.md R4)
                 b.cripPosted = true;
-                const uint32_t st = engine::naval::States(b.gcl, b.ent);
-                const bool posted = st && !(st & (engine::naval::kCrippled | engine::naval::kSinking | engine::naval::kSunk)) &&
-                                    engine::naval::PostCripple(b.gcl, b.ent);
+                const uint32_t st = sdk::naval::rules::States(b.gcl, b.ent);
+                const bool posted = st && !(st & (sdk::naval::rules::kCrippled | sdk::naval::rules::kSinking | sdk::naval::rules::kSunk)) &&
+                                    sdk::naval::rules::PostCripple(b.gcl, b.ent);
                 if (posted) ++g_cripPosts; else ++g_cripFail;
                 LOGI("[Naval] bound ship %08X: the host's is crippled, cripple event posted %d (state %02X) host %llu us\n", b.netId, posted ? 1 : 0, st,
                      (unsigned long long)net::HostAtLocal(nowUs));
             }
-            if (b.hostSink && engine::pvp::ShipHull(b.gcl, b.ent, &lh, &lm, &lc)) {
+            if (b.hostSink && sdk::naval::pvp::ShipHull(b.gcl, b.ent, &lh, &lm, &lc)) {
                 // S-naval run 3: a host ship rammed from 900 to -400 sank there, while our setter floored the same value at
                 // 1 and crippled ours (its cripple rule saw no attacker here): the host's sink is the engine's sink event
                 // here, and the hull follows raw (no setter transitions)
                 if (!b.sinkPosted) {
                     b.sinkPosted = true;
-                    const uint32_t st = engine::naval::States(b.gcl, b.ent);
-                    const bool posted = !(st & (engine::naval::kSinking | engine::naval::kSunk)) && engine::naval::PostSink(b.gcl, b.ent);
+                    const uint32_t st = sdk::naval::rules::States(b.gcl, b.ent);
+                    const bool posted = !(st & (sdk::naval::rules::kSinking | sdk::naval::rules::kSunk)) && sdk::naval::rules::PostSink(b.gcl, b.ent);
                     LOGI("[Naval] bound ship %08X: the host's is sinking, sink event posted %d (state %02X) host %llu us\n", b.netId, posted ? 1 : 0, st,
                          (unsigned long long)net::HostAtLocal(nowUs));
                 }
                 if (fabsf(lh - b.hostHull) > 0.01f) {
-                    engine::pvp::SetHull(b.gcl, b.hostHull);
-                    float nh = -1.0f; engine::pvp::ShipHull(b.gcl, b.ent, &nh, nullptr, nullptr);
+                    sdk::naval::pvp::SetHull(b.gcl, b.hostHull);
+                    float nh = -1.0f; sdk::naval::pvp::ShipHull(b.gcl, b.ent, &nh, nullptr, nullptr);
                     LOGI("[Naval] mirror %08X hull %.1f -> %.1f (host %.1f/%.1f crip %d) local crip %d -> %d ok 1 host %llu us\n", b.netId, lh, nh,
                          b.hostHull, b.hostMax, b.hostCrip, lc, lc, (unsigned long long)net::HostAtLocal(nowUs));
                 }
-            } else if (engine::pvp::ShipHull(b.gcl, b.ent, &lh, &lm, &lc)) {
+            } else if (sdk::naval::pvp::ShipHull(b.gcl, b.ent, &lh, &lm, &lc)) {
                 if (fabsf(lh - b.hostHull) > 0.01f && (!b.tried || b.hostHull != b.lastTried)) {
                     b.lastTried = b.hostHull; b.tried = true;
-                    const bool ok = engine::pvp::SetHullEngine(b.gcl, b.ent, b.hostHull);
+                    const bool ok = sdk::naval::pvp::SetHullEngine(b.gcl, b.ent, b.hostHull);
                     if (ok) ++g_navMirrors; else ++g_navMirrorFail;
                     float nh = -1.0f; int nc = -1;
-                    engine::pvp::ShipHull(b.gcl, b.ent, &nh, nullptr, &nc);
+                    sdk::naval::pvp::ShipHull(b.gcl, b.ent, &nh, nullptr, &nc);
                     static uint32_t s_ml = 0;
                     if (s_ml++ < 2000)
                         LOGI("[Naval] mirror %08X hull %.1f -> %.1f (host %.1f/%.1f crip %d) local crip %d -> %d ok %d host %llu us\n", b.netId, lh, nh,
@@ -599,14 +596,14 @@ void Drive(uint64_t nowUs) {
         }
         // jitter on what the hull actually did since the last write (v1 [ShipSmooth]: frames over 15 m/s^2, steps over 1 m)
         float a[3], q[4];
-        if (engine::ship::Pose(b.ent, a, q) && b.haveW) {   // residual: what moved the hull between our write and this read
+        if (sdk::naval::ship::Pose(b.ent, a, q) && b.haveW) {   // residual: what moved the hull between our write and this read
             const float r = sqrtf((a[0] - b.lastW[0]) * (a[0] - b.lastW[0]) + (a[1] - b.lastW[1]) * (a[1] - b.lastW[1]) + (a[2] - b.lastW[2]) * (a[2] - b.lastW[2]));
             ++g_resN; g_resSum += r; if (r > 0.001f) ++g_res1; if (r > 0.005f) ++g_res5; if (r > 0.02f) ++g_res20;
         }
         // A1 (corrected 2026-11-30, pre-registered before run 14): the pose read here is the previous frame's write (run 13:
         // residual 0 on 60196 reads), so it is paired with that write's tick time. The old pairing with this tick's time
         // charged every uneven frame time as acceleration: natural engine ships on the host scored 17.10 % with it.
-        if (engine::ship::Pose(b.ent, a, q)) {
+        if (sdk::naval::ship::Pose(b.ent, a, q)) {
             bool over = false; float st = 0;
             if (JitStep(b.oj, a, nowUs, &over, &st)) { ++g_oldFrames; if (over) ++g_oldOver; }   // the old pairing, recorded
             if (b.haveW && JitStep(b.aj, a, b.lastWUs, &over, &st)) { ++g_accFrames; if (over) ++g_accJit; if (st > 1.0f) ++g_pops; }
@@ -618,7 +615,7 @@ void Drive(uint64_t nowUs) {
         HookMath::Quaternion qq; qq.x = p.quat[0]; qq.y = p.quat[1]; qq.z = p.quat[2]; qq.w = p.quat[3];
         HookMath::Transform m; HookMath::ToMatrix(&qq, &m);
         m.M41 = p.pos[0]; m.M42 = p.pos[1]; m.M43 = p.pos[2]; m.M44 = 1.0f;
-        engine::ship::Drive(b.ent, m, true);
+        sdk::naval::ship::Drive(b.ent, m, true);
         ++g_writes;
         { bool over = false; float st = 0; if (JitStep(b.wj, p.pos, nowUs, &over, &st)) { ++g_wFrames; if (over) ++g_wOver; } }
         memcpy(b.lastW, p.pos, sizeof(b.lastW)); b.haveW = true; b.lastWUs = nowUs;
@@ -651,15 +648,15 @@ void Track(uint64_t nowUs) {
     const uint64_t host = net::HostAtLocal(nowUs);   // the time this tick's poses stand for (run 10 fix, above)
     struct C { uint32_t id; void* ent; float d; void* gcl; };
     C c[kMax]; int nc = 0;
-    if (net::IsHost()) { for (const HostShip& h : g_host) if (h.used && h.lastSentUs == g_lastStreamTickUs) /* streamed this cycle only */ { float p[3], q[4]; if (engine::ship::Pose(h.ent, p, q)) c[nc++] = C{ h.netId, h.ent, Planar2(p, me), h.gcl }; } }
-    else for (const Bound& b : g_b) if (b.used && b.ent) { float p[3], q[4]; if (engine::ship::Pose(b.ent, p, q)) c[nc++] = C{ b.netId, b.ent, Planar2(p, me), b.gcl }; }
+    if (net::IsHost()) { for (const HostShip& h : g_host) if (h.used && h.lastSentUs == g_lastStreamTickUs) /* streamed this cycle only */ { float p[3], q[4]; if (sdk::naval::ship::Pose(h.ent, p, q)) c[nc++] = C{ h.netId, h.ent, Planar2(p, me), h.gcl }; } }
+    else for (const Bound& b : g_b) if (b.used && b.ent) { float p[3], q[4]; if (sdk::naval::ship::Pose(b.ent, p, q)) c[nc++] = C{ b.netId, b.ent, Planar2(p, me), b.gcl }; }
     for (int i = 1; i < nc; ++i) { const C x = c[i]; int j = i - 1; while (j >= 0 && c[j].d > x.d) { c[j + 1] = c[j]; --j; } c[j + 1] = x; }
     for (int i = 0; i < nc && i < 8; ++i) {
         float p[3], q[4];
-        if (!engine::ship::Pose(c[i].ent, p, q)) continue;
+        if (!sdk::naval::ship::Pose(c[i].ent, p, q)) continue;
         ++s_trackLines;
         float hp = -1.0f, mx = -1.0f; int cr = -1;
-        if (Cfg().naval) engine::pvp::ShipHull(c[i].gcl, c[i].ent, &hp, &mx, &cr);
+        if (Cfg().naval) sdk::naval::pvp::ShipHull(c[i].gcl, c[i].ent, &hp, &mx, &cr);
         LOGI("[Ship] track %08X %s pos %.2f %.2f %.2f dist %.0f host %llu us hull %.1f/%.1f crip %d\n", c[i].id, net::IsHost() ? "host" : "bound", p[0], p[1], p[2],
              sqrtf(c[i].d), (unsigned long long)host, hp, mx, cr);
     }
@@ -670,7 +667,7 @@ void Stats(uint64_t nowUs) {
     g_lastStatsUs = nowUs;
     if (Cfg().navNullGuard) {
         static uint32_t s_lastTaken = 0;
-        const uint32_t t = engine::naval::NavNullTaken();
+        const uint32_t t = sdk::naval::rules::NavNullTaken();
         if (t != s_lastTaken) { LOGW("[Ship] nav null guard took the null exit %u time(s) (crash 0x01A64ADA avoided)\n", t); s_lastTaken = t; }
     }
     if (Cfg().clientLookupGuard) {
@@ -682,7 +679,7 @@ void Stats(uint64_t nowUs) {
     }
     if (Cfg().propCacheGuard) {
         static uint32_t s_lastCleared = 0;
-        const uint32_t c = engine::naval::PropCacheCleared();
+        const uint32_t c = sdk::naval::rules::PropCacheCleared();
         if (c != s_lastCleared) { LOGI("[Ship] prop cache guard: %u state-4 releases resolved again\n", c); s_lastCleared = c; }
     }
     if (Cfg().shipLook || Cfg().shipDamage || Cfg().shipReentry || Cfg().shipCripple) {
@@ -712,11 +709,11 @@ void Stats(uint64_t nowUs) {
         if (hm && Planar2(b.last, me) <= kNearM * kNearM) { if (b.ent) ++bound1k; else ++unbound1k; }
     }
     if (hm) {
-        void* mine = engine::ship::PlayerShip();
-        const int n = engine::ship::List(g_list, kMax);
+        void* mine = sdk::naval::ship::PlayerShip();
+        const int n = sdk::naval::ship::List(g_list, kMax);
         for (int i = 0; i < n; ++i) {
-            const engine::ship::Hull& h = g_list[i];
-            if (h.ent == mine || h.cls == engine::ship::kJackdaw || Planar2(h.pos, me) > kNearM * kNearM) continue;
+            const sdk::naval::ship::Hull& h = g_list[i];
+            if (h.ent == mine || h.cls == sdk::naval::ship::kJackdaw || Planar2(h.pos, me) > kNearM * kNearM) continue;
             ++local1k;
             bool isBound = false;
             for (const Bound& b : g_b) if (b.used && b.ent == h.ent) { isBound = true; break; }
@@ -737,13 +734,13 @@ void Stats(uint64_t nowUs) {
          g_wFrames, g_wOver, g_wFrames ? 100.0 * g_wOver / g_wFrames : 0.0, g_resN, g_resN ? g_resSum / g_resN : 0.0, g_res1, g_res5, g_res20,
          g_oldFrames, g_oldOver, g_oldFrames ? 100.0 * g_oldOver / g_oldFrames : 0.0);
     if (Cfg().shipSails && !net::IsHost())
-        LOGI("[Stats] shipsails applied=%u eq=%u ne=%u noComp=%u\n", engine::ship::SailApplied(), g_sailEq, g_sailNe, g_sailNoComp);
+        LOGI("[Stats] shipsails applied=%u eq=%u ne=%u noComp=%u\n", sdk::naval::ship::SailApplied(), g_sailEq, g_sailNe, g_sailNoComp);
     if (Cfg().shipReplay) {
         const sdk::spawn::ShipStats s = sdk::spawn::GetShips();
         LOGI("[Stats] shipreplay removed=%u engineRemoved=%u watchHits=%u watchFull=%u settleWaits=%u nearSpawn=%u cloneFail=%u lib=%u libCls=%u wants=%u asked=%u noSpec=%u throttle=%u gaveUp=%u fired=%u submitFail=%u built=%u classMiss=%u "
              "timeouts=%u badSpec=%u unarmed=%u busy=%u (st1 %u st2 %u bad %u other %u) declSlot=%u | res got=%u given=%u orphan=%u bound=%u lost=%u | ownerSwap=%u miss=%u late=%u "
              "bw restored=%u decl=%u kept=%u early=%u | redir=%u fail=%u owned=%u | inf live=%u dead=%u reqDtor=%u | fo4=%u fo10=%u fo19=%u\n",
-             g_removed, g_engineRemoved, engine::ship::RemoveWatchHits(), engine::ship::RemoveWatchFull(), g_settleWaits, s.nearSpawn, s.cloneFail, s.lib, s.libCls, s.wants, g_wantsAsked, s.noSpec, s.throttle, s.gaveUp, s.fired, s.submitFail, s.built, s.classMiss, s.timeouts,
+             g_removed, g_engineRemoved, sdk::naval::ship::RemoveWatchHits(), sdk::naval::ship::RemoveWatchFull(), g_settleWaits, s.nearSpawn, s.cloneFail, s.lib, s.libCls, s.wants, g_wantsAsked, s.noSpec, s.throttle, s.gaveUp, s.fired, s.submitFail, s.built, s.classMiss, s.timeouts,
              s.badSpec, s.unarmed, s.busy, s.busy1, s.busy2, s.busyBad, s.busyOther, s.declSlot, g_resGot, g_resGiven, g_resOrphan, g_resBound, g_resLost, s.ownerSwap, s.ownerSwapMiss,
              s.lateRestore, s.bwRestored, s.bwRestoredDecl, s.bwKept, s.bwEarly, s.redir, s.redirFail, s.redirOwned, s.infLive, s.infDead, s.reqDtor,
              s.adopt4, s.adopt10, s.released19);
@@ -755,7 +752,7 @@ void Stats(uint64_t nowUs) {
 // own ShipDamageEvent on its ship with its ghost of the guest's Jackdaw as the attacker; the hull comes back in the stream
 // and the guest's hull takes it through its own setter. An AI ship's hit on a partner's ghost goes to that partner
 // (kNavalAiHit), whose copy queues the event on its own Jackdaw with the bound hull of that ship as the attacker.
-struct NavIn { uint8_t peer; uint16_t type; uint32_t netId; engine::pvp::Hit h; };
+struct NavIn { uint8_t peer; uint16_t type; uint32_t netId; sdk::naval::pvp::Hit h; };
 NavIn    g_nin[32]; int g_ninN = 0;
 uint32_t n_tx = 0, n_txFail = 0, n_rx = 0, n_applied = 0, n_applyFail = 0, n_noShip = 0, n_noAttacker = 0, n_test = 0, n_aiTest = 0;
 uint64_t g_navTestUs = 0, g_navAiTestUs = 0;
@@ -791,7 +788,7 @@ void OnNaval(const net::InEvent& in) {
     if (g_ninN < 32) g_nin[g_ninN++] = n;
 }
 
-bool SendNaval(uint8_t peer, uint16_t type, uint32_t netId, const engine::pvp::Hit& h, const char* what, uint64_t nowUs) {
+bool SendNaval(uint8_t peer, uint16_t type, uint32_t netId, const sdk::naval::pvp::Hit& h, const char* what, uint64_t nowUs) {
     net::Event e; e.type = type; e.netId = netId;
     net::Writer w(e.data, sizeof(e.data));
     shiphit::Write(w, h);
@@ -803,8 +800,8 @@ bool SendNaval(uint8_t peer, uint16_t type, uint32_t netId, const engine::pvp::H
     return ok;
 }
 
-engine::pvp::Hit TestHit(const float at[3], const float from[3], float damage, uint32_t volley) {
-    engine::pvp::Hit t{};
+sdk::naval::pvp::Hit TestHit(const float at[3], const float from[3], float damage, uint32_t volley) {
+    sdk::naval::pvp::Hit t{};
     float d[3] = { at[0] - from[0], at[1] - from[1], 0.0f };
     const float l = sqrtf(d[0] * d[0] + d[1] * d[1]);
     for (int k = 0; k < 3; ++k) { t.pos[k] = at[k]; t.dir[k] = l > 0.5f ? d[k] / l : 0.0f; t.normal[k] = -t.dir[k]; }
@@ -815,16 +812,16 @@ engine::pvp::Hit TestHit(const float at[3], const float from[3], float damage, u
 }
 
 void NavalTick(uint64_t nowUs) {
-    void* mine = engine::ship::PlayerShip();
-    engine::pvp::SetSelf(mine);
+    void* mine = sdk::naval::ship::PlayerShip();
+    sdk::naval::pvp::SetSelf(mine);
     if (mine != g_selfGclOf || (!g_selfGcl && nowUs - g_selfGclUs > 1000000)) {
-        g_selfGclOf = mine; g_selfGclUs = nowUs; g_selfGcl = mine ? engine::ship::Logic(mine) : nullptr;
-        engine::pvp::SetSelfGcl(g_selfGcl);
+        g_selfGclOf = mine; g_selfGclUs = nowUs; g_selfGcl = mine ? sdk::naval::ship::Logic(mine) : nullptr;
+        sdk::naval::pvp::SetSelfGcl(g_selfGcl);
     }
     const bool host = net::IsHost();
-    if (!host) engine::pvp::SetHostCovers(engine::ship::IsShip(peership::GhostEntity(0)));   // UNVERIFIED: the host has ours iff we have its
-    engine::pvp::NavalHit nh{};
-    while (engine::pvp::TakeNaval(&nh)) {
+    if (!host) sdk::naval::pvp::SetHostCovers(sdk::naval::ship::IsShip(peership::GhostEntity(0)));   // UNVERIFIED: the host has ours iff we have its
+    sdk::naval::pvp::NavalHit nh{};
+    while (sdk::naval::pvp::TakeNaval(&nh)) {
         if (nh.kind == 1 && !host) SendNaval(0, wire::kNavalHit, nh.netId, nh.h, "hit relayed to the host", nowUs);
         else if (nh.kind == 2 && host) {
             // S-sea-defaults run 4: the host's AI ships fired at the guest's ghost unprovoked (91 hits in 7 min; the host's own
@@ -842,16 +839,16 @@ void NavalTick(uint64_t nowUs) {
         void* target = nullptr; void* attacker = nullptr; float before = -1.0f, mx = -1.0f; int crip = -1;
         if (host) {   // the guest hit our AI ship: its ghost here stands for its Jackdaw
             NoteEngage(n.peer, n.netId, nowUs);   // that ship may now fight back at the guest (the AI-hit relay's gate)
-            for (const HostShip& h : g_host) if (h.used && h.netId == n.netId) { target = h.ent; engine::pvp::ShipHull(h.gcl, h.ent, &before, &mx, &crip); break; }
+            for (const HostShip& h : g_host) if (h.used && h.netId == n.netId) { target = h.ent; sdk::naval::pvp::ShipHull(h.gcl, h.ent, &before, &mx, &crip); break; }
             attacker = peership::GhostEntity(n.peer);
         } else {      // the host's AI ship hit our ghost there: our bound hull of it stands for it
             target = mine;
             if (Bound* b = ById(n.netId)) attacker = b->ent;
-            engine::pvp::ShipHull(g_selfGcl, mine, &before, &mx, &crip);
+            sdk::naval::pvp::ShipHull(g_selfGcl, mine, &before, &mx, &crip);
         }
         if (!target) ++n_noShip;
         if (!attacker) ++n_noAttacker;
-        const bool ok = target && engine::pvp::Apply(target, attacker, n.h);   // attacker may be null (engine/pvp Apply)
+        const bool ok = target && sdk::naval::pvp::Apply(target, attacker, n.h);   // attacker may be null (engine/pvp Apply)
         if (ok) ++n_applied; else ++n_applyFail;
         LOGI("[Naval] %s %08X from peer %u: volley %08X damage %.1f ok %d (target %p attacker %p) hull %.1f/%.1f crip %d host %llu us\n",
              host ? "hit applied on host ship" : "ai hit applied from", n.netId, n.peer, n.h.volley, n.h.damage, ok ? 1 : 0, target, attacker,
@@ -861,7 +858,7 @@ void NavalTick(uint64_t nowUs) {
 #ifdef AC4COOP_DEVTOOLS
     float me[3], q[4];
     // [Dev] NavalTestHitSec (guest): a synthetic hit on one bound hull (sticky while it floats) every N s, 8 % of its max
-    if (const int sec = Cfg().devNavalTestHitSec; sec > 0 && !host && mine && engine::ship::Pose(mine, me, q)) {
+    if (const int sec = Cfg().devNavalTestHitSec; sec > 0 && !host && mine && sdk::naval::ship::Pose(mine, me, q)) {
         if (!g_navTestUs) g_navTestUs = nowUs;
         if (nowUs - g_navTestUs >= (uint64_t)sec * 1000000) {
             g_navTestUs = nowUs;
@@ -876,17 +873,17 @@ void NavalTick(uint64_t nowUs) {
                 t = nullptr; float best = 1000.0f * 1000.0f;
                 for (Bound& b : g_b) {
                     float p[3], bq[4];
-                    if (!b.used || !b.ent || b.hostMax <= 0.0f || spent(b) || !engine::ship::Pose(b.ent, p, bq)) continue;
+                    if (!b.used || !b.ent || b.hostMax <= 0.0f || spent(b) || !sdk::naval::ship::Pose(b.ent, p, bq)) continue;
                     const float d = Planar2(p, me);
                     if (d < best) { best = d; t = &b; }
                 }
             }
             float p[3], bq[4];
-            if (t && engine::ship::Pose(t->ent, p, bq)) {
+            if (t && sdk::naval::ship::Pose(t->ent, p, bq)) {
                 g_navTarget = t->netId;
                 const float pct = Cfg().devNavalTestHitPct > 0 ? 0.01f * (float)Cfg().devNavalTestHitPct : 0.08f;
                 SendNaval(0, wire::kNavalHit, t->netId, TestHit(p, me, pct * t->hostMax, 0x7E5A0000u + (++n_test)), "test hit sent to the host", nowUs);
-                engine::pvp::NoteTestHit(t->netId);   // 2026-12-07 S-capture run 1: else the plunder rule saw no hit of ours
+                sdk::naval::pvp::NoteTestHit(t->netId);   // 2026-12-07 S-capture run 1: else the plunder rule saw no hit of ours
             }
         }
     }
@@ -898,11 +895,11 @@ void NavalTick(uint64_t nowUs) {
             for (uint8_t peer = 1; peer < net::kMaxPeers; ++peer) {
                 void* ghost = peership::GhostEntity(peer);
                 float gp[3], gq[4], gmax = -1.0f;
-                if (!ghost || !engine::ship::Pose(ghost, gp, gq) || !peership::GhostHull(peer, nullptr, &gmax)) continue;
+                if (!ghost || !sdk::naval::ship::Pose(ghost, gp, gq) || !peership::GhostHull(peer, nullptr, &gmax)) continue;
                 const HostShip* a = nullptr; float best = 1000.0f * 1000.0f, ap[3] = {};
                 for (const HostShip& h : g_host) {
                     float p[3], hq[4];
-                    if (!h.used || !engine::ship::Pose(h.ent, p, hq)) continue;
+                    if (!h.used || !sdk::naval::ship::Pose(h.ent, p, hq)) continue;
                     const float d = Planar2(p, gp);
                     if (d < best) { best = d; a = &h; memcpy(ap, p, sizeof(ap)); }
                 }
@@ -914,9 +911,9 @@ void NavalTick(uint64_t nowUs) {
 }
 
 void NavalStatsLine() {
-    const engine::pvp::NavalStats s = engine::pvp::GetNavalStats();
+    const sdk::naval::pvp::NavalStats s = sdk::naval::pvp::GetNavalStats();
     float sh = -1.0f, sm = -1.0f; int sc = -1;
-    engine::pvp::ShipHull(g_selfGcl, g_selfGclOf, &sh, &sm, &sc);
+    sdk::naval::pvp::ShipHull(g_selfGcl, g_selfGclOf, &sh, &sm, &sc);
     LOGI("[Stats] naval %s replicaEvents=%u replicaOther=%u toHost=%u aiOnGhost=%u ownDropped=%u dropped=%u | tx=%u txFail=%u rx=%u applied=%u applyFail=%u "
          "noShip=%u noAttacker=%u test=%u aiTest=%u | mirrors=%u mirrorFail=%u maxSets=%u maxFail=%u | self hull %.1f/%.1f | aiGated=%u\n",
          net::IsHost() ? "host" : "guest", s.replicaEvents, s.replicaOther, s.toHost, s.aiOnGhost, s.ownDropped, s.dropped, n_tx, n_txFail, n_rx, n_applied,
@@ -954,24 +951,24 @@ void OnBoard(const net::InEvent& in) {
             // GcLShip+0x6B8, 0x12251ED) while the guest boarded it; the guest's copy, reading Boarded, did not time out.
             // So the host's ship reads Boarded too (the sub-chart's own start event) until the outcome.
             h->boardPeer = (uint8_t)(in.peer + 1); ++b_starts;
-            ok = engine::naval::PostBoard(h->gcl, h->ent, true);
+            ok = sdk::naval::rules::PostBoard(h->gcl, h->ent, true);
         }
         if (phase == 2) {
             ++b_overs;   // boardPeer stays until the ship sinks or goes (BoardTick), so our own Boarded read is not "host boards"
-            if (outcome == 4) ok = engine::naval::PostSink(h->gcl, h->ent);
-            else if (outcome == 1) ok = engine::naval::Despawn(h->ent);
-            else { engine::naval::PostBoard(h->gcl, h->ent, false); h->boardPeer = 0; h->boardCancelUs = clock::NowUs(); }
+            if (outcome == 4) ok = sdk::naval::rules::PostSink(h->gcl, h->ent);
+            else if (outcome == 1) ok = sdk::naval::rules::Despawn(h->ent);
+            else { sdk::naval::rules::PostBoard(h->gcl, h->ent, false); h->boardPeer = 0; h->boardCancelUs = clock::NowUs(); }
             if (outcome) ++b_applied;
         }
         LOGI("[Board] guest %u boarding of host ship %08X: phase %u outcome %u applied %d state %02X host %llu us\n", in.peer, in.ev.netId, phase, outcome,
-             ok ? 1 : 0, engine::naval::States(h->gcl, h->ent), (unsigned long long)net::HostNowUs());
+             ok ? 1 : 0, sdk::naval::rules::States(h->gcl, h->ent), (unsigned long long)net::HostNowUs());
     } else {
         if (in.peer != 0) return;   // review 2026-12-05 (F1): outcomes come from the host; a relayed guest's would sink our copy
         Bound* b = ById(in.ev.netId);
         bool ok = true;
         if (phase == 2 && b && b->ent && !b->boarding) {
-            if (outcome == 4) ok = engine::naval::PostSink(b->gcl, b->ent);
-            else if (outcome == 1) ok = b->ours ? (engine::naval::RemoveHull(b->ent, true, "boarded replay", clock::NowUs()), true) : engine::naval::Despawn(b->ent);
+            if (outcome == 4) ok = sdk::naval::rules::PostSink(b->gcl, b->ent);
+            else if (outcome == 1) ok = b->ours ? (sdk::naval::rules::RemoveHull(b->ent, true, "boarded replay", clock::NowUs()), true) : sdk::naval::rules::Despawn(b->ent);
             if (outcome) ++b_applied;
         }
         if (phase == 1) ++b_starts; else ++b_overs;
@@ -980,23 +977,23 @@ void OnBoard(const net::InEvent& in) {
     }
 }
 
-uint8_t Outcome(uint32_t st, bool gone) { return gone ? 1 : (st & (engine::naval::kSinking | engine::naval::kSunk)) ? 4 : 0; }
+uint8_t Outcome(uint32_t st, bool gone) { return gone ? 1 : (st & (sdk::naval::rules::kSinking | sdk::naval::rules::kSunk)) ? 4 : 0; }
 
 void BoardTick(uint64_t nowUs) {
     if (net::IsHost()) {
         for (HostShip& h : g_host) {
             if (!h.used || !h.gcl) continue;
-            const uint32_t st = engine::naval::States(h.gcl, h.ent);
+            const uint32_t st = sdk::naval::rules::States(h.gcl, h.ent);
             if (st != h.st) LOGI("[Board] host ship %08X state %02X -> %02X host %llu us\n", h.netId, h.st, st, (unsigned long long)net::HostNowUs());
             h.st = st;
-            const bool ended = !(st & engine::naval::kBoarded) || (st & (engine::naval::kSinking | engine::naval::kSunk));
-            if (h.boardPeer && (st & (engine::naval::kSinking | engine::naval::kSunk))) h.boardPeer = 0;   // the guest's boarding is decided
+            const bool ended = !(st & sdk::naval::rules::kBoarded) || (st & (sdk::naval::rules::kSinking | sdk::naval::rules::kSunk));
+            if (h.boardPeer && (st & (sdk::naval::rules::kSinking | sdk::naval::rules::kSunk))) h.boardPeer = 0;   // the guest's boarding is decided
             // review 2026-12-05 (S5): the boarding guest left (link down 10 s): its outcome never comes, so the boarding ends
             // here as a cancel (outcome 0's own path) instead of holding the ship Boarded for the rest of the session
             if (h.boardPeer && !net::PeerLive((uint8_t)(h.boardPeer - 1))) {
                 if (!h.boardPeerDownUs) h.boardPeerDownUs = nowUs;
                 else if (nowUs - h.boardPeerDownUs >= 10000000) {
-                    const bool ok = engine::naval::PostBoard(h.gcl, h.ent, false);
+                    const bool ok = sdk::naval::rules::PostBoard(h.gcl, h.ent, false);
                     LOGW("[Board] guest %u left while boarding host ship %08X: boarding cancelled (exit posted %d) host %llu us\n", h.boardPeer - 1, h.netId,
                          ok ? 1 : 0, (unsigned long long)net::HostNowUs());
                     h.boardPeer = 0; h.boardPeerDownUs = 0; h.boardCancelUs = nowUs;
@@ -1004,34 +1001,34 @@ void BoardTick(uint64_t nowUs) {
                 }
             } else h.boardPeerDownUs = 0;
             // review 2026-12-05 (second pass): after a cancel the exit lands later; until Boarded clears this is no boarding of ours
-            if (h.boardCancelUs && (!(st & engine::naval::kBoarded) || nowUs - h.boardCancelUs >= 30000000)) h.boardCancelUs = 0;
-            if ((st & engine::naval::kBoarded) && !ended && !h.localBoard && !h.boardPeer && !h.boardCancelUs) { h.localBoard = true; h.overPending = false; SendBoard(net::kAllPeers, h.netId, 1, 0, "host boards"); }
+            if (h.boardCancelUs && (!(st & sdk::naval::rules::kBoarded) || nowUs - h.boardCancelUs >= 30000000)) h.boardCancelUs = 0;
+            if ((st & sdk::naval::rules::kBoarded) && !ended && !h.localBoard && !h.boardPeer && !h.boardCancelUs) { h.localBoard = true; h.overPending = false; SendBoard(net::kAllPeers, h.netId, 1, 0, "host boards"); }
             if (h.localBoard) { g_localBoardId = h.netId; g_localBoardUs = nowUs; }
             // the end: idx 49 cleared, or the ship sinking / sunk (S-board run 2: the end event left idx 49 set beside Sinking)
             if (h.localBoard && ended && !h.overPending) { h.overPending = true; h.overUs = nowUs; }
             if (h.localBoard && h.overPending && nowUs - h.overUs >= 2000000) {
                 h.localBoard = false; h.overPending = false;
-                SendBoard(net::kAllPeers, h.netId, 2, Outcome(st, !engine::ship::IsShip(h.ent)), "host boarding over");
+                SendBoard(net::kAllPeers, h.netId, 2, Outcome(st, !sdk::naval::ship::IsShip(h.ent)), "host boarding over");
             }
         }
         return;
     }
     for (Bound& b : g_b) {
         if (!b.used) continue;
-        if (b.boarding && (!b.ent || !engine::ship::IsShip(b.ent))) {   // the ship left our world while we boarded it
+        if (b.boarding && (!b.ent || !sdk::naval::ship::IsShip(b.ent))) {   // the ship left our world while we boarded it
             b.boarding = false; b.overPending = false;
             SendBoard(0, b.netId, 2, 1, "guest boarding over");
             continue;
         }
         if (!b.ent || !b.gcl) continue;
-        const uint32_t st = engine::naval::States(b.gcl, b.ent);
+        const uint32_t st = sdk::naval::rules::States(b.gcl, b.ent);
         if (st != b.st) LOGI("[Board] bound ship %08X state %02X -> %02X host %llu us\n", b.netId, b.st, st, (unsigned long long)net::HostNowUs());
         b.st = st;
-        const bool ended = !(st & engine::naval::kBoarded) || (st & (engine::naval::kSinking | engine::naval::kSunk));
-        if ((st & engine::naval::kBoarded) && !ended && !b.boarding) {   // we board it: our copy runs it until the outcome
+        const bool ended = !(st & sdk::naval::rules::kBoarded) || (st & (sdk::naval::rules::kSinking | sdk::naval::rules::kSunk));
+        if ((st & sdk::naval::rules::kBoarded) && !ended && !b.boarding) {   // we board it: our copy runs it until the outcome
             b.boarding = true; b.overPending = false;
-            if (b.driveOff) { engine::ship::DriveRestore(b.ent, b.comp, b.saved); b.driveOff = false; }
-            engine::pvp::SetReplica((int)(&b - g_b), nullptr, nullptr, 0);
+            if (b.driveOff) { sdk::naval::ship::DriveRestore(b.ent, b.comp, b.saved); b.driveOff = false; }
+            sdk::naval::pvp::SetReplica((int)(&b - g_b), nullptr, nullptr, 0);
             SendBoard(0, b.netId, 1, 0, "guest boards");
         }
         if (b.boarding) { g_localBoardId = b.netId; g_localBoardUs = nowUs; }
@@ -1039,9 +1036,9 @@ void BoardTick(uint64_t nowUs) {
         if (b.boarding && b.overPending && nowUs - b.overUs >= 2000000) {
             b.boarding = false; b.overPending = false;
             SendBoard(0, b.netId, 2, Outcome(st, false), "guest boarding over");
-            if (!(st & (engine::naval::kSinking | engine::naval::kSunk))) {   // nothing decided: the host's ship again
-                b.driveOff = engine::ship::DriveOff(b.ent, &b.comp, &b.saved);
-                if (b.gcl) engine::pvp::SetReplica((int)(&b - g_b), b.gcl, b.ent, b.netId);
+            if (!(st & (sdk::naval::rules::kSinking | sdk::naval::rules::kSunk))) {   // nothing decided: the host's ship again
+                b.driveOff = sdk::naval::ship::DriveOff(b.ent, &b.comp, &b.saved);
+                if (b.gcl) sdk::naval::pvp::SetReplica((int)(&b - g_b), b.gcl, b.ent, b.netId);
             }
         }
     }
@@ -1050,11 +1047,11 @@ void BoardTick(uint64_t nowUs) {
     // BoardingPhase event, no battle), 20 s later 49 -> 48 and the sink event (a sink outcome): the plumbing, not a fight
     if (const int sec = Cfg().devBoardTestSec; sec > 0) {
         if (!g_boardTestId) {
-            for (Bound& b : g_b) if (b.used && b.ent && b.gcl && (b.st & engine::naval::kCrippled)) {
+            for (Bound& b : g_b) if (b.used && b.ent && b.gcl && (b.st & sdk::naval::rules::kCrippled)) {
                 if (!g_boardTestUs) g_boardTestUs = nowUs;
                 if (nowUs - g_boardTestUs >= (uint64_t)sec * 1000000) {
                     g_boardTestId = b.netId; g_boardTestOffUs = nowUs + 20000000; ++b_test;
-                    LOGI("[Board] dev test: boarding %08X (state %02X) on: %d host %llu us\n", b.netId, b.st, engine::naval::PostBoard(b.gcl, b.ent, true) ? 1 : 0,
+                    LOGI("[Board] dev test: boarding %08X (state %02X) on: %d host %llu us\n", b.netId, b.st, sdk::naval::rules::PostBoard(b.gcl, b.ent, true) ? 1 : 0,
                          (unsigned long long)net::HostNowUs());
                 }
                 break;
@@ -1063,7 +1060,7 @@ void BoardTick(uint64_t nowUs) {
             g_boardTestOffUs = 0;
             Bound* b = ById(g_boardTestId);
             if (b && b->ent && b->gcl) {
-                const bool off = engine::naval::PostBoard(b->gcl, b->ent, false), sink = engine::naval::PostSink(b->gcl, b->ent);
+                const bool off = sdk::naval::rules::PostBoard(b->gcl, b->ent, false), sink = sdk::naval::rules::PostSink(b->gcl, b->ent);
                 LOGI("[Board] dev test: boarding %08X off %d sink %d host %llu us\n", b->netId, off ? 1 : 0, sink ? 1 : 0, (unsigned long long)net::HostNowUs());
             }
         }
@@ -1077,9 +1074,9 @@ void HostJitter(uint64_t nowUs) {   // A1 control, every frame
     static uint64_t s_prevTick = 0;
     const uint64_t prev = s_prevTick; s_prevTick = nowUs;
     for (HostShip& h : g_host) {
-        if (!h.used || !engine::ship::IsShip(h.ent)) continue;
+        if (!h.used || !sdk::naval::ship::IsShip(h.ent)) continue;
         float a[3], q[4];
-        if (!engine::ship::Pose(h.ent, a, q)) continue;
+        if (!sdk::naval::ship::Pose(h.ent, a, q)) continue;
         bool over = false; float st = 0;
         if (JitStep(h.nat, a, nowUs, &over, &st)) { ++h_natFrames; if (over) ++h_natOver; }
         if (prev && JitStep(h.natP, a, prev, &over, &st)) { ++h_natPFrames; if (over) ++h_natPOver; }
@@ -1090,7 +1087,7 @@ void Tick(void*, uint64_t nowUs) {
     const uint32_t gen = tick::WorldGen();
     if (gen != g_gen) {   // a reload freed every hull
         g_gen = gen;
-        engine::ship::ClearAllSails();
+        sdk::naval::ship::ClearAllSails();
         for (Bound& b : g_b) b.sailComp = 0;
         // review 2026-12-05 (S2): a reload on our side is no outcome of the boarding: the host cancels it (outcome 0), where
         // BoardTick's ship-left path would have sent 1 (the host despawns its ship)
@@ -1099,11 +1096,11 @@ void Tick(void*, uint64_t nowUs) {
             b.boarding = false; b.overPending = false;
             if (Cfg().naval && Cfg().boarding) SendBoard(0, b.netId, 2, out, "guest boarding over (reload)");
         }
-        for (Bound& b : g_b) { engine::ship::Untrack(b.ent); engine::ship::Untrack(b.res); }
+        for (Bound& b : g_b) { sdk::naval::ship::Untrack(b.ent); sdk::naval::ship::Untrack(b.res); }
         for (Bound& b : g_b) { b.ent = nullptr; b.res = nullptr; b.ours = false; b.driveOff = false; b.buf.Clear(); b.gcl = nullptr; b.localKnown = false; b.tried = false;
                                if (b.parked) { b.parked = false; b.used = false; } b.pairLogged = false; b.cripPosted = false; }
-        for (int i = 0; i < engine::pvp::kSlots && i < kMax; ++i) engine::pvp::SetReplica(i, nullptr, nullptr, 0);
-        g_selfGcl = nullptr; g_selfGclOf = nullptr; engine::pvp::SetSelfGcl(nullptr);
+        for (int i = 0; i < sdk::naval::pvp::kSlots && i < kMax; ++i) sdk::naval::pvp::SetReplica(i, nullptr, nullptr, 0);
+        g_selfGcl = nullptr; g_selfGclOf = nullptr; sdk::naval::pvp::SetSelfGcl(nullptr);
     }
     if (Cfg().shipReplay && !net::IsHost()) sdk::spawn::Tick(nowUs);   // once per frame (also ticked by sync/owned)
     if (Cfg().shipLook) PumpLooks();
@@ -1117,7 +1114,7 @@ void Tick(void*, uint64_t nowUs) {
         if (nowUs - g_lastBindUs >= kBindUs) { g_lastBindUs = nowUs; Bind(); Expire(); }
         Drive(nowUs);
     }
-    engine::naval::ProbeTick(nowUs);   // crash 0x00539D6E: the bodies left near a hull we removed
+    sdk::naval::rules::ProbeTick(nowUs);   // crash 0x00539D6E: the bodies left near a hull we removed
     if (Cfg().naval && Cfg().boarding) BoardTick(nowUs);
     if (Cfg().naval) {
         NavalTick(nowUs);
@@ -1154,13 +1151,13 @@ void Init() {
     if (!sdk::spawn::keys::Install()) LOGW("[Ship] spawn hooks refused: the guest cannot decline its own naval traffic\n");
     sdk::spawn::keys::SetNavalDecline(&g_declineOn);
     if (Cfg().shipReplay && !sdk::spawn::Install()) LOGE("[Ship] spawnlib hooks refused: no ship replay\n");
-    if (Cfg().shipReplay && engine::ship::InstallDtorProbe()) LOGI("[Ship] dtor probe on (DevTools)\n");
+    if (Cfg().shipReplay && sdk::naval::ship::InstallDtorProbe()) LOGI("[Ship] dtor probe on (DevTools)\n");
     if (Cfg().propCacheGuard) {
-        if (engine::naval::InstallPropCacheGuard()) LOGI("[Ship] prop cache guard on (0x013EE7A0 release and 0x013F8850 set: the +0xB0 component is resolved again on each state-4 call)\n");
+        if (sdk::naval::rules::InstallPropCacheGuard()) LOGI("[Ship] prop cache guard on (0x013EE7A0 release and 0x013F8850 set: the +0xB0 component is resolved again on each state-4 call)\n");
         else LOGE("[Ship] prop cache guard refused\n");
     }
     if (Cfg().navNullGuard) {
-        if (engine::naval::InstallNavNullGuard()) LOGI("[Ship] nav null guard on (0x01A64AD0: returns 0 while SSrvNavigation +0xEC is null)\n");
+        if (sdk::naval::rules::InstallNavNullGuard()) LOGI("[Ship] nav null guard on (0x01A64AD0: returns 0 while SSrvNavigation +0xEC is null)\n");
         else LOGE("[Ship] nav null guard refused\n");
     }
     if (Cfg().clientLookupGuard) {
@@ -1169,14 +1166,14 @@ void Init() {
     }
     if (Cfg().naval) {
         if (!Cfg().peerShip) LOGW("[Naval] needs PeerShip=1 (the partner's ghost is the attacker on the host's copy): hits on AI ships will not apply\n");
-        if (engine::naval::InstallKeepCrippled()) LOGI("[Naval] crippled ships within 1000 m of a partner's ship are kept (0x01205379)\n");
+        if (sdk::naval::rules::InstallKeepCrippled()) LOGI("[Naval] crippled ships within 1000 m of a partner's ship are kept (0x01205379)\n");
         else LOGE("[Naval] crippled-ship sink call refused: a ship crippled far from us sinks here\n");
-        if (engine::pvp::InstallOnce()) LOGI("[Naval] on: the host owns its AI ships' hulls (ship damage handler 0x012295A0, hull setter 0x012279B0)\n");
+        if (sdk::naval::pvp::InstallOnce()) LOGI("[Naval] on: the host owns its AI ships' hulls (ship damage handler 0x012295A0, hull setter 0x012279B0)\n");
         else LOGE("[Naval] ship damage handler detour refused: no naval hits\n");
         net::OnEventType(wire::kNavalHit, &OnNaval);
         net::OnEventType(wire::kNavalAiHit, &OnNaval);
         if (Cfg().boarding) {
-            if (engine::naval::InitStates()) LOGI("[Board] on: boardings and their outcomes cross copies (statechart idx 49 / 93 / 94 / 95)\n");
+            if (sdk::naval::rules::InitStates()) LOGI("[Board] on: boardings and their outcomes cross copies (statechart idx 49 / 93 / 94 / 95)\n");
             else LOGE("[Board] the ship statechart descriptors do not match: no boarding sync\n");
             net::OnEventType(wire::kBoard, &OnBoard);
         }
@@ -1202,23 +1199,23 @@ void* HullOfNetId(uint32_t netId) {
     return nullptr;
 }
 
-// [Coop] SinkDrops: the same mapping by the ship's GcLShip (game tick: engine::ship::Logic walks the entity)
+// [Coop] SinkDrops: the same mapping by the ship's GcLShip (game tick: sdk::naval::ship::Logic walks the entity)
 uint32_t NetIdOfLogic(void* gcl) {
     if (!gcl) return 0;
     if (net::IsHost()) {
-        for (const HostShip& h : g_host) if (h.used && h.ent && (h.gcl == gcl || (!h.gcl && engine::ship::Logic(h.ent) == gcl))) return h.netId;
+        for (const HostShip& h : g_host) if (h.used && h.ent && (h.gcl == gcl || (!h.gcl && sdk::naval::ship::Logic(h.ent) == gcl))) return h.netId;
         return 0;
     }
-    for (const Bound& b : g_b) if (b.used && b.ent && b.gen == tick::WorldGen() && (b.gcl == gcl || (!b.gcl && engine::ship::Logic(b.ent) == gcl))) return b.netId;
+    for (const Bound& b : g_b) if (b.used && b.ent && b.gen == tick::WorldGen() && (b.gcl == gcl || (!b.gcl && sdk::naval::ship::Logic(b.ent) == gcl))) return b.netId;
     return 0;
 }
 
 void* LogicOfNetId(uint32_t netId) {
     void* ent = HullOfNetId(netId);
-    if (!ent || !engine::ship::IsShip(ent)) return nullptr;
+    if (!ent || !sdk::naval::ship::IsShip(ent)) return nullptr;
     if (net::IsHost()) { for (const HostShip& h : g_host) if (h.used && h.netId == netId && h.gcl) return h.gcl; }
     else { for (const Bound& b : g_b) if (b.used && b.netId == netId && b.gcl) return b.gcl; }
-    return engine::ship::Logic(ent);
+    return sdk::naval::ship::Logic(ent);
 }
 
 }  // namespace v2::ships

@@ -30,6 +30,16 @@ MODULE_NS = {           # whole engine modules -> SDK namespaces
     "movesdk": "sdk::drive::nav",
     "puppet": "sdk::puppet",
     "avatar": "sdk::avatar",
+    "ship": "sdk::naval::ship", "naval": "sdk::naval::rules", "shipstate": "sdk::naval::state",
+    "shipfire": "sdk::naval::fire", "shiplook": "sdk::naval::look", "pvp": "sdk::naval::pvp", "fort": "sdk::naval::fort",
+    "fight": "sdk::combat::fight", "stim": "sdk::combat::stim", "sense": "sdk::combat::sense", "hitfx": "sdk::combat::hitfx",
+    "assassin": "sdk::combat::assassin", "darts": "sdk::combat::darts", "smoke": "sdk::combat::smoke",
+    "coord": "sdk::combat::coord", "coordgate": "sdk::combat::coordgate", "scguard": "sdk::combat::scguard",
+    "gear": "sdk::player::gear", "itemtable": "sdk::player::items", "buildlock": "sdk::player::buildlock",
+    "savegame": "sdk::player::save", "rewards": "sdk::player::rewards", "notoriety": "sdk::player::notoriety",
+    "collect": "sdk::player::collect", "mission": "sdk::player::mission", "travel": "sdk::player::travel",
+    "mapicon": "sdk::player::mapicon", "faction": "sdk::player::faction",
+    "crowdkeep": "sdk::crowd::keep", "crowdload": "sdk::crowd::load", "weather": "sdk::env::weather",
 }
 INCLUDES = {            # engine header -> SDK header
     "npc.h": None,      # decided per file from the domains it uses
@@ -42,6 +52,10 @@ INCLUDES = {            # engine header -> SDK header
     "avatar.h": "avatar.h",
     "HookMath.h": "math.h",
 }
+for _m, _ns in MODULE_NS.items():
+    _dom = _ns.split("::")[1]
+    if _dom in ("naval", "combat", "player", "crowd", "env"):
+        INCLUDES[_m + ".h"] = _dom + ".h"
 
 
 def migrate(text: str) -> tuple[str, list[str]]:
@@ -59,7 +73,7 @@ def migrate(text: str) -> tuple[str, list[str]]:
 
     text = re.sub(r"\bengine::npc::(\w+)", npc, text)
     for mod, ns in MODULE_NS.items():
-        text, n = re.subn(rf"\bengine::{mod}::", ns + "::", text)
+        text, n = re.subn(rf"\bengine::{mod}\b(?=::|\s*;)", ns, text)
         if n:
             used.add(INCLUDES[mod + ".h"])
     for fn in WORLD:

@@ -4,7 +4,7 @@
 #include "../core/config.h"
 #include "../core/log.h"
 #include "../core/paths.h"
-#include "../engine/savegame.h"
+#include "../sdk/player.h"
 #include "../net/blob.h"
 #include "../net/net.h"
 
@@ -17,7 +17,7 @@
 namespace v2::savefollow {
 namespace {
 
-namespace sg = engine::savegame;
+namespace sg = sdk::player::save;
 constexpr uint8_t kChan = net::blob::kChanSave;
 constexpr int     kWaitMs = 10000;
 constexpr int     kBackupKeys = 16;

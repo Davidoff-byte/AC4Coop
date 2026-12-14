@@ -15,13 +15,11 @@
 #include "../core/log.h"
 #include "../core/mem.h"
 #include "../core/tick.h"
-#include "../engine/buildlock.h"
-#include "../engine/fight.h"
-#include "../engine/gear.h"
-#include "../engine/itemtable.h"
+#include "../sdk/player.h"
+#include "../sdk/combat.h"
 #include "../sdk/entity.h"
 #include "../sdk/puppet.h"
-#include "../engine/ship.h"
+#include "../sdk/naval.h"
 #include "../sdk/world.h"
 #include "../net/net.h"
 
@@ -96,13 +94,13 @@ struct Remote {
     uint64_t             stallSinceUs = 0;
     bool                 stallLogged = false;
     sdk::puppet::Fail lastFail = sdk::puppet::Fail::None;
-    engine::gear::Set    gear;                // [Coop] PuppetGear: the local player's worn weapons cloned onto ent (tick only)
+    sdk::player::gear::Set    gear;                // [Coop] PuppetGear: the local player's worn weapons cloned onto ent (tick only)
     uint64_t             gearAtUs = 0;        // when to try the clone (2 s after the spawn, its skeleton posed)
     bool                 gearTried = false;
     uint64_t             wloadRetryUs = 0; int wloadTries = 0;   // [Coop] PuppetWeaponLoad: re-attach while a template loads
     uint32_t             gearDrives = 0, gearMisses = 0;
     uint32_t             skinDiagN = 0, skinLastPose = 0, skinLastStamp = 0, skinSwaps = 0;   // [Coop] PuppetSkinDiag
-    engine::gear::Worn   worn[engine::gear::kMax];   // [Coop] PuppetGear=2: the peer's last worn state (kAvatarGear)
+    sdk::player::gear::Worn   worn[sdk::player::gear::kMax];   // [Coop] PuppetGear=2: the peer's last worn state (kAvatarGear)
     int                  wornN = 0;
     bool                 wornNew = false;
     uint32_t             wornRx = 0, wornApplies = 0, wornUnmatched = 0, wornChanges = 0, wornLines = 0;
@@ -151,8 +149,8 @@ bool SwapHold(uint64_t nowUs) {
     static uint64_t nextWornUs = 0; static uint32_t wornSig = 0;
     if (nowUs >= nextWornUs) {
         nextWornUs = nowUs + 100000;
-        engine::gear::Worn w[engine::gear::kMax];
-        const int n = engine::gear::ReadWorn(w);
+        sdk::player::gear::Worn w[sdk::player::gear::kMax];
+        const int n = sdk::player::gear::ReadWorn(w);
         if (n >= 0) {
             uint32_t h = 2166136261u ^ (uint32_t)n;
             for (int i = 0; i < n; ++i) {
@@ -204,12 +202,12 @@ void OnAnim(const net::InRecord& r) {
 void OnGear(const net::InRecord& r) {
     if (r.peer >= net::kMaxPeers || Cfg().puppetGear < 2) return;
     Remote& v = g_remote[r.peer];
-    engine::gear::Worn w[engine::gear::kMax]; int n = 0;
-    if (!avatarwire::DecodeGear(r.rec, w, &n) || n > engine::gear::kMax) { ++g_decodeFail; return; }
+    sdk::player::gear::Worn w[sdk::player::gear::kMax]; int n = 0;
+    if (!avatarwire::DecodeGear(r.rec, w, &n) || n > sdk::player::gear::kMax) { ++g_decodeFail; return; }
     ++v.wornRx;
     // a change (not the 1 Hz repeat) is logged: the S-gear2 oracle reads these against the sender's "[Gear] self" lines
     for (int i = 0; i < n; ++i) {
-        const engine::gear::Worn* o = nullptr;
+        const sdk::player::gear::Worn* o = nullptr;
         for (int j = 0; j < v.wornN; ++j) if (v.worn[j].type == w[i].type) o = &v.worn[j];
         if (o && o->kind == w[i].kind && o->bone == w[i].bone && o->hidden == w[i].hidden) continue;
         ++v.wornChanges;
@@ -271,7 +269,7 @@ void Despawn(Remote& v, uint8_t id, const char* why) {
     v.human.store(nullptr, std::memory_order_release);       // the own update stops touching it first
     g_puppetPub[id].store(nullptr, std::memory_order_release);
     v.fightWant.store(0); v.bhvSeen.store(-1);
-    engine::gear::Release(v.gear, false); v.gearTried = false;
+    sdk::player::gear::Release(v.gear, false); v.gearTried = false;
     sdk::puppet::Remove(v.ent);                           // deferred by the engine to the next frame
     LOGI("[Avatar] puppet of peer %u removed (%s)\n", id, why);
     v.ent = nullptr; ++v.despawns;   // v.drive is reset at the next spawn (an own update may still be inside Drive now)
@@ -289,7 +287,7 @@ void Forget(Remote& v, uint8_t id, uint64_t hostNow, bool reload) {
              v.gen, tick::WorldGen());
     else
         LOGW("[Avatar] puppet of peer %u forgotten: its handle no longer names it (the engine freed it); a new one follows\n", id);
-    engine::gear::Release(v.gear, true); v.gearTried = false;   // freed with the world: only the pointers go
+    sdk::player::gear::Release(v.gear, true); v.gearTried = false;   // freed with the world: only the pointers go
     v.ent = nullptr; v.handle = 0; ++v.forgets;
     v.firstRxUs = hostNow; v.retryAtUs = hostNow + kSpawnRetryUs;   // let the new world settle (v1: 120 frames)
 }
@@ -466,7 +464,7 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
         if (v.gearTried && v.wloadRetryUs && hostNow >= v.wloadRetryUs) {   // [Coop] PuppetWeaponLoad: attach again (ask / pick up)
             v.wloadRetryUs = 0; ++v.wloadTries;
             LOGI("[WeaponLoad] peer %u: re-attach %d (a partner weapon template was asked for or is loading)\n", id, v.wloadTries);
-            engine::gear::Release(v.gear, false); v.gearTried = false; v.gearAtUs = hostNow;
+            sdk::player::gear::Release(v.gear, false); v.gearTried = false; v.gearAtUs = hostNow;
         }
         if (!v.gearTried && hostNow >= v.gearAtUs) {
             sdk::puppet::Look lk;
@@ -479,10 +477,10 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
                     if (meshes) for (int j = 0; j < lk.nw; ++j) if (lk.wtype[j] == ty[k]) me[k] = lk.wmesh[j];
                     if (!it[k] || it[k] == puppetlook::OwnItem(ty[k])) continue;
                     bool inTable = false;
-                    tp[k] = engine::itemtable::TemplateOf(it[k], &inTable);
+                    tp[k] = sdk::player::items::TemplateOf(it[k], &inTable);
                     if (tp[k]) ++found;
                     bool al = false;
-                    const uint64_t lid = !tp[k] && inTable ? engine::itemtable::LoadIdOf(it[k], &al) : 0;
+                    const uint64_t lid = !tp[k] && inTable ? sdk::player::items::LoadIdOf(it[k], &al) : 0;
                     char tail[96] = "";
                     if (lid && Cfg().puppetWeaponLoad) {   // ask the loading thread for it, as sub_12FA080 does; used at a later attach
                         const sdk::puppet::WeaponLoad wl = sdk::puppet::AskWeaponEntity(lid, hostNow);
@@ -490,7 +488,7 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
                             // our slot has it; the item table's own handle may be another container (UNVERIFIED): use the
                             // object only when its vtable is that of our own loaded template of this type
                             // (at sea our own worn items read 0: any loaded player weapon template's vtable)
-                            const uint32_t ovt = engine::itemtable::LoadedWeaponVt();
+                            const uint32_t ovt = sdk::player::items::LoadedWeaponVt();
                             if (ovt && ovt == wl.vt) { tp[k] = wl.obj; ++found; }
                             LOGI("[WeaponLoad] peer %u type %u item %016llX entity %016llX: arrived in our slot %p (vt %08X; a loaded weapon template's vt %08X): %s\n",
                                  id, ty[k], (unsigned long long)it[k], (unsigned long long)lid, wl.obj, wl.vt, ovt,
@@ -507,19 +505,19 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
                          tp[k] ? "template loaded here" : inTable ? "in the item table, entity not loaded here (our own kept)" : "not in the item table (our own kept)", tail);
                 }
             }
-            const int n = nt > 0 ? engine::gear::Attach(v.ent, v.gear, ty, me, nt, found ? tp : nullptr)
-                                 : engine::gear::Attach(v.ent, v.gear, meshes ? lk.wtype : nullptr, meshes ? lk.wmesh : nullptr, meshes ? lk.nw : 0);
+            const int n = nt > 0 ? sdk::player::gear::Attach(v.ent, v.gear, ty, me, nt, found ? tp : nullptr)
+                                 : sdk::player::gear::Attach(v.ent, v.gear, meshes ? lk.wtype : nullptr, meshes ? lk.wmesh : nullptr, meshes ? lk.nw : 0);
             if (n >= 0 && v.gear.meshPending) v.lookFull = false;   // rebuilt later (the look-incomplete path) once the mesh loaded
             if (n >= 0) { v.gearTried = true; v.wornNew = v.wornN > 0; LOGI("[Gear] puppet of peer %u: %d clone(s)\n", id, n); }
             else v.gearAtUs = hostNow + 1000000;
         }
         if (Cfg().puppetGear >= 2 && v.wornNew && v.gear.n) {   // the peer's draw / sheath / hide, matched by WeaponType
-            const int m = engine::gear::Apply(v.gear, v.worn, v.wornN);
+            const int m = sdk::player::gear::Apply(v.gear, v.worn, v.wornN);
             ++v.wornApplies; v.wornUnmatched += (uint32_t)(v.wornN - m); v.wornNew = false;
         }
         if (Cfg().puppetSkinDiag && v.ent && (++v.skinDiagN % 6) == 0) {   // ~10 Hz at 60 fps, before our own pose refresh
-            engine::gear::SkinSnap sn;
-            if (engine::gear::SkinProbe(v.ent, sn)) {
+            sdk::player::gear::SkinSnap sn;
+            if (sdk::player::gear::SkinProbe(v.ent, sn)) {
                 const float* e = sn.ent;
                 if (sn.pose != v.skinLastPose || sn.stamp != v.skinLastStamp) ++v.skinSwaps;
                 v.skinLastPose = sn.pose; v.skinLastStamp = sn.stamp;
@@ -529,23 +527,23 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
                            (e[2] - sn.root[2]) * (e[2] - sn.root[2])), sn.flags, sn.pose, sn.stamp, v.skinSwaps, v.ctx);
             }
         }
-        if (v.gear.n) { if (engine::gear::Drive(v.ent, v.gear) == v.gear.n) ++v.gearDrives; else ++v.gearMisses; }
+        if (v.gear.n) { if (sdk::player::gear::Drive(v.ent, v.gear) == v.gear.n) ++v.gearDrives; else ++v.gearMisses; }
     }
 }
 
 // [Coop] PuppetGear=2: our worn weapons to every peer, on change (at most every 100 ms) and once a second.
-engine::gear::Worn g_wornSent[engine::gear::kMax];
+sdk::player::gear::Worn g_wornSent[sdk::player::gear::kMax];
 int      g_wornSentN = -1;
 uint64_t g_wornNextUs = 0, g_wornRepeatUs = 0;
 uint32_t g_wornTx = 0, g_wornSelfChanges = 0, g_wornSelfLines = 0;
 
 void GearSend(uint64_t nowUs) {
     if (nowUs < g_wornNextUs) return;
-    engine::gear::Worn w[engine::gear::kMax];
-    const int n = engine::gear::ReadWorn(w);
+    sdk::player::gear::Worn w[sdk::player::gear::kMax];
+    const int n = sdk::player::gear::ReadWorn(w);
     bool changed = n != g_wornSentN;
     for (int i = 0; i < n; ++i) {
-        const engine::gear::Worn* o = nullptr;
+        const sdk::player::gear::Worn* o = nullptr;
         for (int j = 0; j < g_wornSentN; ++j) if (g_wornSent[j].type == w[i].type) o = &g_wornSent[j];
         bool d = !o || o->kind != w[i].kind || o->bone != w[i].bone || o->hidden != w[i].hidden;
         const float* a = &w[i].local.M11; const float* b = o ? &o->local.M11 : a;
@@ -624,10 +622,10 @@ void OwnUpdate(void* human) {
         const int64_t sampleT = v.plan.sampleT;
         std::atomic_thread_fence(std::memory_order_acquire);
         if (v.plan.seq.load(std::memory_order_relaxed) != s1 || !valid) return;
-        const bool deck = ghost && engine::ship::IsShip(ghost);
+        const bool deck = ghost && sdk::naval::ship::IsShip(ghost);
         if (deck) {   // the ghost first, then the body on its deck (same plan); deckSeq odd while the two are written
             v.deckSeq.fetch_add(1, std::memory_order_acq_rel);
-            engine::ship::Drive(ghost, gm, true);
+            sdk::naval::ship::Drive(ghost, gm, true);
         }
         v.drive.fight = v.fightWant.load(std::memory_order_acquire) != 0;
         v.drive.overlay = Cfg().puppetOverlay != 0;
@@ -657,7 +655,7 @@ void OwnUpdate(void* human) {
                         std::memory_order_release);
         if (PuppetHook fn = g_puppetHook.load(std::memory_order_acquire)) fn(id, v.ent, human);   // 3E AssassinPair
         uint16_t pp[6] = {};
-        if (v.pathLogs < 300 && engine::fight::Path(human, pp) && memcmp(pp, v.lastPath, sizeof(pp)) != 0) {
+        if (v.pathLogs < 300 && sdk::combat::fight::Path(human, pp) && memcmp(pp, v.lastPath, sizeof(pp)) != 0) {
             const uint64_t now = clock::NowUs();
             if (now - v.pathLogUs >= 500000) {
                 v.pathLogUs = now; ++v.pathLogs;
@@ -674,7 +672,7 @@ void OwnUpdate(void* human) {
 void Tick(void*, uint64_t nowUs) {
     sdk::avatar::Pose p; sdk::avatar::Anim a;
     const bool captured = sdk::avatar::CaptureLocal(p, a);
-    { void* me = tick::PlayerHuman(); if (!me || !engine::fight::Path(me, g_localPath)) memset(g_localPath, 0, sizeof(g_localPath)); }
+    { void* me = tick::PlayerHuman(); if (!me || !sdk::combat::fight::Path(me, g_localPath)) memset(g_localPath, 0, sizeof(g_localPath)); }
     g_localWorld = captured ? p.worldId : 0;
     g_localHave = captured;
     g_localCtx = captured ? p.contextId : -1;
@@ -779,7 +777,7 @@ void Tick(void*, uint64_t nowUs) {
         if (v.ent) {   // differential state for the own-update stall (S-combat: ~30 s after the host's fight starts)
             void* hu = v.human.load();
             uint16_t pp[6] = {};
-            const bool havePath = hu && engine::fight::Path(hu, pp);
+            const bool havePath = hu && sdk::combat::fight::Path(hu, pp);
             // human+4 is a raw word, not a flag word: it read human - 0xA0 and human + 0x1050 in runs 8-9 (the AI Human is
             // not a Component); entity+4 is the entity's ManagedObject flags dword.
             LOGI("[Stats] avatar-state peer=%u human=%p human+4 %08X entity+4 %08X +8 %08X hg %08X path %s%u/%u/%u/%u/%u/%u "
@@ -802,8 +800,8 @@ void Tick(void*, uint64_t nowUs) {
     }
     if (!any) LOGI("[Stats] avatar peers=0 tx=%u txFail=%u noCapture=%u decodeFail=%u\n", g_tx, g_txFail, g_noCapture, g_decodeFail);
     g_tx = g_txFail = g_noCapture = 0;
-    if (engine::buildlock::Installed()) {
-        const engine::buildlock::Stats b = engine::buildlock::GetStats();
+    if (sdk::player::buildlock::Installed()) {
+        const sdk::player::buildlock::Stats b = sdk::player::buildlock::GetStats();
         LOGI("[Stats] buildlock ours=%u busy=%u engineWaits=%u engineWaitMaxUs=%u engineOverlap=%u ctxCleared=%u ctxWasSet=%u\n",
              b.ourBegins, b.ourBusy, b.engineWaits, b.engineWaitMaxUs, b.engineOverlap, b.ctxCleared, b.ctxWasSet);
     }
@@ -861,7 +859,7 @@ void Init() {
     tick::Register("avatar", 300, &Tick);
     if (mode >= 2) {
         if (!sdk::puppet::InstallPadGuard()) { LOGE("[Avatar] pad guard refused - no puppet (stream only)\n"); return; }
-        if (Cfg().buildLock) LOGI("[Avatar] build lock %s\n", engine::buildlock::Install() ? "on" : "REFUSED (puppet builds unguarded)");
+        if (Cfg().buildLock) LOGI("[Avatar] build lock %s\n", sdk::player::buildlock::Install() ? "on" : "REFUSED (puppet builds unguarded)");
         tick::RegisterOwnUpdate("avatar-puppet", &OwnUpdate);
     }
     LOGI("[Avatar] on: %s (PuppetDelayMs %d)\n", mode >= 2 ? "stream + puppet" : "stream only", Cfg().puppetDelayMs);

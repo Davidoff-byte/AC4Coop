@@ -6,8 +6,7 @@
 #include "../core/log.h"
 #include "../core/mem.h"
 #include "../core/tick.h"
-#include "../engine/fort.h"
-#include "../engine/ship.h"
+#include "../sdk/naval.h"
 #include "../sdk/world.h"
 #include "../net/net.h"
 
@@ -19,7 +18,7 @@ namespace {
 
 constexpr uint64_t kStatsUs = 5000000;
 constexpr uint64_t kRetryUs = 1000000, kRetryForUs = 30000000;   // a hit on a tower not loaded here: every 1 s for 30 s
-struct In { uint8_t peer; engine::fort::TowerHit h; uint64_t firstUs, nextUs; };
+struct In { uint8_t peer; sdk::naval::fort::TowerHit h; uint64_t firstUs, nextUs; };
 In       g_in[32]; int g_inN = 0;   // received hits not replayed yet (game tick only: net::TickDrain dispatches OnHit)
 uint32_t s_tx = 0, s_txFail = 0, s_rx = 0, s_rxDrop = 0, s_replayed = 0, s_replayFail = 0, s_noGhost = 0, s_test = 0;
 uint64_t g_lastStatsUs = 0, g_testUs = 0, g_nearSinceUs = 0, g_coreWaitUs = 0;
@@ -49,9 +48,9 @@ IconSeen g_iconSeen[16]; int g_iconSeenN = 0;
 
 // the fort icons within 3 km of `at`: logged every census (the fields a capture may change), and at once on a change
 void IconTick(const float at[3], bool census) {
-    engine::fort::StartIconScan();
-    engine::fort::Icon ic[16];
-    const int n = engine::fort::Icons(ic, 16);
+    sdk::naval::fort::StartIconScan();
+    sdk::naval::fort::Icon ic[16];
+    const int n = sdk::naval::fort::Icons(ic, 16);
     for (int i = 0; i < n; ++i) {
         const float dx = ic[i].pos[0] - at[0], dy = ic[i].pos[1] - at[1];
         if (dx * dx + dy * dy > 9000000.0f) continue;
@@ -85,10 +84,10 @@ Track* TrackAt(const float p[3]) {
 
 float DistTo(const float p[3], void* mine) {
     float q[3], r[4];
-    if (mine && engine::ship::Pose(mine, q, r)) return sqrtf((q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1]));
+    if (mine && sdk::naval::ship::Pose(mine, q, r)) return sqrtf((q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1]));
     HookMath::Transform pm;
     void* pl = sdk::world::LocalPlayerEntity();
-    if (pl && engine::ship::EntityMatrix(pl, &pm)) return sqrtf((pm.M41 - p[0]) * (pm.M41 - p[0]) + (pm.M42 - p[1]) * (pm.M42 - p[1]));
+    if (pl && sdk::naval::ship::EntityMatrix(pl, &pm)) return sqrtf((pm.M41 - p[0]) * (pm.M41 - p[0]) + (pm.M42 - p[1]) * (pm.M42 - p[1]));
     return -1.0f;
 }
 
@@ -114,8 +113,8 @@ void WatchTick(void* mine) {
 }
 
 // [Coop] FortTowers (docs/v2/re/fort-state.md recipe 1-2; the owner: "same fort states"): the host is the authority on
-// which towers are down. Once a second it checks the towers it knows (engine::fort::KnownTowers); a tower that is down
-// (engine::fort::Down) is sent as kFortDown, at once and again every 15 s (a guest arriving later, a tower not loaded
+// which towers are down. Once a second it checks the towers it knows (sdk::naval::fort::KnownTowers); a tower that is down
+// (sdk::naval::fort::Down) is sent as kFortDown, at once and again every 15 s (a guest arriving later, a tower not loaded
 // there yet). A guest given a tower down that is not down here posts the engine's own kill (kind 4, as DestroyAllTowers);
 // a tower not found here is retried every 1 s for 30 s. Each tower is killed at most once per world gen here.
 constexpr uint64_t kDownResendUs = 15000000;
@@ -141,11 +140,11 @@ void HostDownTick(uint64_t nowUs) {
     if (nowUs - g_downScanUs < 1000000) return;
     g_downScanUs = nowUs;
     void* t[64];
-    const int n = engine::fort::KnownTowers(t, 64);
+    const int n = sdk::naval::fort::KnownTowers(t, 64);
     for (int i = 0; i < n; ++i) {
-        void* ent = engine::fort::TowerEntity(t[i]);
+        void* ent = sdk::naval::fort::TowerEntity(t[i]);
         HookMath::Transform m;
-        if (!ent || !engine::ship::EntityMatrix(ent, &m) || !engine::fort::Down(t[i])) continue;
+        if (!ent || !sdk::naval::ship::EntityMatrix(ent, &m) || !sdk::naval::fort::Down(t[i])) continue;
         const float p[3] = { m.M41, m.M42, m.M43 };
         DownTx* d = nullptr;
         for (int k = 0; k < g_downTxN; ++k) if (Near4(g_downTx[k].pos, p)) { d = &g_downTx[k]; break; }
@@ -176,17 +175,17 @@ void GuestDownTick(uint64_t nowUs) {
         DownIn x = g_downIn[i];
         if (!x.firstUs) x.firstUs = nowUs;
         if (nowUs < x.nextUs) { g_downIn[keep++] = x; continue; }
-        void* tw = engine::fort::TowerAt(x.pos);
+        void* tw = sdk::naval::fort::TowerAt(x.pos);
         if (!tw) {
             if (nowUs - x.firstUs < kRetryForUs) { x.nextUs = nowUs + kRetryUs; g_downIn[keep++] = x; }
             else ++s_downMissing;
             continue;
         }
-        const bool already = engine::fort::Down(tw);
-        float mx = -1.0f; const float h = engine::fort::Health(tw, &mx);
+        const bool already = sdk::naval::fort::Down(tw);
+        float mx = -1.0f; const float h = sdk::naval::fort::Health(tw, &mx);
         bool ok = true;
         if (already) ++s_downAlready;
-        else { ok = engine::fort::PostKill(engine::fort::TowerEntity(tw)); if (ok) ++s_downKill; else ++s_downKillFail; }
+        else { ok = sdk::naval::fort::PostKill(sdk::naval::fort::TowerEntity(tw)); if (ok) ++s_downKill; else ++s_downKillFail; }
         LOGI("[Fort] host tower down at %.1f %.1f %.1f: here health %.2f/%.2f %s host %llu us\n", x.pos[0], x.pos[1], x.pos[2], h, mx,
              already ? "already down" : (ok ? "kill posted" : "kill FAILED"), (unsigned long long)net::HostNowUs());
         DownDone& d = g_downDone[g_downDoneN < 64 ? g_downDoneN++ : (int)(s_downRx % 64)];
@@ -195,7 +194,7 @@ void GuestDownTick(uint64_t nowUs) {
     g_downInN = keep;
 }
 
-void Write(net::Writer& w, const engine::fort::TowerHit& h) {
+void Write(net::Writer& w, const sdk::naval::fort::TowerHit& h) {
     for (float f : h.towerPos) w.F32(f);
     for (float f : h.pos) w.F32(f);
     for (float f : h.dir) w.F32(f);
@@ -228,7 +227,7 @@ void OnCapture(const net::InEvent& in) {
     if (g_capN < 8) g_cap[g_capN++] = x;
 }
 
-void SendCapture(const engine::fort::ActionRec& a) {
+void SendCapture(const sdk::naval::fort::ActionRec& a) {
     net::Event e; e.type = wire::kFortCapture; e.netId = 0;
     net::Writer w(e.data, sizeof(e.data));
     for (float f : a.pos) w.F32(f);
@@ -241,8 +240,8 @@ void SendCapture(const engine::fort::ActionRec& a) {
 }
 
 void CaptureTick(uint64_t nowUs) {
-    engine::fort::ActionRec a{};
-    while (engine::fort::TakeAction(&a)) {
+    sdk::naval::fort::ActionRec a{};
+    while (sdk::naval::fort::TakeAction(&a)) {
         ++s_actions;
         LOGI("[Fort] action %u on fort %p at %.1f %.1f %.1f applyAll %u target type %u factions %u friendly %u -> %u host %llu us\n", a.action, a.mgr,
              a.pos[0], a.pos[1], a.pos[2], a.applyAll, a.ptype, a.pcount, a.before, a.after, (unsigned long long)net::HostNowUs());
@@ -257,7 +256,7 @@ void CaptureTick(uint64_t nowUs) {
         if (!x.firstUs) x.firstUs = nowUs;
         if (nowUs - x.firstUs < kCapGraceUs || nowUs < x.nextUs) { g_cap[keep++] = x; continue; }
         float at[3] = {};
-        void* mgr = engine::fort::ManagerAt(x.pos, 1000.0f, at);
+        void* mgr = sdk::naval::fort::ManagerAt(x.pos, 1000.0f, at);
         if (!mgr && nowUs - x.firstUs < kCapForUs) { x.nextUs = nowUs + kCapRetryUs; g_cap[keep++] = x; continue; }
         if (!mgr) {
             int k = 0;
@@ -265,24 +264,24 @@ void CaptureTick(uint64_t nowUs) {
             if (k == g_capKeepN && g_capKeepN < 8) ++g_capKeepN;
             if (k < 8) g_capKeep[k] = CapKeep{ { x.pos[0], x.pos[1], x.pos[2] }, x.ptype, x.peer };
         }
-        const int before = engine::fort::Friendly(mgr);
+        const int before = sdk::naval::fort::Friendly(mgr);
         bool ok = before == 1;
         const char* what = "already friendly here (own chain)";
         if (mgr && before == 0) {
             const uint32_t type = x.ptype == 2 ? 1u : x.ptype;   // a Faction target becomes None (the factions are not sent)
-            ok = engine::fort::ApplyTargetType(mgr, type) && engine::fort::Friendly(mgr) == 1;
+            ok = sdk::naval::fort::ApplyTargetType(mgr, type) && sdk::naval::fort::Friendly(mgr) == 1;
             what = ok ? "applied" : "apply failed";
             if (ok) ++s_capApplied; else ++s_capFail;
         } else if (before == 1) ++s_capOwn;
         else { ++s_capFail; what = "no fort here (kept: applied when it shows hostile here)"; }
         LOGI("[Fort] capture from peer %u: fort at %.1f %.1f %.1f (here %.1f %.1f) %s friendly %d -> %d after %u ms host %llu us\n", x.peer, x.pos[0],
-             x.pos[1], x.pos[2], at[0], at[1], what, before, engine::fort::Friendly(mgr), (unsigned)((nowUs - x.firstUs) / 1000),
+             x.pos[1], x.pos[2], at[0], at[1], what, before, sdk::naval::fort::Friendly(mgr), (unsigned)((nowUs - x.firstUs) / 1000),
              (unsigned long long)net::HostNowUs());
     }
     g_capN = keep;
 }
 
-void Send(const engine::fort::TowerHit& h, const char* what) {
+void Send(const sdk::naval::fort::TowerHit& h, const char* what) {
     net::Event e; e.type = wire::kFortHit; e.netId = 0;
     net::Writer w(e.data, sizeof(e.data));
     Write(w, h);
@@ -294,13 +293,13 @@ void Send(const engine::fort::TowerHit& h, const char* what) {
 }
 
 void Tick(void*, uint64_t nowUs) {
-    void* mine = engine::ship::PlayerShip();
-    engine::fort::SetSelf(mine);
+    void* mine = sdk::naval::ship::PlayerShip();
+    sdk::naval::fort::SetSelf(mine);
     if (Cfg().fortCapture) CaptureTick(nowUs);
     if (Cfg().fortTowers) { if (net::IsHost()) HostDownTick(nowUs); else GuestDownTick(nowUs); }
     WatchTick(mine);
-    engine::fort::TowerHit h{};
-    while (engine::fort::TakeHit(&h)) Send(h, "hit sent");
+    sdk::naval::fort::TowerHit h{};
+    while (sdk::naval::fort::TakeHit(&h)) Send(h, "hit sent");
     int keep = 0;
     for (int i = 0; i < g_inN; ++i) {
         In x = g_in[i];
@@ -310,7 +309,7 @@ void Tick(void*, uint64_t nowUs) {
         // attacker, so the tower still takes it
         void* attacker = peership::GhostEntity(x.peer);
         float before = -1.0f;
-        const bool ok = engine::fort::Replay(x.h, attacker, &before);
+        const bool ok = sdk::naval::fort::Replay(x.h, attacker, &before);
         if (!ok && nowUs - x.firstUs < kRetryForUs) { x.nextUs = nowUs + kRetryUs; g_in[keep++] = x; continue; }   // its tower is not here (yet)
         if (ok) ++s_replayed; else ++s_replayFail;
         if (!attacker) ++s_noGhost;
@@ -325,21 +324,21 @@ void Tick(void*, uint64_t nowUs) {
     // that; S-forts run 2: a gate on the partner's ghost never opened, the ghost being rebuilt 74 times at 46 m): the
     // detour captures it as ours and the partner must replay it (S-forts)
     void* known[1];
-    const bool towersHere = engine::fort::KnownTowers(known, 1) > 0;
+    const bool towersHere = sdk::naval::fort::KnownTowers(known, 1) > 0;
     g_nearSinceUs = towersHere ? (g_nearSinceUs ? g_nearSinceUs : nowUs) : 0;
     if (const int sec = Cfg().devFortTestHitSec; sec > 0 && net::IsHost() && mine && net::LivePeers() > 0 && g_nearSinceUs && nowUs - g_nearSinceUs >= 30000000) {
         if (!g_testUs) g_testUs = nowUs;
         if (nowUs - g_testUs >= (uint64_t)sec * 1000000) {
             g_testUs = nowUs;
-            void* towers[engine::fort::kKnownTowers]; const int n = engine::fort::KnownTowers(towers, engine::fort::kKnownTowers);
+            void* towers[sdk::naval::fort::kKnownTowers]; const int n = sdk::naval::fort::KnownTowers(towers, sdk::naval::fort::kKnownTowers);
             float mp[3], mq[4];
             int best = -1; float bestMax = 0.0f, bestHp = 0.0f; HookMath::Transform bestM{};
-            for (int k = 0; k < n && engine::ship::Pose(mine, mp, mq); ++k) {   // the live tower with the lowest max within 1 km
-                void* te = engine::fort::TowerEntity(towers[k]);
-                float mx = -1.0f, mn = -1.0f; const float hp = engine::fort::Health(towers[k], &mx, &mn);
-                if (!te || mx <= 0.0f || hp <= mn + 0.001f || engine::fort::Disabled(towers[k])) continue;   // a disabled tower takes no more
+            for (int k = 0; k < n && sdk::naval::ship::Pose(mine, mp, mq); ++k) {   // the live tower with the lowest max within 1 km
+                void* te = sdk::naval::fort::TowerEntity(towers[k]);
+                float mx = -1.0f, mn = -1.0f; const float hp = sdk::naval::fort::Health(towers[k], &mx, &mn);
+                if (!te || mx <= 0.0f || hp <= mn + 0.001f || sdk::naval::fort::Disabled(towers[k])) continue;   // a disabled tower takes no more
                 HookMath::Transform m;
-                if (!engine::ship::EntityMatrix(te, &m)) continue;
+                if (!sdk::naval::ship::EntityMatrix(te, &m)) continue;
                 const float dx = m.M41 - mp[0], dy = m.M42 - mp[1];
                 if (dx * dx + dy * dy > 1000000.0f || (best >= 0 && mx >= bestMax)) continue;
                 best = k; bestMax = mx; bestHp = hp; bestM = m;
@@ -354,14 +353,14 @@ void Tick(void*, uint64_t nowUs) {
                 if (nowUs - g_coreWaitUs < 60000000) best = -1;
             }
             if (best >= 0) {
-                engine::fort::TowerHit t{};
+                sdk::naval::fort::TowerHit t{};
                 const float dx = bestM.M41 - mp[0], dy = bestM.M42 - mp[1];
                 t.towerPos[0] = bestM.M41; t.towerPos[1] = bestM.M42; t.towerPos[2] = bestM.M43;
                 memcpy(t.pos, t.towerPos, sizeof(t.pos));
                 const float l = sqrtf(dx * dx + dy * dy);
                 t.dir[0] = l > 0.5f ? dx / l : 0.0f; t.dir[1] = l > 0.5f ? dy / l : 0.0f;
                 t.damage = 0.1f * bestMax; t.ammo = 0; t.volley = 0x7E5C0000u + (++s_test);
-                const bool ok = engine::fort::Post(engine::fort::TowerEntity(towers[best]), mine, t);
+                const bool ok = sdk::naval::fort::Post(sdk::naval::fort::TowerEntity(towers[best]), mine, t);
                 LOGI("[Fort] dev test hit on tower %p at %.1f %.1f %.1f (health %.2f / %.2f) volley %08X ok %d host %llu us\n", towers[best], t.towerPos[0],
                      t.towerPos[1], t.towerPos[2], bestHp, bestMax, t.volley, ok ? 1 : 0, (unsigned long long)net::HostNowUs());
             }
@@ -374,24 +373,24 @@ void Tick(void*, uint64_t nowUs) {
         // every tower, hit or not (the towers get no NavalFortEvent before a hit: the fort's own events, sub_189D510
         // types 0 / 10, carry the fort at +0x3C, not a tower)
         float mp[3], mq[4]; int nt = 0, nf = 0;
-        engine::fort::FortInfo forts[8];
-        bool at = mine && engine::ship::Pose(mine, mp, mq);
+        sdk::naval::fort::FortInfo forts[8];
+        bool at = mine && sdk::naval::ship::Pose(mine, mp, mq);
         const bool shipPose = at;
         if (!at) {   // ashore (the land capture): around the player
             HookMath::Transform pm;
             void* pl = sdk::world::LocalPlayerEntity();
-            if (pl && engine::ship::EntityMatrix(pl, &pm)) { mp[0] = pm.M41; mp[1] = pm.M42; mp[2] = pm.M43; at = true; }
+            if (pl && sdk::naval::ship::EntityMatrix(pl, &pm)) { mp[0] = pm.M41; mp[1] = pm.M42; mp[2] = pm.M43; at = true; }
         }
-        if (at) nf = engine::fort::Census(mp, 1500.0f, forts, 8, &nt);
+        if (at) nf = sdk::naval::fort::Census(mp, 1500.0f, forts, 8, &nt);
         if (at) IconTick(mp, true);
-        const engine::fort::Stats s = engine::fort::GetStats();
-        void* towers[engine::fort::kKnownTowers]; const int n = engine::fort::KnownTowers(towers, engine::fort::kKnownTowers);
+        const sdk::naval::fort::Stats s = sdk::naval::fort::GetStats();
+        void* towers[sdk::naval::fort::kKnownTowers]; const int n = sdk::naval::fort::KnownTowers(towers, sdk::naval::fort::kKnownTowers);
         LOGI("[Stats] forts handled=%u captured=%u dropped=%u tx=%u txFail=%u rx=%u rxDrop=%u pending=%d replayed=%u replayFail=%u noGhost=%u test=%u towers=%d census towers=%d forts=%d actions=%u capTx=%u capRx=%u capOwn=%u capApplied=%u capLate=%u capFail=%u ghostDrop=%u | down tx=%u rx=%u kill=%u already=%u missing=%u killFail=%u\n",
              s.handled, s.captured, s.dropped, s_tx, s_txFail, s_rx, s_rxDrop, g_inN, s_replayed, s_replayFail, s_noGhost, s_test, n, nt, nf,
              s_actions, s_capTx, s_capRx, s_capOwn, s_capApplied, s_capLate, s_capFail, s.ghostDropped,
              s_downTx, s_downRx, s_downKill, s_downAlready, s_downMissing, s_downKillFail);
         for (int k = 0; k < nf; ++k) {
-            const engine::fort::FortInfo& f = forts[k];
+            const sdk::naval::fort::FortInfo& f = forts[k];
             if (Track* t = TrackAt(f.pos)) {
                 if (t->mgr != f.mgr) { t->mgr = f.mgr; t->gone = 0; t->destroyed = f.destroyed; }
                 const bool first = !t->seen;
@@ -407,10 +406,10 @@ void Tick(void*, uint64_t nowUs) {
                     for (int c = 0; c < g_capKeepN; ++c) {
                         if (fabsf(g_capKeep[c].pos[0] - f.pos[0]) > 50.0f || fabsf(g_capKeep[c].pos[1] - f.pos[1]) > 50.0f) continue;
                         const uint32_t type = g_capKeep[c].ptype == 2 ? 1u : g_capKeep[c].ptype;
-                        const bool ok = engine::fort::ApplyTargetType(f.mgr, type) && engine::fort::Friendly(f.mgr) == 1;
+                        const bool ok = sdk::naval::fort::ApplyTargetType(f.mgr, type) && sdk::naval::fort::Friendly(f.mgr) == 1;
                         if (ok) { ++s_capApplied; ++s_capLate; t->everHostile = 0; } else ++s_capFail;
                         LOGI("[Fort] capture from peer %u: fort at %.1f %.1f %.1f (here %.1f %.1f) applied late (kept) friendly 0 -> %d ok %d host %llu us\n",
-                             g_capKeep[c].peer, g_capKeep[c].pos[0], g_capKeep[c].pos[1], g_capKeep[c].pos[2], f.pos[0], f.pos[1], engine::fort::Friendly(f.mgr),
+                             g_capKeep[c].peer, g_capKeep[c].pos[0], g_capKeep[c].pos[1], g_capKeep[c].pos[2], f.pos[0], f.pos[1], sdk::naval::fort::Friendly(f.mgr),
                              ok ? 1 : 0, (unsigned long long)net::HostNowUs());
                         g_capKeep[c] = g_capKeep[--g_capKeepN];
                         break;
@@ -418,7 +417,7 @@ void Tick(void*, uint64_t nowUs) {
                 }
                 if (f.friendly == 1 && (t->everHostile || (first && ashoreNear)) && !t->captureSent && Cfg().fortCapture) {   // turned friendly, seen by the census
                     t->captureSent = 1;
-                    engine::fort::ActionRec a{};
+                    sdk::naval::fort::ActionRec a{};
                     a.mgr = f.mgr; memcpy(a.pos, f.pos, sizeof(a.pos)); a.ptype = f.target; a.action = 0xFF;
                     LOGI("[Fort] fort %p at %.1f %.1f %.1f is friendly now (census, %s; target type %u) host %llu us\n", f.mgr, f.pos[0], f.pos[1], f.pos[2],
                          t->everHostile ? "seen hostile before" : "first seen friendly, ashore beside it", f.target, (unsigned long long)net::HostNowUs());
@@ -430,11 +429,11 @@ void Tick(void*, uint64_t nowUs) {
                  f.naval ? (int)f.remaining : -1, (unsigned long long)net::HostNowUs());
         }
         for (int k = 0; k < n; ++k) {
-            float mx = -1.0f, mn = -1.0f; const float hp = engine::fort::Health(towers[k], &mx, &mn);
+            float mx = -1.0f, mn = -1.0f; const float hp = sdk::naval::fort::Health(towers[k], &mx, &mn);
             HookMath::Transform m;
-            if (engine::ship::EntityMatrix(engine::fort::TowerEntity(towers[k]), &m))
+            if (sdk::naval::ship::EntityMatrix(sdk::naval::fort::TowerEntity(towers[k]), &m))
                 LOGI("[Fort] track tower at %.1f %.1f %.1f health %.2f / %.2f min %.2f disabled %d host %llu us\n", m.M41, m.M42, m.M43, hp, mx, mn,
-                     engine::fort::Disabled(towers[k]) ? 1 : 0, (unsigned long long)net::HostNowUs());
+                     sdk::naval::fort::Disabled(towers[k]) ? 1 : 0, (unsigned long long)net::HostNowUs());
         }
     }
 }
@@ -444,7 +443,7 @@ void Tick(void*, uint64_t nowUs) {
 void Init() {
     if (!Cfg().forts) return;
     if (!Cfg().peerShip) LOGW("[Fort] needs PeerShip=1 (the partner's ghost is the attacker of a replayed hit)\n");
-    if (engine::fort::Install()) LOGI("[Fort] on: tower hits cross copies (NavalFortEvent handler 0x017FA3D0)\n");
+    if (sdk::naval::fort::Install()) LOGI("[Fort] on: tower hits cross copies (NavalFortEvent handler 0x017FA3D0)\n");
     else { LOGE("[Fort] tower handler detour refused: off\n"); return; }
     net::OnEventType(wire::kFortHit, &OnHit);
     if (Cfg().fortTowers) {
@@ -452,7 +451,7 @@ void Init() {
         LOGI("[Fort] towers on: the host's down towers go down here (the engine's kind-4 kill, as DestroyAllTowers 0x01B94670)\n");
     }
     if (Cfg().fortCapture) {
-        if (engine::fort::InstallCapture()) {
+        if (sdk::naval::fort::InstallCapture()) {
             net::OnEventType(wire::kFortCapture, &OnCapture);
             LOGI("[Fort] capture on: a fort turned friendly here is captured on the partner's copy (ActionFortTowerManager::Execute slot 0x026F7A50)\n");
         } else LOGE("[Fort] capture: the Execute slot was refused: capture sync off\n");

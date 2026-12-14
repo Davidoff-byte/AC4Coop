@@ -10,7 +10,7 @@
 #include "../core/log.h"
 #include "../core/mem.h"
 #include "../core/tick.h"
-#include "../engine/collect.h"
+#include "../sdk/player.h"
 #include "kinds.h"
 #include "../net/net.h"
 
@@ -20,7 +20,7 @@
 
 namespace v2::collect {
 namespace {
-namespace ec = engine::collect;
+namespace ec = sdk::player::collect;
 
 constexpr uint64_t kCensusFirstUs = 20000000, kCensusEveryUs = 30000000, kStatsUs = 10000000;
 constexpr float    kNearM = 400.0f;

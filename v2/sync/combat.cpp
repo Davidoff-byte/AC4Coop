@@ -26,11 +26,9 @@
 #include "../core/log.h"
 #include "../core/spsc.h"
 #include "../core/tick.h"
-#include "../engine/fight.h"
+#include "../sdk/combat.h"
 #include "../sdk/ai.h"
 #include "../sdk/entity.h"
-#include "../engine/sense.h"
-#include "../engine/stim.h"
 #include "../sdk/world.h"
 #include "../net/net.h"
 
@@ -49,8 +47,8 @@ Slot    g_tab[kSlots];
 SRWLOCK g_lock = SRWLOCK_INIT;
 std::atomic<uint32_t> g_calls[3], g_picks{0}, g_switches{0}, g_kept{0};
 
-bool Pos(const void* e, float* p) { return engine::stim::EntityPos(e, p); }
-uint32_t WorldOf(const void* e) { return engine::stim::EntityWorld(e); }
+bool Pos(const void* e, float* p) { return sdk::combat::stim::EntityPos(e, p); }
+uint32_t WorldOf(const void* e) { return sdk::combat::stim::EntityWorld(e); }
 float D2(const float* a, const float* b) { const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2]; return dx * dx + dy * dy + dz * dz; }
 
 void* __cdecl Choose(void* obs, void* player, int mode, void* los) {
@@ -60,7 +58,7 @@ void* __cdecl Choose(void* obs, void* player, int mode, void* los) {
     const uint64_t nowMs = GetTickCount64();
     const uint32_t gen = tick::WorldGen();
     if (mode == 2 && los) {   // the detection reaction was created for the puppet: detect the puppet
-        if (engine::stim::DetectTarget(los) == pup) {
+        if (sdk::combat::stim::DetectTarget(los) == pup) {
             g_kept.fetch_add(1, std::memory_order_relaxed); g_picks.fetch_add(1, std::memory_order_relaxed);
             return pup;
         }
@@ -101,7 +99,7 @@ uint64_t g_lastFdeUs = 0, g_engT0 = 0;
 bool     g_pending = false;
 
 void ArmEngage(uint64_t now) {   // a guest provocation: time the first FDE on the puppet from here
-    if (!g_pending && now - g_lastFdeUs > 10000000) { g_pending = true; g_engT0 = now; engine::fight::ArmFirst(0); }
+    if (!g_pending && now - g_lastFdeUs > 10000000) { g_pending = true; g_engT0 = now; sdk::combat::fight::ArmFirst(0); }
 }
 
 // ---- fight intents -------------------------------------------------------------------------------------------------
@@ -122,10 +120,10 @@ void SendIntent(uint8_t op, uint32_t netId) {
 void GuestFightTick() {
     void* me = tick::PlayerHuman();
     uint16_t p[6];
-    if (!me || !engine::fight::Path(me, p)) return;
-    const bool inFight = p[2] == engine::fight::kPathFight, attack = inFight && p[4] == engine::fight::kPathAttack;
+    if (!me || !sdk::combat::fight::Path(me, p)) return;
+    const bool inFight = p[2] == sdk::combat::fight::kPathFight, attack = inFight && p[4] == sdk::combat::fight::kPathAttack;
     if (inFight) {
-        const uint32_t t = guards::NetIdOfBody(engine::fight::FocusTarget(me));
+        const uint32_t t = guards::NetIdOfBody(sdk::combat::fight::FocusTarget(me));
         if (t && t != gs_target && gs_inFight) SendIntent(kEnter, t);   // a new opponent in the same fight: re-target
         if (t) gs_target = t;
     }
@@ -145,12 +143,12 @@ uint32_t gs_loudSeen = 0, g_loudTx = 0, g_loudRx = 0, g_loudRecv = 0;
 uint64_t gs_loudNextUs = 0;
 
 void GuestLoudTick(uint64_t now) {
-    const uint32_t loud = engine::fight::Counts(1).loud;   // slot 1 = our own player (Watch in Tick)
+    const uint32_t loud = sdk::combat::fight::Counts(1).loud;   // slot 1 = our own player (Watch in Tick)
     if (loud == gs_loudSeen || now < gs_loudNextUs) return;
     const uint32_t n = loud - gs_loudSeen;
     gs_loudSeen = loud; gs_loudNextUs = now + 250000;
     net::Event e; e.type = wire::kGuestLoud; e.netId = 0;
-    const uint32_t fl = engine::fight::Counts(1).loudFlags;   // 0x10000 | the real template's u16 +0x14
+    const uint32_t fl = sdk::combat::fight::Counts(1).loudFlags;   // 0x10000 | the real template's u16 +0x14
     net::Writer w(e.data, sizeof(e.data)); w.U32(loud); w.U32(fl); e.len = (uint8_t)w.size();
     const bool ok = net::PostEvent(0, e);
     ++g_loudTx;
@@ -165,7 +163,7 @@ void OnGuestLoud(const net::InEvent& e) {   // game tick
     if (!pup) { ++g_noPuppet; return; }
     net::Reader rd(e.ev.data, e.ev.len); (void)rd.U32(); const uint32_t fl = rd.U32();
     const int flags = rd.ok() && (fl & 0x10000u) ? (int)(fl & 0xFFFFu) : -1;   // the guest's real shot template flags
-    const int r48 = engine::stim::Broadcast(pup, 48, 64, true, flags), r49 = engine::stim::Broadcast(pup, 49, 64, true, flags);
+    const int r48 = sdk::combat::stim::Broadcast(pup, 48, 64, true, flags), r49 = sdk::combat::stim::Broadcast(pup, 49, 64, true, flags);
     g_loudRecv += (uint32_t)(r48 + r49);
     ArmEngage(clock::NowUs());
     if (g_loudRx <= 40) LOGI("[Loud] rx: the guest fired; 48 to %d listeners, 49 to %d (flags %d)\n", r48, r49, flags);
@@ -205,7 +203,7 @@ constexpr uint64_t kMinFightUs = 12000000;   // a replayed fight lasts at least 
 
 void Pfs(void* pup, void* guard, const char* why) {   // v1 PfsPost: 257 from the puppet entity to the guard
     g_pfsTries.fetch_add(1, std::memory_order_relaxed);
-    const bool ok = engine::stim::PostStim(pup, guard, 257);
+    const bool ok = sdk::combat::stim::PostStim(pup, guard, 257);
     if (ok) g_pfsPosted.fetch_add(1, std::memory_order_relaxed);
     gp_pfsNextUs = clock::NowUs() + 1000000;   // v1 PuppetFightStimMs 1000
     if (g_pfsTries.load(std::memory_order_relaxed) <= 40) LOGI("[PFS] %s guard=%p posted=%d\n", why, guard, ok ? 1 : 0);
@@ -224,19 +222,19 @@ void PuppetOwnUpdate(void* human) {
         g_fiq.Pop();
     }
     uint16_t p[6] = {};
-    const bool inFight = engine::fight::Path(human, p) && p[2] == engine::fight::kPathFight;
+    const bool inFight = sdk::combat::fight::Path(human, p) && p[2] == sdk::combat::fight::kPathFight;
     if (inFight) gp_lastInFightUs = now;
     if (FiOp* f = g_fiq.Front()) {
         if (f->op == kEnter) {
             avatar::SetPuppetFight(1, true);
             if (avatar::PuppetBhv(1) == 1) {   // fight mode settled: the action copy is paused
-                const bool ok = engine::fight::EnterFight(human, f->body);
+                const bool ok = sdk::combat::fight::EnterFight(human, f->body);
                 (ok ? g_fiApplied : g_fiFailed)[kEnter].fetch_add(1, std::memory_order_relaxed);
                 LOGI("[FI] apply enter body=%p ok=%d puppet path before %u/%u/%u/%u/%u/%u\n", f->body, ok ? 1 : 0, p[0], p[1],
                      p[2], p[3], p[4], p[5]);
                 if (!ok) {
                     uint32_t d[6];
-                    const int step = engine::fight::Diagnose(human, f->body, d);
+                    const int step = sdk::combat::fight::Diagnose(human, f->body, d);
                     LOGW("[FI] enter failed at step %d: hg=%08X vt=%08X/%08X fsm=%08X path=%08X targetHandle=%08X (0 = CanEnterFight "
                          "said no)\n", step, d[0], d[1], d[2], d[3], d[4], d[5]);
                 }
@@ -249,7 +247,7 @@ void PuppetOwnUpdate(void* human) {
             }
         } else if (f->op == kAttack) {
             if (inFight) {
-                const uint32_t rd = engine::fight::Combo(human, f->body);
+                const uint32_t rd = sdk::combat::fight::Combo(human, f->body);
                 g_fiApplied[kAttack].fetch_add(1, std::memory_order_relaxed);
                 LOGI("[FI] apply attack body=%p do=%08X path %u/%u/%u/%u/%u/%u\n", f->body, rd, p[0], p[1], p[2], p[3], p[4], p[5]);
                 gp_pfsTarget = f->body; gp_pfsHandle = f->handle; Pfs(pup, f->body, "attack");
@@ -262,7 +260,7 @@ void PuppetOwnUpdate(void* human) {
             // back; v1's pass had its puppet fighting 75 s, and its guard started the conflict on the 2nd 257 post).
             // The exit waits in the queue; the reposts below go on meanwhile.
         } else {
-            const bool ok = inFight && engine::fight::ExitFight(human);
+            const bool ok = inFight && sdk::combat::fight::ExitFight(human);
             (ok ? g_fiApplied : g_fiFailed)[kExit].fetch_add(1, std::memory_order_relaxed);
             LOGI("[FI] apply exit ok=%d path %u/%u/%u/%u/%u/%u\n", ok ? 1 : 0, p[0], p[1], p[2], p[3], p[4], p[5]);
             gp_pfsTarget = nullptr;
@@ -287,9 +285,9 @@ void PuppetOwnUpdate(void* human) {
 void Tick(void*, uint64_t) {
     const uint64_t now = clock::NowUs();
     if (Cfg().combat && !net::IsHost()) { GuestFightTick(); GuestLoudTick(now); }
-    engine::fight::Watch(0, net::IsHost() ? avatar::PuppetEntity(1) : nullptr);
-    engine::fight::Watch(1, sdk::world::LocalPlayerEntity());   // the context control: is anyone here fighting at all?
-    const engine::fight::HitCounts hc = engine::fight::Counts(0);
+    sdk::combat::fight::Watch(0, net::IsHost() ? avatar::PuppetEntity(1) : nullptr);
+    sdk::combat::fight::Watch(1, sdk::world::LocalPlayerEntity());   // the context control: is anyone here fighting at all?
+    const sdk::combat::fight::HitCounts hc = sdk::combat::fight::Counts(0);
     if (hc.fde != g_fdeSeen) { g_fdeSeen = hc.fde; g_lastFdeUs = now; }
     if (g_pending && hc.firstFdeUs >= g_engT0) {
         g_engLastMs = (uint32_t)((hc.firstFdeUs - g_engT0) / 1000);
@@ -311,7 +309,7 @@ void Tick(void*, uint64_t) {
         s_nearUs = now;
         void* pup = avatar::PuppetEntity(1);
         float pq[3];
-        if (pup && engine::stim::EntityPos(pup, pq)) {
+        if (pup && sdk::combat::stim::EntityPos(pup, pq)) {
             static sdk::ai::Body bodies[64];
             const int n = sdk::ai::Bodies(pq, 12.0f, bodies, 64);
             for (int i = 1; i < n; ++i) {   // nearest first (run 18: the soldier 3 m away was not among the 4 shown)
@@ -328,10 +326,10 @@ void Tick(void*, uint64_t) {
                 if (bodies[i].ent == pup) continue;
                 void* hu = sdk::entity::HumanOf(bodies[i].ent);
                 uint16_t gp[6] = {};
-                if (!hu || !engine::fight::Path(hu, gp)) continue;
-                void* f = engine::fight::FocusTarget(hu);
+                if (!hu || !sdk::combat::fight::Path(hu, gp)) continue;
+                void* f = sdk::combat::fight::FocusTarget(hu);
                 const char* who = !f ? "-" : f == pup ? "puppet" : f == me ? "host" : "other";
-                if (gp[2] == engine::fight::kPathFight) ++fighting;
+                if (gp[2] == sdk::combat::fight::kPathFight) ++fighting;
                 const float d = sqrtf(D2(bodies[i].pos, pq));
                 const int w = snprintf(line + len, sizeof(line) - len, " %p@%.1fm path %u/%u/%u/%u/%u/%u focus=%s;", bodies[i].ent,
                                        d, gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], who);
@@ -351,8 +349,8 @@ void Tick(void*, uint64_t) {
     if (!net::IsHost()) {
         if (Cfg().combat)
         {   // who hits our own player here (runs 16-19: the guest died twice to local bodies): a bound copy or not
-            const engine::fight::HitCounts me = engine::fight::Counts(1);
-            void* la = engine::fight::LastAttacker(1);
+            const sdk::combat::fight::HitCounts me = sdk::combat::fight::Counts(1);
+            void* la = sdk::combat::fight::LastAttacker(1);
             LOGI("[Stats] combat guest fi tx enter/attack/exit=%u/%u/%u noTargetFrames=%u inFight=%d loud tx=%u shots=%u | "
                  "playerFde=%u playerHits=%u attackers=%u last=%p (copy %08X)\n", g_fiTx[kEnter], g_fiTx[kAttack], g_fiTx[kExit],
                  g_fiNoTarget, gs_inFight ? 1 : 0, g_loudTx, gs_loudSeen, me.fde, me.hits, me.attackers, la,
@@ -360,7 +358,7 @@ void Tick(void*, uint64_t) {
         }
         return;
     }
-    const engine::fight::HitCounts pc = engine::fight::Counts(1);
+    const sdk::combat::fight::HitCounts pc = sdk::combat::fight::Counts(1);
     LOGI("[Stats] combat on=%d guestHits=%u engages=%u missed=%u engageMsLast=%u engageMsMax=%u fde=%u hits=%u "
          "attackers=%u playerFde=%u playerHits=%u | sight create/retarget/detect=%u/%u/%u puppetPicks=%u switches=%u "
          "detectKept=%u | alerts=%u receivers=%u direct=%u noPuppet=%u | fi rx=%u/%u/%u applied=%u/%u/%u failed=%u/%u/%u "
@@ -371,9 +369,9 @@ void Tick(void*, uint64_t) {
          g_fiRx[kEnter], g_fiRx[kAttack], g_fiRx[kExit], g_fiApplied[kEnter].load(), g_fiApplied[kAttack].load(),
          g_fiApplied[kExit].load(), g_fiFailed[kEnter].load(), g_fiFailed[kAttack].load(), g_fiFailed[kExit].load(),
          g_fiUnresolved, g_fiDropped, g_fiStale.load(), g_fiBhvTimeout.load(), g_pupFight.load(), g_pfsPosted.load(), g_pfsTries.load(),
-         engine::sense::Skipped(), engine::sense::LastBadOwner(), engine::sense::NavNullHits(), g_loudRx, g_loudRecv);
+         sdk::combat::sense::Skipped(), sdk::combat::sense::LastBadOwner(), sdk::combat::sense::NavNullHits(), g_loudRx, g_loudRecv);
     if (Cfg().sightOwnerRecheck)   // own line: the combat line above is judged and near the logger's 480 bytes
-        LOGI("[Stats] sense recheck=%u\n", engine::sense::RecheckHits());
+        LOGI("[Stats] sense recheck=%u\n", sdk::combat::sense::RecheckHits());
 }
 
 }  // namespace
@@ -386,11 +384,11 @@ void GuestHit(void* victim, bool victimAlive) {
     if (!Cfg().combat) return;   // negative control: count, do not alert
     void* pup = avatar::PuppetEntity(1);
     if (!pup) { ++g_noPuppet; return; }
-    if (victimAlive && victim && engine::stim::PostStim(pup, victim, 257)) ++g_direct;
+    if (victimAlive && victim && sdk::combat::stim::PostStim(pup, victim, 257)) ++g_direct;
     if (now - g_lastAlertUs < 1000000) return;   // v1 PuppetAlertMs 1000
     g_lastAlertUs = now;
     const int ids[2] = { 8, 257 };                // v1 PuppetAlertIds "8,257" (conflict-gate s6 run 8)
-    for (int id : ids) g_receivers += (uint32_t)engine::stim::Broadcast(pup, id, 32);
+    for (int id : ids) g_receivers += (uint32_t)sdk::combat::stim::Broadcast(pup, id, 32);
     ++g_alerts;
 }
 
@@ -406,21 +404,21 @@ void Init() {
     // v1 SenseOwnerGuard (default on there since 2026-11-16): with a puppet or synced guards in the world the sight check
     // met a null owner (v2 S-combat run 5 host crash at 0x0188F054). Pure-read gate, installed with either feature.
     if (Cfg().guards || Cfg().avatar >= 2) {
-        if (engine::sense::InstallOwnerGuard()) LOGI("[Combat] sight-check owner guard installed (0x0101CAA0)\n");
+        if (sdk::combat::sense::InstallOwnerGuard()) LOGI("[Combat] sight-check owner guard installed (0x0101CAA0)\n");
         else LOGE("[Combat] sight-check owner guard NOT installed (0x0101CAA0 differs)\n");
         // v1 NavNullGuard (default on in v1's passing combat runs): run 15's host died at 0x01780657 inside a conflict.
-        if (engine::sense::InstallNavNullGuard()) LOGI("[Combat] nav null guard installed (0x01780647)\n");
+        if (sdk::combat::sense::InstallNavNullGuard()) LOGI("[Combat] nav null guard installed (0x01780647)\n");
         else LOGE("[Combat] nav null guard NOT installed (0x01780647 differs)\n");
         if (Cfg().sightOwnerRecheck) {   // S-assassin M1 host crash 0x006F5F7E (engine/sense.cpp)
-            if (engine::sense::InstallOwnerRecheck()) LOGI("[Combat] sight owner re-check installed (0x010390CB)\n");
+            if (sdk::combat::sense::InstallOwnerRecheck()) LOGI("[Combat] sight owner re-check installed (0x010390CB)\n");
             else LOGE("[Combat] sight owner re-check NOT installed (0x010390CB differs)\n");
         }
     }
     if (!Cfg().guards) return;   // no guards on the guest, no guest hits
-    if (!engine::fight::InstallHitWatch()) LOGE("[Combat] hit count not installed (0x0064A080 differs)\n");
+    if (!sdk::combat::fight::InstallHitWatch()) LOGE("[Combat] hit count not installed (0x0064A080 differs)\n");
     tick::Register("combat", 260, &Tick);
     if (!Cfg().combat) { LOGI("[Combat] off ([Coop] Combat=0): hits on the guest's body counted only\n"); return; }
-    if (!engine::stim::InstallSight(&Choose)) LOGE("[Combat] guard sight not installed (a call site differs) - guards see only the host\n");
+    if (!sdk::combat::stim::InstallSight(&Choose)) LOGE("[Combat] guard sight not installed (a call site differs) - guards see only the host\n");
     net::OnEventType(wire::kFightIntent, &OnFightIntent);
     net::OnEventType(wire::kGuestLoud, &OnGuestLoud);
     if (Cfg().avatar >= 2) tick::RegisterOwnUpdate("combat-puppet", &PuppetOwnUpdate);

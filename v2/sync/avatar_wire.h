@@ -3,7 +3,7 @@
 // Pure code (header only), unit-tested in v2/tests/test_avatar_wire.cpp.
 #include "kinds.h"
 #include "../sdk/avatar.h"
-#include "../engine/gear.h"
+#include "../sdk/player.h"
 #include "../net/codec.h"
 
 namespace v2::avatarwire {
@@ -76,7 +76,7 @@ inline bool DecodeAnim(const net::Record& r, sdk::avatar::Anim& a) {
 // gear ([Coop] PuppetGear=2): fmt u8 (1) | n u8 | n x (type u8 | kind u8 | bone u8 | hidden u8 | quat f32x4 | pos f32x3)
 // = 2 + 32 n B (n <= kMaxGear: <= 226 B). The local matrix goes as rotation (HookMath::FromMatrix) + translation row.
 constexpr int kMaxGear = 7;
-inline void EncodeGear(const engine::gear::Worn* g, int n, net::Record& r) {
+inline void EncodeGear(const sdk::player::gear::Worn* g, int n, net::Record& r) {
     if (n > kMaxGear) n = kMaxGear;
     if (n < 0) n = 0;
     net::Writer w(r.data, sizeof(r.data));
@@ -89,7 +89,7 @@ inline void EncodeGear(const engine::gear::Worn* g, int n, net::Record& r) {
     }
     r.kind = wire::kAvatarGear; r.mask = 0; r.len = (uint8_t)w.size();
 }
-inline bool DecodeGear(const net::Record& r, engine::gear::Worn* g, int* n) {
+inline bool DecodeGear(const net::Record& r, sdk::player::gear::Worn* g, int* n) {
     if (r.kind != wire::kAvatarGear || r.len < 2) return false;
     net::Reader rd(r.data, r.len);
     if (rd.U8() != 1) return false;

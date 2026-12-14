@@ -4,8 +4,8 @@
 #include "../core/config.h"
 #include "../core/log.h"
 #include "../core/tick.h"
-#include "../engine/ship.h"
-#include "../engine/weather.h"
+#include "../sdk/naval.h"
+#include "../sdk/env.h"
 #include "../net/net.h"
 
 namespace v2::weather {
@@ -31,10 +31,10 @@ void OnRec(const net::InRecord& r) {
 }
 
 void Tick(void*, uint64_t nowUs) {
-    engine::weather::State me{};
-    const bool haveMe = engine::weather::Read(&me);
-    void* ship = engine::ship::PlayerShip();
-    const float bMe = ship ? engine::weather::Beaufort(ship) : -1.0f;
+    sdk::env::weather::State me{};
+    const bool haveMe = sdk::env::weather::Read(&me);
+    void* ship = sdk::naval::ship::PlayerShip();
+    const float bMe = ship ? sdk::env::weather::Beaufort(ship) : -1.0f;
     if (net::IsHost()) {
 #ifdef AC4COOP_DEVTOOLS
         // [Dev] WeatherCycleSec: the host moves to its next preset every N s (the guest must follow: S-sea-soak W)
@@ -43,7 +43,7 @@ void Tick(void*, uint64_t nowUs) {
             if (nowUs - g_cycleUs >= (uint64_t)sec * 1000000) {
                 g_cycleUs = nowUs;
                 const int next = (me.goal + 1) % me.presets;
-                const bool ok = engine::weather::Request(next, true);
+                const bool ok = sdk::env::weather::Request(next, true);
                 LOGI("[Weather] dev cycle: host requests preset %d (cur %d goal %d) ok %d host %llu us\n", next, me.cur, me.goal, ok ? 1 : 0,
                      (unsigned long long)net::HostNowUs());
             }
@@ -63,13 +63,13 @@ void Tick(void*, uint64_t nowUs) {
             if (net::SendState(body, w.size())) ++s_tx;
         }
     } else if (haveMe) {
-        engine::weather::StopRandom(true);   // every tick: a mission or a reload may clear it
+        sdk::env::weather::StopRandom(true);   // every tick: a mission or a reload may clear it
         const bool fresh = g_host.have && net::HostNowUs() - g_host.rxUs < kHostStaleUs;
         if (fresh && g_host.presets == me.presets && g_host.goal >= 0 && me.goal != g_host.goal && !me.busy &&
             nowUs - g_lastReqUs >= kRequestGapUs) {
             g_lastReqUs = nowUs;
             const bool smooth = g_jumped;   // the first one jumps: no 60 s blend from a storm to a clear sky
-            if (engine::weather::Request(g_host.goal, smooth)) {
+            if (sdk::env::weather::Request(g_host.goal, smooth)) {
                 ++s_requests; g_jumped = true;
                 LOGI("[Weather] request preset %d (%s; mine cur %d goal %d, host cur %d goal %d, %u presets) host %llu us\n", g_host.goal,
                      smooth ? "blend" : "jump", me.cur, me.goal, g_host.cur, g_host.goal, me.presets, (unsigned long long)net::HostNowUs());

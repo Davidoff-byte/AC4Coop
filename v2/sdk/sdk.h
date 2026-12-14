@@ -11,6 +11,15 @@
 //                 navigation and ground intent (drive::nav)                                        (sdk/drive.h)
 //   sdk::avatar   the local player's pose / animation capture and action controllers              (sdk/avatar.h)
 //   sdk::math     transforms and quaternions (pure)                                                (sdk/math.h)
+//   sdk::naval    ships, naval rules, damage stages, broadsides, Jackdaw look, ship PvP, forts      (sdk/naval.h)
+//   sdk::combat   fight hits, stimuli / sight, hit FX, assassinations, darts, smoke, coordinators  (sdk/combat.h)
+//   sdk::player   gear, items, saves, rewards, notoriety, collectibles, mission, travel, map icons,
+//                 factions                                                                         (sdk/player.h)
+//   sdk::crowd    civilians: the herder keep and the crowd load radius                             (sdk/crowd.h)
+//   sdk::env      weather and time of day                                                          (sdk/env.h)
+//
+// The first eight are curated: each name is listed, grouped by what a co-op feature does with it. The last five give
+// each engine module as a sub-namespace (sdk::naval::ship is engine::ship) until they are curated the same way.
 //
 // Rules (ARCHITECTURE.md R1/R2/R7 carried over): every entry keeps the thread contract written on it in its engine module
 // (mostly: the game tick or the body's own update); no SEH around engine calls; engine reads through mem::Read. Each SDK
@@ -23,9 +32,14 @@
 // Binary: AC4BFSP.exe 1.08 only (BuildGate). AC4BFMP.exe is not covered by any SDK entry.
 #include "ai.h"
 #include "avatar.h"
+#include "combat.h"
+#include "crowd.h"
 #include "drive.h"
 #include "entity.h"
+#include "env.h"
 #include "math.h"
+#include "naval.h"
+#include "player.h"
 #include "puppet.h"
 #include "spawn.h"
 #include "world.h"

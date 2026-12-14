@@ -1,12 +1,11 @@
 // sync/puppetlook (puppetlook.h).
 #include "puppetlook.h"
-#include "../engine/gear.h"
-#include "../engine/itemtable.h"
+#include "../sdk/player.h"
 #include "kinds.h"
 #include "../core/config.h"
 #include "../core/log.h"
 #include "../core/tick.h"
-#include "../engine/shiplook.h"
+#include "../sdk/naval.h"
 #include "../core/mem.h"
 #include "../net/net.h"
 
@@ -107,7 +106,7 @@ void SendItems(uint64_t nowUs) {
 }
 
 uint32_t HashLook(const uint32_t* keys, int n, uint64_t builder, int nw = 0, const uint8_t* wt = nullptr, const uint64_t* wm = nullptr) {
-    uint32_t h = engine::shiplook::Hash(keys, n);
+    uint32_t h = sdk::naval::look::Hash(keys, n);
     for (int b = 0; b < 8; ++b) { h ^= (uint32_t)(builder >> (8 * b)) & 0xFFu; h *= 0x01000193u; }
     for (int k = 0; k < nw; ++k) {   // [Coop] PuppetWeapons: the worn weapons' meshes are part of the look
         h ^= wt[k]; h *= 0x01000193u;
@@ -175,15 +174,15 @@ void Tick(void*, uint64_t nowUs) {
         sdk::puppet::Look o;
         if (sdk::puppet::OwnLook(&o) >= 0 && o.n <= kMaxKeys) {
             if (Cfg().puppetWeapons) {   // our worn weapons' meshes, in a stable order (by WeaponType)
-                engine::gear::Worn w[engine::gear::kMax];
-                const int nw = engine::gear::ReadWorn(w);
+                sdk::player::gear::Worn w[sdk::player::gear::kMax];
+                const int nw = sdk::player::gear::ReadWorn(w);
                 for (int t = 0, k = 0; t < 256 && k < 8; ++t)
                     for (int i = 0; i < nw && k < 8; ++i)
                         if (w[i].type == t && w[i].mesh) { o.wtype[k] = (uint8_t)t; o.wmesh[k] = w[i].mesh; o.nw = ++k; }
             }
             if (Cfg().puppetWeaponItems) {   // our worn weapons' item ids, by WeaponType
-                engine::gear::Worn w[engine::gear::kMax];
-                const int nw = engine::gear::ReadWorn(w);
+                sdk::player::gear::Worn w[sdk::player::gear::kMax];
+                const int nw = sdk::player::gear::ReadWorn(w);
                 int ni = 0; uint8_t it[8] = {}; uint64_t id[8] = {};
                 for (int t = 0; t < 256 && ni < 8; ++t)
                     for (int i = 0; i < nw && ni < 8; ++i)
@@ -195,9 +194,9 @@ void Tick(void*, uint64_t nowUs) {
                     nowUs - g_ownFirstUs >= (uint64_t)Cfg().devFakeWeaponItemAt * 1000000ull) {
                     for (int k = 0; k < ni; ++k) {
                         if (it[k] != (uint8_t)Cfg().devFakeWeaponType) continue;
-                        if (!g_fakeItem) g_fakeItem = engine::itemtable::OtherLoadedWeapon(it[k], id[k]);
+                        if (!g_fakeItem) g_fakeItem = sdk::player::items::OtherLoadedWeapon(it[k], id[k]);
                         if (!g_fakeItem && Cfg().devFakeWeaponAnyItem) {   // any other PlayerWeapons item not loaded here (its type unknown)
-                            g_fakeItem = engine::itemtable::OtherUnloadedWeapon(id[k]);
+                            g_fakeItem = sdk::player::items::OtherUnloadedWeapon(id[k]);
                             if (g_fakeItem && !(g_fakeLogged & 4)) {
                                 g_fakeLogged |= 4;
                                 LOGI("[GearItem] FAKE: FakeWeaponAnyItem: item %016llX, its entity not loaded here (WeaponType unknown)\n", (unsigned long long)g_fakeItem);
@@ -232,7 +231,7 @@ void Tick(void*, uint64_t nowUs) {
         } else g_own.n = -1;
     }
     Send(nowUs);
-    if (Cfg().puppetWeaponTemplates) (void)engine::itemtable::Find();
+    if (Cfg().puppetWeaponTemplates) (void)sdk::player::items::Find();
     if (Cfg().puppetWeaponItems) {
         SendItems(nowUs);
         for (uint8_t i = 0; i < net::kMaxPeers; ++i) CompareItems(i);
@@ -245,7 +244,7 @@ void Tick(void*, uint64_t nowUs) {
             LOGI("[Stats] gearitem self n=%d tx=%u rx=%u same=%u diff=%u unknown=%u loaded=%u notloaded=%u fake=%016llX\n", g_ownNi, s_itemTx,
                  s_itemRx, s_itemSame, s_itemDiff, s_itemUnknown, s_itemLoaded, s_itemNotLoaded, (unsigned long long)g_fakeItem);
         if (Cfg().puppetWeaponTemplates) {
-            const engine::itemtable::Stats t = engine::itemtable::Get();
+            const sdk::player::items::Stats t = sdk::player::items::Get();
             LOGI("[Stats] itemtable state=%d walked=%u pages=%u entities=%u weapons=%u ess=%016llX\n", t.state, t.walked, t.pages, t.entities,
                  t.weapons, (unsigned long long)t.essId);
         }

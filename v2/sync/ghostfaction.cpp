@@ -10,10 +10,9 @@
 #include "../core/log.h"
 #include "../core/tick.h"
 #include "../core/mem.h"
-#include "../engine/faction.h"
+#include "../sdk/player.h"
 #include "../sdk/entity.h"
-#include "../engine/pvp.h"
-#include "../engine/ship.h"
+#include "../sdk/naval.h"
 #include "../net/net.h"
 
 #include <cmath>
@@ -27,8 +26,8 @@ uint64_t g_seenUs[4] = {}, g_lastProbeUs = 0;
 uint32_t s_copies = 0, s_fails = 0;
 
 void LogInfo(const char* who, void* ent) {
-    engine::faction::Info i;
-    if (!engine::faction::Read(ent, &i)) { LOGI("[Faction] %s %p: none\n", who, ent); return; }
+    sdk::player::faction::Info i;
+    if (!sdk::player::faction::Read(ent, &i)) { LOGI("[Faction] %s %p: none\n", who, ent); return; }
     LOGI("[Faction] %s %p: faction %08X vt %08X path %c | ai %08X +A4 %08X | logic1 %08X cell %08X | logic2 %08X cell %08X\n", who, ent,
          i.faction, i.factionVt, i.path, i.ai, i.aiFac, i.logic1, i.cell1, i.logic2, i.cell2);
 }
@@ -41,7 +40,7 @@ uint64_t g_lastNeutralStatsUs = 0, g_firstSeenUs = 0;
 void NeutralTick(uint64_t nowUs) {
     for (int p = 0; p < 4 && p < net::kMaxPeers; ++p) {
         void* ghost = p == net::SelfId() ? nullptr : peership::GhostEntity((unsigned char)p);
-        engine::faction::SetGhostEnt(p, ghost);
+        sdk::player::faction::SetGhostEnt(p, ghost);
         if (ghost && !g_firstSeenUs) g_firstSeenUs = nowUs;   // S-ghostneutral run 1: a rebuilt ghost restarted the timer
         if (!ghost || g_neutralLogged || !g_firstSeenUs) continue;
         uint64_t waitUs = 2000000;
@@ -49,14 +48,14 @@ void NeutralTick(uint64_t nowUs) {
         if (Cfg().devGhostNeutralAfterSec > 0) waitUs = (uint64_t)Cfg().devGhostNeutralAfterSec * 1000000;
 #endif
         if (nowUs - g_firstSeenUs < waitUs) continue;
-        engine::faction::SetNeutral(true);
+        sdk::player::faction::SetNeutral(true);
         g_neutralLogged = true;
         LOGI("[Faction] ghost of peer %d %p neutral on: ok 1 (the AI target filter refuses a ghost) host %llu us\n", p, ghost,
              (unsigned long long)net::HostNowUs());
     }
     if (nowUs - g_lastNeutralStatsUs >= 30000000) {
         g_lastNeutralStatsUs = nowUs;
-        LOGI("[Stats] ghostneutral on=%d refused=%u\n", g_neutralLogged ? 1 : 0, engine::faction::Refused());
+        LOGI("[Stats] ghostneutral on=%d refused=%u\n", g_neutralLogged ? 1 : 0, sdk::player::faction::Refused());
     }
 }
 
@@ -93,7 +92,7 @@ uint32_t Comps(uint32_t e, uint32_t* out, int cap) {
 int ScanShip(const char* who, void* ship, const Want* w, int nw) {
     const uint32_t e = (uint32_t)(uintptr_t)ship;
     int hits = ScanRange(who, e, 0x400, "entity", w, nw);
-    void* gcl = engine::ship::Logic(ship);
+    void* gcl = sdk::naval::ship::Logic(ship);
     hits += ScanRange(who, (uint32_t)(uintptr_t)gcl, 0xB70, "GcLShip", w, nw);
     uint32_t comps[96];
     const uint32_t n = Comps(e, comps, 96);
@@ -121,7 +120,7 @@ int      g_probes = 0;
 void ProbeTick(void* mine) {
     const int cap = Cfg().devTargetProbe;
     if (cap <= 0 || g_probes >= cap) return;
-    const uint32_t att = engine::pvp::LastGhostAttacker();
+    const uint32_t att = sdk::naval::pvp::LastGhostAttacker();
     if (!att) return;
     for (uint32_t s : g_attSeen) if (s == att) return;
     void* ghost = nullptr;
@@ -132,7 +131,7 @@ void ProbeTick(void* mine) {
     Want w[48]; int nw = 0;
     w[nw++] = { ge, 0 };
     w[nw++] = { mem::ReadOr<uint32_t>(ge + 0xC8, 0), 1 };
-    w[nw++] = { (uint32_t)(uintptr_t)engine::ship::Logic(ghost), 2 };
+    w[nw++] = { (uint32_t)(uintptr_t)sdk::naval::ship::Logic(ghost), 2 };
     const uint32_t gc = mem::ReadOr<uint32_t>(ge + 0xE8, 0);
     w[nw++] = { gc ? mem::ReadOr<uint32_t>(gc + 0x1C, 0) : 0, 3 };
     uint32_t gcomps[40];
@@ -142,9 +141,9 @@ void ProbeTick(void* mine) {
     ScanShip("attacker", (void*)(uintptr_t)att, w, nw);
     // the control: the nearest AI ship within 600 m of our ship that has not hit a ghost
     float me[3], q[4];
-    if (!mine || !engine::ship::Pose(mine, me, q)) return;
-    engine::ship::Hull list[64];
-    const int n = engine::ship::List(list, 64);
+    if (!mine || !sdk::naval::ship::Pose(mine, me, q)) return;
+    sdk::naval::ship::Hull list[64];
+    const int n = sdk::naval::ship::List(list, 64);
     void* best = nullptr; float bd = 600.0f;
     for (int k = 0; k < n; ++k) {
         void* a = list[k].ent;
@@ -159,7 +158,7 @@ void ProbeTick(void* mine) {
 #endif
 
 void Tick(void*, uint64_t nowUs) {
-    void* mine = engine::ship::PlayerShip();
+    void* mine = sdk::naval::ship::PlayerShip();
     for (int p = 0; p < 4 && p < net::kMaxPeers; ++p) {
         void* ghost = p == net::SelfId() ? nullptr : peership::GhostEntity((unsigned char)p);
         if (!ghost) { g_seenUs[p] = 0; g_doneEnt[p] = nullptr; continue; }
@@ -171,7 +170,7 @@ void Tick(void*, uint64_t nowUs) {
         if (Cfg().devGhostFactionAfterSec > 0) waitUs = (uint64_t)Cfg().devGhostFactionAfterSec * 1000000;
 #endif
         if (nowUs - g_seenUs[p] < waitUs) continue;
-        const char path = engine::faction::Copy(ghost, mine);
+        const char path = sdk::player::faction::Copy(ghost, mine);
         g_doneEnt[p] = ghost;
         if (path) ++s_copies; else ++s_fails;
         LOGI("[Faction] ghost of peer %d %p given our ship's faction: path %c host %llu us\n", p, ghost, path ? path : '-',
@@ -189,8 +188,8 @@ void Tick(void*, uint64_t nowUs) {
             void* ghost = p == net::SelfId() ? nullptr : peership::GhostEntity((unsigned char)p);
             if (!ghost || g_flagEnt[p] == ghost || !g_seenUs[p] || nowUs - g_seenUs[p] < (uint64_t)sec * 1000000) continue;
             g_flagEnt[p] = ghost;
-            void* gcl = engine::ship::Logic(ghost);
-            const bool ok = gcl && engine::faction::SetPlayerShipFlag(gcl, ghost);
+            void* gcl = sdk::naval::ship::Logic(ghost);
+            const bool ok = gcl && sdk::player::faction::SetPlayerShipFlag(gcl, ghost);
             LOGI("[Faction] ghost of peer %d %p player-ship flag set: ok %d (gcl %p) host %llu us\n", p, ghost, ok ? 1 : 0, gcl,
                  (unsigned long long)net::HostNowUs());
         }
@@ -202,9 +201,9 @@ void Tick(void*, uint64_t nowUs) {
         LogInfo("own", mine);
         if (ghost) LogInfo("ghost", ghost);
         float me[3], q[4];
-        if (engine::ship::Pose(mine, me, q)) {
-            engine::ship::Hull list[64];
-            const int n = engine::ship::List(list, 64);
+        if (sdk::naval::ship::Pose(mine, me, q)) {
+            sdk::naval::ship::Hull list[64];
+            const int n = sdk::naval::ship::List(list, 64);
             int shown = 0;
             for (int k = 0; k < n && shown < 4; ++k) {
                 void* a = list[k].ent;
@@ -212,11 +211,11 @@ void Tick(void*, uint64_t nowUs) {
                 const float d = hypotf(list[k].pos[0] - me[0], list[k].pos[1] - me[1]);
                 if (d > 600.0f) continue;
                 ++shown;
-                engine::faction::Info ai;
-                engine::faction::Read(a, &ai);
+                sdk::player::faction::Info ai;
+                sdk::player::faction::Read(a, &ai);
                 LOGI("[Faction] ai ship %p %.0f m: faction %08X path %c | enemyOf(ai, own) %d enemyOf(ai, ghost) %d enemyOf(own, ai) %d enemyOf(ghost, ai) %d host %llu us\n",
-                     a, d, ai.faction, ai.path, engine::faction::EnemyOf(a, mine), ghost ? engine::faction::EnemyOf(a, ghost) : -1,
-                     engine::faction::EnemyOf(mine, a), ghost ? engine::faction::EnemyOf(ghost, a) : -1, (unsigned long long)net::HostNowUs());
+                     a, d, ai.faction, ai.path, sdk::player::faction::EnemyOf(a, mine), ghost ? sdk::player::faction::EnemyOf(a, ghost) : -1,
+                     sdk::player::faction::EnemyOf(mine, a), ghost ? sdk::player::faction::EnemyOf(ghost, a) : -1, (unsigned long long)net::HostNowUs());
             }
         }
     }
@@ -232,7 +231,7 @@ void Init() {
 #endif
     if (!Cfg().ghostFaction && !Cfg().ghostNeutral && !probe) return;
     if (!Cfg().peerShip) { LOGW("[Faction] GhostFaction needs PeerShip: off\n"); return; }
-    if (Cfg().ghostNeutral && !engine::faction::InstallNeutral()) LOGE("[Faction] AI target filter detour refused: no GhostNeutral\n");
+    if (Cfg().ghostNeutral && !sdk::player::faction::InstallNeutral()) LOGE("[Faction] AI target filter detour refused: no GhostNeutral\n");
     tick::Register("ghostfaction", 248, &Tick);   // after peership (245) and shipfire (246)
     LOGI("[Faction] on (copy %d): a partner's ghost takes our ship's faction (ResolveFaction 0x0133A4C0)\n", Cfg().ghostFaction);
 }

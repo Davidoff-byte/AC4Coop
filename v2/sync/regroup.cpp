@@ -11,7 +11,7 @@
 #include "../sdk/math.h"
 #include "../sdk/drive.h"
 #include "../sdk/entity.h"
-#include "../engine/ship.h"
+#include "../sdk/naval.h"
 #include "../sdk/world.h"
 #include "../net/net.h"
 
@@ -49,16 +49,16 @@ constexpr uint64_t kSpreadStepMaxUs = 15000000;
 
 void SpreadStep(uint64_t nowUs) {
     if (g_spRem <= 0.0f) return;
-    void* mine = engine::ship::PlayerShip();
+    void* mine = sdk::naval::ship::PlayerShip();
     HookMath::Transform cur;
-    if (tick::WorldGen() != g_spRemGen || nowUs > g_spRemUntilUs || !mine || !engine::ship::EntityMatrix(mine, &cur)) {
+    if (tick::WorldGen() != g_spRemGen || nowUs > g_spRemUntilUs || !mine || !sdk::naval::ship::EntityMatrix(mine, &cur)) {
         LOGI("[Regroup] travel spread steps stopped: %.1f m left (world %d, time %d, ship %d) host %llu us\n", g_spRem,
              tick::WorldGen() != g_spRemGen ? 1 : 0, nowUs > g_spRemUntilUs ? 1 : 0, mine ? 1 : 0, (unsigned long long)net::HostNowUs());
         g_spRem = 0.0f; return;
     }
     const float st = fminf(g_spRem, (float)Cfg().travelSpreadStepCm * 0.01f);
     cur.M41 += g_spUx * st; cur.M42 += g_spUy * st;
-    engine::ship::Drive(mine, cur, true);
+    sdk::naval::ship::Drive(mine, cur, true);
     g_spRem -= st; ++s_spreadSteps;
     if (g_spRem <= 0.0f) {
         g_spRem = 0.0f;
@@ -80,9 +80,9 @@ void Refuse(const char* why, int a = 0) {
 
 // At sea: we hold our Jackdaw's wheel (CaptainAtWheel 1 on its GcLShip).
 void* AtHelm() {
-    void* s = engine::ship::PlayerShip();
-    void* gcl = s ? engine::ship::Logic(s) : nullptr;
-    return gcl && engine::ship::CaptainAtWheel(gcl) == 1 ? s : nullptr;
+    void* s = sdk::naval::ship::PlayerShip();
+    void* gcl = s ? sdk::naval::ship::Logic(s) : nullptr;
+    return gcl && sdk::naval::ship::CaptainAtWheel(gcl) == 1 ? s : nullptr;
 }
 
 void* FirstGhost(int* peerOut) {
@@ -110,7 +110,7 @@ void GoShip(void* mine) {
     if (peer < 0 || !ghost) return Refuse("the partner's ship is not here (no ghost)");
     g_lastPeer = peer;
     HookMath::Transform gm, om;
-    if (!engine::ship::EntityMatrix(ghost, &gm) || !engine::ship::EntityMatrix(mine, &om)) return Refuse("no ship matrix");
+    if (!sdk::naval::ship::EntityMatrix(ghost, &gm) || !sdk::naval::ship::EntityMatrix(mine, &om)) return Refuse("no ship matrix");
     const float dist = hypotf(gm.M41 - om.M41, gm.M42 - om.M42);
     if (dist < kShipNearM) return Refuse("already beside the partner's ship, m", (int)dist);
     float rx = gm.M11, ry = gm.M12;
@@ -119,9 +119,9 @@ void GoShip(void* mine) {
     rx /= rl; ry /= rl;
     HookMath::Transform m = gm;
     m.M41 = gm.M41 + rx * kShipSideM; m.M42 = gm.M42 + ry * kShipSideM; m.M43 = om.M43; m.M44 = 1.0f;
-    engine::ship::Drive(mine, m, true);
+    sdk::naval::ship::Drive(mine, m, true);
     HookMath::Transform after;
-    engine::ship::EntityMatrix(mine, &after);
+    sdk::naval::ship::EntityMatrix(mine, &after);
     ++s_done; ++s_shipDone;
     LOGI("[Regroup] ship moved beside peer %d: from (%.2f, %.2f, %.2f) to (%.2f, %.2f, %.2f) (read %.2f, %.2f, %.2f), its ship at "
          "(%.2f, %.2f, %.2f) %.1f m away host %llu us\n", peer, om.M41, om.M42, om.M43, m.M41, m.M42, m.M43, after.M41, after.M42,
@@ -137,7 +137,7 @@ void Spread(uint64_t nowUs) {
     void* ghost = mine ? FirstGhost(&peer) : nullptr;
     if (!ghost) return;
     HookMath::Transform gm, om;
-    if (!engine::ship::EntityMatrix(ghost, &gm) || !engine::ship::EntityMatrix(mine, &om)) return;
+    if (!sdk::naval::ship::EntityMatrix(ghost, &gm) || !sdk::naval::ship::EntityMatrix(mine, &om)) return;
     const float dist = hypotf(gm.M41 - om.M41, gm.M42 - om.M42);
     g_spreadDone = true;   // one look per world: a ghost seen apart is never chased later
     if (dist >= kSpreadM) { LOGI("[Regroup] travel spread not needed: peer %d's ship %.1f m away host %llu us\n", peer, dist, (unsigned long long)net::HostNowUs()); return; }
@@ -155,9 +155,9 @@ void Spread(uint64_t nowUs) {
              dist, peer, dl, Cfg().travelSpreadStepCm, m.M41, m.M42, (unsigned long long)net::HostNowUs());
         return;
     }
-    engine::ship::Drive(mine, m, true);
+    sdk::naval::ship::Drive(mine, m, true);
     HookMath::Transform after;
-    engine::ship::EntityMatrix(mine, &after);
+    sdk::naval::ship::EntityMatrix(mine, &after);
     ++s_spreads;
     LOGI("[Regroup] travel spread: our ship was %.1f m from peer %d's, moved from (%.2f, %.2f) to (%.2f, %.2f) (read %.2f, %.2f) host %llu us\n",
          dist, peer, om.M41, om.M42, m.M41, m.M42, after.M41, after.M42, (unsigned long long)net::HostNowUs());
@@ -231,14 +231,14 @@ void Tick(void*, uint64_t nowUs) {
         const bool have = avatar::LocalPos(me);
         LOGI("[Stats] regroup press=%u done=%u refused=%u ctx=%d self=(%.2f, %.2f, %.2f) have=%d host %llu us\n", s_press, s_done,
              s_refused, avatar::LocalContext(), me[0], me[1], me[2], have ? 1 : 0, (unsigned long long)net::HostNowUs());
-        if (void* ship = engine::ship::PlayerShip()) {   // sea mode: our ship, our wheel, the partner's ghost (S-regroup-sea)
+        if (void* ship = sdk::naval::ship::PlayerShip()) {   // sea mode: our ship, our wheel, the partner's ghost (S-regroup-sea)
             HookMath::Transform om, gm;
             int peer = -1;
             void* ghost = FirstGhost(&peer);
-            void* gcl = engine::ship::Logic(ship);
-            const bool haveO = engine::ship::EntityMatrix(ship, &om), haveG = ghost && engine::ship::EntityMatrix(ghost, &gm);
+            void* gcl = sdk::naval::ship::Logic(ship);
+            const bool haveO = sdk::naval::ship::EntityMatrix(ship, &om), haveG = ghost && sdk::naval::ship::EntityMatrix(ghost, &gm);
             LOGI("[Stats] regroupsea shipDone=%u spreads=%u captain=%d ship=(%.2f, %.2f, %.2f) ghost=(%.2f, %.2f, %.2f) haveGhost=%d dist=%.1f host %llu us\n",
-                 s_shipDone, s_spreads, gcl ? engine::ship::CaptainAtWheel(gcl) : -1, haveO ? om.M41 : 0.0f, haveO ? om.M42 : 0.0f, haveO ? om.M43 : 0.0f,
+                 s_shipDone, s_spreads, gcl ? sdk::naval::ship::CaptainAtWheel(gcl) : -1, haveO ? om.M41 : 0.0f, haveO ? om.M42 : 0.0f, haveO ? om.M43 : 0.0f,
                  haveG ? gm.M41 : 0.0f, haveG ? gm.M42 : 0.0f, haveG ? gm.M43 : 0.0f, haveG ? 1 : 0,
                  haveO && haveG ? hypotf(gm.M41 - om.M41, gm.M42 - om.M42) : -1.0f, (unsigned long long)net::HostNowUs());
         }

@@ -9,3 +9,10 @@ py -3.14 tools/spine_gate.py || {
   echo "  - every direct engine call needs a unit in decomp/units.json"
   exit 1
 }
+py -3.14 tools/sdk_layer_gate.py || {
+  echo ""
+  echo "COMMIT BLOCKED: SDK layer gate failed (see above)."
+  echo "  - v2/sync reaches the engine only through v2/sdk (docs/v2/design/coop-sdk.md)"
+  echo "  - add the name to an SDK header instead of including an engine header"
+  exit 1
+}
