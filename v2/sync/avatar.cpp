@@ -618,7 +618,8 @@ void OwnUpdate(void* human) {
         }
         v.drive.fight = v.fightWant.load(std::memory_order_acquire) != 0;
         v.drive.overlay = Cfg().puppetOverlay != 0;
-        v.drive.navReplica = Cfg().navReplica != 0;   // movement SDK phase 4 PoC (default 0)
+        v.drive.navReplica = Cfg().navReplica != 0;
+        v.drive.retargetFrames = Cfg().puppetRetarget;   // movement SDK phase 4 PoC (default 0)
         v.drive.stale = v.silent.load(std::memory_order_acquire) != 0;
         engine::puppet::Drive(v.ent, human, m, a, ctx, v.drive);
         {   // what was applied, from which sample (S-freerun)
@@ -743,12 +744,12 @@ void Tick(void*, uint64_t nowUs) {
         any = true;
         LOGI("[Stats] avatar peer=%u poses=%u anims=%u aliasChanges=%u alias=%08X world=%d puppet=%p spawns=%u spawnFails=%u "
              "despawns=%u applies=%u aliasSet=%u blendFixes=%u keyRejects=%u how hold/lin/spl/step/ext=%u/%u/%u/%u/%u "
-             "tx=%u txFail=%u noCapture=%u decodeFail=%u fightWant=%d bhvToggles=%u fightFrames=%u forgets=%u gen=%u farDrops=%u nav start/tick/skip=%u/%u/%u ov set/whole/rej/stop/ctrls/blend/allBlend=%u/%u/%u/%u/%u/%u/%u lerps=%u\n", id, v.poseN, v.animRx,
+             "tx=%u txFail=%u noCapture=%u decodeFail=%u fightWant=%d bhvToggles=%u fightFrames=%u forgets=%u gen=%u farDrops=%u nav start/tick/skip=%u/%u/%u ov set/whole/rej/stop/ctrls/blend/allBlend=%u/%u/%u/%u/%u/%u/%u lerps=%u retargets=%u took=%u\n", id, v.poseN, v.animRx,
              v.aliasChanges, v.lastAlias, g_localWorld && v.worldId == g_localWorld ? 1 : 0, v.ent, v.spawns, v.spawnFails,
              v.despawns, v.drive.applies, v.drive.aliasSet, v.drive.blendFixes, v.drive.keyRejects, v.how[1], v.how[2],
              v.how[3], v.how[4], v.how[5], g_tx, g_txFail, g_noCapture, g_decodeFail, v.fightWant.load(), v.drive.bhvToggles,
              v.drive.fightFrames, v.forgets, v.gen, v.farDrops, v.drive.navStarts, v.drive.navTicks, v.drive.navSkips,
-             v.drive.ovSets, v.drive.ovWhole, v.drive.ovKeyRejects, v.drive.ovStops, v.drive.ovStopCtrls, v.drive.ovBlendWrites, v.drive.allBlendWrites, v.blendLerps);
+             v.drive.ovSets, v.drive.ovWhole, v.drive.ovKeyRejects, v.drive.ovStops, v.drive.ovStopCtrls, v.drive.ovBlendWrites, v.drive.allBlendWrites, v.blendLerps, v.drive.retargets, v.drive.retargetTook);
         if (Cfg().puppetGear && v.ent) {   // S-gear oracle: every clone within ~1.5 m of the body it rides
             float worst = 0.0f; int live = 0;
             const float px = mem::ReadOr<float>((uintptr_t)v.ent + 0x40, 0.0f), py = mem::ReadOr<float>((uintptr_t)v.ent + 0x44, 0.0f),
