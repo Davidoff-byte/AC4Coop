@@ -14,6 +14,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d11.h>
+#include <dxgi1_2.h>
 #include <dxgi.h>
 #include <dinput.h>
 #include <cstdio>
@@ -281,25 +282,51 @@ void HookDirectInput() {
 }
 
 // Throw-away device + swap chain on a hidden window, only to read dxgi's swap chain vtable.
+// 2026-12-13 (D:\AC4-MAIN, krys: F9/F10 stopped opening): AC4Gfx (inside AC4Main.asi) wraps the dxgi factory vtable slot
+// 10 CreateSwapChain and takes the LAST swap chain made through it as the game's (bf-gfx overlay.cpp h_CreateSwapChain:
+// g_sc / g_hwnd); its panels then draw and read keys only for that one. Our old dummy (D3D11CreateDeviceAndSwapChain,
+// which goes through slot 10) became its "game" swap chain, a hidden 64x64 window. Now: a plain device, then
+// IDXGIFactory2::CreateSwapChainForHwnd (slot 15, which AC4Gfx does not wrap), and while it runs a guard in slot 10
+// refuses calls from this thread only, so no other mod's slot-10 wrapper can ever see our dummy.
+using CreateSwapChain_t = HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory*, IUnknown*, DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**);
+CreateSwapChain_t g_prevCreate = nullptr;
+volatile DWORD g_guardTid = 0;
+volatile LONG g_guardHits = 0;
+HRESULT STDMETHODCALLTYPE h_GuardCreateSwapChain(IDXGIFactory* f, IUnknown* d, DXGI_SWAP_CHAIN_DESC* sd, IDXGISwapChain** out) {
+    if (GetCurrentThreadId() == g_guardTid) { InterlockedIncrement(&g_guardHits); if (out) *out = nullptr; return DXGI_ERROR_UNSUPPORTED; }
+    return g_prevCreate(f, d, sd, out);
+}
+
 bool HookPresent() {
     WNDCLASSEXA wc{sizeof(wc)}; wc.lpfnWndProc = DefWindowProcA; wc.hInstance = GetModuleHandleA(nullptr); wc.lpszClassName = "AC4HotswapDummy";
     RegisterClassExA(&wc);
     HWND hw = CreateWindowExA(0, wc.lpszClassName, "", WS_OVERLAPPEDWINDOW, 0, 0, 64, 64, nullptr, nullptr, wc.hInstance, nullptr);
     if (!hw) { Log("[overlay] dummy window failed"); return false; }
-    DXGI_SWAP_CHAIN_DESC sd{};
-    sd.BufferCount = 1; sd.BufferDesc.Width = 64; sd.BufferDesc.Height = 64; sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.OutputWindow = hw; sd.SampleDesc.Count = 1; sd.Windowed = TRUE;
-    IDXGISwapChain* sc = nullptr; ID3D11Device* dev = nullptr; ID3D11DeviceContext* ctx = nullptr;
-    HRESULT hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &sd, &sc, &dev, nullptr, &ctx);
-    if (FAILED(hr))
-        hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &sd, &sc, &dev, nullptr, &ctx);
+    ID3D11Device* dev = nullptr; ID3D11DeviceContext* ctx = nullptr;
+    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &dev, nullptr, &ctx);
+    if (FAILED(hr)) hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &dev, nullptr, &ctx);
+    IDXGIDevice* dxdev = nullptr; IDXGIAdapter* ad = nullptr; IDXGIFactory2* fac = nullptr; IDXGISwapChain1* sc = nullptr;
     bool ok = false;
-    if (SUCCEEDED(hr) && sc) {
-        void** vt = *(void***)sc;
-        ok = PatchSlot(vt, 8, (void*)&h_Present, (void**)&o_Present) && PatchSlot(vt, 13, (void*)&h_ResizeBuffers, (void**)&o_ResizeBuffers);
-        Log("[overlay] swap chain vtable %p: Present/ResizeBuffers patched=%d (previous Present %p)", (void*)vt, ok, (void*)o_Present);
-    } else Log("[overlay] dummy device failed hr=%08X", (unsigned)hr);
-    if (sc) sc->Release(); if (ctx) ctx->Release(); if (dev) dev->Release();
+    if (SUCCEEDED(hr) && dev && SUCCEEDED(dev->QueryInterface(__uuidof(IDXGIDevice), (void**)&dxdev)) && SUCCEEDED(dxdev->GetAdapter(&ad)) &&
+        SUCCEEDED(ad->GetParent(__uuidof(IDXGIFactory2), (void**)&fac))) {
+        void** fvt = *(void***)fac;
+        g_guardTid = GetCurrentThreadId();
+        const bool guarded = PatchSlot(fvt, 10, (void*)&h_GuardCreateSwapChain, (void**)&g_prevCreate);
+        DXGI_SWAP_CHAIN_DESC1 d{};
+        d.Width = 64; d.Height = 64; d.Format = DXGI_FORMAT_R8G8B8A8_UNORM; d.SampleDesc.Count = 1;
+        d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; d.BufferCount = 1; d.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+        hr = guarded ? fac->CreateSwapChainForHwnd(dev, hw, &d, nullptr, nullptr, &sc) : E_FAIL;
+        if (guarded && fvt[10] == (void*)&h_GuardCreateSwapChain) PatchSlot(fvt, 10, (void*)g_prevCreate, nullptr);   // else someone patched after us: the guard stays, passing everything on
+        g_guardTid = 0;
+        if (SUCCEEDED(hr) && sc) {
+            void** vt = *(void***)sc;
+            ok = PatchSlot(vt, 8, (void*)&h_Present, (void**)&o_Present) && PatchSlot(vt, 13, (void*)&h_ResizeBuffers, (void**)&o_ResizeBuffers);
+            Log("[overlay] swap chain vtable %p (CreateSwapChainForHwnd, slot-10 guard hits %ld): Present/ResizeBuffers patched=%d (previous Present %p)",
+                (void*)vt, g_guardHits, ok, (void*)o_Present);
+        } else Log("[overlay] dummy swap chain failed hr=%08X guarded=%d guard hits %ld - no panel (other mods untouched)", (unsigned)hr, guarded, g_guardHits);
+    } else Log("[overlay] dummy device / factory2 failed hr=%08X - no panel", (unsigned)hr);
+    if (sc) sc->Release(); if (fac) fac->Release(); if (ad) ad->Release(); if (dxdev) dxdev->Release();
+    if (ctx) ctx->Release(); if (dev) dev->Release();
     DestroyWindow(hw); UnregisterClassA(wc.lpszClassName, wc.hInstance);
     return ok;
 }

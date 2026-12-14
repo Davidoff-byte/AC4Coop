@@ -39,6 +39,7 @@ bool InstallPump();
 // tick (its own detour at 0x016FAACD, v2 core/tick.cpp) calls PumpTick() on the game thread instead.
 void UseHostPump();
 void PumpTick();
+void SetTickHook(void (*fn)(uint64_t nowUs));   // standalone: called from the pump (game thread), at most every 10 ms
 bool PumpInstalled();
 unsigned PumpTicks();
 

@@ -1,4 +1,4 @@
-// AC4Hotswap "Characters" (co-op build only): harvest NPC EntityBuilder ids, and wear one as the player's model.
+// AC4Hotswap "Characters" (co-op ASI and standalone AC4Hotswap.asi; host calls through hs_env.h): harvest NPC EntityBuilder ids, and wear one as the player's model.
 // Static evidence: hotswap/RE-NOTES.md "Character skins". Every engine call runs on the game thread (the co-op tick).
 //
 // Probe ([Hotswap] CharacterProbe=1): a pass-through hook on EntityBuilder::BuildEntityWithSelector 0x005FAC00 (the only
@@ -27,14 +27,8 @@
 #include "hs_chars.h"
 #include "hs_game.h"
 #include "../third_party/imgui/imgui.h"
-#include "../v2/core/hooks.h"
-#include "../v2/core/mem.h"
-#include "../v2/core/log.h"
-#include "../v2/core/paths.h"
-#include "../v2/core/config.h"
-#include "../v2/core/tick.h"
-#include "../v2/engine/npc.h"
-#include "../v2/engine/puppet.h"
+#include "hs_env.h"
+#include "../v2/core/mem.h"   // header-only SEH-guarded reads
 
 #pragma intrinsic(_ReturnAddress)
 
@@ -42,6 +36,8 @@ namespace hs_chars {
 namespace {
 
 namespace mem = v2::mem;
+// both logs: the host's (co-op) and AC4Hotswap.log (hs::LogLine); the standalone host log is a no-op
+#define HS_BOTH(level, ...) (hsenv::HostLog(level, __VA_ARGS__), hs::LogLine(__VA_ARGS__))
 
 constexpr uintptr_t kBuildVa        = 0x005FAC00;
 constexpr uintptr_t kSpawnBuildRet  = 0x0046D928;   // after `call eax` in sub_46D8E0
@@ -112,7 +108,7 @@ void Status(const char* fmt, ...) {
     char b[300]; va_list a; va_start(a, fmt); _vsnprintf_s(b, _TRUNCATE, fmt, a); va_end(a);
     { std::lock_guard<std::mutex> l(g_mx); g_status = b; }
     hs::LogLine("[Chars] %s", b);
-    LOGI("[Chars] %s\n", b);
+    hsenv::HostLog(0, "[Chars] %s", b);
 }
 
 void LoadSaved() {
@@ -200,7 +196,7 @@ int DoWear(uint64_t id, const char* label, bool restore) {
     void* const* slot = (void* const*)&s_null;
     if (!restore) {
         bool asked = false;
-        slot = v2::engine::puppet::HeldResource(id, kEntityBuilderVt, false);   // loaded already: no load ask needed
+        slot = hsenv::HeldResource(id, kEntityBuilderVt, false);   // loaded already: no load ask needed
         if (!slot) {
             const int f = InForges(id);
             if (f != 1) {
@@ -208,7 +204,7 @@ int DoWear(uint64_t id, const char* label, bool restore) {
                        (unsigned long long)id, f == 0 ? "in no mounted forge" : "not checkable (no data access yet)");
                 return -1;
             }
-            slot = v2::engine::puppet::HeldResource(id, kEntityBuilderVt, true, &asked);
+            slot = hsenv::HeldResource(id, kEntityBuilderVt, true, &asked);
         }
         void* obj = slot ? mem::HandleObject(*slot) : nullptr;
         if (!slot || !obj) {
@@ -246,13 +242,15 @@ struct DevStep {
     uint32_t playerBefore = 0, swapsBefore = 0; void* humanBefore = nullptr;
     char label[96] = {};
 };
+struct DevKeys { int controlAt = 0, wearAt = 0; char wear[64] = {}; char restoreAt[32] = {}; };
+DevKeys g_dev;
 std::vector<DevStep> g_steps;
 uint64_t g_firstUs = 0, g_edwardId = 0;
 
 const char* KindName(int k) { return k == DevStep::Control ? "CharacterControl" : k == DevStep::Wear ? "CharacterWear" : "CharacterRestore"; }
 void DevLog(const char* fmt, ...) {
     char b[400]; va_list a; va_start(a, fmt); _vsnprintf_s(b, _TRUNCATE, fmt, a); va_end(a);
-    LOGI("[Dev] %s\n", b);
+    hsenv::HostLog(0, "[Dev] %s", b);
     hs::LogLine("[Dev] %s", b);
 }
 
@@ -299,13 +297,13 @@ void RunStep(DevStep& d, uint64_t nowUs) {
     const char* tag = KindName(d.kind);
     if (d.state == 2) {
         if (nowUs < d.checkUs) return;
-        const uint64_t now = v2::engine::puppet::OwnBuilderId();
+        const uint64_t now = hsenv::OwnBuilderId();
         const uint32_t player = CallGetPlayer(CallGetWorld());
-        const uint32_t swaps = v2::tick::PlayerSwaps();
+        const uint32_t swaps = hsenv::PlayerSwaps();
         const bool rebuilt = player != d.playerBefore || swaps != d.swapsBefore;
         const bool match = d.want && now == d.want;
         DevLog("%s check 3 s later: player entity %08X -> %08X, player human %p -> %p, swaps %u -> %u, player builder id %016llX -> %016llX "
-               "(wanted %016llX) -> %s%s", tag, d.playerBefore, player, d.humanBefore, v2::tick::PlayerHuman(), d.swapsBefore, swaps,
+               "(wanted %016llX) -> %s%s", tag, d.playerBefore, player, d.humanBefore, hsenv::PlayerHuman(), d.swapsBefore, swaps,
                (unsigned long long)d.idBefore, (unsigned long long)now, (unsigned long long)d.want, match && rebuilt ? "PASS" : "FAIL",
                !rebuilt ? " (no rebuild seen)" : !match ? " (builder id is not the wanted one)" : "");
         d.state = 3;
@@ -316,11 +314,11 @@ void RunStep(DevStep& d, uint64_t nowUs) {
     if (!d.firstTryUs) d.firstTryUs = nowUs;
     uint64_t id = 0;
     if (d.kind == DevStep::Control) {
-        id = v2::engine::puppet::OwnBuilderId();
+        id = hsenv::OwnBuilderId();
         _snprintf_s(d.label, _TRUNCATE, "Edward's own builder id %016llX", (unsigned long long)id);
         if (!id) { DevLog("%s FAIL: no cached player builder id ([0x04DEEF94])", tag); d.state = 3; return; }
     } else if (d.kind == DevStep::Wear) {
-        const char* q = v2::Cfg().devCharWear;
+        const char* q = g_dev.wear;
         if (!q[0]) { DevLog("%s FAIL: [Dev] CharacterWear is empty", tag); d.state = 3; return; }
         if (!ResolveWear(q, &id, d.label, sizeof d.label)) {
             if (_stricmp(q, "nearest") || nowUs - d.firstTryUs > 15000000ull) {
@@ -335,9 +333,9 @@ void RunStep(DevStep& d, uint64_t nowUs) {
         _snprintf_s(d.label, _TRUNCATE, "Restore Edward (expect builder id %016llX)", (unsigned long long)id);
     }
     if (d.state == 0) {   // before values, once
-        d.idBefore = v2::engine::puppet::OwnBuilderId();
+        d.idBefore = hsenv::OwnBuilderId();
         d.playerBefore = CallGetPlayer(CallGetWorld());
-        d.swapsBefore = v2::tick::PlayerSwaps(); d.humanBefore = v2::tick::PlayerHuman();
+        d.swapsBefore = hsenv::PlayerSwaps(); d.humanBefore = hsenv::PlayerHuman();
         d.state = 1;
         DevLog("%s at %d s: %s; player builder id now %016llX", tag, d.atS, d.label, (unsigned long long)d.idBefore);
     }
@@ -353,10 +351,10 @@ void RunStep(DevStep& d, uint64_t nowUs) {
 }
 
 void AddSteps() {
-    const auto& c = v2::Cfg();
-    if (c.devCharControlAt > 0) { DevStep d{DevStep::Control, c.devCharControlAt}; g_steps.push_back(d); }
-    if (c.devCharWearAt > 0) { DevStep d{DevStep::Wear, c.devCharWearAt}; g_steps.push_back(d); }
-    for (const char* p = c.devCharRestoreAt; p && *p;) {
+    const DevKeys& c = g_dev;
+    if (c.controlAt > 0) { DevStep d{DevStep::Control, c.controlAt}; g_steps.push_back(d); }
+    if (c.wearAt > 0) { DevStep d{DevStep::Wear, c.wearAt}; g_steps.push_back(d); }
+    for (const char* p = c.restoreAt; p && *p;) {
         char* end = nullptr;
         const long v = strtol(p, &end, 10);
         if (end == p) { ++p; continue; }
@@ -364,32 +362,34 @@ void AddSteps() {
         p = end;
     }
     for (const DevStep& d : g_steps)
-        LOGI("[Dev] %s armed at %d s after the first in-world tick%s%s%s\n", KindName(d.kind), d.atS, d.kind == DevStep::Wear ? ": '" : "",
-             d.kind == DevStep::Wear ? c.devCharWear : "", d.kind == DevStep::Wear ? "'" : "");
-    if (!g_steps.empty() && !g_swap) LOGW("[Dev] Character steps armed but [Hotswap] CharacterSwap=0: each will log FAIL\n");
+        HS_BOTH(0, "[Dev] %s armed at %d s after the first in-world tick%s%s%s", KindName(d.kind), d.atS, d.kind == DevStep::Wear ? ": '" : "",
+             d.kind == DevStep::Wear ? c.wear : "", d.kind == DevStep::Wear ? "'" : "");
+    if (!g_steps.empty() && !g_swap) HS_BOTH(1, "[Dev] Character steps armed but [Hotswap] CharacterSwap=0: each will log FAIL");
 }
 
 }  // namespace
 
 // ---------------------------------------------------------------- public
-void Init(bool probe, bool swap) {
+void Init(bool probe, bool swap, const hsenv::DevCfg& dev) {
+    g_dev.controlAt = dev.controlAt; g_dev.wearAt = dev.wearAt;
+    strncpy_s(g_dev.wear, dev.wear ? dev.wear : "", _TRUNCATE); strncpy_s(g_dev.restoreAt, dev.restoreAt ? dev.restoreAt : "", _TRUNCATE);
     g_probe = probe; g_swap = swap;
-    _snprintf_s(g_file, _TRUNCATE, "%s\\AC4Hotswap.characters.ini", Paths::ModuleDir());
+    _snprintf_s(g_file, _TRUNCATE, "%s\\AC4Hotswap.characters.ini", hsenv::Dir());
     LoadSaved();
     if (probe) {
         static const uint8_t kExpect[7] = {0x55, 0x8B, 0xEC, 0x56, 0x8B, 0x75, 0x0C};   // push ebp; mov ebp,esp; push esi; mov esi,[ebp+0Ch]
         void* orig = nullptr;
-        if (v2::hooks::FunctionHook("hotswap", "EntityBuilder::BuildEntityWithSelector capture", kBuildVa, kExpect, sizeof kExpect,
+        if (hsenv::HookFunction("EntityBuilder::BuildEntityWithSelector capture", kBuildVa, kExpect, sizeof kExpect,
                                     (void*)&BuildDetour, &orig)) {
             g_orig = (BuildFn)orig;
-            LOGI("[Chars] probe on: builds captured at 0x005FAC00; names saved to %s\n", g_file);
+            HS_BOTH(0, "[Chars] probe on: builds captured at 0x005FAC00; names saved to %s", g_file);
         } else {
             g_probe = false;
-            LOGE("[Chars] probe: the hook at 0x005FAC00 was refused (bytes differ or another hook) - probe off\n");
+            HS_BOTH(2, "[Chars] probe: the hook at 0x005FAC00 was refused (bytes differ or another hook) - probe off");
         }
     }
     AddSteps();
-    if (swap) LOGW("[Chars] CharacterSwap on: Wear writes the narrative player builder (UNVERIFIED live; Restore Edward undoes it)\n");
+    if (swap) HS_BOTH(1, "[Chars] CharacterSwap on: Wear writes the narrative player builder (UNVERIFIED live; Restore Edward undoes it)");
 }
 
 void Tick(uint64_t nowUs) {
@@ -398,7 +398,7 @@ void Tick(uint64_t nowUs) {
     { std::lock_guard<std::mutex> l(g_mx); reqs.swap(g_reqs); }
     for (const Req& r : reqs) DoWear(r.id, r.label, r.act == Act::Restore);
     if (!g_firstUs) g_firstUs = nowUs;
-    if (!g_edwardId) g_edwardId = v2::engine::puppet::OwnBuilderId();   // the builder this session started with
+    if (!g_edwardId) g_edwardId = hsenv::OwnBuilderId();   // the builder this session started with
     for (DevStep& d : g_steps) RunStep(d, nowUs);
     // the nearby list, once a second
     static uint64_t s_last = 0;
@@ -412,7 +412,7 @@ void Tick(uint64_t nowUs) {
     const LONG from = n > (LONG)kRing ? n - (LONG)kRing : 0;
     for (LONG i = from; i < n; ++i) {
         const Built b = g_ring[(unsigned)i % kRing];
-        if (!b.ent || (uint32_t)(uintptr_t)b.ent == player || !v2::engine::npc::Alive(b.ent)) continue;
+        if (!b.ent || (uint32_t)(uintptr_t)b.ent == player || !hsenv::Alive(b.ent)) continue;
         bool dup = false;
         for (const Near& x : v) if (x.ent == b.ent) { dup = true; break; }
         if (dup) continue;
@@ -427,9 +427,8 @@ void Tick(uint64_t nowUs) {
     static void* s_nearest = nullptr;
     if (!v.empty() && v[0].ent != s_nearest && v[0].dist < 5.0f) {
         s_nearest = v[0].ent;
-        LOGI("[Chars] nearest built NPC %.1f m: entity %p builder id %016llX params vt %08X\n", v[0].dist, v[0].ent,
+        HS_BOTH(0, "[Chars] nearest built NPC %.1f m: entity %p builder id %016llX params vt %08X", v[0].dist, v[0].ent,
              (unsigned long long)v[0].id, v[0].paramsVt);
-        hs::LogLine("[Chars] nearest %.1f m: builder id %016llX (entity %p)", v[0].dist, (unsigned long long)v[0].id, v[0].ent);
     }
     std::lock_guard<std::mutex> l(g_mx);
     g_near.swap(v);
@@ -452,7 +451,7 @@ void Panel() {
     if (ImGui::Button("Restore Edward")) post(Act::Restore, 0, "Restore Edward");
     ImGui::SameLine();
     if (ImGui::Button("Control: Edward's own model")) {
-        const uint64_t own = v2::engine::puppet::OwnBuilderId();
+        const uint64_t own = hsenv::OwnBuilderId();
         post(Act::Wear, own, "Control (own builder)");
     }
     ImGui::EndDisabled();

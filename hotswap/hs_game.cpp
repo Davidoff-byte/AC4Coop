@@ -359,10 +359,16 @@ bool PopReq(Req& r) {
     return true;
 }
 
+void (*g_tickHook)(uint64_t) = nullptr;   // standalone: hs_chars::Tick, at most every 10 ms (the co-op tick calls it itself)
+uint64_t g_lastHookUs = 0;
 void __cdecl Pump() {
     InterlockedIncrement(&g_ticks);
     Req r{Op::Refresh, 0, 0};
     if (PopReq(r)) RunReq(r.op, r.data, r.count);
+    if (g_tickHook) {
+        const uint64_t now = GetTickCount64() * 1000ull;
+        if (now - g_lastHookUs >= 10000ull) { g_lastHookUs = now; g_tickHook(now); }
+    }
 }
 
 // mov ecx,[esi+108h] is replayed, then back to 0x016FAAD3.
@@ -376,6 +382,73 @@ __declspec(naked) void PumpDetour() {
         mov ecx, [esi + 108h]
         jmp dword ptr [g_back]
     }
+}
+
+// Chained: another mod (AC4Weapons, AC4BFCommunityPatches Cheats) already jumps out of 0x016FAACD to its own stub, which
+// replays mov ecx,[esi+108h] and returns to 0x016FAAD3. We run first, then jump to that stub.
+uintptr_t g_chain = 0;
+__declspec(naked) void PumpChainDetour() {
+    __asm {
+        pushad
+        pushfd
+        call Pump
+        popfd
+        popad
+        jmp dword ptr [g_chain]
+    }
+}
+
+constexpr uintptr_t kSite = 0x016FAACD;
+const uint8_t kExpect[6] = {0x8B, 0x8E, 0x08, 0x01, 0x00, 0x00};
+bool WriteJump(uintptr_t to) {
+    DWORD old;
+    if (!VirtualProtect((void*)kSite, 6, PAGE_EXECUTE_READWRITE, &old)) return false;
+    uint8_t* p = (uint8_t*)kSite;
+    p[0] = 0xE9; *(int32_t*)(p + 1) = (int32_t)(to - (kSite + 5)); p[5] = 0x90;
+    VirtualProtect((void*)kSite, 6, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), (void*)kSite, 6);
+    return true;
+}
+const char* OwnerOf(uintptr_t va, char* buf, size_t cap) {
+    HMODULE m = nullptr; strncpy_s(buf, cap, "?", _TRUNCATE);
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)va, &m) && m) {
+        char path[MAX_PATH]; GetModuleFileNameA(m, path, sizeof path);
+        const char* leaf = strrchr(path, '\\'); strncpy_s(buf, cap, leaf ? leaf + 1 : path, _TRUNCATE);
+    }
+    return buf;
+}
+// 1 installed (own or chained), 0 not yet (original bytes), -1 refused (unknown bytes)
+int TryPump(bool takeOriginal) {
+    const uint8_t* p = (const uint8_t*)kSite;
+    if (memcmp(p, kExpect, 6) == 0) {
+        if (!takeOriginal) return 0;
+        g_back = kSite + 6;
+        if (!WriteJump((uintptr_t)&PumpDetour)) return -1;
+        LogLine("pump installed at 0x016FAACD (Human update, game thread)");
+        return 1;
+    }
+    if (p[0] == 0xE9 && p[5] == 0x90) {
+        const uintptr_t dest = kSite + 5 + *(const int32_t*)(p + 1);
+        char who[MAX_PATH];
+        OwnerOf(dest, who, sizeof who);
+        if (dest == (uintptr_t)&PumpDetour || dest == (uintptr_t)&PumpChainDetour) return 1;
+        g_chain = dest;
+        if (!WriteJump((uintptr_t)&PumpChainDetour)) return -1;
+        LogLine("pump chained at 0x016FAACD: our pump, then the jump that was there (%08X in %s)", (unsigned)dest, who);
+        return 1;
+    }
+    LogLine("pump site 0x016FAACD holds %02X %02X %02X %02X %02X %02X (not the game's bytes, not a jmp+nop) - actions disabled", p[0], p[1], p[2], p[3], p[4], p[5]);
+    return -1;
+}
+DWORD WINAPI PumpInstallThread(LPVOID) {
+    // AC4Weapons (plugins load in name order, so after us) retries its own patch of this site every 100 ms for 60 s and
+    // gives up when the bytes are not the game's. Let it go first: wait up to 5 s for a jmp to appear, then chain onto it;
+    // no other mod there by then -> patch the original bytes. No Human updates this early (no save loaded yet).
+    int r = 0;
+    for (int i = 0; i < 50 && r == 0; ++i) { r = TryPump(false); if (r == 0) Sleep(100); }
+    if (r == 0) r = TryPump(true);
+    g_pump = r == 1;
+    return 0;
 }
 
 }  // namespace
@@ -404,24 +477,10 @@ bool InstallPump() {
         LogLine("pump = co-op game tick (its 0x016FAACD detour calls PumpTick; no second patch)");
         return true;
     }
-    constexpr uintptr_t kSite = 0x016FAACD;
-    static const uint8_t kExpect[6] = {0x8B, 0x8E, 0x08, 0x01, 0x00, 0x00};
-    if (memcmp((const void*)kSite, kExpect, 6) != 0) {
-        const uint8_t* p = (const uint8_t*)kSite;
-        LogLine("pump site 0x016FAACD holds %02X %02X %02X %02X %02X %02X (another mod hooked it?) - actions disabled", p[0], p[1], p[2], p[3], p[4], p[5]);
-        return false;
-    }
-    g_back = kSite + 6;
-    DWORD old;
-    if (!VirtualProtect((void*)kSite, 6, PAGE_EXECUTE_READWRITE, &old)) return false;
-    uint8_t* p = (uint8_t*)kSite;
-    p[0] = 0xE9; *(int32_t*)(p + 1) = (int32_t)((uintptr_t)&PumpDetour - (kSite + 5)); p[5] = 0x90;
-    VirtualProtect((void*)kSite, 6, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), (void*)kSite, 6);
-    g_pump = true;
-    LogLine("pump installed at 0x016FAACD (Human update, game thread)");
+    CloseHandle(CreateThread(nullptr, 0, PumpInstallThread, nullptr, 0, nullptr));   // installs within ~5 s
     return true;
 }
+void SetTickHook(void (*fn)(uint64_t)) { g_tickHook = fn; }
 bool PumpInstalled() { return g_pump; }
 unsigned PumpTicks() { return (unsigned)g_ticks; }
 

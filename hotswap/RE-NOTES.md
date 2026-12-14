@@ -195,3 +195,18 @@ The repo has **no license file**. krys has the author's permission to use it (ow
   (3) detection: tick.cpp names the module that already jumps out of 0x016FAACD (Kamzik's Cheats does), and hs_coop logs when CommunityPatches.dll is loaded.
 - Not adopted: going through the ActionSetPlayerEntityBuilder object. It adds the list check, which the NPC character ids would fail. Route 3 writes the same slot without the check.
 - Coexistence (UNVERIFIED, not run): both projects ship a `dinput8.dll` loader, so one install cannot hold both unchanged. If both are loaded, whichever patches 0x016FAACD second fails its expected-bytes check. Kamzik's core logs "expected ..., skipped"; our tick refuses, and the co-op is then off.
+
+### Standalone next to AC4Main + AC4Weapons (D:\AC4-MAIN, 2026-12-13)
+
+- Static scan of the installed ASIs (imm32 search for 0x016FAACD, 0x005FAC00, 0x00944D42, ±8): AC4Main.asi has none.
+  AC4Weapons.asi patches 0x016FAACD (capstone, 0x10003620): `memcmp(site, 8B 8E 08 01 00 00)`, then `E9 rel32` + `90` to its stub.
+  Its boot thread (0x100011A0) retries every 100 ms, 600 times (60 s), and gives up if the bytes are not the game's.
+- So the standalone pump no longer patches at boot. A thread waits up to 5 s for a jump to appear at the site:
+  `E9 xx xx xx xx 90` → chain (our pump, then `jmp` to the stub that was there); still the game's bytes → patch them; anything else → refuse and log.
+  Plugins load in name order (AC4Hotswap before AC4Weapons), which is why it waits. No Human updates this early.
+- Characters tab in the standalone: hs_chars now calls its host through `hs_env.h`. `hs_env_sa.cpp` repeats the v2 calls:
+  CreateReference 0x00A0BE50, AddLoadTask 0x00A2A6C0 with sub_A3FB90 / sub_A3FBA0, cached builder [0x04DEEF94], entity +0xC8 / +0x60,
+  and a 7-byte trampoline hook. The pump calls `hs_chars::Tick` at most every 10 ms.
+- Overlays: AC4Main patches the dxgi swap-chain vtable and the dinput device vtables (its strings); ours does the same and chains, whichever goes second calls the first.
+  F9 / F10 (AC4Main), L / P (AC4Weapons), Ctrl+F1..F12 (AC4Gfx; our F11 ignores the key while Ctrl is held). F11 is free in all three inis.
+- UNVERIFIED live: all of the above.
