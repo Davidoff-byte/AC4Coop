@@ -321,7 +321,7 @@ void CheckSpawned(void* world, uint64_t nowUs) {
     }
 }
 
-const char* const kWanted[] = { "Breakable", "Ladder", "Beam", "Destruction", "Haystack" };  // ropes: owned by the rope dart thread
+const char* const kWanted[] = { "BarrelSound", "Pickable", "Domino", "ChainBlade", "ImpactSplash", "Breakable", "Ladder", "Beam" };  // ropes: owned by the rope dart thread
 
 void TestTick(void*, uint64_t nowUs) {
     const Config& c = Cfg();

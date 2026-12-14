@@ -133,6 +133,20 @@ appear only at load, and no other ADD return site fires per cell. If a different
 moving, that site is the cell loader. Not yet decoded: what decides which group gets case 6 (sub_9252E0
 family), and the RegionCellData classes' role.
 
+
+**Live result 2026-12-14 (runs pid 24868 and 27520, SP 1.08, copy D:\AC4-SPAWN\game) -- corrects the reading above:**
+the world-root sites 0x718361 / 0x7183AD never fired in either run (two world loads each: the Animus loading
+room, 38 entities, then the Caribbean world, ~4,230 entities). Placed content near the player -- buildings
+(EventListener + many Visual), ships (EntityGroup with WatercraftAttributes), barrels (ImpactSplash +
+BarrelSound + Pickable), crew (LiteCrewNPCAIComponent) -- arrived through
+`QueueAdd <- 0x00423007 (sub_422FF0) <- 0x005C581E (sub_5C5770) <- 0x005B1FD6 (sub_5B1FB0)` with cb 0x000B and
+flag 1. sub_5C5770 is the spawn-request build job (client vt[22]) and sub_5B1E90 -> sub_422FF0 the completion
+add, the same pipeline as NPCs (`spawner-system.md`, `npc-spawning.md`). After teleporting about 1 km out to sea
+(chars 58 -> 1), new adds through the same site appeared for crew NPCs of nearby boats. So: **placed objects
+stream in as spawn requests through the NPC spawner pipeline**; the requester that files them per area is the
+next thing to decode (owner at req+12, vt[3] is the completion). Graphics registration (sub_924F60) is a
+separate layer and was not probed.
+
 Dead end recorded: sub_41F540 (<- sub_420790) instantiates by name from `[name]` markup in a UTF-16 string and
 adds to world -- inline objects in text, not a streamer.
 
@@ -178,4 +192,13 @@ Per spawn PASS iff, 1 s later: `WorldOf(clone) == world` AND `MemberCount >= 1` 
 Breakable, Ladder, Beam, Destruction, Haystack within 120 m. Log line `[ObjTest] totals pass/fail`.
 Manual: F10 removes the last clone. Play actions for the logger: fire pistol, smoke bomb, break a barrel, open loot.
 
-Results: pending first run.
+Results (2026-12-14, I ran it myself; launched directly from the exe, booted with the pilot bridge):
+- In-game gate: `[ObjSDK] gate PASS (6 entries)` both runs (WorldRemove at_va ok, hits 0 in the in-process scan).
+- Run 1: control smoke-template spawn PASS in the loading room and in the world (2/2, err 0.000 m). Name filter
+  found no Breakable/Ladder/Beam/Destruction/Haystack component class within 120 m of the start (4,239 scanned):
+  those names are not component class names on this beach, which is a filter limit, not an absence.
+- Run 2 (class list widened): 6/6 PASS on clones of placed objects: BarrelSound barrel, Pickable prop,
+  Domino entity (DominoComponent + **SwingRopeComponent** + FX), ChainBlade prop, ImpactSplash barrel, plus the
+  smoke control. Worst position error 0.010 m. Game stayed up about 60 s after the clones; closed by me.
+- Not checked: whether a cloned rope-bearing entity can be climbed (rope dart thread owns that), and the
+  visual: the one frame taken did not show the clones in view, so there is no visual confirmation.
