@@ -1,5 +1,28 @@
 # Civilian and animal relay ([Coop] CivilianRelay / AnimalRelay)
 
+## Status / resume here (2026-12-13, paused)
+
+krys paused co-op fixes until the engine SDK is fully built. Branch `feature/civ-animal-sync` (fork), worktree `D:\AC4-CIVSYNC`, clean and pushed.
+
+**Live-verified** (the integrator's report; I did not read those logs myself): S-civ arm 0, arm 1 and arm 1 `-Animals` PASS on `43c5cad`. That build has:
+- CivilianRelay, AnimalRelay and AnimalBind;
+- the hiding fix;
+- 400 m tiers, CivMax 96.
+
+**Built and unit-tested, not live-tested** (all default 0):
+- `CivLoadRadiusM` / `CivLoadKeepM` (`9623a6c`): crowd radius getters `0x01C0DD50/90` and `0x01C0DD10`. See "Load radius".
+- `CivKeepPaired` (`f1c848f`): AI vt[15] keep redirect, plus the `0x0195F160` despawn observer. See addendum 6.
+
+**Queued live steps:**
+1. Load range: baseline, then 120/40, 200/60, 400/80 m on both copies. Compare `[Stats] civ2 load` and `range: farthest`, and the frame-time p95.
+2. CivKeepPaired: arm A (0) against arm B (1) on the guest. Compare `[Stats] civ keep` "of paired bodies" and "noBody within 40 m", and check `restored` after walking away.
+
+**Next steps (proposed):**
+1. Act on those results. If "farthest" stays around 60 m with the hooks in place, find the world-streaming limit next.
+2. If noBody within 40 m stays above about 2 with CivKeepPaired on: a private crowd owner, then open `ReplicaSpawn` to civilians behind `CivReplicaSpawn=0` (addendum 5).
+3. The six despawn callers that don't consult the keep test (addendum 6).
+4. Host-driven guest spawning lines up with the SDK spawner map (`docs/v2/re/spawner-system.md` on `feat/movement-sdk`).
+
 2026-12-13, branch `feature/civ-animal-sync`. Status: **builds, unit-tested, not live-tested.** Both flags default to 0.
 With both at 0 the code paths are skipped, apart from the new `civ` announce byte, which reads 0.
 
