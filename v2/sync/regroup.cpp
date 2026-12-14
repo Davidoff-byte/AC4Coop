@@ -35,6 +35,35 @@ uint32_t s_press = 0, s_done = 0, s_refused = 0, s_shipDone = 0;
 constexpr float    kSpreadM = 45.0f;
 constexpr uint64_t kSpreadWindowUs = 40000000;
 uint32_t g_spreadGen = 0, s_spreads = 0; uint64_t g_spreadUntilUs = 0; bool g_spreadDone = false;
+// [Coop] TravelSpreadStepCm (default 0 = the one-frame 80 m jump above). Our crew ride our Jackdaw through the engine's
+// physics carry (docs/v2/re/ship-crew.md F2): a physics write of the hull reaches each crew CharacterController through
+// sub_74EF20 -> CC vt+0x134 0x7B34C0, which adds the whole hull jump to CC+0xB0 (extra displacement), and the CC update
+// sub_7C97F0 turns it into velocity: CC+0xA0 += CC+0xB0 * (*(CC+8)+0x5C)+0x8A4 (IDA 2026-12-14). One 80 m jump is one
+// CC step at 80 m x that factor (2400 m/s if it is 1/dt at 30 fps; the factor's meaning is UNVERIFIED), swept from inside
+// the partner's hull (we spread only when within 45 m of it); whether the sweep collides is UNVERIFIED. With a step, the
+// remaining offset is added to our ship's own current matrix (the sim's latest pose, so no second writer fights it) at
+// most StepCm a frame, so each carry delta stays near sailing size (0.5 m/frame = 15 m/s at 30 fps).
+float    g_spRem = 0.0f, g_spUx = 0.0f, g_spUy = 0.0f; uint32_t g_spRemGen = 0; uint64_t g_spRemUntilUs = 0; uint32_t s_spreadSteps = 0;
+constexpr uint64_t kSpreadStepMaxUs = 15000000;
+
+void SpreadStep(uint64_t nowUs) {
+    if (g_spRem <= 0.0f) return;
+    void* mine = engine::ship::PlayerShip();
+    HookMath::Transform cur;
+    if (tick::WorldGen() != g_spRemGen || nowUs > g_spRemUntilUs || !mine || !engine::ship::EntityMatrix(mine, &cur)) {
+        LOGI("[Regroup] travel spread steps stopped: %.1f m left (world %d, time %d, ship %d) host %llu us\n", g_spRem,
+             tick::WorldGen() != g_spRemGen ? 1 : 0, nowUs > g_spRemUntilUs ? 1 : 0, mine ? 1 : 0, (unsigned long long)net::HostNowUs());
+        g_spRem = 0.0f; return;
+    }
+    const float st = fminf(g_spRem, (float)Cfg().travelSpreadStepCm * 0.01f);
+    cur.M41 += g_spUx * st; cur.M42 += g_spUy * st;
+    engine::ship::Drive(mine, cur, true);
+    g_spRem -= st; ++s_spreadSteps;
+    if (g_spRem <= 0.0f) {
+        g_spRem = 0.0f;
+        LOGI("[Regroup] travel spread steps done: %u steps, ship at (%.2f, %.2f) host %llu us\n", s_spreadSteps, cur.M41, cur.M42, (unsigned long long)net::HostNowUs());
+    }
+}
 
 bool GameHasFocus() {
     HWND fg = GetForegroundWindow();
@@ -117,6 +146,14 @@ void Spread(uint64_t nowUs) {
     rx /= rl; ry /= rl;
     HookMath::Transform m = om;   // our own rotation and height, moved beside the ghost
     m.M41 = gm.M41 + rx * kShipSideM; m.M42 = gm.M42 + ry * kShipSideM;
+    if (Cfg().travelSpreadStepCm > 0) {   // [Coop] TravelSpreadStepCm: the same target offset, a bit each frame (SpreadStep)
+        const float dx = m.M41 - om.M41, dy = m.M42 - om.M42, dl = hypotf(dx, dy);
+        if (dl > 0.01f) { g_spUx = dx / dl; g_spUy = dy / dl; g_spRem = dl; g_spRemGen = tick::WorldGen(); g_spRemUntilUs = nowUs + kSpreadStepMaxUs; s_spreadSteps = 0; }
+        ++s_spreads;
+        LOGI("[Regroup] travel spread: our ship was %.1f m from peer %d's, moving %.1f m in steps of %d cm toward (%.2f, %.2f) host %llu us\n",
+             dist, peer, dl, Cfg().travelSpreadStepCm, m.M41, m.M42, (unsigned long long)net::HostNowUs());
+        return;
+    }
     engine::ship::Drive(mine, m, true);
     HookMath::Transform after;
     engine::ship::EntityMatrix(mine, &after);
@@ -177,7 +214,7 @@ void Go() {
 }
 
 void Tick(void*, uint64_t nowUs) {
-    if (Cfg().travelSpread && !net::IsHost()) Spread(nowUs);
+    if (Cfg().travelSpread && !net::IsHost()) { SpreadStep(nowUs); Spread(nowUs); }
     const int key = Cfg().regroupKey;
     const bool down = key > 0 && key < 256 && GameHasFocus() && (GetAsyncKeyState(key) & 0x8000) != 0;
     const bool edge = down && !g_down;

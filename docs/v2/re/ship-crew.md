@@ -274,3 +274,44 @@ with the hull as drawn at the write, so it moves the crew with it (code reading)
 
 Counters: `[Stats] crewdeckdrawn undrawn=<hull reads refused> engPick=<finds by +0xB30> engOverride=<of those, not the
 nearest box>`.
+
+## Addendum 2026-12-14: follow-up (static + rig logs; no live run by this session)
+
+**Rig A/B on 0ecd7e0** (`AC4Coop-sail/local/live-2026-12-13/crew-drawn0|1`, asi df3f191a, RemoveOnce=1, PeerShipReAdd=0,
+TravelSpread=0, ~990 s each, 0 crash contexts):
+- arm 1 host `phase1_log_24584.txt`: the partner's ghost was rebuilt at 613.172 s and was "held by our ref alone" at
+  613.203 s (dist 749 m), until 898 s. `undrawn` rose 29 -> 5888 (the gate refused it ~20 times a second) and no `[Deck]`
+  replica line named it. It was 749 m away, past the crew sync radius, so it carried no crew to hide: the gate ran, the
+  visible case was not staged. Arm 0 never had a held-alone ghost: no control for that case.
+- arm 1 host: `engOverride` rose 0 -> 361 within 186-199 s, the first 13 s after the partner's ghost was built beside us
+  after the travel (two hulls overlapping, TravelSpread off): 361 owner finds where the nearest box would have named
+  the other ship. That is cause 2 (addendum 2026-12-13) happening. Totals: `engPick` 51020 (guest) / 62266 (host).
+- `[Stack]` census lines: arm 0 1876 / 2016, arm 1 1883 / 2052 (guest / host). Not judged (no judge for them).
+- krys's live sessions of 12-13 (`live-krys`, `live-krys2`, `live-krys3` = session 3, asi 7dd78c59, c94ad8b,
+  14:41-14:57 UTC): CrewDeckDrawn=1, but `crewdeck tx=0 plans=0` and no ghost built: not at sea, so the fix was not
+  exercised.
+
+**(a) Human+0xB2C..+0xB30 when a body leaves a ship [V].** The ground step `sub_1D45570` re-picks only when the CC
+father changes (`this+495*4`); a kind-29 ship calls SetOnShip `sub_16B04F0`, otherwise `sub_16A12F0(1.5)`.
+`sub_16A12F0` (if +0xB2C set) clears the word at +0xB2D (`mov [r+0B2Dh], r16` 0x016A130F: +0xB2D and +0xB2E) at once.
+With a grace > 0 it starts a timer at +0xB58 (`sub_408D70`) and keeps +0xB2C / +0xB30. With grace <= 0 it clears +0xB2C
+(0x016A134D), drops the +0xB30 record's ref and sets +0xB30 to the empty container 0x04DD5F8C. `deck::FindFor` reads
++0xB2D first, which is cleared the moment the body leaves, so no tightening is needed.
+METHOD: byte patterns over the SP image for each write family with disp 0xB2C / 0xB2D / 0xB30: `66 C7`, `66 89`,
+`C6`, `88`, `C7`, `89`, `87`, `8D`, `81 /0` (add reg, imm32), `05`. COVERED: AC4BFSP.exe .text, disp32 forms. Writers
+found: 0x016B053A, 0x016B054D + `xchg` (SetOnShip), 0x016A130F, 0x016A134D (clear), `C7 [r+0B30h]` in
+`sub_16A12F0` 0x016A137A. Not covered: disp8, register-indirect writes after a computed base other than `add`
+(`0x01C8F425 add esi, 0B30h` in `sub_1C8F3F0` was found but not read). AC4BFMP.exe: not checked (no naval classes, N1).
+
+**(b) TravelSpread's 80 m move and our own crew [V for the chain, UNVERIFIED for the outcome].** `Drive(mine, m, 1)` ->
+carry `sub_74EF20` -> CC vt+0x134 `0x7B34C0`: unless CC+0x530 is set or the body is entity-fathered, it adds the
+whole hull displacement to CC+0xB0. The CC update `sub_7C97F0` then does `CC+0xA0 += CC+0xB0 * f`, where f is the float
+at `(*(CC+8)+0x5C)+0x8A4`, and runs the step. One 80 m jump is therefore one step at 80 m x f, starting inside the
+partner's hull (we spread only within 45 m). What f is (1/dt?) and whether the step sweeps against collision were not
+read. Change: `[Coop] TravelSpreadStepCm` (default 0): the same move added to our ship's current pose (the sim's latest
+output, so it does not fight the sim) at most N cm a frame, so each carry stays near sailing size.
+
+**Not changed, with reasons.** PeerShipWater only changes the ghost's height, and CrewDeck composes the crew with the
+hull as it is at the crew write, so the crew follow it. If the ghost write comes later in the same frame, the crew lag
+by one frame of the ghost's eased height (cm). A crew body re-spawned before the ghost is re-added stays hidden by the
+gate (Resolve null while +0xD0 is 0).
