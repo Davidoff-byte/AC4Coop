@@ -312,7 +312,22 @@ tables around the slots run for hundreds of entries, so a backward scan cannot f
 despawns of scripted or managed bodies come from mission and statechart data. Only the CrowdHerder (§6, 60 m) and the
 Spawner's respawn timer (§7) are time or distance rules.
 Negative scope: METHOD decompile of the 4 deciders, their callers and xrefs (SP). COVERED: those only. NAMES: none.
-Not done: the 3 no-function sites, the Spawner's own despawn distance (none seen in `sub_698590` / `sub_696170`), and MP.
+The 3 sites with no function (2026-12-15) [V, SP]: functions defined at the prologues found by a backward scan
+(`define_func`). Each now contains its site:
+
+| Site | Function | What it is |
+|---|---|---|
+| `0x5D5329` | `sub_5D5290` (0x5D5290-0x5D534D; one caller `0x5D88C7`, which has no function yet) | Works through a 20-byte row list at owner+0x5C (count u16 +0x62), one row per call. For the first row in state 0 or 1, if `sub_464810` finds the row's entity: sends it a statechart event, marks the row 2, and unspawns the row's request with the mode in row+0xC. Otherwise it marks the row 1. A scripted, data-driven list, like the deciders above. |
+| `0x168A97B` | `sub_168A790` (0x168A790-0x168AB54; data slot `0x0168D3D4`, VehicleManager range) | Unspawns a vehicle request with mode 4 when its state is not 1 or 2 (and, if `sub_167D0D0` returns an object, its +0x9C test `sub_495F80` passes). It then hands the slot on (`sub_167D5E0`) and frees the old spec (`sub_6ABF60`). **This is a replace or respawn of a vehicle, not a distance rule.** Not decompilable (Hex-Rays fails at the site); read from disassembly. |
+| `0x17261A9` | `sub_17260C0` (0x17260C0-0x17261CB; one caller `0x172C437`, which has no function yet) | **The one distance rule found.** A statechart state that takes the body's position (`sub_6BC3A0` world matrix +0x30, w masked to 0) and a target point at `[edi+0x44]`. When the squared distance is below 1.0 (`flt_1E3D7B4`, so within 1 m), it calls a component (`sub_6F5FF0` -> vt[18](0x69) -> vt[52]), unspawns the body's own request (`entity+0xE8 -> +0x60`, `sub_48C770`) with mode 4, then transitions (`dword_4E179B0`). This is "walk to a point, then vanish" (unverified what the point is: a door or exit is the reading, not proven). |
+
+So G4's answer in SP: no despawn-by-distance-from-the-player was found among the 16 sites. The bodies leave by script
+step, statechart state, vehicle replace, crowd radius (60 m) or the 1 m "reached its exit point" rule.
+Negative scope: METHOD decompile or disassembly of all 16 `sub_79B920` call sites and one level up (SP). COVERED: the
+16 sites. NAMES: none. Not covered: indirect calls to `sub_79B920` (a vtable or pointer call would not show in
+`xrefs_to`), and MP.
+
+Not done before the table above: the 3 no-function sites; still not done: the Spawner's own despawn distance (none seen in `sub_698590` / `sub_696170`), and MP.
 
 Never remove a pipeline body with `World::RemoveEntity` directly (3/3 crash rule, spawn-manager s3); use
 `sub_79C6C0(req, owner, 0)` + `sub_79B920(req, 4)` as the herder does.
@@ -335,7 +350,7 @@ Never remove a pipeline body with `World::RemoveEntity` directly (3/3 crash rule
 
 | # | Gap | Cheapest static next step |
 |---|---|---|
-| G4 | **Partly closed 2026-12-15 (§7c): the 4 deciders are script / statechart steps, not distance tests.** Still open: the 3 no-function sites and the Spawner despawn distance. Was: the **conditions** behind each decider in §7 (who calls `sub_72DED0`, `sub_7E0810`, `sub_FE6B90`, `sub_6BD2F0`; the 3 no-function sites); coordinator and Spawner radii | follow each caller one level up; define functions at the 3 sites |
+| G4 | **Partly closed 2026-12-15 (§7c): the 4 deciders are script / statechart steps, not distance tests.** The 3 no-function sites are read (§7c): one 1 m "reached its point" rule, one vehicle replace, one script list. Still open: indirect callers and MP. Was: the **conditions** behind each decider in §7 (who calls `sub_72DED0`, `sub_7E0810`, `sub_FE6B90`, `sub_6BD2F0`; the 3 no-function sites); coordinator and Spawner radii | follow each caller one level up; define functions at the 3 sites |
 | G5 | Animals, what is left: which spawn source submits animal specs, and whether AnimalActor (ctor `0x01C79050`, one factory caller, from the civ thread [P]) is built by the pipeline's EntityBuilder. Closed [V]: there is **no animal client** (the 6 clients are per strategy, §4b). AnimalAI (vt `0x026DC598`) slot 8 `sub_1650D50` and slot 9 `sub_1650E30` post AnimalSpawnedEvent / AnimalUnspawnedEvent when the body's +0x9C role bits are `(&7)==2 && (&0x1F8)==0x98` (role 19): the event is taken from a pool (`sub_164F8B0` / `sub_164F950`, tracked in `dword_2AC1FBC`), gets the entity handle at +8 (spawned also gets the position, unspawned gets `(flags>>9)&0x3F` at +0xC) and is dispatched with `sub_649F80(event, dword_4DEEDD0+0xC4)`. HuntingManager (vt `0x026AF530`) only listens (listeners at +0x110/+0x120, torn down in `sub_12F8AD0`). Civ thread [P, live]: the animal entity is at `*(actor+0x108)+4`, animals carry CSrvNPCHealth, `GetHuman 0x013905A0` returns null for them | find who calls AnimalAI slot 8 and the factory caller of `0x01C79050` |
 | G6 | Pooling, rest: what the remove-command drain `sub_5A89A0` does with the body after `sub_5A8080` (§7 has the client and owner side) | decompile the drain's remove case to the entity dtor |
 | G7 | MP addresses below the jobs: submit, unspawn, client set ctor, type service (§2c has the jobs and the manager pass) | from MP `sub_C0D24F`: `sub_C04F8B` -> set vtable -> clients; the type service via its 3-family switch |
