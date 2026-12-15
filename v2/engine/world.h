@@ -8,7 +8,13 @@ namespace v2::engine {
 
 void* CurrentWorld();                 // null while loading
 void* LocalPlayerEntity();            // null when no world or no player
-void* LocalPlayerHuman();             // the Human component of the local player, or null
+void* LocalPlayerHuman();
+// The world's focus object (World+0x808, reached as entity+0x5C -> +0x808; IDA 2026-12-15, ship-population.md F8): the
+// point the CrowdHerder's 60 m update and the AI ship client's eviction (planar distance per spec + off screen) measure
+// from. Read-only. base/override are the entities the handles at +0x5C/+0x60 resolve to (null when empty); pos is the
+// cached point +0x90. Returns false when there is no player or the object cannot be read.
+struct FocusSnap { void* obj = nullptr; void* base = nullptr; void* override_ = nullptr; float pos[3] = {}; };
+bool FocusProbe(FocusSnap& out);             // the Human component of the local player, or null
 // The engine's ground probe sub_47EC30 (receipt 0047EC30: cdecl(World*, vec4* pos, float* outZ, 0, halfLen) -> bool; rays
 // from pos + halfLen down to pos - halfLen, collision layer 11; the DevTools pilot's ground command, which S-stealth's
 // street spots used live). Game tick. False: no world or no loaded ground in that span.

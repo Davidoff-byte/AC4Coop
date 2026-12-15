@@ -750,6 +750,15 @@ void Tick(void*, uint64_t nowUs) {
     }
     if (nowUs - g_lastStatsUs < 5000000) return;
     g_lastStatsUs = nowUs;
+    if (Cfg().focusDiag) {
+        engine::FocusSnap fs;
+        void* me = engine::LocalPlayerEntity();
+        if (engine::FocusProbe(fs))
+            LOGI("[Focus] obj=%p base=%p override=%p player=%p basePlayer=%d pos=%.2f,%.2f,%.2f\n", fs.obj, fs.base,
+                 fs.override_, me, (int)(fs.base == me), fs.pos[0], fs.pos[1], fs.pos[2]);
+        else
+            LOGI("[Focus] none player=%p\n", me);
+    }
     bool any = false;
     for (uint8_t id = 0; id < net::kMaxPeers; ++id) {
         Remote& v = g_remote[id];
