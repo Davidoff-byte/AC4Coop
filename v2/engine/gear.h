@@ -24,7 +24,7 @@
 namespace v2::engine::gear {
 
 // [Coop] PuppetSkinDiag: the puppet skeleton's current pose and its root (gear.cpp SkinProbe), read-only.
-struct SkinSnap { uint8_t flags = 0; uint32_t stamp = 0, pose = 0; float root[3] = {}, ent[3] = {}; };
+struct SkinSnap { uint8_t flags = 0; uint32_t stamp = 0, pose = 0; float root[3] = {}, ent[3] = {}, skelRoot[3] = {}; };
 bool SkinProbe(void* ent, SkinSnap& out);
 
 constexpr int kMax = 8;

@@ -151,6 +151,12 @@ bool SkinProbe(void* ent, SkinSnap& out) {
     float r[4] = {};
     if (!out.pose || !mem::Read((const void*)(uintptr_t)out.pose, r, sizeof(r))) return false;
     out.root[0] = r[0]; out.root[1] = r[1]; out.root[2] = r[2];
+    // The skeleton's own world root (+0xD0 position, +0xE0 rotation): its update (vtable 0x01E41E58 slot 44, sub_453740)
+    // runs sub_431E90(0), which swaps the pose (sub_42B970) and then copies the entity's global matrix (sub_42AC30) into
+    // +0xD0/+0xE0. With a3 != 0 the root is NOT taken from the entity (IDA 2026-12-15). A root that stays put while the
+    // entity moves is the stuck body; a stamp that stops is the update not running at all.
+    float sr[4] = {};
+    if (mem::Read((const void*)(uintptr_t)(skel + 0xD0), sr, sizeof(sr))) { out.skelRoot[0] = sr[0]; out.skelRoot[1] = sr[1]; out.skelRoot[2] = sr[2]; }
     HookMath::Transform em;
     if (!mem::Read(&((Entity*)ent)->m_GlobalMatrix, &em, sizeof(em))) return false;
     out.ent[0] = em.M41; out.ent[1] = em.M42; out.ent[2] = em.M43;

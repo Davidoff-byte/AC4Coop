@@ -523,10 +523,10 @@ void TickRemote(uint8_t id, Remote& v, uint64_t hostNow) {
                 const float* e = sn.ent;
                 if (sn.pose != v.skinLastPose || sn.stamp != v.skinLastStamp) ++v.skinSwaps;
                 v.skinLastPose = sn.pose; v.skinLastStamp = sn.stamp;
-                LOGI("[Skin] peer %u t=%llu ent=%.3f,%.3f,%.3f root=%.3f,%.3f,%.3f d=%.3f flags=%02X pose=%08X stamp=%u swaps=%u ctx=%d\n", id,
+                LOGI("[Skin] peer %u t=%llu ent=%.3f,%.3f,%.3f root=%.3f,%.3f,%.3f d=%.3f sroot=%.3f,%.3f,%.3f flags=%02X pose=%08X stamp=%u swaps=%u ctx=%d\n", id,
                      (unsigned long long)hostNow, e[0], e[1], e[2], sn.root[0], sn.root[1], sn.root[2],
                      sqrtf((e[0] - sn.root[0]) * (e[0] - sn.root[0]) + (e[1] - sn.root[1]) * (e[1] - sn.root[1]) +
-                           (e[2] - sn.root[2]) * (e[2] - sn.root[2])), sn.flags, sn.pose, sn.stamp, v.skinSwaps, v.ctx);
+                           (e[2] - sn.root[2]) * (e[2] - sn.root[2])), sn.skelRoot[0], sn.skelRoot[1], sn.skelRoot[2], sn.flags, sn.pose, sn.stamp, v.skinSwaps, v.ctx);
             }
         }
         if (v.gear.n) { if (engine::gear::Drive(v.ent, v.gear) == v.gear.n) ++v.gearDrives; else ++v.gearMisses; }

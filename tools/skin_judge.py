@@ -15,7 +15,7 @@ import collections
 import re
 import sys
 
-SKIN = re.compile(r"\[Skin\] peer \d+ t=(\d+) ent=\S+ root=\S+ d=([\d.]+) flags=([0-9A-F]{2}) pose=([0-9A-F]{8}) stamp=(\d+) "
+SKIN = re.compile(r"\[Skin\] peer \d+ t=(\d+) ent=\S+ root=\S+ d=([\d.]+)(?: sroot=\S+)? flags=([0-9A-F]{2}) pose=([0-9A-F]{8}) stamp=(\d+) "
                   r"swaps=\d+ ctx=(-?\d+)")
 
 
