@@ -216,6 +216,32 @@ Owner = req+0x0C. It points at an interface embedded inside the manager [V; ctor
   - COVERED: those two bands (10 hits, 2 read).
   - NAMES: n/a. → **UNPROVEN**; the offset is still unknown.
 
+### F8. Ship despawn rules read 2026-12-15 [V, SP]
+- **Client 0x0268BB18, slot 23** (`sub_101F6F0` -> `sub_1018650`, then the base `sub_5BCD30`). Slot 23 is the client's
+  "next request to process". The base returns the first request on the despawn list (+0x34, count u16 +0x3A) in state 1.
+  This client first looks for a **request to evict**:
+  - It walks its requests (+0x4C, count u16 +0x52) in state 4 or 5 that have a body (req+0x34).
+  - Reference point: `sub_5DABC0` on `(client+0x20)->+0x808`. That is a per-frame cached position: an entity's
+    position when the object holds a handle at +0x5C/+0x60, else its +0x80 vector. Which entity this is (player, camera,
+    focus) is not read [U].
+  - Distance: **planar** (mask `xmmword_1E3F9A0` keeps x and y only), squared, against `(spec position params)+0x24`
+    squared (`sub_4EFD00(spec)+36`). So the radius is **per spec**, from data.
+  - Beyond the radius, the request is evicted when the params byte +0x28 is set, or when the body is **off screen**
+    (`sub_639650(pos,3)` -> `sub_638530(dword_2ABE514+0xB0, pos)` false).
+  - Otherwise it falls back to the base.
+  So this client despawns its ships by distance plus off-screen, with the radius in the spawn data. This is the SP rule
+  behind the measured 973-997 m at sea [P] (the per-spec value is not read; consistent, not proven).
+- **Hunter unspawn** `sub_13CCEE0(NL, handle)` (caller `sub_127A1F0`):
+  - It runs only when `sub_11DDED0(entity)` is false.
+  - It finds the hunter record in NL+0x100 (count u16 +0x106) by entity.
+  - When `sub_139CD80(record)` and the player's ship test pass (`sub_FB3220(handle)+0x5D0`), it posts sound/music cue
+    579-582 by record+8 (1-4).
+  - Then it unspawns with mode 4.
+  - It is not a distance rule. What `sub_11DDED0` tests is not read [U].
+- Negative scope: METHOD decompile of the two functions, slot 23 of the base client and this client (SP). COVERED: those.
+  NAMES: none. Not covered: the other 4 clients' slot 23 overrides (`sub_F964A0`, `sub_1991F70` and the data slots
+  `0x026A94AC`, `0x026B997C`, `0x027194B4`, `0x02725E04` point at the base or wrappers, not read), and MP.
+
 ## UNVERIFIED
 - The runtime values of world+0x904 +0x40/+0x44 at sea (expected ≈1000 from the measured 973–997 m).
 - Which client a given ship spec maps to (the +0x24 registry key).
@@ -229,7 +255,7 @@ Owner = req+0x0C. It points at an interface embedded inside the manager [V; ctor
 - Whether the herder's retry while declined costs measurable frame time.
 
 ## Next
-1. Read `sub_1018650` (client 0x268BB18) and `sub_13CCEE0` (hunter unspawn).
+1. Done 2026-12-15 (F8). Next: the reference object at ctx+0x808 and the per-spec radius values (data).
 2. Find the m_DriveEntity offset: CharacterController/PhysicComponent ctor, then field readers in the ShipPhysicComponent update (vt 0x0272D378 slots).
 3. Log the client vt for each ship request on one live run (owner vt, client vt, class). This is the only runtime-only fact here. PASS = every class 1–6 request maps to exactly one client.
 4. Enumerate the 57 `sub_FCDB00` sites by params vt (0x0270A538 → ship).
