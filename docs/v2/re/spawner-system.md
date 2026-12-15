@@ -295,6 +295,25 @@ stays in the world) and clears two AI fields, then stores the pair (new request,
 +0x76). Only specs with no match fall back to a normal submit (`sub_53DA90(req, 5)` + `sub_79B8D0`). So a scripted NPC
 that "comes out of the crowd" is the same body handed over, not a new one. This is the one reuse path found; a
 free-list of dead bodies was not seen. Ships: `ship-despawn-and-damage-event.md`.
+### 7c. G4, the deciders one level up (2026-12-15) [V, SP]
+
+None of the four deciders is a distance test. Each one is a step in a script or a statechart. The data, or a transition,
+decides when it runs:
+
+| Decider | Reached from | What it is |
+|---|---|---|
+| `sub_6BD2F0` (-> `sub_7A12C0(id, mode)`) | data slot `0x01E60F08` | A script node with a mode field `this+0x30`. 0 = spawn by id (`sub_7A5100(set, node+0x60)`, the request kept at node+0x54), 1 = unspawn that id with mode `this+0x34`. Once the request reports state 1, it posts `dword_2AC1E88` vt[41] / vt[42] by node bytes +0x71 / +0x72. A node runs once (node+0x70 latch). |
+| `sub_72DED0` (-> `sub_71F180`) | `sub_72ED40` (thunk), data slot `0x01E66B8C` | A statechart state on `this[3]`. It unspawns each handle in owner+0x64 with mode owner+0x70, then leaves through `sub_A014A0(owner, dword_2AC2714)` (state transition). |
+| `sub_7DCA50` (-> `sub_79B920` per request) | `sub_7E0810` (thunk), data slot `0x01E708F0` | A statechart state. For every request in owner+0x70 with a live entity, it first sends that entity's statechart `dword_2AC0BD0` when its class bit is set (`off_27B5B94`+16), then unspawns with mode owner+0x60. |
+| `sub_FE6B90` (-> `sub_FE2340`) | `sub_1796D30`, data slot `0x026F35E4` | A statechart state. While owner+0x7A (count) is non-zero, it unspawns the specs whose entity is in owner+0x74; otherwise it transitions with `sub_A014A0(owner, owner+0x114)`. |
+
+The owning classes of those slots are not named. `known.py` finds nothing for the four handlers or the slots, and the
+tables around the slots run for hundreds of entries, so a backward scan cannot find where each vtable starts. So in SP,
+despawns of scripted or managed bodies come from mission and statechart data. Only the CrowdHerder (§6, 60 m) and the
+Spawner's respawn timer (§7) are time or distance rules.
+Negative scope: METHOD decompile of the 4 deciders, their callers and xrefs (SP). COVERED: those only. NAMES: none.
+Not done: the 3 no-function sites, the Spawner's own despawn distance (none seen in `sub_698590` / `sub_696170`), and MP.
+
 Never remove a pipeline body with `World::RemoveEntity` directly (3/3 crash rule, spawn-manager s3); use
 `sub_79C6C0(req, owner, 0)` + `sub_79B920(req, 4)` as the herder does.
 
@@ -316,7 +335,7 @@ Never remove a pipeline body with `World::RemoveEntity` directly (3/3 crash rule
 
 | # | Gap | Cheapest static next step |
 |---|---|---|
-| G4 | The **conditions** behind each decider in §7 (who calls `sub_72DED0`, `sub_7E0810`, `sub_FE6B90`, `sub_6BD2F0`; the 3 no-function sites); coordinator and Spawner radii | follow each caller one level up; define functions at the 3 sites |
+| G4 | **Partly closed 2026-12-15 (§7c): the 4 deciders are script / statechart steps, not distance tests.** Still open: the 3 no-function sites and the Spawner despawn distance. Was: the **conditions** behind each decider in §7 (who calls `sub_72DED0`, `sub_7E0810`, `sub_FE6B90`, `sub_6BD2F0`; the 3 no-function sites); coordinator and Spawner radii | follow each caller one level up; define functions at the 3 sites |
 | G5 | Animals, what is left: which spawn source submits animal specs, and whether AnimalActor (ctor `0x01C79050`, one factory caller, from the civ thread [P]) is built by the pipeline's EntityBuilder. Closed [V]: there is **no animal client** (the 6 clients are per strategy, §4b). AnimalAI (vt `0x026DC598`) slot 8 `sub_1650D50` and slot 9 `sub_1650E30` post AnimalSpawnedEvent / AnimalUnspawnedEvent when the body's +0x9C role bits are `(&7)==2 && (&0x1F8)==0x98` (role 19): the event is taken from a pool (`sub_164F8B0` / `sub_164F950`, tracked in `dword_2AC1FBC`), gets the entity handle at +8 (spawned also gets the position, unspawned gets `(flags>>9)&0x3F` at +0xC) and is dispatched with `sub_649F80(event, dword_4DEEDD0+0xC4)`. HuntingManager (vt `0x026AF530`) only listens (listeners at +0x110/+0x120, torn down in `sub_12F8AD0`). Civ thread [P, live]: the animal entity is at `*(actor+0x108)+4`, animals carry CSrvNPCHealth, `GetHuman 0x013905A0` returns null for them | find who calls AnimalAI slot 8 and the factory caller of `0x01C79050` |
 | G6 | Pooling, rest: what the remove-command drain `sub_5A89A0` does with the body after `sub_5A8080` (§7 has the client and owner side) | decompile the drain's remove case to the entity dtor |
 | G7 | MP addresses below the jobs: submit, unspawn, client set ctor, type service (§2c has the jobs and the manager pass) | from MP `sub_C0D24F`: `sub_C04F8B` -> set vtable -> clients; the type service via its 3-family switch |
