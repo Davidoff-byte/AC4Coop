@@ -22,7 +22,7 @@ param([Parameter(Mandatory)][string]$Repo, [string]$FrameDir = $(Join-Path $env:
 # -RegroupSec N (S-sea-defaults amendment 5): every N s of S the guest fast-travels back to the sea point (sea_route)
 # -GuestTurns (S-sea-defaults amendment 4): the turns alternate, host then guest, so both ships circle near the start
 $tools = Join-Path $Repo 'tools'
-$gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
+$gd = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
 $pilotPy = Join-Path $tools 'pilot.py'
 New-Item -ItemType Directory -Force $FrameDir | Out-Null

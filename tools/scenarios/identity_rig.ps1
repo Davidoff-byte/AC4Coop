@@ -6,7 +6,7 @@
 # After a 30 s settle it marks the guest's "[Stats] identity guest" line every 15 s for $Hold s, then ends the run.
 param([Parameter(Mandatory)][string]$Repo, [int]$Hold = 60)
 $pilot = Join-Path $Repo 'tools\pilot.py'
-$gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
+$gd = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
 $deadline = (Get-Date).AddMinutes(8)
 $ps = @()

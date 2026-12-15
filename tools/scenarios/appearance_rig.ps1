@@ -9,7 +9,7 @@
 # Prints "at sea host|guest: yes|no", "phase S|P at ... guestLogLine N hostLogLine M", "frame <name>: <path> (<result>)".
 param([Parameter(Mandatory)][string]$Repo, [string]$FrameDir = $(Join-Path $env:TEMP 'sappearance_frames'), [int]$SoakSec = 300)
 $tools = Join-Path $Repo 'tools'
-$gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
+$gd = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
 $pilotPy = Join-Path $tools 'pilot.py'
 New-Item -ItemType Directory -Force $FrameDir | Out-Null

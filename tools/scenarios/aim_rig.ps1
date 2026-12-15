@@ -6,7 +6,7 @@
 param([Parameter(Mandatory)][string]$Repo, [string[]]$Inputs = @('Y'), [int]$Reps = 6, [double]$IdleSec = 6, [string]$Owner = '')
 $Inputs = @($Inputs | ForEach-Object { $_ -split ',' } | Where-Object { $_ })   # -File passes 'Y,LT' as one string
 $pilot = Join-Path $Repo 'tools\pilot.py'
-$gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
+$gd = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
 $deadline = (Get-Date).AddMinutes(8)
 $ps = @()

@@ -12,7 +12,7 @@
 # and the host's distance to the target in S.
 param([Parameter(Mandatory)][string]$Repo, [switch]$Baseline)
 $pilot = Join-Path $Repo 'tools\pilot.py'
-$gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
+$gd = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
 $deadline = (Get-Date).AddMinutes(8)
 $ps = @()

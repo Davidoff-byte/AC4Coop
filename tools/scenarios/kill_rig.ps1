@@ -3,7 +3,7 @@
 # (DevTools: SetLife(life - 9999) as combat calls it). Prints every target and result line for the scenario.
 param([Parameter(Mandatory)][string]$Repo, [int]$HostKills = 4, [int]$GuestKills = 3)
 $pilot = Join-Path $Repo 'tools\pilot.py'
-$gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
+$gd = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 $deadline = (Get-Date).AddMinutes(8)
 $ps = @()
 while ((Get-Date) -lt $deadline) {

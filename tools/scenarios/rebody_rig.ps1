@@ -7,7 +7,7 @@
 # Prints "phase <X> at ... guestLogLine N hostLogLine M" for the judge.
 param([Parameter(Mandatory)][string]$Repo)
 $pilot = Join-Path $Repo 'tools\pilot.py'
-$gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
+$gd = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
 $deadline = (Get-Date).AddMinutes(8)
 $ps = @()

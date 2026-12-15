@@ -4,7 +4,7 @@
 # (first copy) with stick patterns for -WalkSec while the guest stands. Game-only frames from the guest (pilot frame).
 param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$Out, [int]$WalkSec = 300)
 $pilot = Join-Path $Repo 'tools\pilot.py'
-$gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
+$gd = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 $deadline = (Get-Date).AddMinutes(8)
 $ps = @()
 while ((Get-Date) -lt $deadline) {

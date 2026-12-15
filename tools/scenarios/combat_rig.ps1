@@ -11,7 +11,7 @@
 # After each phase it copies the host's last "[Stats] combat" line as "mark S: ..." / "mark C: ...".
 param([Parameter(Mandatory)][string]$Repo, [int]$GuestHits = 3, [int]$Dmg = 5, [switch]$ToHavana)
 $pilot = Join-Path $Repo 'tools\pilot.py'
-$gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
+$gd = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 $deadline = (Get-Date).AddMinutes(8)
 $ps = @()
 while ((Get-Date) -lt $deadline) {

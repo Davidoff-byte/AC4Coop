@@ -12,7 +12,7 @@
 # The judge is S-hire.ps1 (it reads these lines).
 param([Parameter(Mandatory)][string]$Repo)
 $pilot = Join-Path $Repo 'tools\pilot.py'; $pairPy = Join-Path $Repo 'tools\pair_bodies.py'
-$gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
+$gd = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
 $deadline = (Get-Date).AddMinutes(8)
 $ps = @()

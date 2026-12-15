@@ -27,7 +27,7 @@ param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$LockTa
       [double]$CrewM = 150, [int]$ObserveSec = 150,
       [double]$HostShipX = -4362, [double]$HostShipY = 4000, [double]$GuestShipX = -4540, [double]$GuestShipY = 4065)
 $tools = Join-Path $Repo 'tools'
-$gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
+$gd = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
 $pilotPy = Join-Path $tools 'pilot.py'
 $deadline = (Get-Date).AddMinutes(8)

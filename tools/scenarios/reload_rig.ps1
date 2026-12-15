@@ -4,7 +4,7 @@
 # later. After each step it copies both copies' last "[Stats] avatar" lines as "mark <tag> host|guest: ...".
 param([Parameter(Mandatory)][string]$Repo, [double]$FallZ = 150, [int]$Settle = 75)
 $pilot = Join-Path $Repo 'tools\pilot.py'
-$gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
+$gd = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 $deadline = (Get-Date).AddMinutes(8)
 $ps = @()
 while ((Get-Date) -lt $deadline) {

@@ -9,7 +9,7 @@
 param([Parameter(Mandatory)][string]$Repo, [string]$FrameDir = $(Join-Path $env:TEMP 'spvpfire_frames'), [double]$SideM = 45,
       [int]$SoakSec = 240, [int]$FlipSec = 24)
 $tools = Join-Path $Repo 'tools'
-$gd = "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag"
+$gd = $(if ($env:AC4_GAME_DIR) { $env:AC4_GAME_DIR } else { "D:\SteamLibrary\steamapps\common\Assassin's Creed IV Black Flag" })
 $stopFile = Join-Path $env:TEMP 'ac4_rig.stop'
 $pilotPy = Join-Path $tools 'pilot.py'
 New-Item -ItemType Directory -Force $FrameDir | Out-Null
