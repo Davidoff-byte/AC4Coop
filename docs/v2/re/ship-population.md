@@ -242,6 +242,30 @@ Owner = req+0x0C. It points at an interface embedded inside the manager [V; ctor
   NAMES: none. Not covered: the other 4 clients' slot 23 overrides (`sub_F964A0`, `sub_1991F70` and the data slots
   `0x026A94AC`, `0x026B997C`, `0x027194B4`, `0x02725E04` point at the base or wrappers, not read), and MP.
 
+### F9. Which code builds ship spawns (2026-12-15) [V, SP]
+- SpawnShipParams (0x98 bytes, vt `0x0270A538`) is built by its ctor `sub_197B9A0` at 6 sites:
+  - `sub_11EA2A0` and `sub_11F7CB0`: small wrappers, callers not read.
+  - `0x13CE3EE`: no function; the wanted hunters, F6.
+  - `sub_1439100`: not read.
+  - `sub_156EAE0`: below.
+  - `0x1826FE0`: no function, not read.
+  The vtable is also referenced by `sub_197B9C0`, `sub_1982A50` and `0x1982A3E`. The ctor family alone is incomplete,
+  because a clone keeps the vtable without calling the ctor.
+- Of the 57 `sub_FCDB00` (GameplayCoordinator submit) sites, **only `sub_156EAE0` builds ship params itself.** The other
+  56 submit specs that already exist (from data). Whether they are ships is decided by the spec's params class in the data,
+  so a static intersection cannot sort them. Runtime-only: log the params vtable at `sub_FCDB00` entry.
+- `sub_156EAE0` is a GC statechart state that spawns a group of ships:
+  - It reads a list from `sub_15F3DE0(entity, byte cfg+0xB4)` and the matching rows with `sub_15EB6F0` / `sub_15EB7B0`.
+  - For each row it builds a new SpawningSpecification of type 3 with the row's matrix (+0x10 position, +0x20 rotation),
+    flag `spec+0x38 |= 1`, SpawnShipParams with template `sub_12FBD20(row+0xC)` and `sub_4FEE80(5, params)`.
+  - It submits through `sub_FCDB00(GC+0x70, spec, 0, 0)`.
+  - It also draws a random delay between two floats of the group object (+0x348 .. +0x34C, the engine LCG
+    `dword_4DD992C`).
+  - With no group, it transitions on `dword_2AC1E10`.
+  - Which content this is (convoy, fleet, legendary) is not named [U].
+- Co-op meaning: this state uses the engine's random stream, so two copies can draw different delays. It is a candidate
+  for host-only spawning (the guest declines by spec) like the herder.
+
 ## UNVERIFIED
 - The runtime values of world+0x904 +0x40/+0x44 at sea (expected ≈1000 from the measured 973–997 m).
 - Which client a given ship spec maps to (the +0x24 registry key).
@@ -258,5 +282,5 @@ Owner = req+0x0C. It points at an interface embedded inside the manager [V; ctor
 1. Done 2026-12-15 (F8). Reference object read (F8, World+0x808 focus). Next: one live read of focus +0x5C/+0x60 on both copies; the per-spec radius values (data).
 2. Find the m_DriveEntity offset: CharacterController/PhysicComponent ctor, then field readers in the ShipPhysicComponent update (vt 0x0272D378 slots).
 3. Log the client vt for each ship request on one live run (owner vt, client vt, class). This is the only runtime-only fact here. PASS = every class 1–6 request maps to exactly one client.
-4. Enumerate the 57 `sub_FCDB00` sites by params vt (0x0270A538 → ship).
+4. Done statically as far as it goes (F9): 1 of 57 builds ship params; the other 56 need a runtime log of the params vt at `sub_FCDB00`.
 5. Implement recipe step 1 (decline by spec) before K1; the over-decline fix is independent of keep-alive.
