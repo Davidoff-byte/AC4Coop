@@ -255,7 +255,7 @@ Owner = req+0x0C. It points at an interface embedded inside the manager [V; ctor
 - Whether the herder's retry while declined costs measurable frame time.
 
 ## Next
-1. Done 2026-12-15 (F8). Next: the reference object at ctx+0x808 and the per-spec radius values (data).
+1. Done 2026-12-15 (F8). Reference object read (F8, World+0x808 focus). Next: one live read of focus +0x5C/+0x60 on both copies; the per-spec radius values (data).
 2. Find the m_DriveEntity offset: CharacterController/PhysicComponent ctor, then field readers in the ShipPhysicComponent update (vt 0x0272D378 slots).
 3. Log the client vt for each ship request on one live run (owner vt, client vt, class). This is the only runtime-only fact here. PASS = every class 1–6 request maps to exactly one client.
 4. Enumerate the 57 `sub_FCDB00` sites by params vt (0x0270A538 → ship).
