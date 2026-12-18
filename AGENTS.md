@@ -1,14 +1,16 @@
 # Standing instructions for coding agents
 
 ## Project in five lines
-A native C++ ASI plugin that adds two-player co-op to Assassin's Creed IV Black Flag (PC 1.05).
+A native C++ ASI plugin that adds two-player co-op to Assassin's Creed IV Black Flag (PC 1.08; older text saying 1.05 meant the same binary).
 It is loaded by a `dinput8.dll` ASI loader and works entirely through offsets and detours into one exact
 `AC4BFSP.exe` (45,056,040 B, sha256 `bc11ad7924e1eca7363ee86aa3332c05386d0a05896c0b7370131daee9ab5150`).
-`src/` is the plugin; `src/net.*` the UDP peer link; `src/phase1.cpp` the per-frame co-op systems.
+The current plugin is v2 in `v2/` (`v2/AC4Coop2.vcxproj`; rules in `docs/v2/ARCHITECTURE.md`). `src/` is v1, frozen.
+Where this file names `src/`, `docs/STATUS.md` or the `AC4Coop.sln` build, it describes v1; for v2 read `START-HERE.md`.
 `decomp/` + `tools/decomp.py` + `tools/spine_gate.py` are the decompilation spine: every engine call has a receipt.
 Reverse-engineering inputs (game exe, PS3 debug ELF) are not in the repo; `tools/paths.py` resolves them.
 
 ## Reading order
+0. `START-HERE.md` and `docs/v2/STATUS.md` for v2 (the current mod); the list below is the v1 order.
 1. `README.md`: build identity, what works and what does not, prerequisites, paths.
 2. `docs/STATUS.md`: the single current-state document. It supersedes every older plan, journal and handoff.
 3. `docs/ops/DECOMP-SPINE.md` before touching any engine call; `docs/ops/LESSONS.md` before touching structs or hooks.

@@ -14,7 +14,7 @@ The repository started from the initial commit of Kamzik123/AC4Coop (project ske
 helpers, `Scimitar` class declarations). That skeleton has now been **fully replaced**: every file under
 `src/`, plus the project files, has been independently rewritten, with the layouts, virtual slots and
 entry points re-derived from our own decompilation of `AC4BFSP.exe`. `git diff <initial commit> -- src/`
-leaves no untouched file. The per-file record is in `docs/MIGRATION-OFF-UPSTREAM.md`.
+leaves no untouched file. The per-file record is in `docs/archive/MIGRATION-OFF-UPSTREAM.md`.
 
 The upstream commit remains in `git log` as history and nothing else; no upstream text is present in the
 working tree.

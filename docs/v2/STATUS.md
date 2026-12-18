@@ -1,4 +1,4 @@
-# AC4Coop v2: status (2026-12-10)
+# AC4Coop v2: status (2026-12-10; hand-off addendum 2026-12-18)
 
 Branch `rewrite/v2` (fork). The v2 ASI is `bin\v2\Release\AC4Coop.asi` (from `v2\AC4Coop2.vcxproj`); DevTools builds
 add the test pilot and the `[Dev]` keys. Settings: `v2\AC4Coop.ini` (every key documented in `v2\core\config.cpp`; a
@@ -16,6 +16,29 @@ and every feature's own scenario ran again on it (`docs/v2/evidence/integration-
 2026-12-08, the owner: "turn all working features on by default". 25 keys with a PASS on record now default on in code and the shipped ini: `[Net] JoinerClock`, `VpnCode`; `[Coop] PuppetPauseIdle`, `PuppetGear=2`, `AssassinPair`, `AssassinPairExact`, `PauseBeat`, `PlayerStatus`, `MissionObserve`, `SaveFollow`, `HitFx`, `ShipReserveWorld`, `PeerShipWater`, `PeerShipSails`, `PeerShipFire`, `WalkPartnerShip`, `SharedNotoriety`, `SharedRewards`, `SharedCollect`, `SightOwnerRecheck`, `ActionNullGuard`, `PartnerMarker`, `RegroupKey=117` (F6), `TravelFollow=2`, `TravelKey=120` (F9). Boot check with the shipped ini: S-boot + S-link PASS (`polish-2026-12-07.md`). Remarks below that say "default 0" for these keys predate the flip. Still off: PeerShipDeck (soak FAIL), PvpShips (opt-in), the five built flags and PuppetNav (FAIL / INVALID / UNVERIFIED), keys with no PASS (HiredSync, SmokeSync, GhostFaction, ShipRemoveByRequest, PeerShipKeepFar, Combat), guards that never fired (OwnedSpecRedirect, ClientLookupGuard), AutoContinue (the owner's 0).
 
 2026-12-09, by the same rule: `PuppetOverlay` (S-aim run 3), `HiredSync` (S-hire run 1) and `SmokeSync` (S-smoke run 4) passed with their negative controls and default to 1.
+
+## Since 2026-12-12 (added 2026-12-18 for the hand-off; the tables below were last updated 2026-12-11 to 12-13 and do not cover the rows here)
+
+Detail: the commits named here and the design / evidence notes they add. Branches and what is open: `START-HERE.md`.
+
+| work | where | state |
+|---|---|---|
+| ship type / livery, damage stages, cripple, re-entry (`ShipLook`, `ShipDamage`, `ShipCripple`, `ShipReentry`, all 0) | merged (`d046f5e`) | built, unit-tested, **not run in the game** (`design/ship-sync.md`) |
+| ship accuracy battery: S-naval, S-board-real, S-sea-ai, S-crewdeck arm 1 | `feat/movement-sdk` build | all PASS 2026-12-15 (`evidence/ship-battery-2026-12-15.md` on that branch) |
+| duplicate crew after travel (`CrewKeep`, 0) | merged (`c7c692f`) | duplicates T 137 -> 2-3; registered judge still FAIL on its O bar; default stays 0 |
+| travel hang on a NaN crew pose | merged (`4392b80`, `WriteGuard=1`) | 3 travels, no hang, 0 NaN writes (krys run C) |
+| late ghost / floating crew (`PeerShipHold`, `PeerShipReAdd`, `PeerShipWater=2`, `CrewDeckDrawn`, `TravelSpread`, `TravelSpreadStepCm`, all 0) | merged | S-ghostgap arm 1 run 1 PASS over 1 travel only; the rest built, not judged |
+| civilians and animals (`CivilianRelay`, `AnimalRelay`) | merged (`43c5cad`) | S-civ arm 0 / 1 / 1 -Animals PASS (integrator report). `CivLoadRadiusM`, `CivLoadKeepM`, `CivKeepPaired`: built, not live |
+| cabin outfit / sword change (`SwapKeepsWorld`, `SwapHidePuppet`) and outfit relay (`PuppetLook`) | merged | live: 15 outfit swaps, partner rebuilt in <= 1.9 s, no crash |
+| the partner's own sword (`PuppetWeaponItems`, `PuppetWeaponTemplates`, `PuppetWeaponLoad`, `PuppetWeaponMeshSwap`) | merged | built; not verified on screen (`design/customization-relay.md`, "Where we stopped") |
+| F11 item / outfit / character panel in the ASI (`[Hotswap] Enabled`) | merged (+1 commit on `feature/coop-hotswap`) | live: 273 items, outfit swap visible |
+| dead guards that stand up (`ReplicaDieContext`, 0) | merged (`2c32ab0`) | live 12-13 refused rc -5; the CanDie fix of 12-14 is static only |
+| movement SDK, NavReplica | `feat/movement-sdk` | NavReplica rejected as the visual drive (alias match 34.9 %) |
+| animation identity (`PuppetRetarget`) | `feat/movement-sdk` | S-anim run 2 PASS: 100.0 % / 100.0 % (2026-12-15) |
+| object spawn SDK | `feat/object-spawn` (in `feat/coop-sdk`) | gate PASS in game, 8/8 spawns PASS |
+| the co-op SDK `v2/sdk`, spawn feed, plugins | `feat/coop-sdk` | gates green; per-function identity 3137/3137 vs the base build |
+| co-op classes (`CoopClasses`, 0) | `feat/coop-sdk` | run 1: C1, C2 PASS on two copies; C3-C5 not judged |
+| SDK audit fixes | `feat/coop-sdk` (`6aec552`) | unit tests with a mutation check; not separately run live |
 
 ## On by default
 | feature | keys | verified by |
